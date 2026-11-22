@@ -10,6 +10,7 @@ import type { Walk } from '../../lib/walks/plans';
 export function WalkCompletion({ walk, hubHref }: { walk: Walk; hubHref: string }) {
   const [state, setState] = useState<{ complete: boolean; done: string | null; notes: number }>({ complete: false, done: null, notes: 0 });
   const [status, setStatus] = useState('');
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const read = () => {
       try {
@@ -31,11 +32,12 @@ export function WalkCompletion({ walk, hubHref }: { walk: Walk; hubHref: string 
   if (!state.complete) return null;
   async function copyRecap() {
     setStatus('');
+    setFailed(false);
     try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard');
       await navigator.clipboard.writeText(walkRecapText(walk, state.done, state.notes));
       setStatus('已複製回顧。');
-    } catch { setStatus('未能複製回顧，請改用列印路線。'); }
+    } catch { setFailed(true); setStatus('未能複製回顧，請改用列印路線。'); }
   }
   return <div className="os-walk-complete">
     <p role="status">已完成這條路線{state.done ? ` · 完成於 ${state.done.slice(0, 10)}` : ''}{state.notes > 0 ? ` · 筆記 ${state.notes} 則` : ''}</p>
@@ -43,6 +45,6 @@ export function WalkCompletion({ walk, hubHref }: { walk: Walk; hubHref: string 
       <button type="button" className="k-btn" onClick={() => void copyRecap()}>複製回顧</button>
       <Link className="k-btn" href={hubHref}>查看我的其他路線</Link>
     </div>
-    {status && <p role="status">{status}</p>}
+    {status && <p role={failed ? 'alert' : 'status'}>{status}</p>}
   </div>;
 }

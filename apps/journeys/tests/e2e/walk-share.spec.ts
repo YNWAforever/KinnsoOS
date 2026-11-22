@@ -57,6 +57,6 @@ test('a blocked clipboard shows the link to select instead of failing silently',
   });
   await mount(page);
   await page.getByRole('button',{name:'分享路線'}).click();
-  await expect(page.getByRole('status')).toHaveText('未能自動複製，請長按選取網址。');
+  await expect(page.getByRole('alert')).toHaveText('未能自動複製，請長按選取網址。');
   await expect(page.getByLabel('路線連結')).toHaveValue(url);
 });

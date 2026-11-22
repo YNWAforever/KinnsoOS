@@ -12,6 +12,7 @@ import type { Walk } from './plans'
 
 const changeEvent = 'kinnso-pilot-walk-changed'
 const serverSnapshot = (): string | null => null
+const stopHeadingId = (planId: string, stopId: string) => `walk-stop-${planId}-${stopId}`.replace(/[^\w-]/g, '-')
 
 function subscribe(onChange: () => void) {
   window.addEventListener('storage', onChange)
@@ -111,13 +112,13 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
       <ol className="list-decimal space-y-1 px-5 py-3 pl-11 marker:font-bold marker:text-kinnso-orangeDark sm:pl-14">
         {plan.stops.map((stop, index) => (
           <li key={stop.id} className="border-b border-kinnso-edge py-3 pl-1 last:border-0">
-            <h3 className="font-bold">{stop.name}</h3>
+            <h3 className="font-bold" id={stopHeadingId(plan.id, stop.id)}>{stop.name}</h3>
             <p className="mt-1 text-sm leading-relaxed">{stop.detail}</p>
             {stop.shopNote && <VisitorNote value={stop.shopNote} locale={plan.locale} />}
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}
-            {stopNotes && <StopNote walkId={plan.id} stop={{ id: stop.id, name: stop.name, reviewedId: stop.reviewedId }} />}
+            {stopNotes && <StopNote walkId={plan.id} headingId={`${stopHeadingId}`} stop={{ id: stop.id, name: stop.name, reviewedId: stop.reviewedId }} />}
           </li>
         ))}
       </ol>

@@ -3,6 +3,7 @@ import { DestinationWalk, DestinationWalkEntry } from '../walks/DestinationWalk'
 import type { DestinationWalkSection } from '../walks/destination-walks.ts';
 import { WalkTripAdoption } from '../walks/WalkTripAdoption';
 import type { Walk } from '../walks/plans';
+import { enabledPilotPlan, reviewedPlans } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
 import { publicLanguage } from './public-language.ts';
@@ -63,6 +64,7 @@ export function PublicDestinationIndex({
 }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
+  const routeCount = walk ? reviewedPlans().filter(plan => enabledPilotPlan(plan.locale)).length : 0;
   return (
     <main className="k-page">
       <p>{labels.destinations.eyebrow}</p>
@@ -70,7 +72,7 @@ export function PublicDestinationIndex({
       <p>{labels.destinations.body}</p>
       {walk && <DestinationWalkEntry plan={walk} />}
       {walk && (publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
-        <Link className="k-btn" href={`/${locale}/walks`}>我的路線</Link>}
+        <Link className="k-btn" href={`/${locale}/walks`}>我的路線{routeCount > 0 ? ` · ${routeCount} 條路線` : ''}</Link>}
       {destinations.length ? (
         <ul>
           {destinations.map(destination => (
