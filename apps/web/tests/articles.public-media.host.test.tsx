@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+import { PilotWalkCard } from '@/components/kinnso/articles/PilotWalkCard'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { getArticleDetailMock, getIndexableArticleLocalesMock, searchArticlesMock, getGuideBySlugMock } = vi.hoisted(() => ({
@@ -227,6 +229,15 @@ describe('article planning pilot', () => {
     localStorage.clear()
     act(() => window.dispatchEvent(new Event('storage')))
     expect(reopened.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('renders directions immediately and enables saving only once the client can accept input', () => {
+    const card = <PilotWalkCard plan={{ id: 'loading-walk', locale: 'zh-hk', title: '步行路線', tip: '', visitorInfo: '/', visitorLabel: '參觀資訊', stops: [{ id: 'park', name: '公園', detail: '沿步道前行。' }] }} />
+    const html = new DOMParser().parseFromString(renderToString(card), 'text/html')
+    expect(html.querySelector('li')?.textContent).toContain('沿步道前行。')
+    expect(html.querySelector('button')?.disabled).toBe(true)
+    const page = render(card)
+    expect(page.getByRole('button', { name: /儲存/ })).toBeEnabled()
   })
 
   it('keeps directions visible and allows retry when device storage is blocked', async () => {

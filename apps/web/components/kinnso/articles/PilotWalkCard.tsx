@@ -14,7 +14,7 @@ type Walk = {
 }
 
 const changeEvent = 'kinnso-pilot-walk-changed'
-const serverSnapshot = () => ''
+const serverSnapshot = (): string | null => null
 
 function subscribe(onChange: () => void) {
   window.addEventListener('storage', onChange)
@@ -43,7 +43,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false }: {
       return ''
     }
   }, serverSnapshot)
-  const [generation, marks = ''] = snapshot.split('/')
+  const [generation, marks = ''] = (snapshot ?? '').split('/')
   const saved = Boolean(generation)
   const visited = Array.from(marks).filter(mark => mark === '1').length
   const hk = plan.locale === 'zh-hk'
@@ -74,9 +74,9 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false }: {
   return (
     <aside aria-labelledby="article-pilot-plan" className="k2-card mb-8 max-w-3xl text-kinnso-ink">
       <header className="border-b border-kinnso-edge bg-kinnso-cream px-5 py-5 sm:px-7">
-        <h2 id="article-pilot-plan" className="k2-display text-2xl font-semibold">{plan.title}</h2>
+        <h2 id="article-pilot-plan" className="k2-display scroll-mt-28 text-2xl font-semibold">{plan.title}</h2>
         <p className="mt-1 text-sm text-kinnso-muted" role="status">{saved ? progress : `步行路線 · ${plan.stops.length} 站`}</p>
-        {!saved && <button type="button" className="k2-btn-primary mt-4" onClick={() => updateStorage('save')}>
+        {!saved && <button type="button" disabled={snapshot === null} className="k2-btn-primary mt-4 disabled:opacity-60" onClick={() => updateStorage('save')}>
           {hk ? '儲存路線到此裝置' : '將路線儲存到這台裝置'}
         </button>}
         {saved && !savedOnly && <Link href={`/${plan.locale}/articles#article-pilot-plan`} className="inline-flex min-h-[44px] items-center text-sm font-semibold underline underline-offset-4">
