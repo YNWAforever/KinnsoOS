@@ -56,6 +56,8 @@ The walks view in operations now shows stop coverage for each approved route: li
 
 Still to come in this phase: the merchant `my stops` surface with note state and audit history, expiry reminders inside the app, and the measured time to a first verified branch update.
 
+The merchant workspace now lists every visible branch's linked route stop in `我的路線站點`: route, stop, note state (`現行消息`, `即將到期`, `已過期`, `未發布消息`) and expiry date, with a reminder line for notes that are expiring within seven days or already expired. It reads the existing branch walk-note endpoint once per branch and shows partial-read warnings instead of inventing rows, so an owner sees all branches while a clerk sees only theirs. Like the branch editor, it needs the shop-note migrations and therefore remains local until the pilot backend exists.
+
 ## Phase 7 · the saved walk works without a network
 
 A saved walk warms an offline copy: `public/sw.js` caches walk documents and static assets, and `WalkOffline` registers the worker only for a route that is saved on this device, then waits for the worker's `warm-complete` message before promising the copy. The warm list combines the document, the assets it references, and the chunks the page actually loaded, so hydration and action handlers survive offline. An unsaved route never registers the worker and shows nothing about offline, and a blocked service worker or storage simply leaves the walk online-only. Printed and copied directions, the completion journal and the shop notes shown on the walk page all work from the cached copy.
