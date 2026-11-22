@@ -19,7 +19,7 @@ export async function GET(request: Request) {
     return {...row, reviewed: plan ? {title:plan.title, articleSlug:plan.slug} : null};
   });
   return reply({ok:true, data:{...data, publications,
-    reviewedWalks:reviewedPlans().map(plan => ({walkId:plan.id, title:plan.title, articleSlug:plan.slug, locale:plan.locale})),
+    reviewedWalks:reviewedPlans().map(plan => ({walkId:plan.id, title:plan.title, articleSlug:plan.slug, locale:plan.locale, stops:plan.stops.length})),
     metrics:metrics.data}});
 }
 

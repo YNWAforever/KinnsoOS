@@ -1,8 +1,9 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
+import {walkCoverage} from '../../lib/walks/coverage';
 
-type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string}|null};
+type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string;stops?:number}|null};
 type Candidate={guideId:string;title:string;version:number;creatorName:string;city:string|null;publishedAt:string|null};
 type ReviewedWalk={walkId:string;title:string;articleSlug:string;locale:string};
 type WalkMetric={walkId:string;views:number;sessions:number;saves:number;firstStops:number;completed:number;tripCopies:number};
@@ -72,6 +73,10 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
     {data.publications.map(row=><li key={row.id}>
      <p><strong>{row.walkId}</strong> · {row.destinationSlug} · {row.locale} · {t('version '+row.guideVersion,'第 '+row.guideVersion+' 版')} · {row.status} · {t('linked branches','已連結分店')} {row.linkedBranches} · {t('live notes','現行消息')} {row.liveNotes}</p>
      {row.reviewed&&<p>{t('Reviewed route','已審核示範路線')} · {row.reviewed.title} · {t('article','文章')} {row.reviewed.articleSlug}</p>}
+     {(()=>{const coverage=walkCoverage({stops:row.reviewed?.stops??3,linkedBranches:row.linkedBranches,liveNotes:row.liveNotes});
+       return <p className="os-coverage">{t('Stop coverage','站點覆蓋')} {coverage.linked}/{coverage.total} · {t('live notes','現行消息')} {coverage.live}/{coverage.total}
+         {coverage.gaps>0&&` · ${t(coverage.gaps+' stops without a branch',coverage.gaps+' 站未有分店連結')}`}
+         {coverage.linkedWithoutLive>0&&` · ${t(coverage.linkedWithoutLive+' linked stops without a live note',coverage.linkedWithoutLive+' 站已連結但未發布消息')}`}</p>})()}
      {(row.stale||!row.destinationPublished)&&<p role="status">{row.stale?t('Falls back until re-approved: ','需要重新核對：')+(row.staleReason??''):t('Destination is not published.','目的地尚未發布。')}</p>}
      {row.status==='approved'&&<button className="k-btn" disabled={busy} onClick={()=>void send({type:'revoke',walkId:row.walkId,reason:'Operations revoke'})}>{t('Revoke','撤回')}</button>}
     </li>)}

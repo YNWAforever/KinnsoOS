@@ -47,6 +47,8 @@ test('operations approve a walk version and later revoke it from the walks view'
   expect(writes[0].command).toMatchObject({type:'approve',walkId:'west-kowloon-waterfront',destinationSlug:'west-kowloon',locale:'zh-hk',
     guideId:'11111111-1111-4111-8111-111111111111',guideVersion:2});
   await expect(page.getByText(/第 2 版/)).toBeVisible();
+  await expect(page.getByText(/站點覆蓋 1\/3/)).toBeVisible();
+  await expect(page.getByText(/2 站未有分店連結/)).toBeVisible();
   await expect(page.getByText(/已審核示範路線/)).toBeVisible();
   await page.getByRole('button',{name:'撤回'}).click();
   await expect(page.getByText('已更新目的地步行路線。')).toBeVisible();
