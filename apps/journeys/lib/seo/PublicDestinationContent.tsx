@@ -5,6 +5,7 @@ import { WalkTripAdoption } from '../walks/WalkTripAdoption';
 import type { Walk } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
+import { publicLanguage } from './public-language.ts';
 import type { PublicDestination } from './public-destinations.ts';
 
 function SectionUnavailable({ message }: { message: string }) {
@@ -68,6 +69,8 @@ export function PublicDestinationIndex({
       <h1>{labels.destinations.title}</h1>
       <p>{labels.destinations.body}</p>
       {walk && <DestinationWalkEntry plan={walk} />}
+      {walk && (publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
+        <Link className="k-btn" href={`/${locale}/walks`}>我的路線</Link>}
       {destinations.length ? (
         <ul>
           {destinations.map(destination => (

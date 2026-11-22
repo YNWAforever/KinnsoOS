@@ -6,26 +6,35 @@ type Plan = { id: string; title: string; stops: readonly Stop[] };
 
 export const walkStorageKey = (walkId: string) => prefix + walkId;
 
+export type WalkProgress = { saved: boolean; visited: number; total: number; complete: boolean; nextStop: string | null };
+
 /** Device storage is read defensively; a blocked or partial store simply hides progress. */
-export function walkProgress(plan: Plan, get: (key: string) => string | null) {
+export function walkProgress(plan: Plan, get: (key: string) => string | null): WalkProgress {
   const key = walkStorageKey(plan.id);
+  const total = plan.stops.length;
+  const empty: WalkProgress = { saved: false, visited: 0, total, complete: false, nextStop: null };
   let generation: string | null = null;
   try {
     generation = get(key);
   } catch {
-    return { saved: false, visited: 0, total: plan.stops.length, complete: false };
+    return empty;
   }
-  if (!generation) return { saved: false, visited: 0, total: plan.stops.length, complete: false };
+  if (!generation) return empty;
   let visited = 0;
+  let nextStop: string | null = null;
   for (const stop of plan.stops) {
+    let marked = false;
     try {
-      if (get(`${key}:${stop.id}`) === generation ||
-        (stop.reviewedId && get(`${key}:${stop.reviewedId}`) === generation)) visited++;
+      marked = get(`${key}:${stop.id}`) === generation ||
+        Boolean(stop.reviewedId && get(`${key}:${stop.reviewedId}`) === generation);
     } catch {
-      return { saved: true, visited, total: plan.stops.length, complete: false };
+      marked = false;
     }
+    if (marked) visited++;
+    else if (nextStop === null) nextStop = stop.name;
   }
-  return { saved: true, visited, total: plan.stops.length, complete: visited === plan.stops.length };
+  const complete = visited === total;
+  return { saved: true, visited, total, complete, nextStop: complete ? null : nextStop };
 }
 
 export function savedWalkEntries(plans: readonly Plan[], get: (key: string) => string | null) {

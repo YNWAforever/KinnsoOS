@@ -30,7 +30,7 @@ test('a saved walk appears on the hub with its progress and can be removed', asy
   await page.addScriptTag({content:bundle});
   for(const file of ['globals.css','travel/workbench.css','travel/destination-walk.css'])await page.addStyleTag({path:fileURLToPath(new URL('../../app/'+file,import.meta.url))});
   await expect(page.getByRole('heading',{name:'西九海濱散步路線'})).toBeVisible();
-  await expect(page.getByText('香港',{exact:true})).toBeVisible(); await expect(page.getByText('已到訪 2 / 3 站')).toBeVisible();
+  await expect(page.getByText('香港',{exact:true})).toBeVisible(); await expect(page.getByText('已到訪 2 / 3 站')).toBeVisible(); await expect(page.getByText('下一站：故宮')).toBeVisible();
   await expect(page.getByText('已到訪 0 / 1 站')).toBeVisible();
   await expect(page.getByRole('link',{name:'繼續這條路線'}).first()).toHaveAttribute('href','/zh-HK/walks/west-kowloon-waterfront');
   await expect(page.getByRole('heading',{name:'從捷運走到台北 101'})).toBeVisible(); await expect(page.getByText('台北',{exact:true})).toBeVisible();
@@ -42,5 +42,5 @@ test('a saved walk appears on the hub with its progress and can be removed', asy
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.evaluate(()=>localStorage.setItem('kinnso:walk:v1:west-kowloon-waterfront','generation-3'));
   await page.evaluate(()=>window.dispatchEvent(new Event('kinnso-pilot-walk-changed')));
-  await expect(page.getByText('已到訪 0 / 3 站')).toBeVisible();
+  await expect(page.getByText('已到訪 0 / 3 站')).toBeVisible(); await expect(page.getByText('下一站：M+')).toBeVisible();
 });

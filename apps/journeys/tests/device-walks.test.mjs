@@ -6,26 +6,27 @@ const plan = { id:'west-kowloon-waterfront', title:'西九海濱散步路線', l
   stops:[{id:'m-plus',name:'M+'},{id:'art-park',name:'藝術公園'},{id:'palace-museum',name:'故宮',reviewedId:'palace-reviewed'}] };
 const store = entries => key => entries[key] ?? null;
 const key = walkStorageKey(plan.id);
+const progress = (saved, visited, complete, nextStop) => ({saved, visited, total:3, complete, nextStop});
 
-test('device progress counts only marks written by the current saved generation', () => {
-  assert.deepEqual(walkProgress(plan, store({})), {saved:false, visited:0, total:3, complete:false});
-  assert.deepEqual(walkProgress(plan, store({[key]:'g1', [`${key}:m-plus`]:'g1'})), {saved:true, visited:1, total:3, complete:false});
+test('device progress names the next unvisited stop for a saved walk', () => {
+  assert.deepEqual(walkProgress(plan, store({})), progress(false, 0, false, null));
+  assert.deepEqual(walkProgress(plan, store({[key]:'g1'})), progress(true, 0, false, 'M+'));
+  assert.deepEqual(walkProgress(plan, store({[key]:'g1', [`${key}:m-plus`]:'g1'})), progress(true, 1, false, '藝術公園'));
   assert.deepEqual(walkProgress(plan, store({[key]:'g1', [`${key}:m-plus`]:'g1', [`${key}:art-park`]:'g1'})),
-    {saved:true, visited:2, total:3, complete:false});
-  assert.deepEqual(walkProgress(plan, store({[key]:'g1', [`${key}:m-plus`]:'g0', [`${key}:art-park`]:'g1', [`${key}:palace-museum`]:'g1'})),
-    {saved:true, visited:2, total:3, complete:false});
+    progress(true, 2, false, '故宮'));
+  assert.deepEqual(walkProgress(plan, store({[key]:'g1', [`${key}:m-plus`]:'g1', [`${key}:art-park`]:'g0'})),
+    progress(true, 1, false, '藝術公園'));
 });
 
 test('a reviewed alias keeps a previously marked stop visible on the hub', () => {
   const generation = 'g1';
   assert.deepEqual(walkProgress(plan, store({[key]:generation, [`${key}:m-plus`]:generation,
-    [`${key}:art-park`]:generation, [`${key}:palace-reviewed`]:generation})),
-  {saved:true, visited:3, total:3, complete:true});
+    [`${key}:art-park`]:generation, [`${key}:palace-reviewed`]:generation})), progress(true, 3, true, null));
 });
 
 test('the hub lists saved walks only and removing one clears its whole prefix', () => {
   const second = {id:'xinyi-taipei-101', title:'從捷運走到台北 101', locale:'zh-tw', stops:[{id:'city-hall',name:'市政府'}]};
-  const data = {[key]:'g1', [`${key}:m-plus`]:'g1', [`${walkStorageKey(second.id)}`]:'g2', 'kinnso:walk:v1:other-stop:unrelated':'x'};
+  const data = {[key]:'g1', [`${key}:m-plus`]:'g1', [walkStorageKey(second.id)]:'g2', 'kinnso:walk:v1:other-stop:unrelated':'x'};
   const entries = savedWalkEntries([plan, second], store(data));
   assert.deepEqual(entries.map(entry => [entry.plan.id, entry.visited, entry.complete]), [['west-kowloon-waterfront',1,false],['xinyi-taipei-101',0,false]]);
   const removable = {
@@ -40,7 +41,7 @@ test('the hub lists saved walks only and removing one clears its whole prefix', 
 
 test('a blocked device store hides progress instead of breaking the page', () => {
   const throwing = () => { throw new Error('blocked') };
-  assert.deepEqual(walkProgress(plan, throwing), {saved:false, visited:0, total:3, complete:false});
+  assert.deepEqual(walkProgress(plan, throwing), progress(false, 0, false, null));
   const partial = name => { if (name === walkStorageKey(plan.id)) return 'g1'; throw new Error('blocked') };
   assert.equal(savedWalkEntries([plan], partial)[0].visited, 0);
 });
