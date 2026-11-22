@@ -3,7 +3,7 @@ import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import {removeSavedWalk, savedWalkEntries, walkChangeEvent} from '../../lib/walks/device-walks';
 
-type HubWalk = {id:string; title:string; href:string; stops:{id:string; reviewedId?:string; name:string}[]};
+type HubWalk = {id:string; title:string; market:string; href:string; stops:{id:string; reviewedId?:string; name:string}[]};
 type Entry = ReturnType<typeof savedWalkEntries>[number];
 
 export function SavedWalks({walks}:{walks:HubWalk[]}) {
@@ -31,6 +31,7 @@ export function SavedWalks({walks}:{walks:HubWalk[]}) {
   if (entries === null) return <p role="status">正在讀取此裝置已儲存的路線…</p>;
   if (!entries.length) return <p>此裝置暫未儲存路線。開啟一條路線並儲存後，會在此顯示進度。</p>;
   return <ul className="os-saved-walks">{entries.map(({plan, visited, total, complete}) => <li key={plan.id}>
+    <p className="os-saved-market">{walks.find(walk => walk.id === plan.id)?.market}</p>
     <h2><Link href={walks.find(walk => walk.id === plan.id)?.href ?? '#'}>{plan.title}</Link></h2>
     <p role="status">{complete ? '已走完整條路線' : `已到訪 ${visited} / ${total} 站`}</p>
     <div className="k-actions">

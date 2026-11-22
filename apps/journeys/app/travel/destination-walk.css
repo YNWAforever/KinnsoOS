@@ -7,6 +7,7 @@
 .os-shop-note p { white-space: pre-line; }
 .os-saved-walks { display: grid; gap: 1rem; max-width: 40rem; padding: 0; margin-block: 1rem 2rem; list-style: none; }
 .os-saved-walks li { display: grid; gap: .5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); padding: 1rem 1.25rem; }
+.os-saved-market { margin: 0; color: var(--muted-ink); font-size: var(--text-caption); letter-spacing: .04em; }
 .os-saved-walks h2 { margin: 0; font: 600 1.25rem/1.3 var(--serif); }
 .os-saved-walks p { margin: 0; }
 .os-saved-walks .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
