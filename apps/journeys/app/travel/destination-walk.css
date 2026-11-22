@@ -8,6 +8,9 @@
 .os-walk-copy { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: 1rem 2rem; max-width: 40rem; }
 .os-walk-copy p { margin: 0; }
 .os-walk-copy button, .os-walk-copy a { min-height: 44px; }
+.os-walk-link { display: grid; gap: 1rem; margin-block: .5rem 1rem; }
+.os-walk-link label { display: grid; gap: .35rem; font-weight: 600; }
+.os-walk-link p, #merchant-walk-note > p { margin: 0; }
 .os-shop-trial, #merchant-walk-note { display: grid; gap: 1rem; max-width: 42rem; }
 .os-shop-trial label, #merchant-walk-note label { display: grid; gap: .35rem; font-weight: 600; }
 .os-shop-trial fieldset, #merchant-walk-note fieldset { display: grid; gap: 1rem; padding: 0; margin: 0 0 1rem; border: 0; min-width: 0; }
