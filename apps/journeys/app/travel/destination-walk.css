@@ -1,5 +1,9 @@
 .os-destination-walk { max-width: 40rem; }
-.os-destination-walk aside { margin: 1rem 0 2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); overflow: hidden; }
+.os-walk-draft { width: min(100%, 390px); }
+.os-walk-draft h4 { margin: 0; }
+.os-walk-day { padding: 1rem 1.25rem 0; }
+.os-destination-walk { overflow-wrap: anywhere; }
+.os-destination-walk aside, .os-walk-sheet { margin: 1rem 0 2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); overflow: hidden; }
 .os-destination-walk header, .os-destination-walk footer { padding: 1.25rem; }
 .os-destination-walk header { background: var(--green); color: var(--white); }
 .os-destination-walk h2, .os-destination-walk h3, .os-destination-walk p { margin: 0; }

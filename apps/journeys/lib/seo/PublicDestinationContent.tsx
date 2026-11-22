@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { DestinationWalkEntry } from '../walks/DestinationWalk';
+import type { Walk } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
 import type { PublicDestination } from './public-destinations.ts';
@@ -42,11 +43,13 @@ export function PublicDestinationIndex({
   page,
   hasNext,
   destinations,
+  walk,
 }: {
   locale: string;
   page: number;
   hasNext: boolean;
   destinations: PublicDestination[];
+  walk?: Walk;
 }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
@@ -55,7 +58,7 @@ export function PublicDestinationIndex({
       <p>{labels.destinations.eyebrow}</p>
       <h1>{labels.destinations.title}</h1>
       <p>{labels.destinations.body}</p>
-      {page === 1 && <DestinationWalkEntry locale={locale} />}
+      {walk && <DestinationWalkEntry plan={walk} />}
       {destinations.length ? (
         <ul>
           {destinations.map(destination => (
@@ -85,10 +88,10 @@ export function PublicDestinationIndex({
   );
 }
 
-export function PublicDestinationUnavailable({ locale, index = false }: { locale: string; index?: boolean }) {
+export function PublicDestinationUnavailable({ locale, index = false, walk }: { locale: string; index?: boolean; walk?: Walk }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
-  return <main className="k-page">{index && <><h1>{labels.destinations.title}</h1><DestinationWalkEntry locale={locale} /></>}<p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
+  return <main className="k-page">{index && <><h1>{labels.destinations.title}</h1>{walk && <DestinationWalkEntry plan={walk} />}</>}<p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
 }
 
 export function PublicDestinationDetail({

@@ -3,15 +3,7 @@
 import Link from 'next/link'
 import { useState, useSyncExternalStore } from 'react'
 
-type Walk = {
-  id: string
-  locale: 'zh-hk' | 'zh-tw'
-  title: string
-  stops: readonly { id: string; name: string; detail: string }[]
-  tip: string
-  visitorInfo: string
-  visitorLabel: string
-}
+import type { Walk } from './plans'
 
 const changeEvent = 'kinnso-pilot-walk-changed'
 const serverSnapshot = (): string | null => null
@@ -37,7 +29,11 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
       if (!generation) return ''
       // Separate stop keys let travellers mark different stops concurrently in two tabs.
       // A fresh save starts a new walk even if an old tab still has a checkbox open.
-      const marks = plan.stops.map(stop => localStorage.getItem(`${key}:${stop.id}`) === generation ? '1' : '0')
+      const marks = plan.stops.map(stop => {
+        const checked = localStorage.getItem(`${key}:${stop.id}`) === generation ||
+          (stop.reviewedId && localStorage.getItem(`${key}:${stop.reviewedId}`) === generation)
+        return checked ? '1' : '0'
+      })
       return `${generation}/${marks.join('')}`
     } catch {
       return ''
@@ -54,12 +50,20 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
       if (localStorage.getItem(key) === (generation || null)) {
         if (action === 'save') localStorage.setItem(key, crypto.randomUUID())
         if (action === 'remove') {
-          for (const stop of plan.stops) localStorage.removeItem(`${key}:${stop.id}`)
+          // Earlier publications can contain stops that are absent from the current walk.
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const stopKey = localStorage.key(i)
+            if (stopKey?.startsWith(`${key}:`)) localStorage.removeItem(stopKey)
+          }
           localStorage.removeItem(key)
         }
         if (action === 'mark' && stopId) {
           if (checked) localStorage.setItem(`${key}:${stopId}`, generation)
-          else localStorage.removeItem(`${key}:${stopId}`)
+          else {
+            localStorage.removeItem(`${key}:${stopId}`)
+            const reviewedId = plan.stops.find(stop => stop.id === stopId)?.reviewedId
+            if (reviewedId) localStorage.removeItem(`${key}:${reviewedId}`)
+          }
         }
       }
       setWriteFailed(false)
@@ -76,6 +80,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
       <header className="border-b border-kinnso-edge bg-kinnso-cream px-5 py-5 sm:px-7">
         <h2 id="article-pilot-plan" className="k2-display scroll-mt-28 text-2xl font-semibold">{plan.title}</h2>
         <p className="mt-1 text-sm text-kinnso-muted" role="status">{saved ? progress : `步行路線 · ${plan.stops.length} 站`}</p>
+        {plan.credit && <p className="walk-credit">{plan.credit.name} · 第 {plan.credit.version} 版</p>}
         {!saved && <button type="button" disabled={snapshot === null} className="k2-btn-primary mt-4 disabled:opacity-60" onClick={() => updateStorage('save')}>
           {hk ? '儲存路線到此裝置' : '將路線儲存到這台裝置'}
         </button>}
@@ -95,10 +100,10 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
         ))}
       </ol>
       <footer className="border-t border-kinnso-edge px-5 py-4 sm:px-7">
-        <p className="text-sm text-kinnso-muted">{plan.tip}</p>
+        {plan.tip && <p className="text-sm text-kinnso-muted">{plan.tip}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <a href={plan.visitorInfo} className="inline-flex min-h-[44px] items-center text-sm font-semibold underline underline-offset-4">{plan.visitorLabel}</a>
-          {guideHref && <Link href={guideHref} className="k2-btn-ghost">查看及收藏路線</Link>}
+          {plan.visitorInfo && <a href={plan.visitorInfo} className="inline-flex min-h-[44px] items-center text-sm font-semibold underline underline-offset-4">{plan.visitorLabel}</a>}
+          {guideHref && <Link href={guideHref} className="k2-btn-ghost">{plan.credit ? '閱讀創作者攻略' : '查看及收藏路線'}</Link>}
           {saved && !confirmRemoval && <button type="button" className="min-h-[44px] text-sm text-kinnso-muted underline" onClick={() => setConfirmRemoval(true)}>移除已儲存路線</button>}
         </div>
         {saved && confirmRemoval && <div className="mt-3">

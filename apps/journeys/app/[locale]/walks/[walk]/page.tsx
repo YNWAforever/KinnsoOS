@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DestinationWalk, previewWalk } from '../../../../lib/walks/DestinationWalk';
+import { capabilities } from '../../../../lib/contracts/capabilities';
+import { DestinationWalk, previewWalk, resolvedWalk } from '../../../../lib/walks/DestinationWalk';
 
 type Props = { params: Promise<{ locale: string; walk: string }> };
 
@@ -9,19 +10,22 @@ async function routePlan({ params }: Props) {
   const { locale, walk } = await params;
   const plan = previewWalk(locale);
   if (!plan || plan.id !== walk) notFound();
-  return { locale, plan };
+  const result = await resolvedWalk(plan);
+  if (result.state === 'missing') notFound();
+  return { locale, plan, result };
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
-  const { plan } = await routePlan(props);
-  return { title: plan.title, robots: { index: false, follow: false } };
+  const { plan, result } = await routePlan(props);
+  return { title: result.state === 'ready' ? result.walk.title : plan.title, robots: { index: false, follow: false } };
 }
 
 export default async function WalkPage(props: Props) {
-  const { locale, plan } = await routePlan(props);
+  const { locale, plan, result } = await routePlan(props);
   return <main className="k-page">
     <nav aria-label="目的地"><Link className="k-text-btn" href={`/${locale}/destinations`}>← 目的地</Link></nav>
     <h1>{plan.locale === 'zh-hk' ? '西九文化區' : '台北信義區'}</h1>
-    <DestinationWalk plan={plan} />
+    {result.state === 'ready' ? <DestinationWalk plan={result.walk} /> : <p role="alert">暫時未能載入路線。<a className="public-content-link" href={`/${locale}/walks/${plan.id}`}>重新載入</a></p>}
+    {capabilities(process.env).creator.mode === 'connected' && <Link className="k-btn" href="/zh-HK/studio/guides/new">創作自己的步行路線</Link>}
   </main>;
 }

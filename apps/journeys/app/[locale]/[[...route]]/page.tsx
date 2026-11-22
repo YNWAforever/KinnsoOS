@@ -13,7 +13,7 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage, authoredLanguage} from '../../../lib/seo/public-language';
-import {DestinationWalk, previewWalk} from '../../../lib/walks/DestinationWalk';
+import {DestinationWalk, previewWalk, resolvedWalk} from '../../../lib/walks/DestinationWalk';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
 import {PublicArticleListing,PublicArticlesHub} from '../../../lib/seo/PublicArticleListing';
@@ -123,8 +123,9 @@ export default async function Page({ params,searchParams }: Props) {
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
     const plan=route[1]==='destinations' ? previewWalk(locale) : null;
+    const result=plan && plan.slug===article.slug && plan.locale===authoredLanguage(article.locale) ? await resolvedWalk(plan) : null;
     return <main><PublicArticleContent article={article} locale={language}/>
-      {plan && plan.slug===article.slug && plan.locale===authoredLanguage(article.locale) && <div className="k-page"><DestinationWalk plan={plan}/></div>}
+      {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
     </main>;
   }
   const entryQuery=await searchParams??{};
@@ -159,14 +160,18 @@ export default async function Page({ params,searchParams }: Props) {
     return <PublicSessionContent locale={locale} session={session}/>;
   }
   if(publicRoute?.kind==='destinations-index') {
+    const plan=publicRoute.page===1 ? previewWalk(locale) : null;
+    const walkRead=plan ? resolvedWalk(plan) : null;
     let listing;
     try {
       listing=await readDestinationListing(publicRoute.page,process.env);
     } catch {
-      return <PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1}/>;
+      const result=await walkRead;
+      return <PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1} walk={result?.state==='ready'?result.walk:undefined}/>;
     }
     if(publicRoute.page>1&&!listing.items.length)notFound();
-    return <PublicDestinationIndex locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>;
+    const result=await walkRead;
+    return <PublicDestinationIndex walk={result?.state==='ready'?result.walk:undefined} locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>;
   }
   if(publicRoute?.kind==='destination') {
     let destination;

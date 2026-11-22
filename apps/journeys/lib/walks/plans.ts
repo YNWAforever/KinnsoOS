@@ -32,6 +32,17 @@ const plans = {
 } as const
 
 type Market = keyof typeof plans
+export type PilotPlan = (typeof plans)[Market]
+export type Walk = {
+  id: string
+  locale: PilotPlan['locale']
+  title: string
+  stops: readonly { id: string; reviewedId?: string; name: string; detail: string }[]
+  tip?: string
+  visitorInfo?: string
+  visitorLabel?: string
+  credit?: { guideId: string; name: string; version: number }
+}
 
 export function enabledPilotPlan(locale: string) {
   const markets = (process.env.KINNSO_ARTICLE_PILOT_MARKETS ?? '').split(',').map(value => value.trim())

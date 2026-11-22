@@ -86,6 +86,34 @@ for(const locale of ['en','zh-HK']){
   return{title,commands,draft:()=>draft,back:()=>page.getByRole('link',{name:label('Back to guides','返回攻略'),exact:true}).click(),dialog:page.getByRole('dialog',{name:label('Unsaved guide draft','未保存的攻略草稿'),exact:true})};
  }
 
+ test(`three-stop private walk preview follows the editor order on mobile (${locale})`,async({page}, testInfo)=>{
+  await page.setViewportSize({width:390,height:844});
+  const h=await fixture(page,undefined,false,true);
+  for(const file of ['globals.css','travel/workbench.css','travel/destination-walk.css']) {
+   await page.addStyleTag({path:fileURLToPath(new URL('../../app/'+file,import.meta.url))});
+  }
+  await h.title.fill(label('A morning in Xinyi','西九海濱散步'));
+  await page.getByLabel(label('Destination','目的地'),{exact:true}).fill(label('Taipei','香港'));
+  const titles=page.getByLabel(label('Stop title','站點名稱'),{exact:true});
+  const notes=page.getByLabel(label('Public description','公開描述'),{exact:true});
+  const names=locale==='en'?['City Hall Station','Xinyi shopping district','Taipei 101']:['M+ 博物館','藝術公園','香港故宮文化博物館'];
+  const directions=locale==='en'?['Start at the station concourse.','Follow the pedestrian walkway.','Finish outside the tower.']:['從博物館外圍出發，沿公共通道前行。','走到藝術公園，在草地旁稍作休息。','沿海濱長廊步行至博物館一帶。'];
+  await titles.first().fill(names[0]);
+  await page.getByRole('button',{name:label('Set up a three-stop walk','建立三站步行路線')}).click();
+  await expect(titles).toHaveCount(3);await expect(titles.first()).toHaveValue(names[0]);
+  for(let i=0;i<3;i++){await titles.nth(i).fill(names[i]);await notes.nth(i).fill(directions[i]);}
+  await page.getByRole('button',{name:label('Preview','預覽'),exact:true}).click();
+  const preview=page.getByRole('region',{name:label('Guide preview','攻略預覽')});
+  await expect(preview.getByRole('heading',{level:4})).toHaveText(names);
+  await expect(preview.getByText(directions[1])).toBeVisible();
+  expect((await preview.boundingBox())!.width).toBeLessThanOrEqual(390);
+  await preview.screenshot({path:testInfo.outputPath('private-walk-preview.png'),animations:'disabled'});
+  await page.getByRole('button',{name:label('Move stop down','站點下移'),exact:true}).first().click();
+  await expect(preview.getByRole('heading',{level:4})).toHaveText([names[1],names[0],names[2]]);
+  await notes.nth(1).fill(label('Use the marked entrance.','從有指示牌的入口前往。'));
+  await expect(preview.getByText(label('Use the marked entrance.','從有指示牌的入口前往。'))).toBeVisible();
+ });
+
  test(`a new creator guide saves and leaves without a route-change race (${locale})`,async({page})=>{
   const h=await fixture(page,undefined,false,true);await h.title.fill('First saved guide');await h.back();
   await h.dialog.getByRole('button',{name:label('Save and leave','保存後離開'),exact:true}).click();
