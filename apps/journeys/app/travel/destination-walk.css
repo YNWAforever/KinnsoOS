@@ -5,6 +5,9 @@
 .os-shop-note { margin-block: .75rem; border-inline-start: 3px solid var(--green); padding: .65rem .9rem; background: var(--sand); overflow-wrap: anywhere; }
 .os-shop-note small { display: block; margin-top: .35rem; }
 .os-shop-note p { white-space: pre-line; }
+.os-walk-adoption { display: grid; gap: .5rem; margin-block: .5rem 1.5rem; max-width: 40rem; }
+.os-walk-adoption p { margin: 0; }
+.os-walk-adoption a { min-height: 44px; }
 .os-walk-copy { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: 1rem 2rem; max-width: 40rem; }
 .os-walk-copy p { margin: 0; }
 .os-walk-copy button, .os-walk-copy a { min-height: 44px; }

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { DestinationWalk, DestinationWalkEntry } from '../walks/DestinationWalk';
 import type { DestinationWalkSection } from '../walks/destination-walks.ts';
+import { WalkTripAdoption } from '../walks/WalkTripAdoption';
 import type { Walk } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
@@ -27,7 +28,7 @@ function Cards<T>({
 function WalkSection({ walk, heading, unavailable }: { walk: DestinationWalkSection; heading: string; unavailable: string }) {
   if (walk.status === 'omitted' || walk.status === 'empty') return null;
   return <section><h2>{heading}</h2>
-    {walk.status === 'ready' ? <DestinationWalk plan={walk.walk} /> : <p role="alert">{unavailable}</p>}
+    {walk.status === 'ready' ? <><DestinationWalk plan={walk.walk} /><WalkTripAdoption walk={walk.walk} flowId={crypto.randomUUID()} /></> : <p role="alert">{unavailable}</p>}
   </section>;
 }
 
