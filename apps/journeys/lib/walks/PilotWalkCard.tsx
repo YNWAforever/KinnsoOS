@@ -1,8 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
+import { trackWalkEvent } from '../telemetry/pilot-client'
 import { VisitorNote } from './VisitorNote'
 import type { Walk } from './plans'
 
@@ -46,6 +47,8 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
   const hk = plan.locale === 'zh-hk'
   const progress = visited === plan.stops.length ? '已走完整條路線' : `已到訪 ${visited} / ${plan.stops.length} 站`
 
+  useEffect(() => { void trackWalkEvent(plan.id, 'walk_viewed') }, [plan.id])
+
   function updateStorage(action: 'save' | 'remove' | 'mark', stopId?: string, checked?: boolean) {
     try {
       if (localStorage.getItem(key) === (generation || null)) {
@@ -65,6 +68,11 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
             const reviewedId = plan.stops.find(stop => stop.id === stopId)?.reviewedId
             if (reviewedId) localStorage.removeItem(`${key}:${reviewedId}`)
           }
+        }
+        if (action === 'save') void trackWalkEvent(plan.id, 'walk_saved')
+        if (action === 'mark' && checked) {
+          if (visited === 0) void trackWalkEvent(plan.id, 'walk_stop_visited')
+          else if (visited + 1 === plan.stops.length) void trackWalkEvent(plan.id, 'walk_completed')
         }
       }
       setWriteFailed(false)

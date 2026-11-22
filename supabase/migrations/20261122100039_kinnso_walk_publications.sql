@@ -81,7 +81,11 @@ begin
       'id', row_.id, 'walkId', row_.walk_id, 'destinationSlug', row_.destination_slug, 'locale', row_.locale,
       'guideId', row_.guide_id, 'guideVersion', row_.guide_version, 'status', row_.status, 'reason', row_.reason,
       'approvedAt', row_.approved_at, 'stale', failure is not null, 'staleReason', failure,
-      'destinationPublished', exists(select 1 from public.destinations d where d.slug = row_.destination_slug and d.status = 'published')));
+      'destinationPublished', exists(select 1 from public.destinations d where d.slug = row_.destination_slug and d.status = 'published'),
+      'linkedBranches', (select count(*) from kinnso_internal.walk_shop_stops s where s.walk_id = row_.walk_id),
+      'liveNotes', (select count(*) from kinnso_internal.walk_shop_stops s
+        join kinnso_internal.branch_visitor_notes n on n.branch_id = s.branch_id
+        where s.walk_id = row_.walk_id and n.expires_at > now())));
   end loop;
   for candidate in
     select g.id, g.title, g.city, g.published_at, g.creator_name,

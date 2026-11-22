@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import {useEffect, useRef, useState} from 'react';
 import {readGuestTrips, saveGuestTrip} from '../../lib/trips/guest-drafts';
+import {trackWalkEvent} from '../../lib/telemetry/pilot-client';
 import {walkTripCopy, walkTripCopyId} from '../../lib/walks/trip-copy';
 import type {Walk} from '../../lib/walks/plans';
 
@@ -22,6 +23,7 @@ export function WalkTripCopy({walk, tripsHref}: {walk: Walk; tripsHref: string})
     setState('reading');
     try {
       await saveGuestTrip(walkTripCopy(walk));
+      void trackWalkEvent(walk.id, 'walk_trip_copy');
       setState('saved');
     } catch {
       setState('unknown');
