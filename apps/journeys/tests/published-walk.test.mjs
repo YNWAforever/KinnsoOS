@@ -81,6 +81,7 @@ test('a binding for another market or with no approval never presents a creator 
 test('a failed or malformed publication read is unavailable rather than a silent fallback', async () => {
   const scenarios = [
     () => new Response(null,{status:503}),
+    () => new Response(null,{status:400}),
     () => Response.json({walkId:plan.id}),
     () => Response.json({...binding(),guideVersion:0}),
     () => Response.json([binding()]),
@@ -89,6 +90,11 @@ test('a failed or malformed publication read is unavailable rather than a silent
     const events = { '/rest/v1/rpc/get_kinnso_walk_publication': respond };
     assert.deepEqual(await readPilotWalk(plan, backend, transportFor(events)), {state:'unavailable'});
   }
+});
+
+test('a backend without the publication function still serves the reviewed pilot', async () => {
+  const events = { '/rest/v1/rpc/get_kinnso_walk_publication': () => new Response(null,{status:404}) };
+  assert.deepEqual(await readPilotWalk(plan, backend, transportFor(events)), {state:'ready',walk:plan,source:'reviewed'});
 });
 
 test('unbound review content stays usable and an unreachable configured guide has no fallback card',async()=>{

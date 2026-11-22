@@ -65,6 +65,7 @@ export async function readApprovedPublication(plan: PilotPlan, env: Environment,
     method: 'POST', headers: {apikey: target.key, 'Content-Type': 'application/json'},
     body: JSON.stringify({ p_walk_id: plan.id }), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8_000),
   });
+  if (response.status === 404) return null; // Feature not deployed to this backend yet: no approved binding.
   if (!response.ok) throw new Error('walk_publication_unavailable');
   const source = await response.text();
   if (source.length > 4_096) throw new Error('walk_publication_schema');
