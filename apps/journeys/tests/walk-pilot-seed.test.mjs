@@ -22,14 +22,16 @@ test('the seed plan covers both markets with stable guide identities', () => {
 });
 
 test('a guide payload mirrors the reviewed walk stops exactly', () => {
-  for (const {plan} of seedPlan()) {
-    const payload = guidePayload(plan);
+  for (const {plan, destinationName} of seedPlan()) {
+    const payload = guidePayload(plan, destinationName);
     const stops = payload.content.days[0].stops;
     assert.equal(payload.title, plan.title);
+    assert.equal(payload.city, destinationName);
     assert.deepEqual(stops.map(stop => stop.title), plan.stops.map(stop => stop.name));
     assert.deepEqual(stops.map(stop => stop.description), plan.stops.map(stop => stop.detail));
     assert.ok(stops.every(stop => stop.placeId === null && stop.startMinuteOfDay === null));
   }
+  assert.equal(guidePayload(seedPlan()[0].plan).city, 'Synthetic pilot');
 });
 
 test('deterministic uuids are stable and well formed', () => {

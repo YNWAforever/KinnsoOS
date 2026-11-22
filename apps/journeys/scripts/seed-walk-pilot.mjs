@@ -50,8 +50,8 @@ export function readEnvFor(url, anonKey) {
     KINNSO_LEGACY_AUTH_ORIGIN: url, KINNSO_SUPABASE_PUBLISHABLE_KEY: anonKey};
 }
 
-export function guidePayload(plan) {
-  return {title: plan.title, city: 'Synthetic pilot', summary: 'Synthetic pilot route for local verification',
+export function guidePayload(plan, city = 'Synthetic pilot') {
+  return {title: plan.title, city, summary: 'Synthetic pilot route for local verification',
     content: {days: [{offset: 0, title: 'Walk', stops: plan.stops.map(stop => ({
       title: stop.name, description: stop.detail, placeId: null, startMinuteOfDay: null, durationMinutes: null,
     }))}]}};
@@ -107,7 +107,7 @@ export async function seed(env = process.env) {
       handle: `synthetic-${market.locale.replace('-', '')}`, public_profile: {languages: [market.locale]}}, {onConflict: 'id'}));
     const client = await signed(target.url, target.anonKey, market.email, creatorPassword);
     const draft = ok(await client.rpc('save_kinnso_guide_draft', {p_draft_id: guideId, p_expected_revision: 0,
-      p_request_id: randomUUID(), p_payload: guidePayload(plan)}));
+      p_request_id: randomUUID(), p_payload: guidePayload(plan, destinationName)}));
     const published = ok(await client.rpc('publish_kinnso_guide_draft', {p_draft_id: guideId,
       p_expected_revision: draft.revision, p_request_id: randomUUID()}));
     const approved = ok(await ops.rpc('admin_apply_kinnso_walk_command', {p_request_id: randomUUID(),
