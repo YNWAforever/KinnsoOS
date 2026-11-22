@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { DestinationWalkEntry } from '../walks/DestinationWalk';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
 import type { PublicDestination } from './public-destinations.ts';
@@ -54,6 +55,7 @@ export function PublicDestinationIndex({
       <p>{labels.destinations.eyebrow}</p>
       <h1>{labels.destinations.title}</h1>
       <p>{labels.destinations.body}</p>
+      {page === 1 && <DestinationWalkEntry locale={locale} />}
       {destinations.length ? (
         <ul>
           {destinations.map(destination => (
@@ -83,10 +85,10 @@ export function PublicDestinationIndex({
   );
 }
 
-export function PublicDestinationUnavailable({ locale }: { locale: string }) {
+export function PublicDestinationUnavailable({ locale, index = false }: { locale: string; index?: boolean }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
-  return <main className="k-page"><p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
+  return <main className="k-page">{index && <><h1>{labels.destinations.title}</h1><DestinationWalkEntry locale={locale} /></>}<p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
 }
 
 export function PublicDestinationDetail({

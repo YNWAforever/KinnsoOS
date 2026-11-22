@@ -12,7 +12,8 @@ import {isGuideSlug,resolvePublishedGuideId} from '../../../lib/seo/legacy-guide
 import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-creator';
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
-import {publicLanguage} from '../../../lib/seo/public-language';
+import {publicLanguage, authoredLanguage} from '../../../lib/seo/public-language';
+import {DestinationWalk, previewWalk} from '../../../lib/walks/DestinationWalk';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
 import {PublicArticleListing,PublicArticlesHub} from '../../../lib/seo/PublicArticleListing';
@@ -121,7 +122,10 @@ export default async function Page({ params,searchParams }: Props) {
   if(route[0]==='articles'&&route.length===3){
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
-    return <main><PublicArticleContent article={article} locale={language}/></main>;
+    const plan=route[1]==='destinations' ? previewWalk(locale) : null;
+    return <main><PublicArticleContent article={article} locale={language}/>
+      {plan && plan.slug===article.slug && plan.locale===authoredLanguage(article.locale) && <div className="k-page"><DestinationWalk plan={plan}/></div>}
+    </main>;
   }
   const entryQuery=await searchParams??{};
   const publicQuery=new URLSearchParams();
@@ -159,7 +163,7 @@ export default async function Page({ params,searchParams }: Props) {
     try {
       listing=await readDestinationListing(publicRoute.page,process.env);
     } catch {
-      return <PublicDestinationUnavailable locale={locale}/>;
+      return <PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1}/>;
     }
     if(publicRoute.page>1&&!listing.items.length)notFound();
     return <PublicDestinationIndex locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>;

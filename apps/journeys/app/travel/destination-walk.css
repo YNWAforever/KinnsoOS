@@ -1,0 +1,19 @@
+.os-destination-walk { max-width: 40rem; }
+.os-destination-walk aside { margin: 1rem 0 2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); overflow: hidden; }
+.os-destination-walk header, .os-destination-walk footer { padding: 1.25rem; }
+.os-destination-walk header { background: var(--green); color: var(--white); }
+.os-destination-walk h2, .os-destination-walk h3, .os-destination-walk p { margin: 0; }
+.os-destination-walk h2 { font: 600 clamp(1.5rem, 4vw, 2rem)/1.3 var(--serif); scroll-margin-block-start: 1rem; }
+.os-destination-walk p { line-height: 1.65; margin-top: .5rem; }
+.os-destination-walk ol { margin: 0; padding-inline: 3rem 1.25rem; }
+.os-destination-walk li { padding-block: 1rem; }
+.os-destination-walk li + li, .os-destination-walk footer { border-top: 1px solid var(--line); }
+.os-destination-walk li::marker { color: var(--accent-text); font-weight: 700; }
+.os-destination-walk label, .os-destination-walk a, .os-destination-walk button { display: inline-flex; align-items: center; min-height: 44px; }
+.os-destination-walk a { text-decoration: underline; text-underline-offset: 3px; }
+.os-destination-walk label { cursor: pointer; gap: .5rem; }
+.os-destination-walk input { width: 1.2rem; height: 1.2rem; accent-color: var(--green); }
+.os-destination-walk button { cursor: pointer; border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .9rem; background: var(--white); color: var(--ink); }
+.os-destination-walk header button { margin-top: .75rem; border: 0; background: var(--lime); }
+.os-destination-walk button:disabled { opacity: .6; cursor: wait; }
+.os-destination-walk footer div { display: flex; gap: .5rem 1rem; flex-wrap: wrap; margin-top: .5rem; align-items: center; }
