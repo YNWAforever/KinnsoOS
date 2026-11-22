@@ -44,4 +44,6 @@ Apply `20261122082220_kinnso_walk_branch_notes.sql`, `20261122091000_kinnso_walk
 
 The pilot loop still needs a writable backend carrying these migrations before the protected preview can show an approved walk, shop notes or the funnel; that backend is chosen and provisioned separately, and the preview keeps serving the reviewed pilot until it is.
 
+Preview wiring is ready for that backend. The deploy recipe accepts an isolated pilot env file through `--pilot-env` (public URL, publishable key and any pilot flags such as `KINNSO_WALK_SHOP_NOTES`), refuses the shared Remix-Kinnso origin unless `KINNSO_PILOT_ALLOW_SHARED=true`, and supports `--dry-run` to print the redacted bindings without deploying. A pilot deploy sets `KINNSO_DESTINATION_WALKS=true` and both market flags, so switching the protected preview is one dry-run, one deploy and the acceptance run.
+
 Measure first device saves per 1,000 eligible article sessions, followed by returns to a saved walk. Instrument only through the existing consented analytics path. Treat a checked stop as a traveller’s own progress. A verified shop visit or redemption requires a separate merchant event. For the creator and owner releases, measure time to first published route and time to first verified branch update respectively.
