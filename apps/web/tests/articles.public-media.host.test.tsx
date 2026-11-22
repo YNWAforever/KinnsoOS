@@ -2,10 +2,11 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { getArticleDetailMock, getIndexableArticleLocalesMock, searchArticlesMock } = vi.hoisted(() => ({
+const { getArticleDetailMock, getIndexableArticleLocalesMock, searchArticlesMock, getGuideBySlugMock } = vi.hoisted(() => ({
   getArticleDetailMock: vi.fn(),
   getIndexableArticleLocalesMock: vi.fn(),
   searchArticlesMock: vi.fn(),
+  getGuideBySlugMock: vi.fn(),
 }))
 
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('notFound') } }))
@@ -27,6 +28,7 @@ vi.mock('@/lib/i18n/dictionaries', () => ({
     },
   })),
 }))
+vi.mock('@/lib/guides/queries', () => ({ getGuideBySlug: getGuideBySlugMock }))
 vi.mock('@/components/ArticleBlockRenderer', () => ({ ArticleBlockRenderer: () => null }))
 vi.mock('@/components/kinnso/articles/ArticleGuideLinks', () => ({ ArticleGuideLinks: () => null }))
 vi.mock('@/components/kinnso/articles/ArticleExperienceLinks', () => ({ ArticleExperienceLinks: () => null }))
@@ -72,7 +74,10 @@ beforeEach(() => {
   getIndexableArticleLocalesMock.mockResolvedValue(['en'])
   searchArticlesMock.mockResolvedValue({ items: [] })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 describe('article route media behavior', () => {
   it('withholds FAQ schema for a fallback translation while preserving visible FAQs and its language', async () => {
@@ -148,6 +153,86 @@ describe('article route media behavior', () => {
     expect(ld).toContain(thumbnail)
     expect(container.innerHTML).toContain('cdn.kinnso.ai')
     expect(container.querySelector('img')).toBeTruthy()
+  })
+})
+
+describe('article planning pilot', () => {
+  const pilotSlugs = {
+    'zh-hk': 'kj-tips-must-go-hong-kong-west-kowloon-cultural-district',
+    'zh-tw': 'tips-travel-taiwan-taipei-101-info',
+  }
+
+  function renderPilot(locale: 'zh-hk' | 'zh-tw', category = 'destinations', authoredLocale = locale, url = pilotSlugs[locale]) {
+    getArticleDetailMock.mockResolvedValue({
+      ...baseArticle, url, slug: url, translation: { ...baseArticle.translation, locale: authoredLocale },
+    })
+    getIndexableArticleLocalesMock.mockResolvedValue([authoredLocale])
+    return ArticleDetailPage({ params: Promise.resolve({ locale, category, url }) }).then(page => render(page))
+  }
+
+  beforeEach(() => {
+    getGuideBySlugMock.mockReset()
+  })
+
+  it.each([
+    ['zh-hk', 'HK', '西九海濱散步路線', 'mplus.org.hk'],
+    ['zh-tw', 'TW', '從捷運走到台北 101', 'taipei-101.com.tw'],
+  ] as const)('shows the three-stop route and published local guide on %s', async (locale, market, title, officialHost) => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'HK, TW')
+    vi.stubEnv(`KINNSO_ARTICLE_PILOT_${market}_GUIDE`, 'published-walk')
+    getGuideBySlugMock.mockResolvedValue({ slug: 'published-walk', source: 'db' })
+    const { getByRole } = await renderPilot(locale)
+    expect(getByRole('heading', { name: title })).toBeTruthy()
+    expect(getByRole('complementary', { name: title }).querySelectorAll('ol li')).toHaveLength(3)
+    expect(getByRole('link', { name: '查看及收藏路線' }).getAttribute('href')).toBe(`/${locale}/g/published-walk`)
+    expect(new URL(getByRole('link', { name: /查看.*(參觀|觀景台)資訊/ }).getAttribute('href')!).hostname).toBe(`www.${officialHost}`)
+    expect(getGuideBySlugMock).toHaveBeenCalledExactlyOnceWith('published-walk')
+  })
+
+  it.each([null, { slug: 'another-walk', source: 'db' }, { slug: 'configured-walk', source: 'mock' }])('keeps the walk readable without a confirmed publication (%j)', async result => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'HK')
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_HK_GUIDE', 'configured-walk')
+    getGuideBySlugMock.mockResolvedValue(result)
+    const { getByRole, queryByRole } = await renderPilot('zh-hk')
+    expect(getByRole('heading', { name: '西九海濱散步路線' })).toBeTruthy()
+    expect(queryByRole('link', { name: '查看及收藏路線' })).toBeNull()
+  })
+
+  it('renders the public walk even when its guide lookup fails', async () => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'TW')
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_TW_GUIDE', 'configured-walk')
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      getGuideBySlugMock.mockRejectedValue(new Error('guide unavailable'))
+      const { getByRole, queryByRole } = await renderPilot('zh-tw')
+      expect(getByRole('heading', { name: '從捷運走到台北 101' })).toBeTruthy()
+      expect(queryByRole('link', { name: '查看及收藏路線' })).toBeNull()
+      expect(errors).toHaveBeenCalledWith('optional-module-failed', { module: 'article-pilot-guide', errorName: 'Error' })
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  it('defaults to hidden and avoids the guide lookup', async () => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', undefined)
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_HK_GUIDE', 'configured-walk')
+    const { queryByRole } = await renderPilot('zh-hk')
+    expect(queryByRole('heading', { name: '西九海濱散步路線' })).toBeNull()
+    expect(getGuideBySlugMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps each market independent and skips fallback translations and ineligible articles', async () => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'HK')
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_HK_GUIDE', 'configured-walk')
+    const disabled = await renderPilot('zh-tw')
+    expect(disabled.queryByRole('heading', { name: '從捷運走到台北 101' })).toBeNull()
+    disabled.unmount()
+    const fallback = await renderPilot('zh-hk', 'destinations', 'zh-tw')
+    expect(fallback.queryByRole('heading', { name: '西九海濱散步路線' })).toBeNull()
+    fallback.unmount()
+    const feeder = await renderPilot('zh-hk', 'destinations', 'zh-hk', 'hong-kong-travel-guide')
+    expect(feeder.queryByRole('heading', { name: '西九海濱散步路線' })).toBeNull()
+    expect(getGuideBySlugMock).not.toHaveBeenCalled()
   })
 })
 

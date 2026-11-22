@@ -15,6 +15,7 @@ import { articleJsonLd, faqJsonLd, breadcrumbJsonLd } from '@/lib/seo/jsonld'
 import { ArticleBlockRenderer } from '@/components/ArticleBlockRenderer'
 import { ArticleGuideLinks } from '@/components/kinnso/articles/ArticleGuideLinks'
 import { ArticleExperienceLinks } from '@/components/kinnso/articles/ArticleExperienceLinks'
+import { ArticlePilotPlan, readArticlePilotPlan } from '@/components/kinnso/articles/ArticlePilotPlan'
 import { ArticleToc } from '@/components/ArticleToc'
 import { ArticleCard } from '@/components/ArticleCard'
 import { ViewPing } from '@/components/ViewPing'
@@ -92,7 +93,10 @@ export default async function ArticleDetailPage({ params }: { params: Params }) 
   const dict = await getDictionary(loc)
   const { bookingLive } = resolveConfiguredProductState()
   const directory = getPostDirectory(a.translation.content)
-  const youMayLike = await getYouMayLike(a.id, loc, 5)
+  const [youMayLike, pilotPlan] = await Promise.all([
+    getYouMayLike(a.id, loc, 5),
+    readArticlePilotPlan({ locale: loc, authoredLocale: a.translation.locale, category, slug: url }),
+  ])
 
   const canonical = `${SITE_URL}/${canonicalLocale}/articles/${category}/${url}`
   const approvedThumbnails = a.thumbnails.filter(isApprovedEntityMediaUrl)
@@ -140,6 +144,7 @@ export default async function ArticleDetailPage({ params }: { params: Params }) 
       <div className="grid gap-8 lg:grid-cols-[1fr_260px]">
         <article>
           <EntityMedia src={a.thumbnails[0]} title={a.translation.title ?? url} sizes="(min-width: 1024px) 1152px, 100vw" priority className="mb-6 aspect-[16/9] w-full rounded-card" />
+          {pilotPlan && <ArticlePilotPlan data={pilotPlan} />}
           <ArticleBlockRenderer blocks={a.translation.content} />
           <ArticleGuideLinks locale={loc} regions={a.regions ?? []} articleId={a.id} t={dict.article} />
           <ArticleExperienceLinks locale={loc} regions={a.regions ?? []} articleId={a.id} t={dict.article} bookingLive={bookingLive} />
