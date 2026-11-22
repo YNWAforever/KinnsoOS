@@ -2,10 +2,11 @@
 import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
 
-type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number};
+type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string}|null};
 type Candidate={guideId:string;title:string;version:number;creatorName:string;city:string|null;publishedAt:string|null};
+type ReviewedWalk={walkId:string;title:string;articleSlug:string;locale:string};
 type WalkMetric={walkId:string;views:number;sessions:number;saves:number;firstStops:number;completed:number;tripCopies:number};
-type Payload={publications:Publication[];candidates:Candidate[];metrics:{day:string;walks:WalkMetric[]}};
+type Payload={publications:Publication[];candidates:Candidate[];reviewedWalks:ReviewedWalk[];metrics:{day:string;walks:WalkMetric[]}};
 
 const rate=(part:number,total:number)=>total>0?`${Math.round(part/total*100)}%`:'—';
 
@@ -52,21 +53,25 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
   {!data&&!error&&<p role="status">{t('Loading destination walks…','正在載入目的地步行路線…')}</p>}
   {data&&<>
    <h3>{t('Approve a published version','核對已發布版本')}</h3>
-   <form onSubmit={event=>{event.preventDefault();if(!chosen||!walkId.trim()||!destinationSlug.trim())return;void send({type:'approve',walkId:walkId.trim(),destinationSlug:destinationSlug.trim(),locale,guideId:chosen.guideId,guideVersion:chosen.version,reason:'Operations review'});}}>
+   <form onSubmit={event=>{event.preventDefault();if(!chosen||!walkId||!destinationSlug.trim())return;void send({type:'approve',walkId,destinationSlug:destinationSlug.trim(),locale,guideId:chosen.guideId,guideVersion:chosen.version,reason:'Operations review'});}}>
     <label>{t('Published guide','已發布攻略')}<select value={candidate} disabled={busy} onChange={event=>setCandidate(event.target.value)}>
      <option value="">{t('Choose a guide version','選擇攻略版本')}</option>
      {data.candidates.map(row=><option key={row.guideId} value={row.guideId}>{row.title} · {t('version','第')} {row.version} · {row.creatorName}</option>)}
     </select></label>
-    <label>{t('Walk id','路線識別碼')}<input required maxLength={80} value={walkId} disabled={busy} onChange={event=>setWalkId(event.target.value)}/></label>
+    <label>{t('Reviewed walk','已審核路線')}<select required value={walkId} disabled={busy} onChange={event=>{const next=data?.reviewedWalks.find(row=>row.walkId===event.target.value);setWalkId(event.target.value);if(next)setLocale(next.locale)}}>
+     <option value="">{t('Choose a reviewed walk','選擇已審核路線')}</option>
+     {(data.reviewedWalks??[]).map(row=><option key={row.walkId} value={row.walkId}>{row.title} · {row.walkId}</option>)}
+    </select></label>
     <label>{t('Destination slug','目的地網址代號')}<input required maxLength={200} value={destinationSlug} disabled={busy} onChange={event=>setDestinationSlug(event.target.value)}/></label>
     <label>{t('Language','語言')}<select value={locale} disabled={busy} onChange={event=>setLocale(event.target.value)}><option value="zh-hk">zh-hk</option><option value="zh-tw">zh-tw</option></select></label>
-    <button className="k-btn primary" disabled={busy||!chosen||!walkId.trim()||!destinationSlug.trim()}>{writing.current?t('Saving…','正在儲存…'):t('Approve this walk','核對這條路線')}</button>
+    <button className="k-btn primary" disabled={busy||!chosen||!walkId||!destinationSlug.trim()}>{writing.current?t('Saving…','正在儲存…'):t('Approve this walk','核對這條路線')}</button>
    </form>
    {message&&<p role="status">{message}</p>}
    <h3>{t('Approvals','已核對路線')}</h3>
    {data.publications.length===0?<p>{t('No walk has been approved yet.','暫未核對任何路線。')}</p>:<ul>
     {data.publications.map(row=><li key={row.id}>
-     <p><strong>{row.walkId}</strong> · {row.destinationSlug} · {row.locale} · {t('version','第')} {row.guideVersion} · {row.status} · {t('linked branches','已連結分店')} {row.linkedBranches} · {t('live notes','現行消息')} {row.liveNotes}</p>
+     <p><strong>{row.walkId}</strong> · {row.destinationSlug} · {row.locale} · {t('version '+row.guideVersion,'第 '+row.guideVersion+' 版')} · {row.status} · {t('linked branches','已連結分店')} {row.linkedBranches} · {t('live notes','現行消息')} {row.liveNotes}</p>
+     {row.reviewed&&<p>{t('Reviewed route','已審核示範路線')} · {row.reviewed.title} · {t('article','文章')} {row.reviewed.articleSlug}</p>}
      {(row.stale||!row.destinationPublished)&&<p role="status">{row.stale?t('Falls back until re-approved: ','需要重新核對：')+(row.staleReason??''):t('Destination is not published.','目的地尚未發布。')}</p>}
      {row.status==='approved'&&<button className="k-btn" disabled={busy} onClick={()=>void send({type:'revoke',walkId:row.walkId,reason:'Operations revoke'})}>{t('Revoke','撤回')}</button>}
     </li>)}

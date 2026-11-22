@@ -1,5 +1,6 @@
 import {apiContext,backendFailure,boundedBody,failure,reply} from '../../../../lib/api/server';
 import {object,uuid} from '../../../../lib/api/validation';
+import {reviewedPlan, reviewedPlans} from '../../../../lib/walks/plans';
 
 export async function GET(request: Request) {
   const ctx = await apiContext(request, 'ops');
@@ -11,7 +12,15 @@ export async function GET(request: Request) {
   ]);
   if (walks.error) return backendFailure(walks.error);
   if (metrics.error) return backendFailure(metrics.error);
-  return reply({ok:true, data:{...walks.data, metrics:metrics.data}});
+  // Readiness also names the reviewed route this deployment knows about.
+  const data = walks.data as {publications?:{walkId:string}[]};
+  const publications = (data.publications ?? []).map(row => {
+    const plan = reviewedPlan(row.walkId);
+    return {...row, reviewed: plan ? {title:plan.title, articleSlug:plan.slug} : null};
+  });
+  return reply({ok:true, data:{...data, publications,
+    reviewedWalks:reviewedPlans().map(plan => ({walkId:plan.id, title:plan.title, articleSlug:plan.slug, locale:plan.locale})),
+    metrics:metrics.data}});
 }
 
 export async function POST(request: Request) {

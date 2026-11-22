@@ -50,3 +50,13 @@ export function enabledPilotPlan(locale: string) {
   const market = (Object.keys(plans) as Market[]).find(key => plans[key].locale === locale && markets.includes(key))
   return market ? plans[market] : null
 }
+
+/** Reviewed route by walk id, independent of which markets the current deployment enables. */
+export function reviewedPlan(walkId: string): PilotPlan | null {
+  const market = (Object.keys(plans) as Market[]).find(key => plans[key].id === walkId)
+  return market ? plans[market] : null
+}
+
+export function reviewedPlans(): PilotPlan[] {
+  return (Object.keys(plans) as Market[]).map(key => plans[key])
+}
