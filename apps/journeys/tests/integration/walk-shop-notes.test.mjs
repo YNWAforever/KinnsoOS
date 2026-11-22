@@ -1,0 +1,63 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {admin, anonymous, fixture} from './local-fixtures.mjs';
+import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
+import {enabledPilotPlan} from '../../lib/walks/plans.ts';
+import {withShopNotes} from '../../lib/walks/shop-notes.ts';
+
+const target = verifyTestTarget();
+const sql = text => execFileSync('docker', ['exec',target.dbContainer,'psql','-U','postgres','-d','postgres','-X','-Atq','-v','ON_ERROR_STOP=1','-c',text]);
+const ok = async promise => { const r = await promise; assert.equal(r.error,null,JSON.stringify(r.error)); return r.data; };
+const env = {KINNSO_ENVIRONMENT:'local', KINNSO_SUPABASE_URL:process.env.SUPABASE_URL, KINNSO_APPROVED_SUPABASE_ORIGIN:process.env.SUPABASE_URL,
+  KINNSO_LEGACY_AUTH_ORIGIN:process.env.SUPABASE_URL, KINNSO_SUPABASE_PUBLISHABLE_KEY:process.env.SUPABASE_ANON_KEY, KINNSO_WALK_SHOP_NOTES:'true'};
+process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
+for (const locale of ['zh-hk','zh-tw']) test(`${locale} visitor notes follow their branch and expire independently of walk directions`, async () => {
+  const f = await fixture();
+  let merchant;
+  try {
+    const owner = await f.actor(), clerk = await f.actor(), visitor = await f.actor();
+    merchant = (await ok(admin.from('merchant_profiles').insert({user_id:owner.id, company_name:'Synthetic walk shop', slug:'walk-'+randomUUID(), contact_email:'synthetic@example.test'}).select('id').single())).id;
+    const branch = randomUUID(), other = randomUUID();
+    const command = payload => ok(owner.client.rpc('apply_kinnso_merchant_command',{p_merchant_id:merchant,p_request_id:randomUUID(),p_command:payload}));
+    for (const id of [branch,other]) await command({type:'createBranch',id,name:id === branch ? 'Pilot branch' : 'Second branch'});
+    await command({type:'setMember',userId:clerk.id,role:'clerk',branchIds:[branch],active:true});
+    const plan = enabledPilotPlan(locale);
+    const walk = {...plan, id: 'synthetic-'+randomUUID()};
+    const stop = walk.stops[1];
+    sql(`insert into kinnso_internal.walk_shop_stops values ('${walk.id}','${stop.id}','${branch}')`);
+    const read = (client,id) => client.rpc('get_kinnso_branch_visitor_note',{p_merchant_id:merchant,p_branch_id:id});
+    const args = {p_merchant_id:merchant,p_branch_id:branch,p_revision:0,p_request_id:randomUUID(),p_note:'Use the side entrance.',p_expires_at:new Date(Date.now()+3600000).toISOString()};
+    const save = (client,patch={}) => client.rpc('save_kinnso_branch_visitor_note',{...args,...patch});
+    assert.deepEqual((await ok(read(clerk.client,branch))).links,[{walkId:walk.id,stopId:stop.id}]);
+    assert.equal((await read(clerk.client,other)).error?.message,'forbidden');
+    assert.equal((await save(clerk.client,{p_branch_id:other})).error?.message,'forbidden');
+    assert.equal((await save(visitor.client)).error?.message,'forbidden');
+    assert.ok((await save(anonymous)).error);
+    const receipt = await ok(save(clerk.client));
+    assert.equal(receipt.revision,1);
+    assert.deepEqual(await ok(save(clerk.client)), receipt);
+    assert.equal((await save(clerk.client,{p_note:'Changed retry'})).error?.message,'idempotency_conflict');
+    assert.equal((await save(owner.client,{p_request_id:randomUUID()})).error?.message,'revision_conflict');
+    assert.equal((await ok(read(owner.client,other))).note,null);
+    const current = await withShopNotes(walk,env);
+    assert.equal(current.stops[1].shopNote.note,args.p_note);
+    assert.equal(current.stops[1].detail,stop.detail);
+    assert.equal(current.stops.filter(s=>s.shopNote).length,1);
+    const reordered = await withShopNotes({...walk,stops:[stop,walk.stops[0],walk.stops[2]]},env);
+    assert.equal(reordered.stops[0].shopNote.note,args.p_note);
+    assert.equal((await withShopNotes({...walk,id:randomUUID()},env)).stops.some(s=>s.shopNote),false);
+    assert.equal((await withShopNotes(walk,env,async()=>new Response(null,{status:503}))).stops.some(s=>s.shopNote),false);
+    sql(`update kinnso_internal.branch_visitor_notes set expires_at=now()-interval '1 second' where branch_id='${branch}'`);
+    assert.equal((await withShopNotes(walk,env)).stops.some(s=>s.shopNote),false);
+    const next = {p_revision:1,p_request_id:randomUUID()};
+    assert.equal((await save(clerk.client,{...next,p_expires_at:new Date(0).toISOString()})).error?.message,'invalid_note');
+    await ok(save(owner.client,next));
+    await ok(admin.from('merchant_profiles').update({status:'paused'}).eq('id',merchant));
+    assert.equal((await withShopNotes(walk,env)).stops.some(s=>s.shopNote),false);
+    await ok(admin.from('merchant_profiles').update({status:'active'}).eq('id',merchant));
+    await ok(save(owner.client,{p_revision:2,p_request_id:randomUUID(),p_note:null,p_expires_at:null}));
+    assert.equal((await withShopNotes(walk,env)).stops.some(s=>s.shopNote),false);
+  } finally { if (merchant) await ok(admin.from('merchant_profiles').delete().eq('id',merchant)); await f.cleanup(); }
+});

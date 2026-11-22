@@ -13,6 +13,7 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage, authoredLanguage} from '../../../lib/seo/public-language';
+import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
 import {DestinationWalk, previewWalk, resolvedWalk} from '../../../lib/walks/DestinationWalk';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
@@ -239,7 +240,7 @@ export default async function Page({ params,searchParams }: Props) {
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}
-        features={{conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
+        features={{walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
       />
     </Suspense>
   );

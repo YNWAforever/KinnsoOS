@@ -4,6 +4,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useApp} from './ui';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {merchants,type Membership,type MerchantWorkspaceDTO,type Redemption} from '../../lib/merchants/repository';
+import {MerchantWalkNote} from './MerchantWalkNote';
 import {MerchantTeamAccess} from './MerchantTeamAccess';
 import {MerchantInvitations} from './MerchantInvitations';
 import {MerchantCampaigns} from './MerchantCampaigns';
@@ -12,7 +13,7 @@ import {MerchantInsights} from './MerchantInsights';
 import {MerchantOffersWorkspace} from './MerchantOffersWorkspace';
 import {WorkspaceServiceState} from './WorkspaceServiceState';
 import type{PrivateMerchantEntry}from '../../lib/merchants/private-entry';
-export function MerchantWorkspace({actorId,enabled,onboarding,profile,initialSnapshot=null,section=''}:{actorId:string|null;enabled:boolean;onboarding?:ReactNode;profile?:(merchantId:string,onLockChange:(locked:boolean)=>void)=>ReactNode;initialSnapshot?:PrivateMerchantEntry|null;section?:string|null}){
+export function MerchantWorkspace({actorId,enabled,onboarding,profile,initialSnapshot=null,section='',walkNotes=false}:{actorId:string|null;enabled:boolean;walkNotes?:boolean;onboarding?:ReactNode;profile?:(merchantId:string,onLockChange:(locked:boolean)=>void)=>ReactNode;initialSnapshot?:PrivateMerchantEntry|null;section?:string|null}){
  const boot=enabled&&initialSnapshot?.actorId===actorId&&initialSnapshot.workspace&&initialSnapshot.memberships.some(m=>m.merchantId===initialSnapshot.workspace!.merchantId&&m.role===initialSnapshot.workspace!.role)?initialSnapshot:null;
  const firstRead=useRef({actor:!!boot,workspace:!!boot}),dataActor=useRef<string|null>(boot?.actorId??null);
  const{t,locale}=useApp();const[valid,setValid]=useState(true),[memberships,setMemberships]=useState<Membership[]|null>(boot?.memberships??null),[merchantId,setMerchantId]=useState(boot?.workspace?.merchantId??''),[data,setData]=useState<MerchantWorkspaceDTO|null>(boot?.workspace??null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[unknown,setUnknown]=useState(false),[message,setMessage]=useState(''),[redemption,setRedemption]=useState<Redemption|null>(null);
@@ -23,7 +24,8 @@ export function MerchantWorkspace({actorId,enabled,onboarding,profile,initialSna
  const [invitationLocked,setInvitationLocked]=useState(false);
  const [discoveryLocked,setDiscoveryLocked]=useState(false);
  const [membershipReadVersion,setMembershipReadVersion]=useState(0),[workspaceReadVersion,setWorkspaceReadVersion]=useState(0);
- const locked=busy||unknown||invitationLocked||campaignLocked||profileLocked||discoveryLocked||offersLocked;
+ const [noteLocked,setNoteLocked]=useState(false);
+ const locked=noteLocked||busy||unknown||invitationLocked||campaignLocked||profileLocked||discoveryLocked||offersLocked;
  const activeScope=useRef({actorId,merchantId});activeScope.current={actorId,merchantId};
  const membershipScope=useRef(memberships),visibleData=useRef(data);membershipScope.current=memberships;visibleData.current=data;
  function applyWorkspace(next:MerchantWorkspaceDTO|null){visibleData.current=next;setData(next);}
@@ -62,9 +64,10 @@ export function MerchantWorkspace({actorId,enabled,onboarding,profile,initialSna
  <button className="k-btn" disabled={!merchantId||locked} onClick={()=>void refresh().then(()=>setCampaignRefreshKey(value=>value+1))}>{t('Refresh workspace','重新載入工作區')}</button>
  {unknown&&<button className="k-btn" disabled={busy} onClick={()=>void send()}>{t('Retry the same request','重試相同請求')}</button>}
  {data&&data.merchantId===merchantId&&<><p>{t('Current organization role','目前組織角色')} · {data.role==='owner'?t('Owner','擁有人'):data.role==='marketing'?t('Marketing','推廣'):data.role==='clerk'?t('Branch clerk','分店店員'):t('Finance','財務')}</p><p>{t('Funding and payment are unavailable here. Outcome amounts show recorded settlement obligations, not available budget.','此處尚未開通資金及付款；結果金額顯示已記錄的結算責任，不代表可用預算。')}</p>
- <nav className="k-merchant-nav" aria-label={t('Merchant sections','商戶功能')} >{['owner','marketing'].includes(data.role)&&<a href="#merchant-campaigns">{t('Promotions','推廣')}</a>}{data.role==='owner'&&<><a href="#merchant-offers">{t('Offers and visits','優惠及到訪')}</a><a href="#merchant-creators">{t('Find creators','尋找創作者')}</a><a href="#merchant-insights">{t('Merchant insights','商戶成果')}</a><a href="#merchant-profile">{t('Company profile','公司資料')}</a><a href="#merchant-team">{t('Branches and team','分店及成員')}</a><a href="#merchant-branch-management">{t('Manage branches','管理分店')}</a></>}{['owner','clerk'].includes(data.role)&&<a href="#merchant-redemption">{t('Redeem','核銷')}</a>}<a href="#merchant-results">{t('Recorded outcomes','已記錄結果')}</a></nav>
+ <nav className="k-merchant-nav" aria-label={t('Merchant sections','商戶功能')} >{walkNotes && ['owner','clerk'].includes(data.role) && <a href="#merchant-walk-note">{t('Walk stop updates','路線站點消息')}</a>}{['owner','marketing'].includes(data.role)&&<a href="#merchant-campaigns">{t('Promotions','推廣')}</a>}{data.role==='owner'&&<><a href="#merchant-offers">{t('Offers and visits','優惠及到訪')}</a><a href="#merchant-creators">{t('Find creators','尋找創作者')}</a><a href="#merchant-insights">{t('Merchant insights','商戶成果')}</a><a href="#merchant-profile">{t('Company profile','公司資料')}</a><a href="#merchant-team">{t('Branches and team','分店及成員')}</a><a href="#merchant-branch-management">{t('Manage branches','管理分店')}</a></>}{['owner','clerk'].includes(data.role)&&<a href="#merchant-redemption">{t('Redeem','核銷')}</a>}<a href="#merchant-results">{t('Recorded outcomes','已記錄結果')}</a></nav>
  {['owner','marketing'].includes(data.role)&&<div id="merchant-campaigns"><MerchantCampaigns key={merchantId} actorId={actorId} merchantId={merchantId} refreshKey={campaignRefreshKey} locked={busy||unknown||invitationLocked||profileLocked||discoveryLocked||offersLocked} onLockChange={setCampaignLocked} onChanged={refresh} onDenied={denyCompany}/></div>}
- {data.role==='owner'&&<div id="merchant-offers"><MerchantOffersWorkspace actorId={actorId} merchantId={merchantId} onLockChange={setOffersLocked}/></div>}
+ {walkNotes && (data.role==='owner'||data.role==='clerk') && <MerchantWalkNote key={actorId+merchantId} actorId={actorId} merchantId={merchantId} locked={locked} onLockChange={setNoteLocked} branches={data.role==='owner' ? data.branches : data.branches.filter(branch=>memberships?.find(member=>member.merchantId===merchantId)?.branchIds.includes(branch.id))}/>}
+  {data.role==='owner'&&<div id="merchant-offers"><MerchantOffersWorkspace actorId={actorId} merchantId={merchantId} onLockChange={setOffersLocked}/></div>}
  {data.role==='owner'&&<MerchantCreatorDiscovery key={merchantId} actorId={actorId} merchantId={merchantId} refreshKey={campaignRefreshKey} locked={busy||unknown||invitationLocked||campaignLocked||profileLocked} onLockChange={setDiscoveryLocked} onChanged={refresh} onDenied={denyCompany}/>}
  {data.role==='owner'&&<div className="k-card" id="merchant-team"><h2>{t('Branches and access','分店及權限')}</h2><form onSubmit={e=>{e.preventDefault();void send({type:'createBranch',id:crypto.randomUUID(),name:branchName,reason:'Owner created branch'});}}><label>{t('Branch name','分店名稱')}<input required maxLength={120} value={branchName} disabled={locked} onChange={e=>setBranchName(e.target.value)}/></label><button className="k-btn" disabled={locked||!branchName.trim()}>{t('Create branch','建立分店')}</button></form>
  <MerchantTeamAccess actorId={actorId} merchantId={merchantId} branches={data.branches} refreshKey={teamRefreshKey} locked={locked} onSave={send} onDenied={denyCompany}/>

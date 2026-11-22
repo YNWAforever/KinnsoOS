@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useState, useSyncExternalStore } from 'react'
 
+import { VisitorNote } from './VisitorNote'
 import type { Walk } from './plans'
 
 const changeEvent = 'kinnso-pilot-walk-changed'
@@ -93,6 +94,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo }: 
           <li key={stop.id} className="border-b border-kinnso-edge py-3 pl-1 last:border-0">
             <h3 className="font-bold">{stop.name}</h3>
             <p className="mt-1 text-sm leading-relaxed">{stop.detail}</p>
+            {stop.shopNote && <VisitorNote value={stop.shopNote} locale={plan.locale} />}
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}

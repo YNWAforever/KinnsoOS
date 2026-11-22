@@ -3,6 +3,7 @@ import { cache } from 'react';
 import { authoredLanguage, publicLanguage } from '../seo/public-language';
 import { enabledPilotPlan, type PilotPlan, type Walk } from './plans';
 import { readPilotWalk } from './published-walk';
+import { withShopNotes } from './shop-notes';
 import { PilotWalkCard } from './PilotWalkCard';
 
 export function previewWalk(locale: string) {
@@ -10,7 +11,11 @@ export function previewWalk(locale: string) {
   return enabledPilotPlan(authoredLanguage(locale) ?? '');
 }
 
-export const resolvedWalk = cache((plan: PilotPlan) => readPilotWalk(plan, process.env));
+export const resolvedWalk = cache(async (plan: PilotPlan) => {
+  const result = await readPilotWalk(plan, process.env);
+  if (result.state !== 'ready') return result;
+  return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env) };
+});
 
 export function DestinationWalk({ plan, savedOnly = false }: { plan: Walk; savedOnly?: boolean }) {
   const locale = publicLanguage(plan.locale);

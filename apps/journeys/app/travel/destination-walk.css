@@ -1,6 +1,15 @@
 .os-destination-walk { max-width: 40rem; }
 .os-walk-draft { width: min(100%, 390px); }
 .os-walk-draft h4 { margin: 0; }
+.os-branch-preview { padding: 1rem 1.25rem; }
+.os-shop-note { margin-block: .75rem; border-inline-start: 3px solid var(--green); padding: .65rem .9rem; background: var(--sand); overflow-wrap: anywhere; }
+.os-shop-note small { display: block; margin-top: .35rem; }
+.os-shop-note p { white-space: pre-line; }
+.os-shop-trial, #merchant-walk-note { display: grid; gap: 1rem; max-width: 42rem; }
+.os-shop-trial label, #merchant-walk-note label { display: grid; gap: .35rem; font-weight: 600; }
+.os-shop-trial fieldset, #merchant-walk-note fieldset { display: grid; gap: 1rem; padding: 0; margin: 0 0 1rem; border: 0; min-width: 0; }
+.os-shop-trial :is(select,input,textarea), #merchant-walk-note :is(select,input,textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .75rem; color: var(--ink); background: var(--white); font: inherit; font-weight: 400; }
+.os-shop-trial textarea, #merchant-walk-note textarea { min-height: 5rem; resize: vertical; }
 .os-walk-day { padding: 1rem 1.25rem 0; }
 .os-destination-walk { overflow-wrap: anywhere; }
 .os-destination-walk aside, .os-walk-sheet { margin: 1rem 0 2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); overflow: hidden; }

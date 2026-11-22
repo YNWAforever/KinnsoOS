@@ -33,11 +33,12 @@ const plans = {
 
 type Market = keyof typeof plans
 export type PilotPlan = (typeof plans)[Market]
+export type ShopNote = { branchName: string; note: string; expiresAt: string }
 export type Walk = {
   id: string
   locale: PilotPlan['locale']
   title: string
-  stops: readonly { id: string; reviewedId?: string; name: string; detail: string }[]
+  stops: readonly { id: string; reviewedId?: string; name: string; detail: string; shopNote?: ShopNote }[]
   tip?: string
   visitorInfo?: string
   visitorLabel?: string
