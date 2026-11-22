@@ -1,0 +1,49 @@
+# Standing up the isolated kinnso-os pilot backend
+
+The protected `kinnso-os` preview currently reads the shared Remix-Kinnso database, which does not carry the four walk migrations. This runbook creates a separate Supabase project for the pilot and pushes this repository's full migration history into it, which is what a brand-new project needs: the four walk migrations reference base tables and functions from earlier migrations.
+
+## The one manual step
+
+Create a personal access token:
+
+1. Open https://supabase.com/dashboard/account/tokens
+2. Generate a token named `kinnso-os-pilot` and copy it once.
+3. Save it, with no extra characters, to:
+
+   `C:\Users\laich\Documents\KinnsoOS\.local-private\kinnso-network\supabase-token.txt`
+
+That directory is git-ignored, so the token never enters the repository. Do not paste it in chat.
+
+## What happens after that
+
+From the worktree root:
+
+```
+node apps/journeys/scripts/provision-pilot-backend.mjs --plan
+```
+
+The plan command validates the token, lists your organizations and projects, and prints the exact target: project `kinnso-os-pilot`, region `ap-southeast-1` (Singapore), and whether the name is already taken. It creates nothing.
+
+```
+node apps/journeys/scripts/provision-pilot-backend.mjs --apply --org-id <org>
+```
+
+The apply command, in order:
+
+1. Generates a database password and saves it to `.local-private/kinnso-network/pilot-db-password.txt`.
+2. Creates `kinnso-os-pilot` in `ap-southeast-1` and waits up to ten minutes for `ACTIVE_HEALTHY`.
+3. Links the repository and runs `supabase db push --linked --include-all`, applying every migration in `supabase/migrations` in filename order (269 files at the time of writing).
+4. Reads the project's anon and service-role keys and writes `apps/journeys/.env.pilot` (`KINNSO_SUPABASE_URL`, `KINNSO_SUPABASE_PUBLISHABLE_KEY`, `KINNSO_SUPABASE_SERVICE_ROLE_KEY`, `KINNSO_PILOT_PROJECT_REF`). The file is git-ignored, and the script never prints a key.
+
+If project creation or the migration push fails, the script stops and prints only the last error lines. A half-created project can be deleted from the Supabase dashboard; nothing in this repository changes.
+
+## After provisioning
+
+1. Dry-run the isolated preview deploy: `vercel.cmd env run … -- node shared-pilot-preview.cjs deploy <staged source> --pilot-env apps/journeys/.env.pilot --dry-run`. The bindings must show the new backend host and `KINNSO_DESTINATION_WALKS=true`, with no deployment.
+2. Seed the pilot content against that backend. The seed script currently refuses any target that is not an isolated local container, so it needs a guarded pilot mode before this step; that is the next piece of work.
+3. Deploy the protected preview and run `scripts/check-walk-pilot-loop.mjs --origin <preview> --pilot` for both markets.
+4. The walk funnel cannot be recorded while the preview runs with `KINNSO_SYNTHETIC_RUN=true`; measuring it needs a non-synthetic staging deployment.
+
+## Safety
+
+Only a new project in your own organization is created. The script never touches the shared Remix-Kinnso backend, never deploys, never promotes to production, and never prints a token, password or key. The token file, the database password file and `.env.pilot` are all local and git-ignored.
