@@ -34,6 +34,7 @@
   .os-destination-walk header button, .os-destination-walk input { display: none; }
   .os-destination-walk a { color: #000; text-decoration: none; }
 }
+.os-walk-offline { margin-block: .25rem 1rem; color: var(--muted-ink); font-size: var(--text-small); }
 .os-walk-share { display: grid; gap: .5rem; margin-block: .5rem 1rem; max-width: 40rem; }
 .os-walk-share button { min-height: 44px; justify-self: start; }
 .os-walk-share p { margin: 0; }

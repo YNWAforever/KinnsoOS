@@ -50,4 +50,10 @@ Preview wiring is ready for that backend. The deploy recipe accepts an isolated 
 
 Pilot events are deliberately refused in local and synthetic environments, so the hosted funnel cannot be measured while the preview runs with `KINNSO_SYNTHETIC_RUN=true`. Measuring the walk funnel on a hosted pilot therefore needs a separate non-synthetic staging deployment once consent gating is verified; until then the funnel is accepted at the RPC contract level with the integration suites.
 
+## Phase 7 · the saved walk works without a network
+
+A saved walk warms an offline copy: `public/sw.js` caches walk documents and static assets, and `WalkOffline` registers the worker only for a route that is saved on this device, then waits for the worker's `warm-complete` message before promising the copy. The warm list combines the document, the assets it references, and the chunks the page actually loaded, so hydration and action handlers survive offline. An unsaved route never registers the worker and shows nothing about offline, and a blocked service worker or storage simply leaves the walk online-only. Printed and copied directions, the completion journal and the shop notes shown on the walk page all work from the cached copy.
+
+Verified against a production build served locally: the saved route cached its document and assets, an offline navigation returned the walk from cache with its title, stops and actions, print and copy both completed offline, and an unsaved route offered no copy.
+
 Measure first device saves per 1,000 eligible article sessions, followed by returns to a saved walk. Instrument only through the existing consented analytics path. Treat a checked stop as a traveller’s own progress. A verified shop visit or redemption requires a separate merchant event. For the creator and owner releases, measure time to first published route and time to first verified branch update respectively.
