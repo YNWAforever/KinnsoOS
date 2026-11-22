@@ -39,6 +39,17 @@ test('a device with native share hands off the title and route', async({page})=>
   expect(await page.evaluate(()=>(window as any).__shared)).toEqual({title:'西九海濱散步路線',url});
 });
 
+test('a native share that never settles falls back to copying the link', async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3491'});
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'share',{configurable:true,value:()=>new Promise(()=>{})});
+  });
+  await mount(page);
+  await page.getByRole('button',{name:'分享路線'}).click();
+  await expect(page.getByRole('status')).toHaveText('已複製路線連結。',{timeout:6000});
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(url);
+});
+
 test('a blocked clipboard shows the link to select instead of failing silently', async({page})=>{
   await page.addInitScript(()=>{
     Object.defineProperty(navigator,'share',{value:undefined,configurable:true});

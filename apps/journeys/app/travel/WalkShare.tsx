@@ -1,19 +1,28 @@
 'use client';
 import {useState} from 'react';
 
-/** Native share on phones, clipboard copy elsewhere. The link is the canonical walk page. */
+const nativeShareTimeoutMs = 2000;
+
+/** Native share on phones, clipboard copy otherwise, with a bounded native attempt. */
 export function WalkShare({href, title}:{href:string; title:string}) {
   const [status, setStatus] = useState('');
   const [fallback, setFallback] = useState('');
   async function share() {
     const url = new URL(href, window.location.origin).href;
     setStatus('');
-    try {
-      if (typeof navigator.share === 'function') {
-        await navigator.share({title, url});
-        setStatus('已開啟分享選單。');
-        return;
+    setFallback('');
+    if (typeof navigator.share === 'function') {
+      try {
+        const outcome = await Promise.race([
+          navigator.share({title, url}).then(() => 'shared' as const, error => { throw error; }),
+          new Promise<'timeout'>(resolve => setTimeout(() => resolve('timeout'), nativeShareTimeoutMs)),
+        ]);
+        if (outcome === 'shared') { setStatus('已開啟分享選單。'); return; }
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') { setStatus('已取消分享。'); return; }
       }
+    }
+    try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard');
       await navigator.clipboard.writeText(url);
       setStatus('已複製路線連結。');
