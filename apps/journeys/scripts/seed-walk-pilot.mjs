@@ -33,8 +33,25 @@ export function seedPlan() {
   });
 }
 
-/** Refuses anything but a local isolated target, and requires the service-role connection. */
+/** The isolated cloud pilot, allowed only for the one project declared in the env file. */
+export function pilotSeedTarget(env = process.env) {
+  if (env.KINNSO_PILOT_SEED !== 'true' || env.KINNSO_PILOT_ALLOW_REMOTE !== 'true') return null;
+  const ref = env.KINNSO_PILOT_PROJECT_REF ?? '';
+  if (!/^[a-z]{20}$/.test(ref)) throw new Error('BLOCKED: pilot seeding needs KINNSO_PILOT_PROJECT_REF');
+  const url = env.SUPABASE_URL;
+  if (!url || new URL(url).protocol !== 'https:' || new URL(url).hostname !== `${ref}.supabase.co`) {
+    throw new Error('BLOCKED: pilot seeding only targets its declared project');
+  }
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey = env.SUPABASE_ANON_KEY;
+  if (!serviceKey || !anonKey) throw new Error('BLOCKED: pilot seed needs SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY');
+  return {url, serviceKey, anonKey, pilot: true};
+}
+
+/** Refuses anything but a local isolated container or the declared pilot project. */
 export function resolveSeedEnv(env = process.env) {
+  const pilot = pilotSeedTarget(env);
+  if (pilot) return pilot;
   resolveTarget(env);
   const url = env.SUPABASE_URL;
   const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
@@ -42,7 +59,7 @@ export function resolveSeedEnv(env = process.env) {
   if (!url || !serviceKey || !anonKey) throw new Error('BLOCKED: seed needs SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY');
   const host = new URL(url).hostname;
   if (host !== '127.0.0.1' && host !== 'localhost') throw new Error('BLOCKED: seed target is not local');
-  return {url, serviceKey, anonKey};
+  return {url, serviceKey, anonKey, pilot: false};
 }
 
 export function readEnvFor(url, anonKey) {
@@ -121,7 +138,6 @@ export async function seed(env = process.env) {
 
 export async function cleanup(env = process.env) {
   const target = resolveSeedEnv(env);
-  const {container} = resolveTarget(env);
   const admin = createClient(target.url, target.serviceKey, {auth: {persistSession: false}});
   const anonymous = createClient(target.url, target.anonKey, {auth: {persistSession: false}});
   const reviewerId = await userByEmail(admin, reviewerEmail);
@@ -137,24 +153,27 @@ export async function cleanup(env = process.env) {
       }
     }
   }
-  // The publication ledger keeps a foreign key to the reviewer membership, and service-role
-  // callers cannot delete from it, so local cleanup removes the synthetic rows over psql.
-  const walkIds = seedPlan().map(({plan}) => `'${plan.id.replace(/'/g, "''")}'`).join(',');
-  execFileSync('docker', ['exec', '-i', container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'postgres',
-    '-c', `delete from kinnso_internal.walk_publications where walk_id in (${walkIds})`], {stdio: 'pipe'});
-  // The append-only operations audit log references this membership, so cleanup keeps the
-  // synthetic reviewer and its audit trail while removing every route, guide and destination.
+  if (!target.pilot) {
+    const {container} = resolveTarget(env);
+    const walkIds = seedPlan().map(({plan}) => `'${plan.id.replace(/'/g, "''")}'`).join(',');
+    execFileSync('docker', ['exec', '-i', container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'postgres',
+      '-c', `delete from kinnso_internal.walk_publications where walk_id in (${walkIds})`], {stdio: 'pipe'});
+  }
+  // The append-only operations audit log references the reviewer membership, so cleanup keeps
+  // the synthetic accounts and audit trail while removing every route, guide and destination.
   for (const {market, guideId} of seedPlan()) {
     ok(await admin.from('guide_versions').delete().eq('guide_id', guideId));
     ok(await admin.from('guides').delete().eq('id', guideId));
     const creatorId = await userByEmail(admin, market.email);
     if (creatorId) {
       ok(await admin.from('creators').delete().eq('id', creatorId));
-      ok(await admin.auth.admin.deleteUser(creatorId));
+      if (!target.pilot) ok(await admin.auth.admin.deleteUser(creatorId));
     }
     ok(await admin.from('destinations').delete().eq('slug', market.destinationSlug));
   }
-  console.log('cleaned synthetic pilot content; the synthetic reviewer and its audit trail remain');
+  console.log(target.pilot
+    ? 'cleaned synthetic pilot content; the isolated project keeps its synthetic accounts and audit trail'
+    : 'cleaned synthetic pilot content; the synthetic reviewer and its audit trail remain');
 }
 
 export async function verify(env = process.env) {

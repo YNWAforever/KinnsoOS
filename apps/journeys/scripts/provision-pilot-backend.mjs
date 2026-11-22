@@ -10,7 +10,11 @@ import {fileURLToPath} from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(scriptDir, '..', '..', '..');
 const appDir = path.resolve(scriptDir, '..');
-export const cliPath = path.join(appDir, 'node_modules', 'supabase', 'dist', 'supabase.js');
+const cliCandidates = [
+  path.join(appDir, 'node_modules', 'supabase', 'dist', 'supabase.js'),
+  path.join(repoRoot, 'node_modules', 'supabase', 'dist', 'supabase.js'),
+];
+export const cliPath = cliCandidates.find(candidate => existsSync(candidate)) ?? cliCandidates[0];
 const privateDir = path.resolve(repoRoot, '..', '..', '.local-private', 'kinnso-network');
 export const defaultTokenFile = path.join(privateDir, 'supabase-token.txt');
 export const projectName = 'kinnso-os-pilot';

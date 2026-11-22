@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor,
+  markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor, pilotSeedTarget,
 } from '../scripts/seed-walk-pilot.mjs';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
@@ -41,10 +41,23 @@ test('deterministic uuids are stable and well formed', () => {
 });
 
 test('seeding refuses a remote or incomplete target', () => {
-  assert.deepEqual(resolveSeedEnv(target), {url: target.SUPABASE_URL, serviceKey: 'service', anonKey: 'anon'});
+  assert.deepEqual(resolveSeedEnv(target), {url: target.SUPABASE_URL, serviceKey: 'service', anonKey: 'anon', pilot: false});
   assert.throws(() => resolveSeedEnv({...target, SUPABASE_SERVICE_ROLE_KEY: undefined}), /BLOCKED/);
   assert.throws(() => resolveSeedEnv({...target, SUPABASE_URL: 'https://abcdefgh.supabase.co'}), /BLOCKED/);
   assert.throws(() => resolveSeedEnv({...target, KINNSO_TEST_DB_CONTAINER: 'postgres'}), /BLOCKED/);
   assert.equal(markets.length, 2);
   assert.equal(readEnvFor('http://127.0.0.1:58421', 'anon').KINNSO_SUPABASE_PUBLISHABLE_KEY, 'anon');
+});
+
+test('the cloud pilot needs both switches and exactly its declared project', () => {
+  const ref = 'abcdefghijklmnopqrst';
+  const pilot = {...target, KINNSO_PILOT_SEED: 'true', KINNSO_PILOT_ALLOW_REMOTE: 'true',
+    KINNSO_PILOT_PROJECT_REF: ref, SUPABASE_URL: `https://${ref}.supabase.co`};
+  assert.deepEqual(pilotSeedTarget(target), null);
+  assert.deepEqual(pilotSeedTarget({...pilot, KINNSO_PILOT_ALLOW_REMOTE: 'false'}), null);
+  assert.deepEqual(resolveSeedEnv(pilot), {url: `https://${ref}.supabase.co`, serviceKey: 'service', anonKey: 'anon', pilot: true});
+  assert.throws(() => pilotSeedTarget({...pilot, KINNSO_PILOT_PROJECT_REF: 'short'}), /KINNSO_PILOT_PROJECT_REF/);
+  assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_URL: 'https://otherprojectref00000.supabase.co'}), /declared project/);
+  assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_URL: 'http://abcdefghijklmnopqrst.supabase.co'}), /declared project/);
+  assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_SERVICE_ROLE_KEY: undefined}), /SUPABASE_SERVICE_ROLE_KEY/);
 });

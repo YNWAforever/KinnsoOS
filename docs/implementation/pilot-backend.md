@@ -19,6 +19,27 @@ That directory is git-ignored, so the token never enters the repository. Do not 
 From the worktree root:
 
 ```
+node apps/journeys/scripts/pilot-release.mjs --check
+```
+
+The check validates the Supabase CLI, the Vercel CLI, the private deploy tool, the token and the pilot env file without creating anything. With a token present it reports `ready: true`; with the token missing it exits `2` and names the token file.
+
+```
+node apps/journeys/scripts/pilot-release.mjs --apply --org-id <org>
+```
+
+One command now does the whole pilot release:
+
+1. Provisions `kinnso-os-pilot` in `ap-southeast-1` and pushes all 269 repository migrations (only when `apps/journeys/.env.pilot` does not exist yet).
+2. Seeds the synthetic pilot content through the guarded pilot mode (`KINNSO_PILOT_SEED` and `KINNSO_PILOT_ALLOW_REMOTE` must both be on, and the URL must be exactly the declared project) and verifies both markets show approved walks and composed destinations.
+3. Stages `git archive HEAD`, deploys the protected preview with `--pilot-env`, waits for the deployment to become ready, and runs `check-walk-pilot-loop.mjs --pilot` for both markets.
+4. Prints the preview URL and the acceptance lines. Keys and tokens are never printed.
+
+The individual steps below remain available when a step needs to be inspected or repeated.
+
+### Step by step
+
+```
 node apps/journeys/scripts/provision-pilot-backend.mjs --plan
 ```
 
