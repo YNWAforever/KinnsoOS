@@ -5,6 +5,11 @@
 .os-shop-note { margin-block: .75rem; border-inline-start: 3px solid var(--green); padding: .65rem .9rem; background: var(--sand); overflow-wrap: anywhere; }
 .os-shop-note small { display: block; margin-top: .35rem; }
 .os-shop-note p { white-space: pre-line; }
+.os-saved-walks { display: grid; gap: 1rem; max-width: 40rem; padding: 0; margin-block: 1rem 2rem; list-style: none; }
+.os-saved-walks li { display: grid; gap: .5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); padding: 1rem 1.25rem; }
+.os-saved-walks h2 { margin: 0; font: 600 1.25rem/1.3 var(--serif); }
+.os-saved-walks p { margin: 0; }
+.os-saved-walks .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .os-walk-adoption { display: grid; gap: .5rem; margin-block: .5rem 1.5rem; max-width: 40rem; }
 .os-walk-adoption p { margin: 0; }
 .os-walk-adoption a { min-height: 44px; }
