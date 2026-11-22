@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { getArticleDetailMock, getIndexableArticleLocalesMock, searchArticlesMock, getGuideBySlugMock } = vi.hoisted(() => ({
@@ -187,6 +187,63 @@ describe('article planning pilot', () => {
     expect(getByRole('link', { name: '查看及收藏路線' }).getAttribute('href')).toBe(`/${locale}/g/published-walk`)
     expect(new URL(getByRole('link', { name: /查看.*(參觀|觀景台)資訊/ }).getAttribute('href')!).hostname).toBe(`www.${officialHost}`)
     expect(getGuideBySlugMock).toHaveBeenCalledExactlyOnceWith('published-walk')
+  })
+
+  it.each([
+    ['zh-hk', 'zh-tw', '西九海濱散步路線'],
+    ['zh-tw', 'zh-hk', '從捷運走到台北 101'],
+  ] as const)('saves, resumes and clears a walk through the %s article and hub', async (locale, other, title) => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'HK,TW')
+    localStorage.clear()
+    const article = await renderPilot(locale)
+    const walk = within(article.getByRole('complementary', { name: title }))
+    fireEvent.click(walk.getByRole('button', { name: /儲存/ }))
+    fireEvent.click(walk.getAllByRole('checkbox')[1])
+    expect(walk.getByRole('status').textContent).toContain('1 / 3')
+    expect(walk.getByRole('link', { name: /文章首頁/ }).getAttribute('href')).toBe(`/${locale}/articles#article-pilot-plan`)
+    article.unmount()
+
+    const differentMarket = render(await ArticlesHubPage({ params: Promise.resolve({ locale: other }) }))
+    expect(differentMarket.queryByRole('checkbox')).toBeNull()
+    differentMarket.unmount()
+    const hub = render(await ArticlesHubPage({ params: Promise.resolve({ locale }) }))
+    const resumed = within(hub.getByRole('complementary', { name: title }))
+    const stops = resumed.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(stops.map(stop => stop.checked)).toEqual([false, true, false])
+    fireEvent.click(stops[0])
+    fireEvent.click(stops[2])
+    expect(resumed.getByRole('status').textContent).toBe('已走完整條路線')
+    fireEvent.click(stops[2])
+    fireEvent.click(resumed.getByRole('button', { name: '移除已儲存路線' }))
+    fireEvent.click(resumed.getByRole('button', { name: '保留路線' }))
+    expect(stops[1].checked).toBe(true)
+    fireEvent.click(resumed.getByRole('button', { name: '移除已儲存路線' }))
+    fireEvent.click(resumed.getByRole('button', { name: '確認移除' }))
+    expect(hub.queryByRole('complementary', { name: title })).toBeNull()
+    hub.unmount()
+    const reopened = await renderPilot(locale)
+    fireEvent.click(reopened.getByRole('button', { name: /儲存/ }))
+    expect(reopened.getByText('已到訪 0 / 3 站')).toBeTruthy()
+    localStorage.clear()
+    act(() => window.dispatchEvent(new Event('storage')))
+    expect(reopened.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('keeps directions visible and allows retry when device storage is blocked', async () => {
+    vi.stubEnv('KINNSO_ARTICLE_PILOT_MARKETS', 'TW')
+    localStorage.clear()
+    const page = await renderPilot('zh-tw')
+    const walk = within(page.getByRole('complementary', { name: '從捷運走到台北 101' }))
+    const save = walk.getByRole('button', { name: /儲存/ })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new DOMException('Blocked', 'SecurityError') })
+    fireEvent.click(save)
+    expect(walk.getByRole('alert')).toBeTruthy()
+    expect(walk.getAllByRole('listitem')).toHaveLength(3)
+    expect(walk.queryByRole('checkbox')).toBeNull()
+    fireEvent.click(save)
+    expect(walk.queryByRole('alert')).toBeNull()
+    expect(walk.getAllByRole('checkbox')).toHaveLength(3)
+    localStorage.clear()
   })
 
   it.each([null, { slug: 'another-walk', source: 'db' }, { slug: 'configured-walk', source: 'mock' }])('keeps the walk readable without a confirmed publication (%j)', async result => {

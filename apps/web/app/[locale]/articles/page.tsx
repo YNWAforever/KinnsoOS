@@ -7,6 +7,7 @@ import { getDictionary } from '@/lib/i18n/dictionaries'
 import { isLocale, toDbCategory, LOCALES, URL_CATEGORIES, type Locale, type UrlCategory } from '@/lib/i18n/config'
 import { buildListingMetadata } from '@/lib/seo/metadata'
 import { ArticleCard } from '@/components/ArticleCard'
+import { SavedPilotWalk } from '@/components/kinnso/articles/ArticlePilotPlan'
 
 // 30 min preferred; the parent locale layout caps the effective route ISR at
 // about five minutes. See app/[locale]/layout.tsx.
@@ -50,6 +51,7 @@ export default async function ArticlesHubPage({ params }: { params: Promise<{ lo
   return (
     <main className="k2-container py-8">
       <h1 className="k2-display text-3xl font-semibold text-kinnso-ink mb-8">{dict.breadcrumb.articles}</h1>
+      <SavedPilotWalk locale={loc} />
       {sections.map((s) => (
         <section key={s.category} className="mb-10">
           <div className="flex items-baseline justify-between mb-4">
