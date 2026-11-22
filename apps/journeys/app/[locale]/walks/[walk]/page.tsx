@@ -6,7 +6,6 @@ import { DestinationWalk, previewWalk, resolvedWalk } from '../../../../lib/walk
 import { WalkTripAdoption } from '../../../../lib/walks/WalkTripAdoption';
 import { WalkShare } from '../../../travel/WalkShare';
 import { WalkCompletion } from '../../../travel/WalkCompletion';
-import { StopNote } from '../../../travel/StopNote';
 import { WalkPrintActions } from '../../../travel/WalkPrintActions';
 import { WalkTripCopy } from '../../../travel/WalkTripCopy';
 
@@ -34,7 +33,7 @@ export default async function WalkPage(props: Props) {
     {result.state === 'ready' && result.source === 'reviewed' && <p>已審核示範路線 · 未連結營運核對的創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && <p>營運已核對創作者版本</p>}
     {result.state === 'ready' && <WalkShare href={`/${locale}/walks/${plan.id}`} title={result.walk.title} />}
-    {result.state === 'ready' ? <><DestinationWalk plan={result.walk} renderNote={(stop) => <StopNote walkId={result.walk.id} stop={{ id: stop.id, name: stop.name, reviewedId: stop.reviewedId }} />} />{result.source === 'approved' && <WalkTripAdoption walk={result.walk} flowId={crypto.randomUUID()} />}<WalkCompletion walk={result.walk} hubHref={`/${locale}/walks`} /><WalkPrintActions walk={result.walk} /><WalkTripCopy walk={result.walk} tripsHref={`/${locale === 'en' ? 'en' : 'zh-HK'}/trips`} /></> : <p role="alert">暫時未能載入路線。<a className="public-content-link" href={`/${locale}/walks/${plan.id}`}>重新載入</a></p>}
+    {result.state === 'ready' ? <><DestinationWalk plan={result.walk} stopNotes />{result.source === 'approved' && <WalkTripAdoption walk={result.walk} flowId={crypto.randomUUID()} />}<WalkCompletion walk={result.walk} hubHref={`/${locale}/walks`} /><WalkPrintActions walk={result.walk} /><WalkTripCopy walk={result.walk} tripsHref={`/${locale === 'en' ? 'en' : 'zh-HK'}/trips`} /></> : <p role="alert">暫時未能載入路線。<a className="public-content-link" href={`/${locale}/walks/${plan.id}`}>重新載入</a></p>}
     {result.state === 'ready' && <Link className="k-btn" href={`/${locale}/walks/${plan.id}/shop-preview`}>預覽分店消息</Link>}
     {capabilities(process.env).creator.mode === 'connected' && <Link className="k-btn" href="/zh-HK/studio/guides/new">創作自己的步行路線</Link>}
   </main>;

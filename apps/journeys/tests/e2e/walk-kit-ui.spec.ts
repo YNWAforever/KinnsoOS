@@ -7,7 +7,7 @@ let bundle:string;
 test.beforeAll(async()=>{
   bundle = (await build({stdin:{resolveDir:app,loader:'tsx',contents:`
     import {createRoot} from 'react-dom/client';
-    import {StopNote} from './app/travel/StopNote';
+    import {StopNote} from './lib/walks/StopNote';
     import {WalkPrintActions} from './app/travel/WalkPrintActions';
     const stop={id:'m-plus',name:'M+'};
     const walk={id:'west-kowloon-waterfront',locale:'zh-hk',title:'西九海濱散步路線',

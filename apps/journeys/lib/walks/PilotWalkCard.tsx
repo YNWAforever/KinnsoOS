@@ -1,10 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { trackWalkEvent } from '../telemetry/pilot-client'
 import { clearWalkCompletion, markWalkComplete } from './device-walks'
+import { StopNote } from './StopNote'
 import { VisitorNote } from './VisitorNote'
 import type { Walk } from './plans'
 
@@ -20,9 +21,9 @@ function subscribe(onChange: () => void) {
   }
 }
 
-export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, renderNote }: {
+export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, stopNotes = false }: {
   plan: Walk; guideHref?: string | null; savedOnly?: boolean; returnTo?: { href: string; label: string };
-  renderNote?: (stop: Walk['stops'][number], index: number) => ReactNode;
+  stopNotes?: boolean;
 }) {
   const key = `kinnso:walk:v1:${plan.id}`
   const [writeFailed, setWriteFailed] = useState(false)
@@ -114,7 +115,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, re
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}
-            {renderNote?.(stop, index)}
+            {stopNotes && <StopNote walkId={plan.id} stop={{ id: stop.id, name: stop.name, reviewedId: stop.reviewedId }} />}
           </li>
         ))}
       </ol>

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { cache, type ReactNode } from 'react';
+import { cache } from 'react';
 import { authoredLanguage, publicLanguage } from '../seo/public-language';
 import { enabledPilotPlan, type PilotPlan, type Walk } from './plans';
 import { readPilotWalk } from './published-walk';
@@ -17,13 +17,12 @@ export const resolvedWalk = cache(async (plan: PilotPlan) => {
   return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env), source: result.source };
 });
 
-export function DestinationWalk({ plan, savedOnly = false, renderNote }: {
-  plan: Walk; savedOnly?: boolean;
-  renderNote?: (stop: Walk['stops'][number], index: number) => ReactNode;
+export function DestinationWalk({ plan, savedOnly = false, stopNotes = false }: {
+  plan: Walk; savedOnly?: boolean; stopNotes?: boolean;
 }) {
   const locale = publicLanguage(plan.locale);
   return <div className="os-destination-walk">
-    <PilotWalkCard plan={plan} savedOnly={savedOnly} renderNote={renderNote} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
+    <PilotWalkCard plan={plan} savedOnly={savedOnly} stopNotes={stopNotes} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
       returnTo={{ href: `/${locale}/destinations#article-pilot-plan`, label: '在目的地查看已儲存路線' }} />
   </div>;
 }
