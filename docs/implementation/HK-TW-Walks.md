@@ -36,4 +36,12 @@ Phase 2 removes the last manual step between creator, operations and traveller.
 
 Apply `20261122082220_kinnso_walk_branch_notes.sql`, `20261122091000_kinnso_walk_shop_self_link.sql`, `20261122100039_kinnso_walk_publications.sql` and `20261122101428_kinnso_walk_events.sql` to the intended pilot database in that order. Until a database has them, the reviewed pilot keeps serving and no walk event is accepted.
 
+## Phase 4 · the pilot database
+
+`scripts/apply-walk-migrations.mjs` applies and records the four walk migrations against an isolated local Supabase container only: `status`, `apply`, `baseline` (for databases where they were applied before the ledger existed) and `verify`. It refuses any target that is not `supabase_db_kinnsoos-pilot-YYYYMMDD`, and a non-local `SUPABASE_URL` is rejected, so the tool cannot reach a shared or production database. Each entry is probed by the objects it creates and stored with a sha256 checksum in `public.kinnso_pilot_migrations`.
+
+`scripts/seed-walk-pilot.mjs` seeds the synthetic pilot on that same local target: two destinations (`west-kowloon`, `xinyi`), two active creators with published three-stop walks, a synthetic operations reviewer, and one approved publication per market. `seed` is repeatable, `verify` checks the anonymous publication, the approved walk source and the destination composition, and `cleanup` revokes approvals and removes synthetic routes, guides and destinations while keeping the reviewer and its append-only audit trail. The scripts read `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY` from `.env.test` and need `KINNSO_TEST_TARGET=local`; a remote target is refused before any write.
+
+The pilot loop still needs a writable backend carrying these migrations before the protected preview can show an approved walk, shop notes or the funnel; that backend is chosen and provisioned separately, and the preview keeps serving the reviewed pilot until it is.
+
 Measure first device saves per 1,000 eligible article sessions, followed by returns to a saved walk. Instrument only through the existing consented analytics path. Treat a checked stop as a traveller’s own progress. A verified shop visit or redemption requires a separate merchant event. For the creator and owner releases, measure time to first published route and time to first verified branch update respectively.

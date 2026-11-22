@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor,
+} from '../scripts/seed-walk-pilot.mjs';
+
+process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
+const target = {KINNSO_TEST_DB_CONTAINER: 'supabase_db_kinnsoos-pilot-20261013',
+  SUPABASE_URL: 'http://127.0.0.1:58421', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service'};
+
+test('the seed plan covers both markets with stable guide identities', () => {
+  const plan = seedPlan();
+  assert.deepEqual(plan.map(entry => [entry.market.locale, entry.market.destinationSlug]),
+    [['zh-hk', 'west-kowloon'], ['zh-tw', 'xinyi']]);
+  for (const entry of plan) {
+    assert.equal(entry.plan.stops.length, 3);
+    assert.match(entry.guideId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
+    assert.equal(guideIds[entry.market.locale], entry.guideId);
+    assert.ok(entry.destinationName.includes('合成'));
+  }
+  assert.notEqual(guideIds['zh-hk'], guideIds['zh-tw']);
+});
+
+test('a guide payload mirrors the reviewed walk stops exactly', () => {
+  for (const {plan} of seedPlan()) {
+    const payload = guidePayload(plan);
+    const stops = payload.content.days[0].stops;
+    assert.equal(payload.title, plan.title);
+    assert.deepEqual(stops.map(stop => stop.title), plan.stops.map(stop => stop.name));
+    assert.deepEqual(stops.map(stop => stop.description), plan.stops.map(stop => stop.detail));
+    assert.ok(stops.every(stop => stop.placeId === null && stop.startMinuteOfDay === null));
+  }
+});
+
+test('deterministic uuids are stable and well formed', () => {
+  assert.equal(deterministicUuid('zh-hk'), deterministicUuid('zh-hk'));
+  assert.notEqual(deterministicUuid('zh-hk'), deterministicUuid('zh-tw'));
+  assert.match(deterministicUuid('anything'), /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
+});
+
+test('seeding refuses a remote or incomplete target', () => {
+  assert.deepEqual(resolveSeedEnv(target), {url: target.SUPABASE_URL, serviceKey: 'service', anonKey: 'anon'});
+  assert.throws(() => resolveSeedEnv({...target, SUPABASE_SERVICE_ROLE_KEY: undefined}), /BLOCKED/);
+  assert.throws(() => resolveSeedEnv({...target, SUPABASE_URL: 'https://abcdefgh.supabase.co'}), /BLOCKED/);
+  assert.throws(() => resolveSeedEnv({...target, KINNSO_TEST_DB_CONTAINER: 'postgres'}), /BLOCKED/);
+  assert.equal(markets.length, 2);
+  assert.equal(readEnvFor('http://127.0.0.1:58421', 'anon').KINNSO_SUPABASE_PUBLISHABLE_KEY, 'anon');
+});
