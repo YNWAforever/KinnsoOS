@@ -1,10 +1,31 @@
 const prefix = 'kinnso:walk:v1:';
+const donePrefix = 'kinnso:walk-done:v1:';
 export const walkChangeEvent = 'kinnso-pilot-walk-changed';
 
 type Stop = { id: string; reviewedId?: string; name: string };
 type Plan = { id: string; title: string; stops: readonly Stop[] };
 
 export const walkStorageKey = (walkId: string) => prefix + walkId;
+export const walkDoneKey = (walkId: string) => donePrefix + walkId;
+
+/** Saved completion date, or null when absent, malformed or unreadable. */
+export function readCompletionDate(get: (key: string) => string | null, walkId: string): string | null {
+  try {
+    const value = get(walkDoneKey(walkId));
+    if (!value || !Number.isFinite(Date.parse(value))) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+export function markWalkComplete(storage: Pick<Storage, 'setItem'>, walkId: string, at = new Date().toISOString()) {
+  storage.setItem(walkDoneKey(walkId), at);
+}
+
+export function clearWalkCompletion(storage: Pick<Storage, 'removeItem'>, walkId: string) {
+  storage.removeItem(walkDoneKey(walkId));
+}
 
 export type WalkProgress = { saved: boolean; visited: number; total: number; complete: boolean; nextStop: string | null };
 
