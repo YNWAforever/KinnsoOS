@@ -34,6 +34,10 @@
   .os-destination-walk header button, .os-destination-walk input { display: none; }
   .os-destination-walk a { color: #000; text-decoration: none; }
 }
+.os-walk-update { display: grid; gap: .5rem; margin-block: .25rem 1rem; padding: .75rem 1rem; border: 1px solid var(--ink); border-left: 4px solid var(--orange); border-radius: .75rem; background: var(--white); }
+.os-walk-update p { margin: 0; }
+.os-walk-update .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.os-walk-update button { min-height: 44px; }
 .os-walk-install { display: grid; gap: .5rem; margin-block: .25rem 1rem; }
 .os-walk-install button { justify-self: start; min-height: 44px; }
 .os-walk-install p { margin: 0; }

@@ -9,6 +9,7 @@ import { WalkCompletion } from '../../../travel/WalkCompletion';
 import { WalkPrintActions } from '../../../travel/WalkPrintActions';
 import { WalkOffline } from '../../../travel/WalkOffline';
 import { WalkInstall } from '../../../travel/WalkInstall';
+import { WalkUpdateNotice } from '../../../travel/WalkUpdateNotice';
 import { WalkTripCopy } from '../../../travel/WalkTripCopy';
 
 type Props = { params: Promise<{ locale: string; walk: string }> };
@@ -34,6 +35,7 @@ export default async function WalkPage(props: Props) {
     <h1>{plan.locale === 'zh-hk' ? '西九文化區' : '台北信義區'}</h1>
     {result.state === 'ready' && result.source === 'reviewed' && <p>已審核示範路線 · 未連結營運核對的創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && <p>營運已核對創作者版本</p>}
+    {result.state === 'ready' && result.source === 'approved' && result.walk.credit && <WalkUpdateNotice walkId={result.walk.id} version={result.walk.credit.version} />}
     {result.state === 'ready' && <WalkShare href={`/${locale}/walks/${plan.id}`} title={result.walk.title} />}
     {result.state === 'ready' && <WalkOffline walkId={plan.id} href={`/${locale}/walks/${plan.id}`} />}
     {result.state === 'ready' && <WalkInstall walkId={plan.id} />}

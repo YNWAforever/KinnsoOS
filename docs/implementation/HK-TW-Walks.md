@@ -50,6 +50,12 @@ Preview wiring is ready for that backend. The deploy recipe accepts an isolated 
 
 Pilot events are deliberately refused in local and synthetic environments, so the hosted funnel cannot be measured while the preview runs with `KINNSO_SYNTHETIC_RUN=true`. Measuring the walk funnel on a hosted pilot therefore needs a separate non-synthetic staging deployment once consent gating is verified; until then the funnel is accepted at the RPC contract level with the integration suites.
 
+## Phase 5 · creators and route updates
+
+A traveller who saved a route is told when the operations-approved creator version moves on: the walk page compares the approved version with the last one this device acknowledged, shows `路線已更新至第 N 版` with a request to re-check the stops, and records the acknowledgement. A first visit records the version silently, an unchanged or older version shows nothing, and a reviewed pilot never produces the signal. Notes stay on the device and are untouched; only the route content is flagged for review.
+
+Still to come in this phase: the creator route board with per-route funnel and approval state, the readiness checklist, and the operations queue grouped by approval state.
+
 ## Phase 6 · shop coverage along a route
 
 The walks view in operations now shows stop coverage for each approved route: linked branches and live shop notes are counted against the route's stop count, with the remaining gaps named (`站點覆蓋 2/3 · 現行消息 1/3 · 1 站未有分店連結 · 1 站已連結但未發布消息`). Counts are clamped to the route's stops, so a stale or impossible count cannot claim coverage. The walk definition supplies the stop count through the reviewed walk list; no schema change was needed. This renders only against a database carrying the walk migrations, so it stays local until the pilot backend exists.
