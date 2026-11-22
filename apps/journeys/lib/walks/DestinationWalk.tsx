@@ -14,7 +14,7 @@ export function previewWalk(locale: string) {
 export const resolvedWalk = cache(async (plan: PilotPlan) => {
   const result = await readPilotWalk(plan, process.env);
   if (result.state !== 'ready') return result;
-  return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env) };
+  return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env), source: result.source };
 });
 
 export function DestinationWalk({ plan, savedOnly = false }: { plan: Walk; savedOnly?: boolean }) {

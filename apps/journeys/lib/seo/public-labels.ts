@@ -15,6 +15,8 @@ type DestinationLabels = {
   emptyArticles: string;
   sessionsHeading: string;
   emptySessions: string;
+  walkHeading: string;
+  walkUnavailable: string;
   metadataDescription: (name: string) => string;
 };
 
@@ -109,6 +111,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: 'No articles for this destination yet.',
       sessionsHeading: 'Upcoming sessions',
       emptySessions: 'No sessions scheduled for this destination right now.',
+      walkHeading: 'Walking route',
+      walkUnavailable: 'This walking route is temporarily unavailable.',
       metadataDescription: (name) => `Discover guides, experiences, articles, and sessions for ${name}.`,
     },
     experiences: {
@@ -191,6 +195,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: '呢個目的地暫時未有文章。',
       sessionsHeading: '即將舉行嘅活動',
       emptySessions: '呢個目的地暫時未有安排活動。',
+      walkHeading: '步行路線',
+      walkUnavailable: '路線暫時未能載入。',
       metadataDescription: (name) => `探索${name}嘅攻略、體驗、文章同活動。`,
     },
     experiences: {
@@ -273,6 +279,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: '這個目的地目前還沒有文章。',
       sessionsHeading: '即將舉行的活動',
       emptySessions: '這個目的地目前還沒有安排活動。',
+      walkHeading: '步行路線',
+      walkUnavailable: '路線暫時未能載入。',
       metadataDescription: (name) => `探索${name}的攻略、體驗、文章與活動。`,
     },
     experiences: {
@@ -355,6 +363,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: '这个目的地暂时还没有文章。',
       sessionsHeading: '即将举行的活动',
       emptySessions: '这个目的地暂时还没有安排活动。',
+      walkHeading: '步行路线',
+      walkUnavailable: '路线暂时未能加载。',
       metadataDescription: (name) => `探索${name}的攻略、体验、文章和活动。`,
     },
     experiences: {
@@ -437,6 +447,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: 'この旅行先の記事はまだありません。',
       sessionsHeading: '開催予定のセッション',
       emptySessions: 'この旅行先で予定されているセッションは現在ありません。',
+      walkHeading: '散歩ルート',
+      walkUnavailable: 'ルートを一時的に読み込めません。',
       metadataDescription: (name) => `${name}のガイド、体験、記事、セッションを見つけよう。`,
     },
     experiences: {
@@ -519,6 +531,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: '이 여행지의 아티클이 아직 없어요.',
       sessionsHeading: '예정된 세션',
       emptySessions: '이 여행지에서 예정된 세션이 현재 없어요.',
+      walkHeading: '도보 코스',
+      walkUnavailable: '경로를 일시적으로 불러올 수 없습니다.',
       metadataDescription: (name) => `${name}의 가이드, 체험, 아티클, 세션을 확인해 보세요.`,
     },
     experiences: {
@@ -601,6 +615,8 @@ const labels: Record<PublicLanguage, PublicLabels> = {
       emptyArticles: 'จุดหมายนี้ยังไม่มีบทความ',
       sessionsHeading: 'เซสชันที่จะถึงนี้',
       emptySessions: 'ขณะนี้ยังไม่มีเซสชันที่กำหนดไว้สำหรับจุดหมายนี้',
+      walkHeading: 'เส้นทางเดิน',
+      walkUnavailable: 'ไม่สามารถโหลดเส้นทางเดินได้ชั่วคราว',
       metadataDescription: (name) => `สำรวจไกด์ ประสบการณ์ บทความ และเซสชันสำหรับ${name}`,
     },
     experiences: {

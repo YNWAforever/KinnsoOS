@@ -58,7 +58,7 @@ function publication(value: unknown): WalkPublication | null {
 }
 
 /** Anonymous approved-publication read. No actor, cookie or service key is involved. */
-async function readPublication(plan: PilotPlan, env: Environment, transport: typeof fetch): Promise<WalkPublication | null> {
+export async function readApprovedPublication(plan: PilotPlan, env: Environment, transport: typeof fetch): Promise<WalkPublication | null> {
   const target = backendTarget(env);
   if (!target) return null;
   const response = await transport(new URL('/rest/v1/rpc/get_kinnso_walk_publication', target.origin), {
@@ -80,6 +80,31 @@ async function configuredWalk(plan: PilotPlan, reference: string, env: Environme
 
 const reviewed = (plan: PilotPlan): WalkResult => ({ state: 'ready', walk: plan, source: 'reviewed' });
 
+export type DestinationWalkResult =
+  | { status: 'ready'; walk: Walk }
+  | { status: 'empty' | 'unavailable' };
+
+/** A destination page only composes the walk whose approval names that destination. */
+export async function readWalkForDestination(
+  destinationSlug: string,
+  plan: PilotPlan,
+  env: Environment,
+  transport: typeof fetch = fetch,
+): Promise<DestinationWalkResult> {
+  if (typeof destinationSlug !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/.test(destinationSlug)) return { status: 'empty' };
+  try {
+    const approved = await readApprovedPublication(plan, env, transport);
+    if (!approved || approved.walkId !== plan.id || approved.locale !== plan.locale) return { status: 'empty' };
+    if (approved.destinationSlug !== destinationSlug) return { status: 'empty' };
+    const guide = await readPublicGuidePage(approved.guideId, env, transport);
+    if (guide?.kind !== 'itinerary' || guide.version !== approved.guideVersion) return { status: 'empty' };
+    const walk = publishedWalk(plan, guide);
+    return walk ? { status: 'ready', walk } : { status: 'empty' };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
 /**
  * Operations-approved binding first. An unapproved, stale or withdrawn binding falls
  * back to the reviewed pilot rather than presenting unreviewed creator content.
@@ -89,7 +114,7 @@ export async function readPilotWalk(plan: PilotPlan, env: Environment, transport
   const localReference = env.KINNSO_ENVIRONMENT === 'local' ? env[plan.guideEnv]?.trim() : '';
   try {
     if (localReference) return await configuredWalk(plan, localReference, env, transport);
-    const approved = await readPublication(plan, env, transport);
+    const approved = await readApprovedPublication(plan, env, transport);
     if (!approved || approved.walkId !== plan.id || approved.locale !== plan.locale) return reviewed(plan);
     const guide = await readPublicGuidePage(approved.guideId, env, transport);
     const walk = guide?.kind === 'itinerary' && guide.version === approved.guideVersion ? publishedWalk(plan, guide) : null;

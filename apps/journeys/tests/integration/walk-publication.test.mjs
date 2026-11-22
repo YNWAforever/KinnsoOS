@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {admin, anonymous, fixture} from './local-fixtures.mjs';
 import {enabledPilotPlan} from '../../lib/walks/plans.ts';
-import {readPilotWalk} from '../../lib/walks/published-walk.ts';
+import {readPilotWalk, readWalkForDestination} from '../../lib/walks/published-walk.ts';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
 const ok = async promise => { const r = await promise; assert.equal(r.error, null, JSON.stringify(r.error)); return r.data; };
@@ -63,6 +63,10 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} operations approval publ
     assert.equal(approvedWalk.state, 'ready'); assert.equal(approvedWalk.source, 'approved');
     assert.equal(approvedWalk.walk.credit.name, first.snapshot.creator.name);
     assert.deepEqual(approvedWalk.walk.stops.map(stop => stop.name), stops.map(stop => stop.title));
+    const destinationWalk = await readWalkForDestination(destinationSlug, plan, readEnv);
+    assert.equal(destinationWalk.status, 'ready');
+    assert.equal(destinationWalk.walk.credit.guideId, guideId);
+    assert.deepEqual(await readWalkForDestination('another-destination', plan, readEnv), {status:'empty'});
 
     for (const [patch, code] of [
       [{guideVersion:first.snapshot.version + 1}, 'guide_version_stale'],

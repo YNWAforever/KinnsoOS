@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { DestinationWalkEntry } from '../walks/DestinationWalk';
+import { DestinationWalk, DestinationWalkEntry } from '../walks/DestinationWalk';
+import type { DestinationWalkSection } from '../walks/destination-walks.ts';
 import type { Walk } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
@@ -21,6 +22,13 @@ function Cards<T>({
   if (section.status === 'unavailable') return <SectionUnavailable message={unavailable} />;
   if (section.status === 'ready') return <ul>{section.items.map((item, index) => <li key={index}>{render(item)}</li>)}</ul>;
   return null;
+}
+
+function WalkSection({ walk, heading, unavailable }: { walk: DestinationWalkSection; heading: string; unavailable: string }) {
+  if (walk.status === 'omitted' || walk.status === 'empty') return null;
+  return <section><h2>{heading}</h2>
+    {walk.status === 'ready' ? <DestinationWalk plan={walk.walk} /> : <p role="alert">{unavailable}</p>}
+  </section>;
 }
 
 function RelatedSection<T>({
@@ -113,6 +121,7 @@ export function PublicDestinationDetail({
         <h1>{destination.name}</h1>
         {destination.description && <p>{destination.description}</p>}
       </article>
+      <WalkSection walk={related.walk} heading={labels.destinations.walkHeading} unavailable={labels.destinations.walkUnavailable} />
       <RelatedSection heading={labels.destinations.guidesHeading} section={related.guides} unavailable={labels.common.unavailable} render={guide => (
           <Link className="public-content-link" href={`/${locale}/g/${guide.id}`} lang="">{guide.title}</Link>
         )} />
