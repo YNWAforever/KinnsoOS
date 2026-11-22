@@ -26,7 +26,7 @@ export default async function WalkPage(props: Props) {
   return <main className="k-page">
     <nav aria-label="目的地"><Link className="k-text-btn" href={`/${locale}/destinations`}>← 目的地</Link></nav>
     <h1>{plan.locale === 'zh-hk' ? '西九文化區' : '台北信義區'}</h1>
-    {result.state === 'ready' ? <><DestinationWalk plan={result.walk} /><WalkTripCopy walk={result.walk} tripsHref={`/${locale}/trips`} /></> : <p role="alert">暫時未能載入路線。<a className="public-content-link" href={`/${locale}/walks/${plan.id}`}>重新載入</a></p>}
+    {result.state === 'ready' ? <><DestinationWalk plan={result.walk} /><WalkTripCopy walk={result.walk} tripsHref={`/${locale === 'en' ? 'en' : 'zh-HK'}/trips`} /></> : <p role="alert">暫時未能載入路線。<a className="public-content-link" href={`/${locale}/walks/${plan.id}`}>重新載入</a></p>}
     {result.state === 'ready' && <Link className="k-btn" href={`/${locale}/walks/${plan.id}/shop-preview`}>預覽分店消息</Link>}
     {capabilities(process.env).creator.mode === 'connected' && <Link className="k-btn" href="/zh-HK/studio/guides/new">創作自己的步行路線</Link>}
   </main>;
