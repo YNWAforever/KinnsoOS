@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { trackWalkEvent } from '../telemetry/pilot-client'
 import { clearWalkCompletion, markWalkComplete } from './device-walks'
 import { StopNote } from './StopNote'
+import { clearWalkNotes } from './stop-notes'
 import { VisitorNote } from './VisitorNote'
 import type { Walk } from './plans'
 
@@ -66,6 +67,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
             if (stopKey?.startsWith(`${key}:`)) localStorage.removeItem(stopKey)
           }
           localStorage.removeItem(key)
+          clearWalkNotes(localStorage, plan.id)
           clearWalkCompletion(localStorage, plan.id)
         }
         if (action === 'mark' && stopId) {
