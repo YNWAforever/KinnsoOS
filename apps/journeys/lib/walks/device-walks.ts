@@ -46,11 +46,21 @@ export function savedWalkEntries(plans: readonly Plan[], get: (key: string) => s
 
 /** Removes the generation and every stop key, including stops from earlier publications. */
 export function removeSavedWalk(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>, walkId: string) {
-  const key = walkStorageKey(walkId);
+  clearStopKeys(storage, walkId);
+  try { storage.removeItem(walkStorageKey(walkId)); } catch { /* A blocked store keeps whatever it hides. */ }
+}
+
+/** Keeps the saved walk but clears its visits, so a traveller can walk the route again. */
+export function resetSavedWalk(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>, walkId: string) {
+  clearStopKeys(storage, walkId);
+}
+
+function clearStopKeys(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>, walkId: string) {
+  const prefix = `${walkStorageKey(walkId)}:`;
   const doomed: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const name = storage.key(i);
-    if (name && (name === key || name.startsWith(`${key}:`))) doomed.push(name);
+    if (name?.startsWith(prefix)) doomed.push(name);
   }
   for (const name of doomed) storage.removeItem(name);
 }

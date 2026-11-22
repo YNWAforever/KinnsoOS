@@ -34,6 +34,12 @@ test('a saved walk appears on the hub with its progress and can be removed', asy
   await expect(page.getByText('已到訪 0 / 1 站')).toBeVisible();
   await expect(page.getByRole('link',{name:'繼續這條路線'}).first()).toHaveAttribute('href','/zh-HK/walks/west-kowloon-waterfront');
   await expect(page.getByRole('heading',{name:'從捷運走到台北 101'})).toBeVisible(); await expect(page.getByText('台北',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'重新開始這條路線'}).first().click();
+  await expect(page.getByText('已重設進度，可重新出發。')).toBeVisible();
+  await expect(page.getByText('已到訪 0 / 3 站')).toBeVisible();
+  await expect(page.getByText('下一站：M+')).toBeVisible();
+  expect(await page.evaluate(()=>localStorage.getItem('kinnso:walk:v1:west-kowloon-waterfront'))).toBe('generation-1');
+  expect(await page.evaluate(()=>localStorage.getItem('kinnso:walk:v1:west-kowloon-waterfront:m-plus'))).toBeNull();
   await page.getByRole('button',{name:'移除已儲存路線'}).first().click();
   await page.getByRole('button',{name:'確認移除'}).click();
   await expect(page.getByRole('heading',{name:'西九海濱散步路線'})).toHaveCount(0);

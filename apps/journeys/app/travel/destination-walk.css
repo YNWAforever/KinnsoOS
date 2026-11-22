@@ -5,6 +5,8 @@
 .os-shop-note { margin-block: .75rem; border-inline-start: 3px solid var(--green); padding: .65rem .9rem; background: var(--sand); overflow-wrap: anywhere; }
 .os-shop-note small { display: block; margin-top: .35rem; }
 .os-shop-note p { white-space: pre-line; }
+.os-walk-complete { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-block: .5rem 1rem; padding: .75rem 1rem; border-radius: .75rem; background: var(--lime); color: var(--ink); font-weight: 600; }
+.os-walk-complete a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px; }
 .os-walk-share { display: grid; gap: .5rem; margin-block: .5rem 1rem; max-width: 40rem; }
 .os-walk-share button { min-height: 44px; justify-self: start; }
 .os-walk-share p { margin: 0; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { walkProgress, savedWalkEntries, removeSavedWalk, walkStorageKey } from '../lib/walks/device-walks.ts';
+import { walkProgress, savedWalkEntries, removeSavedWalk, resetSavedWalk, walkStorageKey } from '../lib/walks/device-walks.ts';
 
 const plan = { id:'west-kowloon-waterfront', title:'西九海濱散步路線', locale:'zh-hk',
   stops:[{id:'m-plus',name:'M+'},{id:'art-park',name:'藝術公園'},{id:'palace-museum',name:'故宮',reviewedId:'palace-reviewed'}] };
@@ -37,6 +37,19 @@ test('the hub lists saved walks only and removing one clears its whole prefix', 
   };
   removeSavedWalk(removable, plan.id);
   assert.deepEqual(Object.keys(data).sort(), ['kinnso:walk:v1:other-stop:unrelated', walkStorageKey(second.id)]);
+});
+
+test('restarting a walk clears its visits but keeps the saved route', () => {
+  const data = {[key]:'g1', [`${key}:m-plus`]:'g1', [`${key}:palace-reviewed`]:'g1', [walkStorageKey('another-walk')]:'g2'};
+  const removable = {
+    keys:Object.keys(data),
+    get length(){return this.keys.length},
+    key(index){return this.keys[index] ?? null},
+    removeItem(name){this.keys=this.keys.filter(key => key !== name); delete data[name]},
+  };
+  resetSavedWalk(removable, plan.id);
+  assert.deepEqual(Object.keys(data).sort(), [walkStorageKey('another-walk'), key]);
+  assert.deepEqual(walkProgress(plan, store(data)), progress(true, 0, false, 'M+'));
 });
 
 test('a blocked device store hides progress instead of breaking the page', () => {
