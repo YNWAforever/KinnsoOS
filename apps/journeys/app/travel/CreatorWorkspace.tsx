@@ -13,6 +13,7 @@ import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DraftPay
 import { PLATFORMS } from '../../lib/creators/handles';
 import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import {CreatorCollaborationTasks} from './CreatorCollaborationTasks';
+import {CreatorWalkRoutes} from './CreatorWalkRoutes';
 import {WorkspaceServiceState} from './WorkspaceServiceState';
 import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
 import {publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved} from '../../lib/creators/editor-operations';
@@ -47,7 +48,7 @@ export function CreatorWorkspace({ path, actorId, enabled }: { path: string; act
  const editor = path === 'studio/guides/new' || path === 'studio/adventures/new' || path.endsWith('/edit');
  const unpublished = progress.profilePublished === false;
  const showConfirm = unpublished && confirmOpen;
-  return editor ? <CreatorEditor key={path} path={path} actorId={actorId}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and confirm creator profile','核對並確認創作者檔案')}</button>)}<CreatorOnboarding progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorGuides hidden={showConfirm}/></>;
+  return editor ? <CreatorEditor key={path} path={path} actorId={actorId}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and confirm creator profile','核對並確認創作者檔案')}</button>)}<CreatorOnboarding progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm}/></>;
 }
 
 function CreatorOnboarding({ progress, onDone, open = true }: { progress: CreatorProgress; onDone: () => void; open?: boolean }) {
