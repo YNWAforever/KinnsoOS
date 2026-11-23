@@ -10,7 +10,9 @@ Two synthetic routes are seeded on that project so the loop can be verified end 
 - One published, three-stop Chinese guide per market authored by a synthetic creator named `Kinnso 合成示範路線`.
 - One approved publication per walk, attributed to an existing operations admin membership.
 
-The preview deploy carries `KINNSO_DESTINATION_WALKS=true`, both market flags and `KINNSO_WALK_SHOP_NOTES=true` through `apps/journeys/.env.pilot`, which also allows the shared origin explicitly (`KINNSO_PILOT_ALLOW_SHARED=true`).
+The preview deploy carries `KINNSO_DESTINATION_WALKS=true`, both market flags, `KINNSO_WALK_SHOP_NOTES=true` and the capability allow-list (`auth,catalog,trips,bookmarks,creator,merchant,ops,pilot,notifications,telemetry,conversation`) through `apps/journeys/.env.pilot`, which also allows the shared origin explicitly (`KINNSO_PILOT_ALLOW_SHARED=true`). Without the allow-list the operations API correctly reports `503 UNAVAILABLE`.
+
+The hosted operations cycle was verified in a browser against this deployment: sign in as a synthetic admin reviewer, revoke the synthetic walk (the public route immediately falls back to the reviewed pilot), then approve it again through the same form (the credited creator version returns). Reviewer credentials live only in the private network folder.
 
 Acceptance on the protected preview:
 
