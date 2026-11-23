@@ -23,11 +23,16 @@ export async function GET(request: Request) {
     const result = await readPilotWalk(plan, process.env);
     if (result.state === 'unavailable') return failure('UNAVAILABLE', 503);
     if (result.state !== 'ready') continue;
-    walks.push({walkId:plan.id, title:result.walk.title, stops:result.walk.stops.map(stop => ({id:stop.id, name:stop.name}))});
-    for (const [index, stop] of result.walk.stops.entries()) {
-      if (links.some(link => link.walkId === plan.id && link.stopId === stop.id)) {
-        previews.push({walkId:plan.id, stopId:stop.id, title:result.walk.title, position:index+1, name:stop.name, detail:stop.detail});
-      }
+    const stops = result.walk.stops.map((stop, index) => ({
+      stop, index,
+      // Approved routes rename stops to snapshot identities; the reviewed stop id stays the link key.
+      reviewedId: stop.reviewedId ?? (plan.stops[index]?.name === stop.name ? plan.stops[index].id : null),
+    }));
+    walks.push({walkId:plan.id, title:result.walk.title, stops:stops.map(entry => ({id:entry.reviewedId ?? entry.stop.id, name:entry.stop.name}))});
+    for (const entry of stops) {
+      const link = links.find(candidate => candidate.walkId === plan.id &&
+        (candidate.stopId === entry.stop.id || candidate.stopId === entry.reviewedId));
+      if (link) previews.push({walkId:plan.id, stopId:link.stopId, title:result.walk.title, position:entry.index+1, name:entry.stop.name, detail:entry.stop.detail});
     }
   }
   return reply({ok:true, data:{revision:data.revision, note:data.note, expiresAt:data.expiresAt,
