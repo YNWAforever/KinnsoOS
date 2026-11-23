@@ -6,10 +6,10 @@ stable
 security definer
 set search_path to ''
 as $$
-declare creator_id uuid; result jsonb;
+declare creator uuid; result jsonb;
 begin
-  creator_id := auth.uid();
-  if creator_id is null or not public.kinnso_session_valid() then raise exception 'unauthenticated'; end if;
+  creator := auth.uid();
+  if creator is null or not public.kinnso_session_valid() then raise exception 'unauthenticated'; end if;
   select coalesce(jsonb_agg(jsonb_build_object(
     'walkId', p.walk_id,
     'destinationSlug', p.destination_slug,
@@ -29,7 +29,7 @@ begin
     select max(v.version) as version from public.guide_versions v
     where v.guide_id = g.id and v.withdrawn_at is null
   ) latest on true
-  where g.creator_id = creator_id;
+  where g.creator_id = creator;
   return pg_catalog.jsonb_build_object('walks', result);
 end $$;
 revoke all on function public.get_kinnso_creator_walks() from public, anon, service_role;
