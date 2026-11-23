@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseArgs, walkChecks, verifyLoop} from '../scripts/check-walk-pilot-loop.mjs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {parseArgs, walkChecks, verifyLoop, cookieHeader} from '../scripts/check-walk-pilot-loop.mjs';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
 const approved = '<p>營運已核對創作者版本</p><h1>西九海濱散步路線</h1><p>M+ 博物館</p><a href="/zh-HK/g/11111111-1111-4111-8111-111111111111?adopt=1&amp;flow=11111111-1111-4111-8111-111111111111&amp;version=1">加入我的行程</a>';
@@ -15,11 +18,24 @@ const approvedPages = async url => ({status: 200, text: async () => approvedMark
 test('the acceptance origin must be explicit and remote origins need --pilot', () => {
   assert.throws(() => parseArgs([]), /--origin/);
   assert.deepEqual(parseArgs(['--origin', 'http://127.0.0.1:3511']),
-    {origin: 'http://127.0.0.1:3511', pilot: false, destinations: {}});
+    {origin: 'http://127.0.0.1:3511', pilot: false, destinations: {}, cookieJar: null});
   assert.throws(() => parseArgs(['--origin', 'https://kinnso.example']), /BLOCKED/);
   assert.equal(parseArgs(['--origin', 'https://kinnso.example', '--pilot']).pilot, true);
   assert.deepEqual(parseArgs(['--origin', 'http://localhost:1', '--destinations', 'zh-hk:west-kowloon,zh-tw:xinyi']).destinations,
     {'zh-hk': 'west-kowloon', 'zh-tw': 'xinyi'});
+});
+
+test('preview protection cookies are read only for the requested host', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'kinnso-jar-')), 'jar.txt');
+  writeFileSync(file, [
+    '# Netscape HTTP Cookie File',
+    'preview.example\tFALSE\t/\tTRUE\t0\t_vercel_jwt\ttoken-value',
+    '#HttpOnly_other.example\tFALSE\t/\tTRUE\t0\tother\tignore-me',
+  ].join('\n'), 'utf8');
+  assert.equal(cookieHeader(file, 'preview.example'), '_vercel_jwt=token-value');
+  assert.equal(cookieHeader(file, 'other.example'), 'other=ignore-me');
+  assert.equal(cookieHeader(file, 'missing.example'), '');
+  assert.equal(cookieHeader(null, 'preview.example'), '');
 });
 
 test('walk checks require the approved source, its stops and a credited adoption link', () => {

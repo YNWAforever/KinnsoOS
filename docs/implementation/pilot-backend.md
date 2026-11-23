@@ -1,5 +1,35 @@
 # Standing up the isolated kinnso-os pilot backend
 
+## The existing-project method (used)
+
+A new project is not required. The four walk migrations were applied to the existing designated project (`scryfkefedzuetfdtrvl`) through the Supabase Management API, which this account's token can use for SQL even though it cannot create projects. The migrations are additive: they add walk tables, functions and publication/event support without changing existing editorial tables.
+
+Two synthetic routes are seeded on that project so the loop can be verified end to end:
+
+- `west-kowloon` (`zh-hk`) and `xinyi` (`zh-tw`) destinations, named with `（合成示範路線）`.
+- One published, three-stop Chinese guide per market authored by a synthetic creator named `Kinnso 合成示範路線`.
+- One approved publication per walk, attributed to an existing operations admin membership.
+
+The preview deploy carries `KINNSO_DESTINATION_WALKS=true`, both market flags and `KINNSO_WALK_SHOP_NOTES=true` through `apps/journeys/.env.pilot`, which also allows the shared origin explicitly (`KINNSO_PILOT_ALLOW_SHARED=true`).
+
+Acceptance on the protected preview:
+
+```
+node apps/journeys/scripts/check-walk-pilot-loop.mjs --origin <preview-url> --pilot \
+  --cookie-jar <vercel-cookie-jar> --destinations zh-hk:west-kowloon,zh-tw:xinyi
+```
+
+The cookie jar comes from `vercel curl <path> --deployment <preview> -- --header 'x-vercel-set-bypass-cookie: true' --cookie-jar <file>`. Both markets report `walk=approved destination=composed(...)`.
+
+**Visibility and cleanup.** The synthetic destinations and guides are published rows in the shared project, so they can appear in the editorial app's staging pages while the pilot exists. Cleanup removes the synthetic publications, guides, creators, users, destinations and the short-lived review session; the four walk migrations are additive and can stay.
+
+**Funnel.** Walk events are still refused because the preview runs with `KINNSO_SYNTHETIC_RUN=true`; measuring the funnel needs a non-synthetic staging deployment after consent gating is verified.
+
+## The new-project method (not used)
+
+A new project would require an account token with project-create permission. The automation below remains available for that path.
+
+
 The protected `kinnso-os` preview currently reads the shared Remix-Kinnso database, which does not carry the four walk migrations. This runbook creates a separate Supabase project for the pilot and pushes this repository's full migration history into it, which is what a brand-new project needs: the four walk migrations reference base tables and functions from earlier migrations.
 
 ## The one manual step
