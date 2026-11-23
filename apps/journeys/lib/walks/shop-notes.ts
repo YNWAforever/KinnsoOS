@@ -15,7 +15,9 @@ export async function withShopNotes(walk: Walk, env: Environment, transport: typ
     const rows = await readPublicRows(new URL('/rest/v1/rpc/get_kinnso_walk_shop_notes', target.origin), target.key, transport,
       { p_walk_id: walk.id }, { maxBytes: 32768 });
     const stops = walk.stops.map(stop => {
-      const matches = rows.filter(row => row && typeof row === 'object' && 'stop_id' in row && row.stop_id === stop.id);
+      // An approved route renames stops to snapshot identities; the reviewed stop remains the link key.
+      const keys = [stop.id, stop.reviewedId].filter((key): key is string => typeof key === 'string' && key.length > 0);
+      const matches = rows.filter(row => row && typeof row === 'object' && 'stop_id' in row && keys.includes(row.stop_id as string));
       if (matches.length !== 1) return stop;
       const { branch_name, note, expires_at } = matches[0] as Record<string, unknown>;
       if (typeof branch_name !== 'string' || !branch_name.trim() || branch_name.length > 120 ||
