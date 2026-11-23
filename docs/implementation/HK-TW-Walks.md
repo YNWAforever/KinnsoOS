@@ -60,11 +60,13 @@ Still to come in this phase: the creator route board with per-route funnel and a
 
 ## Phase 6 · shop coverage along a route
 
-The walks view in operations now shows stop coverage for each approved route: linked branches and live shop notes are counted against the route's stop count, with the remaining gaps named (`站點覆蓋 2/3 · 現行消息 1/3 · 1 站未有分店連結 · 1 站已連結但未發布消息`). Counts are clamped to the route's stops, so a stale or impossible count cannot claim coverage. The walk definition supplies the stop count through the reviewed walk list; no schema change was needed. This renders only against a database carrying the walk migrations, so it stays local until the pilot backend exists.
+The walks view in operations now shows stop coverage for each approved route: linked branches and live shop notes are counted against the route's stop count, with the remaining gaps named (`站點覆蓋 2/3 · 現行消息 1/3 · 1 站未有分店連結 · 1 站已連結但未發布消息`). Counts are clamped to the route's stops, so a stale or impossible count cannot claim coverage. The walk definition supplies the stop count through the reviewed walk list; no schema change was needed. This renders against the pilot backend and is available on the protected preview.
 
-Still to come in this phase: the merchant `my stops` surface with note state and audit history, expiry reminders inside the app, and the measured time to a first verified branch update.
+Still to come in this phase: the branch-link audit history and the measured time to a first verified branch update.
 
-The merchant workspace now lists every visible branch's linked route stop in `我的路線站點`: route, stop, note state (`現行消息`, `即將到期`, `已過期`, `未發布消息`) and expiry date, with a reminder line for notes that are expiring within seven days or already expired. It reads the existing branch walk-note endpoint once per branch and shows partial-read warnings instead of inventing rows, so an owner sees all branches while a clerk sees only theirs. Like the branch editor, it needs the shop-note migrations and therefore remains local until the pilot backend exists.
+The merchant workspace now lists every visible branch's linked route stop in `我的路線站點`: route, stop, note state (`現行消息`, `即將到期`, `已過期`, `未發布消息`) and expiry date, with a reminder line for notes that are expiring within seven days or already expired. It reads the existing branch walk-note endpoint once per branch and shows partial-read warnings instead of inventing rows, so an owner sees all branches while a clerk sees only theirs.
+
+The shop note loop is verified hosted. A demo merchant linked its branch to the `m-plus` stop through the real RPCs and published a three-day note; the protected preview shows `分店消息` with the branch and note on the Hong Kong walk, and the merchant workspace shows the same row as `即將到期` with its expiry date and reminder. Because an approved route renames stops to snapshot identities, both the public walk and the merchant endpoint now match a link by its reviewed stop id (`reviewedId`), so notes keep working after approval.
 
 ## Phase 7 · the saved walk works without a network
 
