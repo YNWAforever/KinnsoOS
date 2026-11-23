@@ -38,14 +38,16 @@ export function parseArgs(argv) {
   return options;
 }
 
-export function locateToken(explicitFile, env = process.env) {
+export function locateToken(explicitFile, env = process.env, fallbackFile = defaultTokenFile) {
   if (explicitFile) {
     if (!existsSync(explicitFile)) throw new Error(`TOKEN_MISSING: ${explicitFile} does not exist`);
     return readFileSync(explicitFile, 'utf8').trim();
   }
   if (env.SUPABASE_ACCESS_TOKEN) return env.SUPABASE_ACCESS_TOKEN.trim();
-  if (existsSync(defaultTokenFile)) return readFileSync(defaultTokenFile, 'utf8').trim();
-  throw new Error(`TOKEN_MISSING: save a personal access token to ${defaultTokenFile} or set SUPABASE_ACCESS_TOKEN`);
+  if (existsSync(fallbackFile)) return readFileSync(fallbackFile, 'utf8').trim();
+  const cliToken = path.join(env.USERPROFILE ?? '', '.supabase', 'access-token');
+  if (env.USERPROFILE && existsSync(cliToken)) return readFileSync(cliToken, 'utf8').trim();
+  throw new Error(`TOKEN_MISSING: save a personal access token to ${fallbackFile}, run supabase login in a terminal, or set SUPABASE_ACCESS_TOKEN`);
 }
 
 export function generatedDatabasePassword() {
@@ -87,8 +89,16 @@ function cliJson(token, args) {
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 export async function plan(options, token) {
-  const orgs = cliJson(token, ['orgs', 'list']);
   const projects = cliJson(token, ['projects', 'list']);
+  let orgs = [];
+  if (!options.orgId) {
+    try {
+      orgs = cliJson(token, ['orgs', 'list']);
+    } catch (error) {
+      const known = projects.map(project => project.organization_id).find(Boolean);
+      throw new Error(`ORGANIZATION_LIST_DENIED: this token cannot list organizations; pass --org-id${known ? ` (existing project belongs to ${known})` : ''}. ${error.message}`);
+    }
+  }
   const org = options.orgId ?? orgs[0]?.id;
   if (!org) throw new Error('NO_ORGANIZATION: create or join a Supabase organization first');
   const name = projects.some(project => project.name === projectName);
@@ -119,7 +129,12 @@ export async function apply(options, token) {
   writeFileSync(path.join(privateDir, 'pilot-db-password.txt'), databasePassword + '\n', {encoding: 'utf8'});
   const created = cli(token, ['projects', 'create', projectName, '--org-id', options.orgId ?? status.target.orgId,
     '--region', options.region, '--db-password', databasePassword]);
-  if (created.status !== 0) throw new Error(created.stderr.trim().split('\n').slice(0, 4).join(' ') || 'project creation failed');
+  if (created.status !== 0) {
+    const detail = created.stderr.trim().split('\n').slice(0, 4).join(' ');
+    throw new Error(/forbidden|permission/i.test(detail)
+      ? `PROJECT_CREATE_FORBIDDEN: this token cannot create projects (${detail}). Run supabase login in a terminal for a full account token, or create the project in the Supabase dashboard and adopt it.`
+      : detail || 'project creation failed');
+  }
   const projects = cliJson(token, ['projects', 'list']);
   const project = projects.find(row => row.name === projectName);
   if (!project) throw new Error('PROJECT_MISSING: the new project is not listed yet; re-run later');
