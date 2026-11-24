@@ -5,9 +5,9 @@ import {walkCoverage} from '../../lib/walks/coverage';
 import {readinessSummary, walkReadiness, type ReadinessKey} from '../../lib/walks/readiness';
 import {publicationGroups} from '../../lib/walks/publications';
 
-type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string;stops?:number}|null};
+type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string;stops?:number;demo?:boolean}|null};
 type Candidate={guideId:string;title:string;version:number;creatorName:string;city:string|null;publishedAt:string|null};
-type ReviewedWalk={walkId:string;title:string;articleSlug:string;locale:string};
+type ReviewedWalk={walkId:string;title:string;articleSlug:string;locale:string;demo?:boolean};
 type WalkMetric={walkId:string;views:number;sessions:number;saves:number;firstStops:number;completed:number;tripCopies:number};
 type Payload={publications:Publication[];candidates:Candidate[];reviewedWalks:ReviewedWalk[];metrics:{day:string;walks:WalkMetric[]}};
 
@@ -84,6 +84,7 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
       return <li key={row.id}>
      <p><strong>{row.walkId}</strong> · {row.destinationSlug} · {row.locale} · {t('version '+row.guideVersion,'第 '+row.guideVersion+' 版')} · {row.status} · {t('linked branches','已連結分店')} {row.linkedBranches} · {t('live notes','現行消息')} {row.liveNotes}</p>
      {row.reviewed&&<p>{t('Reviewed route','已審核示範路線')} · {row.reviewed.title} · {t('article','文章')} {row.reviewed.articleSlug}</p>}
+     {row.reviewed?.demo&&<p role="status">{t('Demo content, not verified on the ground.','合成示範內容，未經真實現場核對。')}</p>}
      {(()=>{const coverage=walkCoverage({stops:row.reviewed?.stops??3,linkedBranches:row.linkedBranches,liveNotes:row.liveNotes});
        return <p className="os-coverage">{t('Stop coverage','站點覆蓋')} {coverage.linked}/{coverage.total} · {t('live notes','現行消息')} {coverage.live}/{coverage.total}
          {coverage.gaps>0&&` · ${t(coverage.gaps+' stops without a branch',coverage.gaps+' 站未有分店連結')}`}

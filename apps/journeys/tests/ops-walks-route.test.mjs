@@ -45,6 +45,7 @@ test('the operations walk read merges live approvals, reviewed route readiness a
   assert.equal(h.calls.length, 2);
   assert.equal(body.data.publications[0].reviewed.title, '西九海濱散步路線');
   assert.equal(body.data.publications[0].reviewed.articleSlug, 'kj-tips-must-go-hong-kong-west-kowloon-cultural-district');
+  assert.equal(body.data.publications[0].reviewed.demo, false);
   assert.deepEqual(body.data.publications[0].linkedBranches, 1);
   assert.deepEqual(body.data.metrics, metrics);
   assert.deepEqual(body.data.reviewedWalks.map(row => row.walkId).sort(), ['west-kowloon-waterfront','xinyi-taipei-101']);

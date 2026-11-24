@@ -16,10 +16,10 @@ export async function GET(request: Request) {
   const data = walks.data as {publications?:{walkId:string}[]};
   const publications = (data.publications ?? []).map(row => {
     const plan = reviewedPlan(row.walkId);
-    return {...row, reviewed: plan ? {title:plan.title, articleSlug:plan.slug} : null};
+    return {...row, reviewed: plan ? {title:plan.title, articleSlug:plan.slug, demo:Boolean(plan.demo)} : null};
   });
   return reply({ok:true, data:{...data, publications,
-    reviewedWalks:enabledPilotPlans().map(plan => ({walkId:plan.id, title:plan.title, articleSlug:plan.slug, locale:plan.locale, stops:plan.stops.length})),
+    reviewedWalks:enabledPilotPlans().map(plan => ({walkId:plan.id, title:plan.title, articleSlug:plan.slug, locale:plan.locale, stops:plan.stops.length, demo:Boolean(plan.demo)})),
     metrics:metrics.data}});
 }
 
