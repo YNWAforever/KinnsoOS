@@ -64,7 +64,7 @@ export function PublicDestinationIndex({
 }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
-  const routeCount = walk ? enabledPilotPlans().length : 0;
+  const routeCount = enabledPilotPlans().length;
   return (
     <main className="k-page">
       <p>{labels.destinations.eyebrow}</p>
