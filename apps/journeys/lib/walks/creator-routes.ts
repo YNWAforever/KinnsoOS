@@ -13,10 +13,21 @@ export type CreatorWalkRow = {
   stale: boolean;
 };
 
+export type CreatorWalkMetric = {
+  walkId: string;
+  views: number;
+  sessions: number;
+  saves: number;
+  firstStops: number;
+  completed: number;
+  tripCopies: number;
+};
+
 export type CreatorWalkItem = CreatorWalkRow & {
   title: string;
   state: 'live' | 'fallsBack' | 'revoked';
   href: string | null;
+  metrics: CreatorWalkMetric | null;
 };
 
 const rowShape = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -46,12 +57,29 @@ export function creatorWalkRows(value: unknown): CreatorWalkRow[] | null {
 }
 
 /** One plain state per row so the studio never claims a route is live while it falls back. */
-export function creatorWalkItems(rows: CreatorWalkRow[]): CreatorWalkItem[] {
+export function creatorWalkItems(rows: CreatorWalkRow[], metrics: CreatorWalkMetric[] = []): CreatorWalkItem[] {
+  const byWalk = new Map(metrics.map(metric => [metric.walkId, metric]));
   return rows.map(row => {
     const plan = reviewedPlan(row.walkId);
     const sameRoute = plan?.locale === row.locale;
     return {...row, title: sameRoute ? plan.title : row.walkId,
       state: row.status === 'revoked' ? 'revoked' : row.stale ? 'fallsBack' : 'live',
-      href: sameRoute ? `/${row.locale}/walks/${row.walkId}` : null};
+      href: sameRoute ? `/${row.locale}/walks/${row.walkId}` : null,
+      metrics: byWalk.get(row.walkId) ?? null};
   });
+}
+
+/** Validates the metrics array; a malformed entry drops the whole payload rather than mixing days. */
+export function creatorWalkMetrics(value: unknown): CreatorWalkMetric[] | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const rows: CreatorWalkMetric[] = [];
+  for (const entry of value) {
+    if (!rowShape(entry)) return null;
+    const counts = ['views', 'sessions', 'saves', 'firstStops', 'completed', 'tripCopies'].map(name => entry[name]);
+    if (typeof entry.walkId !== 'string' || !/^[a-z0-9-]{1,80}$/.test(entry.walkId)) return null;
+    if (!counts.every(count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) return null;
+    rows.push({walkId: entry.walkId, views: counts[0] as number, sessions: counts[1] as number, saves: counts[2] as number,
+      firstStops: counts[3] as number, completed: counts[4] as number, tripCopies: counts[5] as number});
+  }
+  return rows;
 }

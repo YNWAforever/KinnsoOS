@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
 import {walkCoverage} from '../../lib/walks/coverage';
+import {readinessSummary, walkReadiness, type ReadinessKey} from '../../lib/walks/readiness';
 
 type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string;stops?:number}|null};
 type Candidate={guideId:string;title:string;version:number;creatorName:string;city:string|null;publishedAt:string|null};
@@ -70,16 +71,23 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
    {message&&<p role="status">{message}</p>}
    <h3>{t('Approvals','已核對路線')}</h3>
    {data.publications.length===0?<p>{t('No walk has been approved yet.','暫未核對任何路線。')}</p>:<ul>
-    {data.publications.map(row=><li key={row.id}>
+    {data.publications.map(row=>{
+      const metric=data.metrics.walks.find(item=>item.walkId===row.walkId);
+      const readiness=walkReadiness({status:row.status,stale:row.stale,destinationPublished:row.destinationPublished,
+        linkedBranches:row.linkedBranches,liveNotes:row.liveNotes,stops:row.reviewed?.stops??3,views:metric?.views??0});
+      const summary=readinessSummary(readiness);
+      const label=(key:ReadinessKey)=>key==='approved'?t('approved','已核對'):key==='destination'?t('destination published','目的地已發布'):key==='version'?t('current version','版本最新'):key==='coverage'?t('branch coverage','分店覆蓋'):key==='notes'?t('shop note','分店消息'):t('today funnel','今日量度');
+      return <li key={row.id}>
      <p><strong>{row.walkId}</strong> · {row.destinationSlug} · {row.locale} · {t('version '+row.guideVersion,'第 '+row.guideVersion+' 版')} · {row.status} · {t('linked branches','已連結分店')} {row.linkedBranches} · {t('live notes','現行消息')} {row.liveNotes}</p>
      {row.reviewed&&<p>{t('Reviewed route','已審核示範路線')} · {row.reviewed.title} · {t('article','文章')} {row.reviewed.articleSlug}</p>}
      {(()=>{const coverage=walkCoverage({stops:row.reviewed?.stops??3,linkedBranches:row.linkedBranches,liveNotes:row.liveNotes});
        return <p className="os-coverage">{t('Stop coverage','站點覆蓋')} {coverage.linked}/{coverage.total} · {t('live notes','現行消息')} {coverage.live}/{coverage.total}
          {coverage.gaps>0&&` · ${t(coverage.gaps+' stops without a branch',coverage.gaps+' 站未有分店連結')}`}
          {coverage.linkedWithoutLive>0&&` · ${t(coverage.linkedWithoutLive+' linked stops without a live note',coverage.linkedWithoutLive+' 站已連結但未發布消息')}`}</p>})()}
+     <p className="os-readiness">{t('Readiness','準備清單')} {summary.ready}/{summary.total} · {readiness.map(item=>`${label(item.key)} ${item.ok?'✓':'—'}`).join(' · ')}</p>
      {(row.stale||!row.destinationPublished)&&<p role="status">{row.stale?t('Falls back until re-approved: ','需要重新核對：')+(row.staleReason??''):t('Destination is not published.','目的地尚未發布。')}</p>}
      {row.status==='approved'&&<button className="k-btn" disabled={busy} onClick={()=>void send({type:'revoke',walkId:row.walkId,reason:'Operations revoke'})}>{t('Revoke','撤回')}</button>}
-    </li>)}
+    </li>;})}
    </ul>}
    <h3>{t('Measured funnel','量度漏斗')} · {data.metrics.day} UTC</h3>
    {data.metrics.walks.length===0?<p>{t('No consented walk events for this day yet.','此日暫未收到已同意量度的路線事件。')}</p>:<table>

@@ -30,6 +30,10 @@ export function CreatorWalkRoutes({actorId, enabled}: {actorId: string; enabled:
      : walk.state === 'fallsBack'
       ? t('Falls back to the reviewed route until it is approved again.', '目前回到示範內容，重新核對後才會使用你的版本。')
       : t('This approval was revoked.', '此次核對已撤回。')}</p>
+    {walk.state === 'live' && walk.metrics && <p className="os-walk-funnel">{walk.metrics.views === 0
+     ? t('Today: no consented walk events yet.', '今日：暫未收到已同意量度的路線事件。')
+     : t(`Today: ${walk.metrics.views} views · ${walk.metrics.sessions} sessions · ${walk.metrics.saves} saves · ${walk.metrics.completed} completed · ${walk.metrics.tripCopies} trip copies`,
+       `今日：瀏覽 ${walk.metrics.views} · 工作階段 ${walk.metrics.sessions} · 已儲存 ${walk.metrics.saves} · 完成 ${walk.metrics.completed} · 行程副本 ${walk.metrics.tripCopies}`)}</p>}
     {walk.href && <Link href={walk.href}>{t('Open the walk', '開啟路線')}</Link>}
    </li>)}</ul>}
  </section>;

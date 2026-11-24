@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {creatorWalkItems, creatorWalkRows} from '../lib/walks/creator-routes.ts';
+import {creatorWalkItems, creatorWalkMetrics, creatorWalkRows} from '../lib/walks/creator-routes.ts';
 
 const guideId = '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f';
 const row = {walkId: 'west-kowloon-waterfront', destinationSlug: 'west-kowloon', locale: 'zh-hk', status: 'approved',
@@ -34,4 +34,15 @@ test('each row carries one honest state and only known walks link', () => {
   const [unknown] = creatorWalkItems([{...row, walkId: 'not-in-app'}]);
   assert.equal(unknown.title, 'not-in-app');
   assert.equal(unknown.href, null);
+});
+
+test('the creator board receives only valid per-route metrics', () => {
+  const metrics = creatorWalkMetrics([{walkId: 'west-kowloon-waterfront', views: 3, sessions: 2, saves: 1, firstStops: 1, completed: 0, tripCopies: 1}]);
+  assert.ok(metrics);
+  const [item] = creatorWalkItems([row], metrics);
+  assert.equal(item.metrics?.views, 3);
+  assert.equal(creatorWalkItems([row])[0].metrics, null);
+  assert.equal(creatorWalkMetrics(null), null);
+  assert.equal(creatorWalkMetrics([{walkId: 'west-kowloon-waterfront', views: -1, sessions: 0, saves: 0, firstStops: 0, completed: 0, tripCopies: 0}]), null);
+  assert.equal(creatorWalkMetrics([{walkId: 'Bad Id', views: 1, sessions: 0, saves: 0, firstStops: 0, completed: 0, tripCopies: 0}]), null);
 });
