@@ -3,6 +3,7 @@ import {object, uuid} from '../../../../lib/api/validation';
 import {enabledPilotPlan} from '../../../../lib/walks/plans';
 import {readPilotWalk} from '../../../../lib/walks/published-walk';
 import {shopNotesEnabled} from '../../../../lib/walks/shop-notes';
+import {noteHistoryRows} from '../../../../lib/walks/merchant-stops';
 
 type Link = {walkId:string; stopId:string};
 
@@ -13,8 +14,15 @@ export async function GET(request: Request) {
   const q = new URL(request.url).searchParams;
   const merchant = q.get('merchantId'), branch = q.get('branchId');
   if (!uuid(merchant) || !uuid(branch)) return failure('INVALID', 400);
-  const {data, error} = await ctx.client.rpc('get_kinnso_branch_visitor_note', {p_merchant_id:merchant, p_branch_id:branch});
-  if (error) return backendFailure(error);
+  const [noteResult, historyResult] = await Promise.all([
+    ctx.client.rpc('get_kinnso_branch_visitor_note', {p_merchant_id:merchant, p_branch_id:branch}),
+    ctx.client.rpc('get_kinnso_walk_note_history', {p_merchant_id:merchant, p_branch_id:branch}),
+  ]);
+  if (noteResult.error) return backendFailure(noteResult.error);
+  if (historyResult.error) return backendFailure(historyResult.error);
+  const history = noteHistoryRows((historyResult.data as {history?: unknown} | null)?.history);
+  if (!history) return failure('UNAVAILABLE', 503);
+  const data = noteResult.data;
   const links: Link[] = data.links;
   const walks = [], previews = [];
   for (const locale of ['zh-hk','zh-tw']) {
@@ -35,7 +43,7 @@ export async function GET(request: Request) {
       if (link) previews.push({walkId:plan.id, stopId:link.stopId, title:result.walk.title, position:entry.index+1, name:entry.stop.name, detail:entry.stop.detail});
     }
   }
-  return reply({ok:true, data:{revision:data.revision, note:data.note, expiresAt:data.expiresAt,
+  return reply({ok:true, data:{revision:data.revision, note:data.note, expiresAt:data.expiresAt, history,
     previews, link:links[0] ?? null, available:walks}});
 }
 

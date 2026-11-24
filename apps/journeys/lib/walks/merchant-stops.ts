@@ -18,3 +18,26 @@ export function stopsSummary(rows: readonly MerchantStopRow[]) {
   return {live: count('live'), expiring: count('expiring'), expired: count('expired'), none: count('none'),
     reminders: count('expiring') + count('expired')};
 }
+
+export type WalkNoteAction = 'linkWalkStop' | 'unlinkWalkStop' | 'updateVisitorNote';
+export type WalkNoteHistoryRow = {action: WalkNoteAction; reason: string | null; at: string};
+
+export function walkNoteAction(value: unknown): WalkNoteAction | null {
+  return value === 'linkWalkStop' || value === 'unlinkWalkStop' || value === 'updateVisitorNote' ? value : null;
+}
+
+/** Validates the branch history payload; an unknown action is dropped rather than shown. */
+export function noteHistoryRows(value: unknown): WalkNoteHistoryRow[] | null {
+  if (!Array.isArray(value) || value.length > 20) return null;
+  const rows: WalkNoteHistoryRow[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const action = walkNoteAction((entry as {action?: unknown}).action);
+    const reason = (entry as {reason?: unknown}).reason;
+    const at = (entry as {at?: unknown}).at;
+    if (!action || (reason !== null && typeof reason !== 'string')) return null;
+    if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) return null;
+    rows.push({action, reason: typeof reason === 'string' ? reason.slice(0, 240) : null, at});
+  }
+  return rows;
+}

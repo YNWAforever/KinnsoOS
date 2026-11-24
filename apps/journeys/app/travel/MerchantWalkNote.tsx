@@ -8,7 +8,8 @@ type Branch = {id:string; name:string};
 type Note = {revision:number; note:string|null; expiresAt:string|null};
 type WalkOption = {walkId:string; title:string; stops:{id:string; name:string}[]};
 type Link = {walkId:string; stopId:string};
-type BranchNote = Note & {previews:ShopStop[]; link:Link|null; available:WalkOption[]};
+type BranchNote = Note & {previews:ShopStop[]; link:Link|null; available:WalkOption[];
+  history:{action:'linkWalkStop'|'unlinkWalkStop'|'updateVisitorNote'; reason:string|null; at:string}[]};
 const endpoint = '/api/merchant/walk-note';
 const cityInput = (iso:string|null) => iso ? new Date(Date.parse(iso) + 8 * 3600000).toISOString().slice(0,16) : '';
 
@@ -105,5 +106,14 @@ function BranchEditor({actorId, merchantId, branch, onLockChange}: {actorId:stri
       {saved.note && <button type="button" className="k-btn" disabled={saving || uncertain || error === 'CONFLICT'} onClick={()=>void save(true)}>{t('Remove published update','移除已發佈消息')}</button>}</div>
     </form>}
     {message && <p role="status">{message}</p>}
+    {saved && <div className="os-walk-history"><h3>{t('Branch update history','分店消息紀錄')}</h3>
+      {saved.history.length === 0 ? <p>{t('No link or note changes recorded yet.','暫未記錄連結或消息變更。')}</p>
+        : <ul>{saved.history.map((row,index)=><li key={row.at+row.action+index}>
+          {row.action==='linkWalkStop' ? t('Stop linked','已連結站點')
+            : row.action==='unlinkWalkStop' ? t('Stop link removed','已解除站點連結')
+              : t('Visitor note updated','已更新分店消息')}
+          {' · '}<time dateTime={row.at}>{new Date(row.at).toLocaleString(locale)}</time>
+        </li>)}</ul>}
+    </div>}
   </>;
 }
