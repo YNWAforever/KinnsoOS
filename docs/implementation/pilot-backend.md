@@ -25,7 +25,7 @@ The cookie jar comes from `vercel curl <path> --deployment <preview> -- --header
 
 **Visibility and cleanup.** The synthetic destinations and guides are published rows in the shared project, so they can appear in the editorial app's staging pages while the pilot exists. Cleanup removes the synthetic publications, guides, creators, users, destinations and the short-lived review session; the four walk migrations are additive and can stay.
 
-**Funnel.** Walk events are still refused because the preview runs with `KINNSO_SYNTHETIC_RUN=true`; measuring the funnel needs a non-synthetic staging deployment after consent gating is verified.
+**Funnel.** The synthetic preview keeps its events refused, but measurement no longer needs a new project: a second protected preview is deployed from `apps/journeys/.env.staging`, which sets `KINNSO_SYNTHETIC_RUN=false`, `KINNSO_WALK_ROUTE=true`, the telemetry capability and the project secret key. The walk page offers the measurement choice itself, so a consented `walk_viewed` is recorded while a visit without consent is not. Verified by watching `get_kinnso_walk_metrics` move from 0 to 1 for the consented browser and stay unchanged for the control.
 
 ## The new-project method (not used)
 
@@ -93,9 +93,9 @@ If project creation or the migration push fails, the script stops and prints onl
 ## After provisioning
 
 1. Dry-run the isolated preview deploy: `vercel.cmd env run … -- node shared-pilot-preview.cjs deploy <staged source> --pilot-env apps/journeys/.env.pilot --dry-run`. The bindings must show the new backend host and `KINNSO_DESTINATION_WALKS=true`, with no deployment.
-2. Seed the pilot content against that backend. The seed script currently refuses any target that is not an isolated local container, so it needs a guarded pilot mode before this step; that is the next piece of work.
+2. Seed the pilot content against that backend with the guarded pilot mode (`KINNSO_PILOT_SEED` and `KINNSO_PILOT_ALLOW_REMOTE` plus the declared ref); it refuses any other remote target.
 3. Deploy the protected preview and run `scripts/check-walk-pilot-loop.mjs --origin <preview> --pilot` for both markets.
-4. The walk funnel cannot be recorded while the preview runs with `KINNSO_SYNTHETIC_RUN=true`; measuring it needs a non-synthetic staging deployment.
+4. The walk funnel is measured from the separate staging preview (`KINNSO_SYNTHETIC_RUN=false`, `KINNSO_WALK_ROUTE=true`), not from the synthetic preview.
 
 ## Safety
 
