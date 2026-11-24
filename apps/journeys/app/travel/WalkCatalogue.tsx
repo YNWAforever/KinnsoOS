@@ -9,7 +9,7 @@ import { clearWalkNotes, noteCount } from '../../lib/walks/stop-notes';
 import { accountWalkPlans, readAccountWalkIds, syncSavedWalk } from '../../lib/walks/account-saves';
 
 type HubStop = { id: string; name: string; reviewedId?: string };
-type HubWalk = { id: string; title: string; market: string; href: string; stops: HubStop[] };
+type HubWalk = { id: string; title: string; market: string; destination?: string; href: string; stops: HubStop[] };
 type Entry = ReturnType<typeof savedWalkEntries>[number];
 
 const dateText = (iso: string | null) => iso ? `完成於 ${iso.slice(0, 10)}` : '';
@@ -76,7 +76,7 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
       {entries.length === 0
         ? <p>此裝置暫未儲存路線。開啟一條路線並儲存後，會在此顯示進度。</p>
         : <ul className="os-saved-walks">{entries.map(({ plan, visited, total, complete, nextStop }) => <li key={plan.id}>
-          <p className="os-saved-market">{walks.find(walk => walk.id === plan.id)?.market}</p>
+          <p className="os-saved-market">{walks.find(walk => walk.id === plan.id)?.market}{walks.find(walk => walk.id === plan.id)?.destination ? ' · ' + walks.find(walk => walk.id === plan.id)?.destination : ''}</p>
           <h3><Link href={walks.find(walk => walk.id === plan.id)?.href ?? '#'}>{plan.title}</Link></h3>
           <p role="status">{complete ? '已走完整條路線' : `已到訪 ${visited} / ${total} 站`}</p>
           {nextStop && <p>下一站：{nextStop}</p>}
@@ -97,14 +97,14 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
       <h2 id="account-walks-heading">帳戶已儲存路線</h2>
       <p>來自你的帳戶；此裝置尚未儲存，開啟後可儲存離線副本。</p>
       <ul className="os-saved-walks">{accountRoutes.map(walk => <li key={walk.id}>
-        <p className="os-saved-market">{walk.market}</p>
+        <p className="os-saved-market">{walk.market}{walk.destination ? ` · ${walk.destination}` : ''}</p>
         <h3><Link href={walk.href}>{walk.title}</Link></h3>
       </li>)}</ul>
     </section>}
     {kit && walks.length > 0 && <section aria-labelledby="all-walks-heading">
       <h2 id="all-walks-heading">所有路線</h2>
       <ul className="os-walk-catalogue">{walks.map(walk => <li key={walk.id}>
-        <p className="os-saved-market">{walk.market}</p>
+        <p className="os-saved-market">{walk.market}{walk.destination ? ` · ${walk.destination}` : ''}</p>
         {saved.has(walk.id)
           ? <p><strong>{walk.title}</strong></p>
           : <p><Link className="public-content-link" href={walk.href}>{walk.title}</Link></p>}

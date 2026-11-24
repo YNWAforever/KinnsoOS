@@ -41,8 +41,15 @@ test('only an approval naming this destination composes its walk', async () => {
   assert.equal(ready.walk.credit.guideId, guideId);
   assert.equal(ready.walk.credit.version, 2);
   assert.deepEqual(ready.walk.stops.map(stop => stop.name), ['Gallery','Park','Museum']);
-  assert.deepEqual(await readDestinationWalk('another-destination', 'zh-HK', backend, transport()), { status:'empty' });
+  assert.deepEqual(await readDestinationWalk('another-destination', 'zh-HK', backend, transport()), { status:'omitted' });
   assert.deepEqual(await readDestinationWalk(slug, 'en', backend, transport()), { status:'omitted' });
+  process.env.KINNSO_WALK_NETWORK_DEMO = 'true';
+  try {
+    // An enabled plan with another destination still refuses a binding that names a different route.
+    assert.deepEqual(await readDestinationWalk('dadaocheng', 'zh-tw', backend, transport()), { status:'empty' });
+  } finally {
+    delete process.env.KINNSO_WALK_NETWORK_DEMO;
+  }
 });
 
 test('a stale approval, missing approval or failed read never renders the walk', async () => {
@@ -52,6 +59,6 @@ test('a stale approval, missing approval or failed read never renders the walk',
     transport({ '/rest/v1/rpc/get_kinnso_walk_publication': () => Response.json(null) })), { status:'empty' });
   assert.deepEqual(await readDestinationWalk(slug, 'zh-HK', backend,
     transport({ '/rest/v1/rpc/get_kinnso_walk_publication': () => new Response(null, { status:503 }) })), { status:'unavailable' });
-  assert.deepEqual(await readDestinationWalk(slug, 'zh-tw', backend, transport()), { status:'empty' });
+  assert.deepEqual(await readDestinationWalk(slug, 'zh-tw', backend, transport()), { status:'omitted' });
   assert.deepEqual(await readDestinationWalk(slug, 'en', backend, transport()), { status:'omitted' });
 });

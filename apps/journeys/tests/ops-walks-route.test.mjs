@@ -6,6 +6,9 @@ import {transform} from 'esbuild';
 import * as validation from '../lib/api/validation.ts';
 import * as plans from '../lib/walks/plans.ts';
 
+process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
+delete process.env.KINNSO_WALK_NETWORK_DEMO;
+
 const source = await readFile(new URL('../app/api/ops/walks/route.ts', import.meta.url), 'utf8');
 const compiled = await transform(source, {loader:'ts', format:'cjs', target:'es2022'});
 

@@ -17,8 +17,8 @@ type Props = { params: Promise<{ locale: string; walk: string }> };
 
 async function routePlan({ params }: Props) {
   const { locale, walk } = await params;
-  const plan = previewWalk(locale);
-  if (!plan || plan.id !== walk) notFound();
+  const plan = previewWalk(locale, walk);
+  if (!plan) notFound();
   const result = await resolvedWalk(plan);
   if (result.state === 'missing') notFound();
   return { locale, plan, result };
@@ -34,7 +34,7 @@ export default async function WalkPage(props: Props) {
   const measuring = capabilities(process.env).telemetry.mode === 'connected' && process.env.KINNSO_SYNTHETIC_RUN !== 'true';
   return <main className="k-page">
     <nav aria-label="目的地"><Link className="k-text-btn" href={`/${locale}/destinations`}>← 目的地</Link> <Link className="k-text-btn" href={`/${locale}/walks`}>我的路線</Link></nav>
-    <h1>{plan.locale === 'zh-hk' ? '西九文化區' : '台北信義區'}</h1>
+    <h1>{plan.destinationName}</h1>
     <WalkMeasurementConsent enabled={measuring} />
     {result.state === 'ready' && result.source === 'reviewed' && <p>已審核示範路線 · 未連結營運核對的創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && <p>營運已核對創作者版本</p>}

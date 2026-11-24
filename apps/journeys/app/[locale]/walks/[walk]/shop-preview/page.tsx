@@ -7,8 +7,8 @@ import {ShopNoteTrial} from '../../../../../lib/walks/ShopNoteTrial';
 export const metadata = {title:'分店消息預覽',robots:{index:false,follow:false}};
 export default async function ShopPreview({params}: {params:Promise<{locale:string; walk:string}>}) {
   const {locale,walk} = await params;
-  const plan = previewWalk(locale);
-  if (!plan || plan.id !== walk) notFound();
+  const plan = previewWalk(locale, walk);
+  if (!plan) notFound();
   const result = await readPilotWalk(plan,process.env);
   if (result.state === 'missing') notFound();
   return <main className="k-page"><nav><Link href={`/${locale}/walks/${walk}`}>← 返回步行路線</Link></nav>

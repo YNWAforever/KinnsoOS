@@ -1,15 +1,17 @@
 import Link from 'next/link';
 import { cache } from 'react';
 import { authoredLanguage, publicLanguage } from '../seo/public-language';
-import { enabledPilotPlan, type PilotPlan, type Walk } from './plans';
+import { enabledPilotPlans, type PilotPlan, type Walk } from './plans';
 import { readPilotWalk } from './published-walk';
 import { withShopNotes } from './shop-notes';
 import { PilotWalkCard } from './PilotWalkCard';
 import { walkRouteEnabled } from './preview';
 
-export function previewWalk(locale: string) {
+export function previewWalk(locale: string, walkId: string) {
   if (!walkRouteEnabled(process.env)) return null;
-  return enabledPilotPlan(authoredLanguage(locale) ?? '');
+  const language = authoredLanguage(locale);
+  if (!language) return null;
+  return enabledPilotPlans().find(plan => plan.locale === language && plan.id === walkId) ?? null;
 }
 
 export const resolvedWalk = cache(async (plan: PilotPlan) => {

@@ -1,9 +1,32 @@
-const plans = {
-  HK: {
+export type Market = 'HK' | 'TW';
+export type PlanLocale = 'zh-hk' | 'zh-tw';
+
+export type PilotPlan = {
+  market: Market;
+  locale: PlanLocale;
+  slug: string;
+  guideEnv: string;
+  id: string;
+  destinationSlug: string;
+  destinationName: string;
+  title: string;
+  stops: readonly { id: string; name: string; detail: string }[];
+  tip: string;
+  visitorInfo: string;
+  visitorLabel: string;
+  /** Demo routes stay disabled unless the deployment explicitly enables the network demo. */
+  demo?: boolean;
+};
+
+const plans: readonly PilotPlan[] = [
+  {
+    market: 'HK',
     locale: 'zh-hk',
     slug: 'kj-tips-must-go-hong-kong-west-kowloon-cultural-district',
     guideEnv: 'KINNSO_ARTICLE_PILOT_HK_GUIDE',
     id: 'west-kowloon-waterfront',
+    destinationSlug: 'west-kowloon',
+    destinationName: '西九文化區',
     title: '西九海濱散步路線',
     stops: [
       { id: 'm-plus', name: 'M+ 博物館', detail: '從 M+ 外圍出發，沿公共通道欣賞博物館建築。' },
@@ -14,11 +37,33 @@ const plans = {
     visitorInfo: 'https://www.mplus.org.hk/tc/plan-your-visit/',
     visitorLabel: '查看 M+ 參觀資訊',
   },
-  TW: {
+  {
+    market: 'HK',
+    locale: 'zh-hk',
+    slug: 'demo-central-mid-levels',
+    guideEnv: 'KINNSO_ARTICLE_PILOT_HK_CENTRAL_GUIDE',
+    id: 'central-mid-levels-demo',
+    destinationSlug: 'central-mid-levels',
+    destinationName: '中環至半山（合成示範）',
+    title: '中環街市半山散步路線',
+    stops: [
+      { id: 'central-market', name: '中環街市', detail: '由中環街市出發，沿行人天橋往半山方向走。' },
+      { id: 'mid-levels-escalator', name: '中環至半山自動扶梯', detail: '沿自動扶梯旁的步道往上，留意行人指示。' },
+      { id: 'tai-kwun', name: '大館', detail: '抵達大館一帶，在建築群外圍觀察歷史建築。' },
+    ],
+    tip: '此為合成示範路線，未經真實現場核對。',
+    visitorInfo: 'https://www.centralmarket.hk/',
+    visitorLabel: '查看中環街市資訊',
+    demo: true,
+  },
+  {
+    market: 'TW',
     locale: 'zh-tw',
     slug: 'tips-travel-taiwan-taipei-101-info',
     guideEnv: 'KINNSO_ARTICLE_PILOT_TW_GUIDE',
     id: 'xinyi-taipei-101',
+    destinationSlug: 'xinyi',
+    destinationName: '台北信義區',
     title: '從捷運走到台北 101',
     stops: [
       { id: 'city-hall-station', name: '捷運市政府站', detail: '從捷運市政府站出發，依站內指標往信義商圈。' },
@@ -29,34 +74,70 @@ const plans = {
     visitorInfo: 'https://www.taipei-101.com.tw/tw/observatory',
     visitorLabel: '查看台北 101 觀景台資訊',
   },
-} as const
+  {
+    market: 'TW',
+    locale: 'zh-tw',
+    slug: 'demo-dadaocheng',
+    guideEnv: 'KINNSO_ARTICLE_PILOT_TW_DADAOCHENG_GUIDE',
+    id: 'dadaocheng-demo',
+    destinationSlug: 'dadaocheng',
+    destinationName: '大稻埕（合成示範）',
+    title: '大稻埕老街散步路線',
+    stops: [
+      { id: 'north-gate', name: '北門', detail: '從北門出發，沿指標往大稻埕方向走。' },
+      { id: 'dihua-street', name: '迪化街', detail: '沿迪化街騎樓步行，留意行人與店家動線。' },
+      { id: 'dadaocheng-wharf', name: '大稻埕碼頭', detail: '抵達大稻埕碼頭一帶，在河岸旁觀察來往船隻。' },
+    ],
+    tip: '此為合成示範路線，未經真實現場核對。',
+    visitorInfo: 'https://www.travel.taipei/',
+    visitorLabel: '查看台北旅遊資訊',
+    demo: true,
+  },
+];
 
-type Market = keyof typeof plans
-export type PilotPlan = (typeof plans)[Market]
-export type ShopNote = { branchName: string; note: string; expiresAt: string }
+export type ShopNote = { branchName: string; note: string; expiresAt: string };
 export type Walk = {
-  id: string
-  locale: PilotPlan['locale']
-  title: string
-  stops: readonly { id: string; reviewedId?: string; name: string; detail: string; shopNote?: ShopNote }[]
-  tip?: string
-  visitorInfo?: string
-  visitorLabel?: string
-  credit?: { guideId: string; name: string; version: number }
+  id: string;
+  locale: PlanLocale;
+  title: string;
+  stops: readonly { id: string; reviewedId?: string; name: string; detail: string; shopNote?: ShopNote }[];
+  tip?: string;
+  visitorInfo?: string;
+  visitorLabel?: string;
+  credit?: { guideId: string; name: string; version: number };
+};
+
+function enabledMarkets() {
+  return (process.env.KINNSO_ARTICLE_PILOT_MARKETS ?? '').split(',').map(value => value.trim()).filter(Boolean);
 }
 
-export function enabledPilotPlan(locale: string) {
-  const markets = (process.env.KINNSO_ARTICLE_PILOT_MARKETS ?? '').split(',').map(value => value.trim())
-  const market = (Object.keys(plans) as Market[]).find(key => plans[key].locale === locale && markets.includes(key))
-  return market ? plans[market] : null
+/** Demo routes are opt-in so the pilot preview keeps its two reviewed routes unless asked. */
+export function planEnabled(plan: PilotPlan) {
+  if (!plan.demo) return enabledMarkets().includes(plan.market);
+  return enabledMarkets().includes(plan.market) && process.env.KINNSO_WALK_NETWORK_DEMO === 'true';
+}
+
+export function enabledPilotPlans(): PilotPlan[] {
+  return plans.filter(planEnabled);
+}
+
+/** First enabled plan for a locale; prefer destinationPlan when a surface names a destination. */
+export function enabledPilotPlan(locale: string): PilotPlan | null {
+  return enabledPilotPlans().find(plan => plan.locale === locale) ?? null;
+}
+
+/** The enabled plan that composes a destination's own route. */
+export function destinationPlan(destinationSlug: string, locale: string): PilotPlan | null {
+  return enabledPilotPlans().find(plan => plan.destinationSlug === destinationSlug && plan.locale === locale) ?? null;
 }
 
 /** Reviewed route by walk id, independent of which markets the current deployment enables. */
 export function reviewedPlan(walkId: string): PilotPlan | null {
-  const market = (Object.keys(plans) as Market[]).find(key => plans[key].id === walkId)
-  return market ? plans[market] : null
+  return plans.find(plan => plan.id === walkId) ?? null;
 }
 
 export function reviewedPlans(): PilotPlan[] {
-  return (Object.keys(plans) as Market[]).map(key => plans[key])
+  return [...plans];
 }
+
+export type { PilotPlan as Plan };

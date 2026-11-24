@@ -1,6 +1,6 @@
 import type { Environment } from '../contracts/capabilities.ts';
 import { authoredLanguage } from '../seo/public-language.ts';
-import { enabledPilotPlan, type Walk } from './plans.ts';
+import { destinationPlan, type Walk } from './plans.ts';
 import { readWalkForDestination } from './published-walk.ts';
 import { withShopNotes } from './shop-notes.ts';
 import { walkRouteEnabled } from './preview.ts';
@@ -26,7 +26,7 @@ export async function readDestinationWalk(
 ): Promise<DestinationWalkSection> {
   if (!destinationWalksEnabled(env)) return { status: 'omitted' };
   const language = authoredLanguage(locale);
-  const plan = language ? enabledPilotPlan(language) : null;
+  const plan = language ? destinationPlan(destinationSlug, language) : null;
   if (!plan) return { status: 'omitted' };
   const result = await readWalkForDestination(destinationSlug, plan, env, transport);
   if (result.status !== 'ready') return result;

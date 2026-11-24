@@ -6,6 +6,7 @@ import path from 'node:path';
 import {parseArgs, walkChecks, verifyLoop, cookieHeader} from '../scripts/check-walk-pilot-loop.mjs';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
+delete process.env.KINNSO_WALK_NETWORK_DEMO;
 const approved = '<p>營運已核對創作者版本</p><h1>西九海濱散步路線</h1><p>M+ 博物館</p><a href="/zh-HK/g/11111111-1111-4111-8111-111111111111?adopt=1&amp;flow=11111111-1111-4111-8111-111111111111&amp;version=1">加入我的行程</a>';
 const approvedMarkets = {
   'zh-HK': '<p>營運已核對創作者版本</p><h1>西九海濱散步路線</h1><p>M+ 博物館</p><a href="/zh-HK/g/11111111-1111-4111-8111-111111111111?adopt=1&amp;flow=22222222-2222-4222-8222-222222222222&amp;version=1">加入我的行程</a>',
@@ -18,11 +19,11 @@ const approvedPages = async url => ({status: 200, text: async () => approvedMark
 test('the acceptance origin must be explicit and remote origins need --pilot', () => {
   assert.throws(() => parseArgs([]), /--origin/);
   assert.deepEqual(parseArgs(['--origin', 'http://127.0.0.1:3511']),
-    {origin: 'http://127.0.0.1:3511', pilot: false, destinations: {}, cookieJar: null});
+    {origin: 'http://127.0.0.1:3511', pilot: false, destinations: [], cookieJar: null});
   assert.throws(() => parseArgs(['--origin', 'https://kinnso.example']), /BLOCKED/);
   assert.equal(parseArgs(['--origin', 'https://kinnso.example', '--pilot']).pilot, true);
   assert.deepEqual(parseArgs(['--origin', 'http://localhost:1', '--destinations', 'zh-hk:west-kowloon,zh-tw:xinyi']).destinations,
-    {'zh-hk': 'west-kowloon', 'zh-tw': 'xinyi'});
+    [{locale: 'zh-hk', slug: 'west-kowloon'}, {locale: 'zh-tw', slug: 'xinyi'}]);
 });
 
 test('preview protection cookies are read only for the requested host', () => {
@@ -47,7 +48,7 @@ test('walk checks require the approved source, its stops and a credited adoption
 });
 
 test('the loop passes on an approved page and fails when the reviewed pilot is served', async () => {
-  const results = await verifyLoop('http://127.0.0.1:3511', {'zh-hk': 'west-kowloon', 'zh-tw': 'xinyi'}, approvedPages);
+  const results = await verifyLoop('http://127.0.0.1:3511', [{locale: 'zh-hk', slug: 'west-kowloon'}, {locale: 'zh-tw', slug: 'xinyi'}], approvedPages);
   assert.deepEqual(results, ['zh-HK\twalk=approved\tdestination=composed(west-kowloon)',
     'zh-tw\twalk=approved\tdestination=composed(xinyi)']);
   await assert.rejects(() => verifyLoop('http://127.0.0.1:3511', {}, page(reviewed)), /missing approved source|unexpected reviewed fallback/);
@@ -56,6 +57,6 @@ test('the loop passes on an approved page and fails when the reviewed pilot is s
 test('a missing destination page fails the loop instead of passing silently', async () => {
   let calls = 0;
   const failing = async () => ({status: ++calls === 1 ? 200 : 404, text: async () => approved});
-  await assert.rejects(() => verifyLoop('http://127.0.0.1:3511', {'zh-hk': 'west-kowloon', 'zh-tw': 'xinyi'}, failing),
+  await assert.rejects(() => verifyLoop('http://127.0.0.1:3511', [{locale: 'zh-hk', slug: 'west-kowloon'}, {locale: 'zh-tw', slug: 'xinyi'}], failing),
     /destination page .* returned 404/);
 });

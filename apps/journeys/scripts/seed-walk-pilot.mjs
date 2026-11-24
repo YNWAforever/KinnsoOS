@@ -6,15 +6,14 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {createClient} from '@supabase/supabase-js';
 import {resolveTarget} from './apply-walk-migrations.mjs';
-import {enabledPilotPlan} from '../lib/walks/plans.ts';
+import {enabledPilotPlans, reviewedPlans} from '../lib/walks/plans.ts';
 import {readPilotWalk, readWalkForDestination} from '../lib/walks/published-walk.ts';
 
-export const markets = [
-  {locale: 'zh-hk', destinationSlug: 'west-kowloon', email: 'pilot-walk-hk@synthetic.kinnso.test'},
-  {locale: 'zh-tw', destinationSlug: 'xinyi', email: 'pilot-walk-tw@synthetic.kinnso.test'},
-];
+const pilotEmail = plan => `pilot-walk-${plan.id.replace(/[^a-z0-9]/gi, '').slice(0, 24)}@synthetic.kinnso.test`;
+export const markets = reviewedPlans().map(plan => ({locale: plan.locale, destinationSlug: plan.destinationSlug,
+  walkId: plan.id, email: pilotEmail(plan)}));
 export const reviewerEmail = 'pilot-reviewer@synthetic.kinnso.test';
-const destinationNames = {'zh-hk': '西九文化區（合成示範）', 'zh-tw': '台北信義（合成示範）'};
+const destinationNameFor = plan => `${plan.destinationName}（合成示範）`;
 
 /** A stable UUID per market keeps re-runs on the same guide row. */
 export function deterministicUuid(seed) {
@@ -22,14 +21,15 @@ export function deterministicUuid(seed) {
   const body = `${hex}9${hex.slice(0, 3)}`;
   return `${hex.slice(0, 8)}-${body.slice(0, 4)}-4${body.slice(4, 7)}-8${body.slice(7, 10)}-${(body + hex).slice(0, 12)}`;
 }
-export const guideIds = Object.fromEntries(markets.map(market => [market.locale, deterministicUuid(market.locale)]));
+export const guideIds = Object.fromEntries(markets.map(market => [market.walkId, deterministicUuid(market.walkId)]));
 
 export function seedPlan() {
   process.env.KINNSO_ARTICLE_PILOT_MARKETS ??= 'HK,TW';
-  return markets.map(market => {
-    const plan = enabledPilotPlan(market.locale);
-    if (!plan) throw new Error(`NO_PILOT_PLAN: ${market.locale}`);
-    return {market, plan, guideId: guideIds[market.locale], destinationName: destinationNames[market.locale]};
+  process.env.KINNSO_WALK_NETWORK_DEMO ??= 'true';
+  return enabledPilotPlans().map(plan => {
+    const market = markets.find(candidate => candidate.walkId === plan.id);
+    if (!market) throw new Error(`NO_PILOT_MARKET: ${plan.id}`);
+    return {market, plan, guideId: guideIds[plan.id], destinationName: destinationNameFor(plan)};
   });
 }
 

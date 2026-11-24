@@ -1,6 +1,6 @@
 import {apiContext, backendFailure, boundedBody, failure, reply} from '../../../../lib/api/server';
 import {object, uuid} from '../../../../lib/api/validation';
-import {enabledPilotPlan} from '../../../../lib/walks/plans';
+import {enabledPilotPlans} from '../../../../lib/walks/plans';
 import {readPilotWalk} from '../../../../lib/walks/published-walk';
 import {shopNotesEnabled} from '../../../../lib/walks/shop-notes';
 import {noteHistoryRows} from '../../../../lib/walks/merchant-stops';
@@ -25,9 +25,7 @@ export async function GET(request: Request) {
   const data = noteResult.data;
   const links: Link[] = data.links;
   const walks = [], previews = [];
-  for (const locale of ['zh-hk','zh-tw']) {
-    const plan = enabledPilotPlan(locale);
-    if (!plan) continue;
+  for (const plan of enabledPilotPlans()) {
     const result = await readPilotWalk(plan, process.env);
     if (result.state === 'unavailable') return failure('UNAVAILABLE', 503);
     if (result.state !== 'ready') continue;
