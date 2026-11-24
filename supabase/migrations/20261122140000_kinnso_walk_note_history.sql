@@ -2,7 +2,6 @@
 create or replace function public.get_kinnso_walk_note_history(p_merchant_id uuid, p_branch_id uuid)
 returns jsonb
 language plpgsql
-stable
 security definer
 set search_path to ''
 as $$

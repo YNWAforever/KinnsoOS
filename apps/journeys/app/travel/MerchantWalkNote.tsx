@@ -107,8 +107,8 @@ function BranchEditor({actorId, merchantId, branch, onLockChange}: {actorId:stri
     </form>}
     {message && <p role="status">{message}</p>}
     {saved && <div className="os-walk-history"><h3>{t('Branch update history','分店消息紀錄')}</h3>
-      {saved.history.length === 0 ? <p>{t('No link or note changes recorded yet.','暫未記錄連結或消息變更。')}</p>
-        : <ul>{saved.history.map((row,index)=><li key={row.at+row.action+index}>
+      {(saved.history ?? []).length === 0 ? <p>{t('No link or note changes recorded yet.','暫未記錄連結或消息變更。')}</p>
+        : <ul>{(saved.history ?? []).map((row,index)=><li key={row.at+row.action+index}>
           {row.action==='linkWalkStop' ? t('Stop linked','已連結站點')
             : row.action==='unlinkWalkStop' ? t('Stop link removed','已解除站點連結')
               : t('Visitor note updated','已更新分店消息')}
