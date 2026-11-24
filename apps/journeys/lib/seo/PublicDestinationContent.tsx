@@ -71,7 +71,7 @@ export function PublicDestinationIndex({
       <h1>{labels.destinations.title}</h1>
       <p>{labels.destinations.body}</p>
       {walk && <DestinationWalkEntry plan={walk} />}
-      {walk && (publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
+      {(publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
         <Link className="k-btn" href={`/${locale}/walks`}>我的路線{routeCount > 0 ? ` · ${routeCount} 條路線` : ''}</Link>}
       {destinations.length ? (
         <ul>
