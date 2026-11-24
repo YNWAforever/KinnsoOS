@@ -1,5 +1,10 @@
-export type Market = 'HK' | 'TW';
+export type Market = 'HK' | 'TW' | 'SG';
 export type PlanLocale = 'zh-hk' | 'zh-tw';
+
+const marketLabels: Record<Market, string> = {HK: '香港', TW: '台北', SG: '新加坡'};
+export function marketLabel(market: Market) {
+  return marketLabels[market];
+}
 
 export type PilotPlan = {
   market: Market;
@@ -59,8 +64,7 @@ const plans: readonly PilotPlan[] = [
   {
     market: 'TW',
     locale: 'zh-tw',
-    slug: 'tips-travel-taiwan-taipei-101-info',
-    guideEnv: 'KINNSO_ARTICLE_PILOT_TW_GUIDE',
+    slug: 'tips-travel-taiwan-taipei-101-info',    guideEnv: 'KINNSO_ARTICLE_PILOT_TW_GUIDE',
     id: 'xinyi-taipei-101',
     destinationSlug: 'xinyi',
     destinationName: '台北信義區',
@@ -91,6 +95,25 @@ const plans: readonly PilotPlan[] = [
     tip: '此為合成示範路線，未經真實現場核對。',
     visitorInfo: 'https://www.travel.taipei/',
     visitorLabel: '查看台北旅遊資訊',
+    demo: true,
+  },
+  {
+    market: 'SG',
+    locale: 'zh-hk',
+    slug: 'demo-marina-bay',
+    guideEnv: 'KINNSO_ARTICLE_PILOT_SG_GUIDE',
+    id: 'marina-bay-demo',
+    destinationSlug: 'marina-bay',
+    destinationName: '濱海灣（合成示範）',
+    title: '濱海灣散步路線',
+    stops: [
+      { id: 'marina-bay-sands', name: '濱海灣金沙', detail: '由濱海灣金沙外圍出發，沿水岸步道往花園方向走。' },
+      { id: 'art-science-museum', name: '藝術科學博物館', detail: '經過藝術科學博物館一帶，在對岸欣賞建築外觀。' },
+      { id: 'gardens-by-the-bay', name: '濱海灣花園', detail: '抵達濱海灣花園外圍，沿指示牌觀察園區入口。' },
+    ],
+    tip: '此為合成示範路線，未經真實現場核對。',
+    visitorInfo: 'https://www.gardensbythebay.com.sg/',
+    visitorLabel: '查看濱海灣花園資訊',
     demo: true,
   },
 ];

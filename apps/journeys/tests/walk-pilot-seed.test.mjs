@@ -4,14 +4,14 @@ import {
   markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor, pilotSeedTarget,
 } from '../scripts/seed-walk-pilot.mjs';
 
-process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
+process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW,SG';
 const target = {KINNSO_TEST_DB_CONTAINER: 'supabase_db_kinnsoos-pilot-20261013',
   SUPABASE_URL: 'http://127.0.0.1:58421', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service'};
 
 test('the seed plan covers the four pilot destinations with stable guide identities', () => {
   const plan = seedPlan();
   assert.deepEqual(plan.map(entry => [entry.market.locale, entry.market.destinationSlug]),
-    [['zh-hk', 'west-kowloon'], ['zh-hk', 'central-mid-levels'], ['zh-tw', 'xinyi'], ['zh-tw', 'dadaocheng']]);
+    [['zh-hk', 'west-kowloon'], ['zh-hk', 'central-mid-levels'], ['zh-tw', 'xinyi'], ['zh-tw', 'dadaocheng'], ['zh-hk', 'marina-bay']]);
   for (const entry of plan) {
     assert.equal(entry.plan.stops.length, 3);
     assert.match(entry.guideId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
@@ -45,7 +45,7 @@ test('seeding refuses a remote or incomplete target', () => {
   assert.throws(() => resolveSeedEnv({...target, SUPABASE_SERVICE_ROLE_KEY: undefined}), /BLOCKED/);
   assert.throws(() => resolveSeedEnv({...target, SUPABASE_URL: 'https://abcdefgh.supabase.co'}), /BLOCKED/);
   assert.throws(() => resolveSeedEnv({...target, KINNSO_TEST_DB_CONTAINER: 'postgres'}), /BLOCKED/);
-  assert.equal(markets.length, 4);
+  assert.equal(markets.length, 5);
   assert.equal(readEnvFor('http://127.0.0.1:58421', 'anon').KINNSO_SUPABASE_PUBLISHABLE_KEY, 'anon');
 });
 
