@@ -1,10 +1,10 @@
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { readPublicRows } from '../seo/public-http.ts';
 import type { Walk } from './plans.ts';
+import { walkRouteEnabled } from './preview.ts';
 
 export function shopNotesEnabled(env: Environment) {
-  return env.KINNSO_WALK_SHOP_NOTES === 'true' && (env.KINNSO_ENVIRONMENT === 'local' ||
-    (env.VERCEL_ENV === 'preview' && env.KINNSO_SYNTHETIC_RUN === 'true'));
+  return env.KINNSO_WALK_SHOP_NOTES === 'true' && walkRouteEnabled(env);
 }
 
 export async function withShopNotes(walk: Walk, env: Environment, transport: typeof fetch = fetch): Promise<Walk> {

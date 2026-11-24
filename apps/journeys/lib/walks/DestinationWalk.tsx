@@ -5,9 +5,10 @@ import { enabledPilotPlan, type PilotPlan, type Walk } from './plans';
 import { readPilotWalk } from './published-walk';
 import { withShopNotes } from './shop-notes';
 import { PilotWalkCard } from './PilotWalkCard';
+import { walkRouteEnabled } from './preview';
 
 export function previewWalk(locale: string) {
-  if (process.env.VERCEL_ENV !== 'preview' || process.env.KINNSO_SYNTHETIC_RUN !== 'true') return null;
+  if (!walkRouteEnabled(process.env)) return null;
   return enabledPilotPlan(authoredLanguage(locale) ?? '');
 }
 

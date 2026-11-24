@@ -4,6 +4,10 @@ import { readStopNote, saveStopNote, clearStopNote, clearWalkNotes, noteCount, s
 import { readCompletionDate, markWalkComplete, clearWalkCompletion, walkDoneKey } from '../lib/walks/device-walks.ts';
 import { walkSheetText, walkRecapText } from '../lib/walks/walk-sheet.ts';
 import { enabledPilotPlan } from '../lib/walks/plans.ts';
+import { walkKitEnabled } from '../lib/walks/walk-kit.ts';
+import { destinationWalksEnabled } from '../lib/walks/destination-walks.ts';
+import { shopNotesEnabled } from '../lib/walks/shop-notes.ts';
+import { walkRouteEnabled } from '../lib/walks/preview.ts';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW';
 const store = data => ({
@@ -88,4 +92,18 @@ test('the recap names the walk, credit, date and stops without private notes', (
   assert.match(text, /此裝置另有 2 則私人筆記，未包含在分享內容。/);
   assert.doesNotMatch(text, /從 M\+ 外圍出發/);
   assert.equal(walkRecapText(walk, null, 0).includes('私人筆記'), false);
+});
+test('walk routes can run on a preview without synthetic mode', () => {
+  const base = {VERCEL_ENV: 'preview', KINNSO_ENVIRONMENT: 'staging', KINNSO_DESTINATION_WALKS: 'true'};
+  assert.equal(walkRouteEnabled(base), false);
+  assert.equal(walkRouteEnabled({...base, KINNSO_SYNTHETIC_RUN: 'true'}), true);
+  assert.equal(walkRouteEnabled({...base, KINNSO_SYNTHETIC_RUN: 'false', KINNSO_WALK_ROUTE: 'true'}), true);
+  assert.equal(walkRouteEnabled({...base, KINNSO_ENVIRONMENT: 'local'}), true);
+  assert.equal(walkRouteEnabled({...base, KINNSO_WALK_ROUTE: 'true', VERCEL_ENV: 'production'}), false);
+  assert.equal(walkKitEnabled({...base, KINNSO_WALK_ROUTE: 'true'}), true);
+  assert.equal(walkKitEnabled({...base, KINNSO_WALK_ROUTE: 'true', KINNSO_WALK_KIT: 'false'}), false);
+  assert.equal(destinationWalksEnabled({...base, KINNSO_WALK_ROUTE: 'true'}), true);
+  assert.equal(destinationWalksEnabled({...base, KINNSO_WALK_ROUTE: 'true', KINNSO_DESTINATION_WALKS: 'false'}), false);
+  assert.equal(shopNotesEnabled({...base, KINNSO_WALK_ROUTE: 'true', KINNSO_WALK_SHOP_NOTES: 'true'}), true);
+  assert.equal(shopNotesEnabled({...base, KINNSO_WALK_ROUTE: 'true'}), false);
 });
