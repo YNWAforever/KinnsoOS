@@ -94,7 +94,7 @@ function editor(){
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
    if(name==='../../lib/trips/local-drafts'||name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
-    throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new'});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}

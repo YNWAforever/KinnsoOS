@@ -41,7 +41,7 @@ for(const item of ['day','stop'])for(const focusState of ['control','chosen-fiel
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
-    throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
   }}));
   function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new'});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.work();}}
   function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}
@@ -72,7 +72,7 @@ for(const locale of [null,'en','zh-HK'])test(locale ? 'pilot publish preserves t
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
-    throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.CreatorEditor({path:locale?'studio/guides/example/edit':'studio/guides/new'});for(const e of effects)if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(n=>elements(n))];}
