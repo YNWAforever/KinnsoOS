@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
 import {walkCoverage} from '../../lib/walks/coverage';
 import {readinessSummary, walkReadiness, type ReadinessKey} from '../../lib/walks/readiness';
+import {publicationGroups} from '../../lib/walks/publications';
 
 type Publication={id:string;walkId:string;destinationSlug:string;locale:string;guideId:string;guideVersion:number;status:'approved'|'revoked';reason:string;approvedAt:string;stale:boolean;staleReason:string|null;destinationPublished:boolean;linkedBranches:number;liveNotes:number;reviewed:{title:string;articleSlug:string;stops?:number}|null};
 type Candidate={guideId:string;title:string;version:number;creatorName:string;city:string|null;publishedAt:string|null};
@@ -69,9 +70,12 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
     <button className="k-btn primary" disabled={busy||!chosen||!walkId||!destinationSlug.trim()}>{writing.current?t('Saving…','正在儲存…'):t('Approve this walk','核對這條路線')}</button>
    </form>
    {message&&<p role="status">{message}</p>}
-   <h3>{t('Approvals','已核對路線')}</h3>
-   {data.publications.length===0?<p>{t('No walk has been approved yet.','暫未核對任何路線。')}</p>:<ul>
-    {data.publications.map(row=>{
+   {data.publications.length===0?<p>{t('No walk has been approved yet.','暫未核對任何路線。')}</p>
+     :(['approved','revoked'] as const).map(state=>{
+      const rows=publicationGroups(data.publications)[state];
+      if(rows.length===0)return null;
+      return <section key={state}><h3>{state==='approved'?t('Approved routes','已核對路線'):t('Revoked routes','已撤回路線')} ({rows.length})</h3><ul>
+    {rows.map(row=>{
       const metric=data.metrics.walks.find(item=>item.walkId===row.walkId);
       const readiness=walkReadiness({status:row.status,stale:row.stale,destinationPublished:row.destinationPublished,
         linkedBranches:row.linkedBranches,liveNotes:row.liveNotes,stops:row.reviewed?.stops??3,views:metric?.views??0});
@@ -88,7 +92,7 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
      {(row.stale||!row.destinationPublished)&&<p role="status">{row.stale?t('Falls back until re-approved: ','需要重新核對：')+(row.staleReason??''):t('Destination is not published.','目的地尚未發布。')}</p>}
      {row.status==='approved'&&<button className="k-btn" disabled={busy} onClick={()=>void send({type:'revoke',walkId:row.walkId,reason:'Operations revoke'})}>{t('Revoke','撤回')}</button>}
     </li>;})}
-   </ul>}
+   </ul></section>;})}
    <h3>{t('Measured funnel','量度漏斗')} · {data.metrics.day} UTC</h3>
    {data.metrics.walks.length===0?<p>{t('No consented walk events for this day yet.','此日暫未收到已同意量度的路線事件。')}</p>:<table>
     <thead><tr><th>{t('Walk','路線')}</th><th>{t('Views','瀏覽')}</th><th>{t('Sessions','工作階段')}</th><th>{t('Saved','已儲存')}</th><th>{t('First stop','首站')}</th><th>{t('Completed','完成')}</th><th>{t('Trip copies','行程副本')}</th></tr></thead>
