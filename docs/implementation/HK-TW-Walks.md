@@ -62,7 +62,9 @@ Still to come in this phase: the creator route board with per-route funnel and a
 
 The walks view in operations now shows stop coverage for each approved route: linked branches and live shop notes are counted against the route's stop count, with the remaining gaps named (`站點覆蓋 2/3 · 現行消息 1/3 · 1 站未有分店連結 · 1 站已連結但未發布消息`). Counts are clamped to the route's stops, so a stale or impossible count cannot claim coverage. The walk definition supplies the stop count through the reviewed walk list; no schema change was needed. This renders against the pilot backend and is available on the protected preview.
 
-Still to come in this phase: the branch-link audit history and the measured time to a first verified branch update.
+The branch editor also shows `分店消息紀錄`: the last twenty link, unlink and note actions recorded in the merchant audit trail, each with its local time and a defensive empty state. It reads a dedicated RPC that re-checks owner or clerk access on every request.
+
+Still to come in this phase: the measured time to a first verified branch update.
 
 The merchant workspace now lists every visible branch's linked route stop in `我的路線站點`: route, stop, note state (`現行消息`, `即將到期`, `已過期`, `未發布消息`) and expiry date, with a reminder line for notes that are expiring within seven days or already expired. It reads the existing branch walk-note endpoint once per branch and shows partial-read warnings instead of inventing rows, so an owner sees all branches while a clerk sees only theirs.
 
