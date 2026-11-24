@@ -11,6 +11,7 @@ import { WalkOffline } from '../../../travel/WalkOffline';
 import { WalkInstall } from '../../../travel/WalkInstall';
 import { WalkUpdateNotice } from '../../../travel/WalkUpdateNotice';
 import { WalkTripCopy } from '../../../travel/WalkTripCopy';
+import { TelemetryConsent } from '../../../travel/TelemetryConsent';
 
 type Props = { params: Promise<{ locale: string; walk: string }> };
 
@@ -30,9 +31,11 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function WalkPage(props: Props) {
   const { locale, plan, result } = await routePlan(props);
+  const measuring = capabilities(process.env).telemetry.mode === 'connected' && process.env.KINNSO_SYNTHETIC_RUN !== 'true';
   return <main className="k-page">
     <nav aria-label="目的地"><Link className="k-text-btn" href={`/${locale}/destinations`}>← 目的地</Link> <Link className="k-text-btn" href={`/${locale}/walks`}>我的路線</Link></nav>
     <h1>{plan.locale === 'zh-hk' ? '西九文化區' : '台北信義區'}</h1>
+    <TelemetryConsent enabled={measuring} fieldEnabled={measuring && process.env.KINNSO_ENVIRONMENT !== 'local'} />
     {result.state === 'ready' && result.source === 'reviewed' && <p>已審核示範路線 · 未連結營運核對的創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && <p>營運已核對創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && result.walk.credit && <WalkUpdateNotice walkId={result.walk.id} version={result.walk.credit.version} />}
