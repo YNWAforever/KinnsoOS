@@ -6,6 +6,7 @@ import {
   savedWalkEntries, walkChangeEvent,
 } from '../../lib/walks/device-walks';
 import { clearWalkNotes, noteCount } from '../../lib/walks/stop-notes';
+import { accountWalkPlans, readAccountWalkIds, syncSavedWalk } from '../../lib/walks/account-saves';
 
 type HubStop = { id: string; name: string; reviewedId?: string };
 type HubWalk = { id: string; title: string; market: string; href: string; stops: HubStop[] };
@@ -19,6 +20,7 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
   const [done, setDone] = useState<Record<string, string | null>>({});
   const [confirm, setConfirm] = useState('');
   const [message, setMessage] = useState('');
+  const [accountIds, setAccountIds] = useState<string[]>([]);
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
     const read = () => {
@@ -38,6 +40,14 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
       window.removeEventListener(walkChangeEvent, read);
     };
   }, [walks]);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => { void readAccountWalkIds().then(ids => { if (active) setAccountIds(ids); }); };
+    load();
+    window.addEventListener(walkChangeEvent, load);
+    return () => { active = false; window.removeEventListener(walkChangeEvent, load); };
+  }, [walks]);
   const after = (text: string) => {
     setConfirm(''); setMessage(text);
     window.dispatchEvent(new Event(walkChangeEvent));
@@ -54,10 +64,12 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
       clearWalkNotes(localStorage, walkId);
       clearWalkCompletion(localStorage, walkId);
     } catch { /* Unreadable storage simply shows no progress. */ }
+    syncSavedWalk(walkId, false);
     after('已移除路線、筆記及完成記錄。');
   }
   if (entries === null) return <p role="status">正在讀取此裝置已儲存的路線…</p>;
   const saved = new Set(entries.map(entry => entry.plan.id));
+  const accountRoutes = accountWalkPlans(walks, saved, accountIds);
   return <>
     <section aria-labelledby="saved-walks-heading">
       <h2 id="saved-walks-heading" ref={heading} tabIndex={-1}>已儲存路線</h2>
@@ -81,6 +93,14 @@ export function WalkCatalogue({ walks, kit }: { walks: HubWalk[]; kit: boolean }
         </li>)}</ul>}
       {message && <p role="status">{message}</p>}
     </section>
+    {accountRoutes.length > 0 && <section aria-labelledby="account-walks-heading">
+      <h2 id="account-walks-heading">帳戶已儲存路線</h2>
+      <p>來自你的帳戶；此裝置尚未儲存，開啟後可儲存離線副本。</p>
+      <ul className="os-saved-walks">{accountRoutes.map(walk => <li key={walk.id}>
+        <p className="os-saved-market">{walk.market}</p>
+        <h3><Link href={walk.href}>{walk.title}</Link></h3>
+      </li>)}</ul>
+    </section>}
     {kit && walks.length > 0 && <section aria-labelledby="all-walks-heading">
       <h2 id="all-walks-heading">所有路線</h2>
       <ul className="os-walk-catalogue">{walks.map(walk => <li key={walk.id}>
