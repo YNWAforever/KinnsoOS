@@ -56,7 +56,9 @@ Pilot events are deliberately refused in local and synthetic environments, so th
 
 A traveller who saved a route is told when the operations-approved creator version moves on: the walk page compares the approved version with the last one this device acknowledged, shows `路線已更新至第 N 版` with a request to re-check the stops, and records the acknowledgement. A first visit records the version silently, an unchanged or older version shows nothing, and a reviewed pilot never produces the signal. Notes stay on the device and are untouched; only the route content is flagged for review.
 
-Still to come in this phase: the creator route board with per-route funnel and approval state, the readiness checklist, and the operations queue grouped by approval state.
+The creator studio now shows `使用你版本的路線` with each binding's state, pinned version and today's consented funnel (`今日：瀏覽 1 · 工作階段 1 · 已儲存 0 · 完成 0 · 行程副本 0`), and the operations walks view derives a `準備清單` per approved route: approved, destination published, current version, branch coverage, live shop note and today's funnel. The readiness checklist scores 5/6 in the demo because branch coverage is still open, and names the gap rather than hiding it.
+
+Still to come in this phase: grouping the operations queue by approval state.
 
 ## Phase 6 · shop coverage along a route
 
