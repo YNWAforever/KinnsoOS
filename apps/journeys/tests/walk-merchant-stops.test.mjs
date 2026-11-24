@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stopNoteState, stopsSummary, expiringWindowDays, noteHistoryRows, walkNoteAction} from '../lib/walks/merchant-stops.ts';
+import {stopNoteState, stopsSummary, expiringWindowDays, noteHistoryRows, walkNoteAction, noteTiming} from '../lib/walks/merchant-stops.ts';
 
 const now = Date.parse('2026-11-22T12:00:00.000Z');
 const days = number => new Date(now + number * 24 * 3600 * 1000).toISOString();
@@ -41,4 +41,16 @@ test('the branch history keeps only known actions with valid times', () => {
   assert.equal(noteHistoryRows(Array.from({length: 21}, () => rows[0])), null);
   assert.equal(walkNoteAction('linkWalkStop'), 'linkWalkStop');
   assert.equal(walkNoteAction('unknown'), null);
+});
+test('the first branch update is measured from the link that enabled it', () => {
+  const base = Date.parse('2026-11-23T10:00:00.000Z');
+  const at = minutes => new Date(base + minutes * 60000).toISOString();
+  const link = {action: 'linkWalkStop', reason: null, at: at(0)};
+  const note = {action: 'updateVisitorNote', reason: null, at: at(12)};
+  assert.deepEqual(noteTiming([note, link]), {minutes: 12, firstLinkAt: link.at, firstNoteAt: note.at});
+  assert.equal(noteTiming([link]), null);
+  assert.equal(noteTiming([note]), null);
+  // A note published before the current link does not count for this link.
+  assert.equal(noteTiming([{...note, at: at(-5)}, link]), null);
+  assert.equal(noteTiming([link, {...note, at: at(0.2)}])?.minutes, 0);
 });

@@ -27,8 +27,7 @@ export function walkNoteAction(value: unknown): WalkNoteAction | null {
 }
 
 /** Validates the branch history payload; an unknown action is dropped rather than shown. */
-export function noteHistoryRows(value: unknown): WalkNoteHistoryRow[] | null {
-  if (!Array.isArray(value) || value.length > 20) return null;
+export function noteHistoryRows(value: unknown): WalkNoteHistoryRow[] | null {  if (!Array.isArray(value) || value.length > 20) return null;
   const rows: WalkNoteHistoryRow[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
@@ -40,4 +39,18 @@ export function noteHistoryRows(value: unknown): WalkNoteHistoryRow[] | null {
     rows.push({action, reason: typeof reason === 'string' ? reason.slice(0, 240) : null, at});
   }
   return rows;
+}
+
+/** Minutes from linking a stop to the first note published for it, if both happened. */
+export function noteTiming(rows: readonly WalkNoteHistoryRow[]): {minutes: number; firstLinkAt: string; firstNoteAt: string} | null {
+  const links = rows.filter(row => row.action === 'linkWalkStop')
+    .map(row => row.at).filter(at => Number.isFinite(Date.parse(at))).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const firstLinkAt = links[0];
+  if (!firstLinkAt) return null;
+  const notes = rows.filter(row => row.action === 'updateVisitorNote' && Date.parse(row.at) >= Date.parse(firstLinkAt))
+    .map(row => row.at).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const firstNoteAt = notes[0];
+  if (!firstNoteAt) return null;
+  const minutes = Math.max(0, Math.round((Date.parse(firstNoteAt) - Date.parse(firstLinkAt)) / 60000));
+  return {minutes, firstLinkAt, firstNoteAt};
 }

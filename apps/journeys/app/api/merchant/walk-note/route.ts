@@ -3,7 +3,7 @@ import {object, uuid} from '../../../../lib/api/validation';
 import {enabledPilotPlans} from '../../../../lib/walks/plans';
 import {readPilotWalk} from '../../../../lib/walks/published-walk';
 import {shopNotesEnabled} from '../../../../lib/walks/shop-notes';
-import {noteHistoryRows} from '../../../../lib/walks/merchant-stops';
+import {noteHistoryRows, noteTiming} from '../../../../lib/walks/merchant-stops';
 
 type Link = {walkId:string; stopId:string};
 
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
     }
   }
   return reply({ok:true, data:{revision:data.revision, note:data.note, expiresAt:data.expiresAt, history,
-    previews, link:links[0] ?? null, available:walks}});
+    timing:noteTiming(history), previews, link:links[0] ?? null, available:walks}});
 }
 
 export async function POST(request: Request) {

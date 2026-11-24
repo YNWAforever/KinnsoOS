@@ -1,6 +1,7 @@
 'use client';
 import {useEffect, useRef, useState} from 'react';
 import {request} from '../../lib/trips/repository';
+import {noteTiming} from '../../lib/walks/merchant-stops';
 import {ShopNoteFields, ShopStopPreview, type ShopStop} from '../../lib/walks/ShopStopPreview';
 import {useApp} from './ui';
 
@@ -85,6 +86,7 @@ function BranchEditor({actorId, merchantId, branch, onLockChange}: {actorId:stri
     notice.current = target ? t('Branch linked to this stop.','已將分店連結至此站點。') : t('Stop link removed. The note is no longer public.','已解除站點連結，分店消息不再公開。');
     reload();
   }
+  const timing = saved ? noteTiming(saved.history ?? []) : null;
   return <>
     {!saved && !error && <p role="status">{t('Loading branch update…','正在載入分店消息…')}</p>}
     {error && <p role="alert">{error === 'CONFLICT' ? t('Another operator saved a change. Reload to review it.','另一位操作員已儲存修改，請重新載入核對。') : error === 'INVALID' ? t('Enter a note and a future expiry time.','請填寫消息及未來的到期時間。') : error === 'FORBIDDEN' || error === 'AUTH_REQUIRED' ? t('Current branch access is required.','需要目前分店的操作權限。') : t('The request could not be confirmed.','未能確認請求結果。')}</p>}
@@ -107,6 +109,7 @@ function BranchEditor({actorId, merchantId, branch, onLockChange}: {actorId:stri
     </form>}
     {message && <p role="status">{message}</p>}
     {saved && <div className="os-walk-history"><h3>{t('Branch update history','分店消息紀錄')}</h3>
+      {timing && <p className="os-note-timing" role="status">{timing.minutes < 1 ? '首次分店消息：連結後少於 1 分鐘。' : `首次分店消息：連結後 ${timing.minutes} 分鐘。`}</p>}
       {(saved.history ?? []).length === 0 ? <p>{t('No link or note changes recorded yet.','暫未記錄連結或消息變更。')}</p>
         : <ul>{(saved.history ?? []).map((row,index)=><li key={row.at+row.action+index}>
           {row.action==='linkWalkStop' ? t('Stop linked','已連結站點')
