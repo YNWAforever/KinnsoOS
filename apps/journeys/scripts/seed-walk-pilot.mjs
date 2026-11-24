@@ -24,7 +24,7 @@ export function deterministicUuid(seed) {
 export const guideIds = Object.fromEntries(markets.map(market => [market.walkId, deterministicUuid(market.walkId)]));
 
 export function seedPlan() {
-  process.env.KINNSO_ARTICLE_PILOT_MARKETS ??= 'HK,TW';
+  process.env.KINNSO_ARTICLE_PILOT_MARKETS ??= 'HK,TW,SG';
   process.env.KINNSO_WALK_NETWORK_DEMO ??= 'true';
   return enabledPilotPlans().map(plan => {
     const market = markets.find(candidate => candidate.walkId === plan.id);

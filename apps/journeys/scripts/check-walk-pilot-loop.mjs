@@ -22,7 +22,7 @@ export function parseArgs(argv) {
       }
     }
   }
-  if (!options.origin) throw new Error('usage: check-walk-pilot-loop.mjs --origin <url> [--destinations zh-hk:west-kowloon,zh-hk:central-mid-levels,zh-tw:xinyi,zh-tw:dadaocheng] [--cookie-jar <file>] [--pilot]');
+  if (!options.origin) throw new Error('usage: check-walk-pilot-loop.mjs --origin <url> [--destinations zh-hk:west-kowloon,zh-hk:central-mid-levels,zh-tw:xinyi,zh-tw:dadaocheng,zh-hk:marina-bay] [--cookie-jar <file>] [--pilot]');
   const url = new URL(options.origin);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('origin must be http or https');
   if (!localHosts.has(url.hostname) && !options.pilot) throw new Error('BLOCKED: a remote origin needs --pilot');
