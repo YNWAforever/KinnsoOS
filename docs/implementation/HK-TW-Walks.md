@@ -58,7 +58,7 @@ A traveller who saved a route is told when the operations-approved creator versi
 
 The creator studio now shows `使用你版本的路線` with each binding's state, pinned version and today's consented funnel (`今日：瀏覽 1 · 工作階段 1 · 已儲存 0 · 完成 0 · 行程副本 0`), and the operations walks view derives a `準備清單` per approved route: approved, destination published, current version, branch coverage, live shop note and today's funnel. The readiness checklist scores 5/6 in the demo because branch coverage is still open, and names the gap rather than hiding it.
 
-Still to come in this phase: grouping the operations queue by approval state.
+The operations queue is grouped by approval state: approvals render under `已核對路線 (n)` and withdrawn bindings under `已撤回路線 (n)`, so a revoked route never sits inside the approved list. The staging preview shows `已核對路線 (2)` with both routes approved.
 
 ## Phase 6 · shop coverage along a route
 
