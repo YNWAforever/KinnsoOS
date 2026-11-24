@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor, pilotSeedTarget,
+  markets, seedPlan, guideIds, deterministicUuid, guidePayload, resolveSeedEnv, readEnvFor, pilotSeedTarget, creatorHandle,
 } from '../scripts/seed-walk-pilot.mjs';
 
 process.env.KINNSO_ARTICLE_PILOT_MARKETS = 'HK,TW,SG';
@@ -60,4 +60,10 @@ test('the cloud pilot needs both switches and exactly its declared project', () 
   assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_URL: 'https://otherprojectref00000.supabase.co'}), /declared project/);
   assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_URL: 'http://abcdefghijklmnopqrst.supabase.co'}), /declared project/);
   assert.throws(() => pilotSeedTarget({...pilot, SUPABASE_SERVICE_ROLE_KEY: undefined}), /SUPABASE_SERVICE_ROLE_KEY/);
+});
+test('each route gets a unique creator handle inside one market', () => {
+  const handles = seedPlan().map(entry => creatorHandle(entry.plan));
+  assert.equal(new Set(handles).size, handles.length);
+  assert.ok(handles.every(handle => /^[a-z0-9-]{3,32}$/.test(handle)));
+  assert.equal(creatorHandle(seedPlan()[0].plan), creatorHandle(seedPlan()[0].plan));
 });

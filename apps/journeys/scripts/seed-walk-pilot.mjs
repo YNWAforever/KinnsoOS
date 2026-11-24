@@ -23,6 +23,11 @@ export function deterministicUuid(seed) {
 }
 export const guideIds = Object.fromEntries(markets.map(market => [market.walkId, deterministicUuid(market.walkId)]));
 
+/** A stable, route-unique creator handle; two routes in one market must not collide. */
+export function creatorHandle(plan) {
+  return `synthetic-${plan.id.replace(/[^a-z0-9-]/gi, '').slice(0, 20)}`;
+}
+
 export function seedPlan() {
   process.env.KINNSO_ARTICLE_PILOT_MARKETS ??= 'HK,TW,SG';
   process.env.KINNSO_WALK_NETWORK_DEMO ??= 'true';
@@ -121,7 +126,7 @@ export async function seed(env = process.env) {
     const creatorPassword = newPassword();
     const creatorId = await ensureUser(admin, market.email, creatorPassword);
     ok(await admin.from('creators').upsert({id: creatorId, status: 'active', display_name: `Synthetic ${market.locale} walker`,
-      handle: `synthetic-${market.locale.replace('-', '')}`, public_profile: {languages: [market.locale]}}, {onConflict: 'id'}));
+      handle: creatorHandle(plan), public_profile: {languages: [market.locale]}}, {onConflict: 'id'}));
     const client = await signed(target.url, target.anonKey, market.email, creatorPassword);
     const draft = ok(await client.rpc('save_kinnso_guide_draft', {p_draft_id: guideId, p_expected_revision: 0,
       p_request_id: randomUUID(), p_payload: guidePayload(plan, destinationName)}));
