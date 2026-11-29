@@ -12,10 +12,10 @@ import {isGuideSlug,resolvePublishedGuideId} from '../../../lib/seo/legacy-guide
 import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-creator';
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
-import {publicLanguage, authoredLanguage} from '../../../lib/seo/public-language';
+import {publicLanguage} from '../../../lib/seo/public-language';
 import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
 import {DestinationWalk, resolvedWalk} from '../../../lib/walks/DestinationWalk';
-import {enabledPilotPlans} from '../../../lib/walks/plans';
+import {articlePlan} from '../../../lib/walks/plans';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
 import {PublicArticleListing,PublicArticlesHub} from '../../../lib/seo/PublicArticleListing';
@@ -124,8 +124,8 @@ export default async function Page({ params,searchParams }: Props) {
   if(route[0]==='articles'&&route.length===3){
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
-    const plan=route[1]==='destinations' ? enabledPilotPlans().find(candidate => candidate.slug===article.slug) ?? null : null;
-    const result=plan && plan.slug===article.slug && plan.locale===authoredLanguage(article.locale) ? await resolvedWalk(plan) : null;
+    const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
+    const result=plan ? await resolvedWalk(plan) : null;
     return <main><PublicArticleContent article={article} locale={language}/>
       {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
     </main>;

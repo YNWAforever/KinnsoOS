@@ -1,5 +1,5 @@
 import { type Environment } from '../contracts/capabilities.ts';
-import { readDestinationWalk, type DestinationWalkSection } from '../walks/destination-walks.ts';
+import { readDestinationWalks, type DestinationWalkSection } from '../walks/destination-walks.ts';
 import { readArticleListing, articleCategories, type ArticleCategory, type ArticleListing } from './article-listing.ts';
 import { readPublicExperienceCardsForTerms, type PublicExperienceCard } from './public-experiences.ts';
 import { readPublicGuidesForTerms, type PublicGuideCard } from './public-guides.ts';
@@ -92,7 +92,7 @@ export async function readDestinationRelated(
 ): Promise<DestinationRelated> {
   const terms = sanitizeRelatedTerms([destination.name, ...destination.matchTerms]);
   const [walk, guides, experiences, articles, sessions] = await Promise.all([
-    readDestinationWalk(destination.slug, locale, env, transport),
+    readDestinationWalks(destination.slug, locale, env, transport),
     section(readPublicGuidesForTerms(terms, 6, env, transport)),
     section(readPublicExperienceCardsForTerms(terms, 6, env, transport)),
     section(readArticles(locale, terms, env, transport)),

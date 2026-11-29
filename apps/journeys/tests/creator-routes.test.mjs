@@ -24,7 +24,7 @@ const request = (body, origin = 'https://journeys.example', method = 'PUT') => n
 const body = () => ({ requestId: id, expectedRevision: 1, payload: { title: 'Own authored route' } });
 test('creator write rechecks authoritative session and delegates its bounded payload to the atomic draft command', async t => {
  const calls = setup(t), r = await guide.PUT(request(body()), context); assert.equal(r.status, 200); assert.match(r.headers.get('cache-control'), /private, no-store/);
- assert.deepEqual(calls.map(c => c.name), ['kinnso_actor', 'save_kinnso_guide_draft']); assert.equal(calls[1].args.p_draft_id, id); assert.equal(calls[1].args.p_expected_revision, 1); assert.equal(calls[1].args.p_request_id, id);
+ assert.deepEqual(calls.map(c => c.name), ['kinnso_actor', 'save_kinnso_guide_draft', 'save_kinnso_walk_intent']); assert.equal(calls[1].args.p_draft_id, id); assert.equal(calls[1].args.p_expected_revision, 1); assert.equal(calls[1].args.p_request_id, id); assert.deepEqual(calls[2].args, {p_guide_id: id, p_destination_slug: null});
 });
 test('creator origin and capability gates deny writes before contacting the backend', async t => {
  let calls = setup(t); assert.equal((await guide.PUT(request(body(), 'https://foreign.example'), context)).status, 403); assert.equal(calls.length, 0);

@@ -45,6 +45,25 @@ const plans: readonly PilotPlan[] = [
   {
     market: 'HK',
     locale: 'zh-hk',
+    slug: 'demo-west-kowloon-sculpture',
+    guideEnv: 'KINNSO_ARTICLE_PILOT_HK_SCULPTURE_GUIDE',
+    id: 'west-kowloon-sculpture-walk',
+    destinationSlug: 'west-kowloon',
+    destinationName: '西九文化區',
+    title: '西九海濱雕塑散步路線',
+    stops: [
+      { id: 'art-park-north', name: '藝術公園北岸', detail: '由藝術公園北岸入口出發，沿草地旁的步道前行。' },
+      { id: 'sculpture-garden', name: '雕塑花園', detail: '在雕塑花園一帶放慢腳步，沿途觀察戶外作品。' },
+      { id: 'harbour-front', name: '海濱長廊', detail: '走到海濱長廊，沿欄杆旁的指示往碼頭方向走。' },
+    ],
+    tip: '此為合成示範路線，未經真實現場核對。',
+    visitorInfo: 'https://www.mplus.org.hk/tc/',
+    visitorLabel: '查看西九參觀資訊',
+    demo: true,
+  },
+  {
+    market: 'HK',
+    locale: 'zh-hk',
     slug: 'demo-central-mid-levels',
     guideEnv: 'KINNSO_ARTICLE_PILOT_HK_CENTRAL_GUIDE',
     id: 'central-mid-levels-demo',
@@ -77,6 +96,25 @@ const plans: readonly PilotPlan[] = [
     tip: '打算登上觀景台時，先查閱當日開放時間和入場資訊。',
     visitorInfo: 'https://www.taipei-101.com.tw/tw/observatory',
     visitorLabel: '查看台北 101 觀景台資訊',
+  },
+  {
+    market: 'TW',
+    locale: 'zh-tw',
+    slug: 'demo-xinyi-city-hall',
+    guideEnv: 'KINNSO_ARTICLE_PILOT_TW_CITY_HALL_GUIDE',
+    id: 'xinyi-city-hall-walk',
+    destinationSlug: 'xinyi',
+    destinationName: '台北信義區',
+    title: '信義親子散步路線',
+    stops: [
+      { id: 'city-hall-square', name: '市府廣場', detail: '由捷運市政府站出口走到市府廣場，沿廣場邊緣前行。' },
+      { id: 'song-gao-road', name: '松高路', detail: '沿松高路的行人道步行，留意路口指示。' },
+      { id: 'xinyi-public-space', name: '信義廣場', detail: '在信義廣場一帶停留休息，再按需要安排下一站。' },
+    ],
+    tip: '此為合成示範路線，未經真實現場核對。',
+    visitorInfo: 'https://www.travel.taipei/',
+    visitorLabel: '查看台北旅遊資訊',
+    demo: true,
   },
   {
     market: 'TW',
@@ -118,16 +156,36 @@ const plans: readonly PilotPlan[] = [
   },
 ];
 
+export type WalkStop = { id: string; name: string; reviewedId?: string; legacyId?: string };
+/**
+ * A public walk identity. Reviewed registry routes carry their seeded stops and tip; creator
+ * authored walks carry only the identity the publication names, with stops from the guide.
+ */
+export type WalkTarget = {
+  id: string;
+  locale: PlanLocale;
+  stops?: readonly { id: string; name: string }[];
+  guideEnv?: string;
+  destinationSlug?: string;
+  destinationName?: string;
+  market?: Market;
+};
+export function walkStopKeys(stop: WalkStop): string[] {
+  return [...new Set([stop.id, stop.legacyId, stop.reviewedId].filter((id): id is string => !!id))];
+}
+
 export type ShopNote = { branchName: string; note: string; expiresAt: string };
 export type Walk = {
   id: string;
   locale: PlanLocale;
   title: string;
-  stops: readonly { id: string; reviewedId?: string; name: string; detail: string; shopNote?: ShopNote }[];
+  stops: readonly (WalkStop & { detail: string; shopNote?: ShopNote })[];
   tip?: string;
   visitorInfo?: string;
   visitorLabel?: string;
   credit?: { guideId: string; name: string; version: number };
+  /** The Operations approval this page served; measurement keeps it across later revisions. */
+  publicationId?: string;
 };
 
 function enabledMarkets() {
@@ -149,9 +207,23 @@ export function enabledPilotPlan(locale: string): PilotPlan | null {
   return enabledPilotPlans().find(plan => plan.locale === locale) ?? null;
 }
 
-/** The enabled plan that composes a destination's own route. */
+/**
+ * The enabled route authored for one article. A language can carry several enabled routes,
+ * so the article slug must select among them; taking the first enabled plan for the locale
+ * makes every other article in that language unresolvable.
+ */
+export function articlePlan(articleSlug: string, locale: string): PilotPlan | null {
+  return enabledPilotPlans().find(plan => plan.slug === articleSlug && plan.locale === locale) ?? null;
+}
+
+/** Every enabled route for one destination, in registry order. */
+export function destinationPlans(destinationSlug: string, locale: string): PilotPlan[] {
+  return enabledPilotPlans().filter(plan => plan.destinationSlug === destinationSlug && plan.locale === locale);
+}
+
+/** The first enabled plan that composes a destination's own route. */
 export function destinationPlan(destinationSlug: string, locale: string): PilotPlan | null {
-  return enabledPilotPlans().find(plan => plan.destinationSlug === destinationSlug && plan.locale === locale) ?? null;
+  return destinationPlans(destinationSlug, locale)[0] ?? null;
 }
 
 /** Reviewed route by walk id, independent of which markets the current deployment enables. */

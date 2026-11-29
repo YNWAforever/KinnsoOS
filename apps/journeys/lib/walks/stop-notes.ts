@@ -1,18 +1,21 @@
+import { walkStopKeys, type WalkStop } from './plans.ts';
+
 const prefix = 'kinnso:walk-note:v1:';
 export const stopNoteLimit = 500;
 
-export type NoteStop = { id: string; name: string; reviewedId?: string };
+export type NoteStop = WalkStop;
 type Reader = (key: string) => string | null;
 
 const baseKey = (walkId: string, stopId: string) => `${prefix}${walkId}:${stopId}`;
 
-/** A note follows the stop's own id, with the reviewed name as a fallback after republication. */
+/** Prefer the current note if an old device also retains a legacy copy. */
 export function readStopNote(get: Reader, walkId: string, stop: NoteStop): string {
   try {
-    const own = get(baseKey(walkId, stop.id));
-    if (own && own.trim()) return own;
-    const reviewed = stop.reviewedId ? get(baseKey(walkId, stop.reviewedId)) : null;
-    return reviewed && reviewed.trim() ? reviewed : '';
+    for (const id of walkStopKeys(stop)) {
+      const text = get(baseKey(walkId, id));
+      if (text?.trim()) return text;
+    }
+    return '';
   } catch {
     return '';
   }
@@ -39,13 +42,14 @@ export function saveStopNote(storage: Pick<Storage, 'setItem' | 'removeItem'>, w
     return '';
   }
   storage.setItem(baseKey(walkId, stop.id), trimmed);
-  if (stop.reviewedId) storage.removeItem(baseKey(walkId, stop.reviewedId));
+  for (const id of walkStopKeys(stop)) {
+    if (id !== stop.id) storage.removeItem(baseKey(walkId, id));
+  }
   return trimmed;
 }
 
 export function clearStopNote(storage: Pick<Storage, 'removeItem'>, walkId: string, stop: NoteStop) {
-  storage.removeItem(baseKey(walkId, stop.id));
-  if (stop.reviewedId) storage.removeItem(baseKey(walkId, stop.reviewedId));
+  for (const id of walkStopKeys(stop)) storage.removeItem(baseKey(walkId, id));
 }
 
 /** Removes every note belonging to a walk, including stops from earlier publications. */

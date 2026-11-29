@@ -11,7 +11,9 @@ export function stopNoteState(note: string | null, expiresAt: string | null, now
   return 'live';
 }
 
-export type MerchantStopRow = {branchName: string; title: string; stopName: string; state: StopNoteState; expiresAt: string | null};
+export type MerchantStopRow = {branchName: string; title: string; stopName: string; state: StopNoteState; expiresAt: string | null;
+  /** The linked route could not be read; the branch note itself is still current. */
+  unavailable?: boolean};
 
 export function stopsSummary(rows: readonly MerchantStopRow[]) {
   const count = (state: StopNoteState) => rows.filter(row => row.state === state).length;

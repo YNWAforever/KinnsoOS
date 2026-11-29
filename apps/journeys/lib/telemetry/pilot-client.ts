@@ -28,10 +28,10 @@ export function walkFlow(walkId:string):string|null{
  }catch{return null}
 }
 /** Walk phases are idempotent per flow, so a reload never inflates the funnel. */
-export async function trackWalkEvent(walkId:string,phase:WalkPilotPhase){
+export async function trackWalkEvent(walkId:string,phase:WalkPilotPhase,publicationId?:string){
  const flowId=walkFlow(walkId);
  if(!flowId)return;
- await trackPilotEvent({phase,flowId,walkId});
+ await trackPilotEvent({phase,flowId,walkId,...(publicationId?{publicationId}:{})});
 }
 /** Optional measurement can never block navigation or a durable trip command. */
 export async function trackPilotEvent(value:Omit<PilotEvent,'requestId'|'sessionId'>,endpoint='/api/telemetry/pilot'){

@@ -1,21 +1,16 @@
 import Link from 'next/link';
 import { cache } from 'react';
-import { authoredLanguage, publicLanguage } from '../seo/public-language';
-import { enabledPilotPlans, type PilotPlan, type Walk } from './plans';
+import { publicLanguage } from '../seo/public-language';
+import type { Walk, WalkTarget } from './plans';
 import { readPilotWalk } from './published-walk';
 import { withShopNotes } from './shop-notes';
 import { PilotWalkCard } from './PilotWalkCard';
-import { walkRouteEnabled } from './preview';
+import { previewWalk } from './preview';
 
-export function previewWalk(locale: string, walkId: string) {
-  if (!walkRouteEnabled(process.env)) return null;
-  const language = authoredLanguage(locale);
-  if (!language) return null;
-  return enabledPilotPlans().find(plan => plan.locale === language && plan.id === walkId) ?? null;
-}
+export {previewWalk};
 
-export const resolvedWalk = cache(async (plan: PilotPlan) => {
-  const result = await readPilotWalk(plan, process.env);
+export const resolvedWalk = cache(async (target: WalkTarget) => {
+  const result = await readPilotWalk(target, process.env);
   if (result.state !== 'ready') return result;
   return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env), source: result.source };
 });

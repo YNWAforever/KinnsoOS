@@ -23,7 +23,7 @@ export function WalkTripCopy({walk, tripsHref}: {walk: Walk; tripsHref: string})
     setState('reading');
     try {
       await saveGuestTrip(walkTripCopy(walk));
-      void trackWalkEvent(walk.id, 'walk_trip_copy');
+      void trackWalkEvent(walk.id, 'walk_trip_copy', walk.publicationId);
       setState('saved');
     } catch {
       setState('unknown');

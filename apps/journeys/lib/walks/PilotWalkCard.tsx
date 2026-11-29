@@ -9,7 +9,7 @@ import { syncSavedWalk } from './account-saves'
 import { StopNote } from './StopNote'
 import { clearWalkNotes } from './stop-notes'
 import { VisitorNote } from './VisitorNote'
-import type { Walk } from './plans'
+import { walkStopKeys, type Walk } from './plans'
 
 const changeEvent = 'kinnso-pilot-walk-changed'
 const serverSnapshot = (): string | null => null
@@ -38,8 +38,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
       // Separate stop keys let travellers mark different stops concurrently in two tabs.
       // A fresh save starts a new walk even if an old tab still has a checkbox open.
       const marks = plan.stops.map(stop => {
-        const checked = localStorage.getItem(`${key}:${stop.id}`) === generation ||
-          (stop.reviewedId && localStorage.getItem(`${key}:${stop.reviewedId}`) === generation)
+        const checked = walkStopKeys(stop).some(id => localStorage.getItem(`${key}:${id}`) === generation)
         return checked ? '1' : '0'
       })
       return `${generation}/${marks.join('')}`
@@ -53,7 +52,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
   const hk = plan.locale === 'zh-hk'
   const progress = visited === plan.stops.length ? '已走完整條路線' : `已到訪 ${visited} / ${plan.stops.length} 站`
 
-  useEffect(() => { void trackWalkEvent(plan.id, 'walk_viewed') }, [plan.id])
+  useEffect(() => { void trackWalkEvent(plan.id, 'walk_viewed', plan.publicationId) }, [plan.id, plan.publicationId])
 
   function updateStorage(action: 'save' | 'remove' | 'mark', stopId?: string, checked?: boolean) {
     try {
@@ -75,18 +74,17 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
         if (action === 'mark' && stopId) {
           if (checked) localStorage.setItem(`${key}:${stopId}`, generation)
           else {
-            localStorage.removeItem(`${key}:${stopId}`)
-            const reviewedId = plan.stops.find(stop => stop.id === stopId)?.reviewedId
-            if (reviewedId) localStorage.removeItem(`${key}:${reviewedId}`)
+            const stop = plan.stops.find(candidate => candidate.id === stopId)
+            if (stop) for (const id of walkStopKeys(stop)) localStorage.removeItem(`${key}:${id}`)
           }
           if (checked && visited + 1 === plan.stops.length) markWalkComplete(localStorage, plan.id)
           else if (!checked && visited === plan.stops.length) clearWalkCompletion(localStorage, plan.id)
         }
-        if (action === 'save') void trackWalkEvent(plan.id, 'walk_saved')
+        if (action === 'save') void trackWalkEvent(plan.id, 'walk_saved', plan.publicationId)
         if (action === 'save' || action === 'remove') syncSavedWalk(plan.id, action === 'save')
         if (action === 'mark' && checked) {
-          if (visited === 0) void trackWalkEvent(plan.id, 'walk_stop_visited')
-          else if (visited + 1 === plan.stops.length) void trackWalkEvent(plan.id, 'walk_completed')
+          if (visited === 0) void trackWalkEvent(plan.id, 'walk_stop_visited', plan.publicationId)
+          else if (visited + 1 === plan.stops.length) void trackWalkEvent(plan.id, 'walk_completed', plan.publicationId)
         }
       }
       setWriteFailed(false)
@@ -120,7 +118,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}
-            {stopNotes && <StopNote walkId={plan.id} headingId={`${stopHeadingId}`} stop={{ id: stop.id, name: stop.name, reviewedId: stop.reviewedId }} />}
+            {stopNotes && <StopNote walkId={plan.id} headingId={stopHeadingId(plan.id, stop.id)} stop={stop} />}
           </li>
         ))}
       </ol>

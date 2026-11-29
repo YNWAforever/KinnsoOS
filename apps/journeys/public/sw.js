@@ -1,64 +1,140 @@
-// Offline reading for a saved walk. It caches the walk document and the assets that document
-// references, and serves the cached copy when the network is unavailable.
-const cacheName = 'kinnso-walk-offline-v1';
-const cacheable = pathname => /^(?:\/_next\/static\/|.*\.(?:css|js|woff2?|png|jpg|jpeg|webp|svg))$/i.test(pathname);
+// Each walk points to its last complete download. Incomplete downloads are never served.
+const indexName = 'kinnso-walk-index-v2';
+const legacyName = 'kinnso-walk-offline-v1';
+const copyPrefix = 'kinnso-walk-copy-v2-';
+const walkPath = /^\/[a-z]{2}(?:-[a-z]{2})?\/walks\/([a-z0-9-]{1,80})$/i;
+const requests = new Map();
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
-self.addEventListener('fetch', event => {
-  const request = event.request;
-  if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
-        if (response.ok && url.pathname.includes('/walks/')) {
-          const copy = response.clone();
-          event.waitUntil(caches.open(cacheName).then(cache => cache.put(request, copy)));
-        }
-        return response;
-      } catch {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-        return new Response('離線時未能載入此頁面。可先在有網絡時儲存路線。', {
-          status: 503, headers: {'Content-Type': 'text/plain; charset=utf-8'},
-        });
-      }
-    })());
-    return;
-  }
-  if (!cacheable(url.pathname)) return;
-  event.respondWith((async () => {
-    const cached = await caches.match(request);
-    if (cached) return cached;
-    try {
-      const response = await fetch(request);
-      if (response.ok) {
-        const copy = response.clone();
-        event.waitUntil(caches.open(cacheName).then(cache => cache.put(request, copy)));
-      }
-      return response;
-    } catch {
-      return new Response('', {status: 503});
+function assetURL(value, base) {
+  if (!value) return null;
+  const url = new URL(value, base);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return null;
+  if (!url.pathname.startsWith('/_next/static/') && !/\.(?:css|m?js|woff2?|ttf|otf|png|jpe?g|webp|avif|gif|ico|svg)$/i.test(url.pathname)) return null;
+  url.hash = '';
+  return url.href;
+}
+
+function documentAssets(html) {
+  const assets = [];
+  // Next renders quoted attributes. Skip inline scripts, including serialized App Router data.
+  for (const tag of html.matchAll(/<script\b([^>]*?)>[\s\S]*?<\/script\s*>|<(img|source|link)\b([^>]*?)>/gi)) {
+    const name = tag[2]?.toLowerCase() ?? 'script';
+    const attrs = Object.fromEntries(Array.from((tag[1] ?? tag[3]).matchAll(/\s([\w:-]+)\s*=\s*(["'])(.*?)\2/gs), m => [m[1].toLowerCase(),m[3].replaceAll('&amp;','&')]));
+    if (name === 'link') {
+      if (/\b(stylesheet|preload|modulepreload|icon)\b/i.test(attrs.rel)) assets.push(attrs.href);
+    } else {
+      assets.push(attrs.src);
+      if (attrs.srcset) for (const item of attrs.srcset.split(',')) assets.push(item.trim().split(/\s+/)[0]);
     }
+  }
+  return assets;
+}
+
+function styleAssets(css) {
+  return Array.from(css.matchAll(/url\(\s*['"]?([^'"()\s]+)['"]?\s*\)|@import\s+['"]([^'"]+)['"]/gi), m => m[1] ?? m[2]);
+}
+
+async function publishedCopy(href) {
+  const response = await caches.match(href, {cacheName:indexName});
+  return response ? response.json() : null;
+}
+
+async function verified(copy) {
+  if (!copy || !await caches.has(copy.name)) return false;
+  const cache = await caches.open(copy.name);
+  for (const url of copy.urls) {
+    const response = await cache.match(url);
+    if (!response?.ok) return false;
+    await response.arrayBuffer();
+  }
+  return true;
+}
+
+async function download(href, walkId, loaded) {
+  const previous = await publishedCopy(href);
+  const name = copyPrefix + crypto.randomUUID();
+  const cache = await caches.open(name);
+  const options = {cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(20000)};
+  try {
+    const response = await fetch(href, options);
+    if (response.status !== 200 || !response.headers.get('content-type')?.includes('text/html')) throw Error('document');
+    const html = await response.clone().text();
+    if (!html.includes(`data-offline-walk="${walkId}"`)) throw Error('walk unavailable');
+    await cache.put(href, response);
+    const assets = new Set();
+    const add = (value, base) => { const url = assetURL(value, base); if (url) assets.add(url); };
+    for (const value of [...documentAssets(html), ...loaded]) add(value, href);
+    // The set also visits imports and fonts discovered while reading stylesheets.
+    for (const url of assets) {
+      const asset = await fetch(url, options);
+      const type = asset.headers.get('content-type') ?? '';
+      if (asset.status !== 200 || type.includes('text/html')) throw Error('asset');
+      if (/\.css$/i.test(new URL(url).pathname) || type.includes('text/css')) {
+        for (const value of styleAssets(await asset.clone().text())) add(value, url);
+      }
+      await cache.put(url, asset);
+    }
+    const copy = {name, urls:[href, ...assets]};
+    if (!await verified(copy)) throw Error('incomplete cache');
+    const index = await caches.open(indexName);
+    await index.put(href, Response.json(copy));
+  } catch (error) {
+    await caches.delete(name);
+    throw error;
+  }
+  if (previous) await caches.delete(previous.name).catch(() => {});
+}
+
+self.addEventListener('message', event => {
+  const data = event.data, port = event.ports[0];
+  if (data?.type !== 'prepare-walk' || !port) return;
+  event.waitUntil((async () => {
+    let ok = false;
+    try {
+      const url = new URL(data.href, self.location.origin);
+      if (url.origin !== self.location.origin || url.search || url.hash || walkPath.exec(url.pathname)?.[1] !== data.walkId ||
+        typeof data.walkId !== 'string' || typeof data.requestId !== 'string' || !Array.isArray(data.assets)) throw Error('invalid walk');
+      // Serialize updates to one walk. Other walks can download concurrently.
+      const earlier = requests.get(url.href) ?? Promise.resolve();
+      const task = earlier.catch(() => {}).then(async () => {
+        if (data.verifyOnly) return verified(await publishedCopy(url.href));
+        await download(url.href, data.walkId, data.assets);
+        return true;
+      });
+      requests.set(url.href, task);
+      try { ok = await task; } finally { if (requests.get(url.href) === task) requests.delete(url.href); }
+    } catch { /* Report a failed download or verification only to its caller. */ }
+    port.postMessage({type:'walk-prepared', walkId:data.walkId, requestId:data.requestId, ok});
+    port.close();
   })());
 });
 
-self.addEventListener('message', event => {
-  const data = event.data;
-  if (!data || data.type !== 'warm' || !Array.isArray(data.urls)) return;
-  event.waitUntil((async () => {
-    const cache = await caches.open(cacheName);
-    for (const url of data.urls) {
-      try {
-        const response = await fetch(url, {cache: 'reload'});
-        if (response.ok) await cache.put(url, response.clone());
-      } catch { /* A single missing asset must not abort the rest of the copy. */ }
+async function offlineResponse(request, clientId) {
+  const url = new URL(request.url);
+  let page = url;
+  if (request.mode !== 'navigate') {
+    const client = clientId && await self.clients.get(clientId);
+    const from = client?.url || request.referrer;
+    if (from && from !== 'about:client') page = new URL(from);
+  }
+  if (page.origin === self.location.origin && walkPath.test(page.pathname)) {
+    const href = page.origin + page.pathname;
+    const copy = await publishedCopy(href);
+    if (copy) {
+      const cached = await caches.match(request.mode === 'navigate' ? href : request, {cacheName:copy.name, ignoreVary:true});
+      if (cached) return cached;
     }
-    const clients = await self.clients.matchAll({includeUncontrolled: true});
-    for (const client of clients) client.postMessage({type: 'warm-complete', urls: data.urls.length});
-  })());
+  }
+  // Already downloaded v1 walks can still open before their next online save.
+  return await caches.match(request, {cacheName:legacyName}) || new Response('離線時未能載入。', {status:503});
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request, url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (request.mode === 'navigate' ? !walkPath.test(url.pathname) : !assetURL(url.href, url)) return;
+  event.respondWith(fetch(request).catch(() => offlineResponse(request, event.clientId)));
 });

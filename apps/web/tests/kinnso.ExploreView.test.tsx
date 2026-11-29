@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import en from '@/lib/i18n/messages/en'
 import { guides } from '@/lib/creator-mock'
 import { ExploreView } from '@/components/kinnso/pages/ExploreView'
@@ -138,7 +138,8 @@ describe('ExploreView', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: en.explore.searchLabel }), {
       target: { value: 'definitely-no-match' },
     })
-    await vi.advanceTimersByTimeAsync(250)
+    // Flush the debounce inside act so the deferred React render is committed before asserting.
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
     expect(screen.getByText(en.explore.emptyFilteredTitle)).toBeVisible()
     expect(screen.getByRole('searchbox', { name: en.explore.searchLabel })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: en.explore.resetFilters }))

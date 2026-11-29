@@ -133,11 +133,21 @@ export class Upserter {
     }
   }
 
+  async reconciliationPage(afterId: number, limit: number) {
+    const { data, error } = await this.db.from('articles')
+      .select('legacy_post_id, deleted_at, source_synced_at')
+      .gt('legacy_post_id', afterId).order('legacy_post_id').limit(limit)
+    if (error) throw new Error(`read article reconciliation page failed: ${error.message}`)
+    // The greater-than filter excludes NULL IDs belonging to native articles.
+    return data.map(row => ({ ...row, legacy_post_id: row.legacy_post_id! }))
+  }
+
   async syncDelete(legacyPostId: number): Promise<void> {
     const { error } = await this.db
       .from('articles')
       .update({ deleted_at: new Date().toISOString() })
       .eq('legacy_post_id', legacyPostId)
+      .is('deleted_at', null)
     if (error) throw new Error(`syncDelete ${legacyPostId} failed: ${error.message}`)
   }
 }

@@ -3,6 +3,8 @@ import type { SyncConfig, LegacySslMode } from './config'
 import type { LegacyPostBundle } from './types'
 import { diagnoseLegacyConnectionError } from './diagnose'
 
+type PostState = Pick<LegacyPostBundle['post'], 'id' | 'published_at' | 'deleted_at' | 'edit_at' | 'updated_at'>
+
 export class LegacyReader {
   private pool: mysql.Pool
   private sslMode: LegacySslMode
@@ -40,6 +42,26 @@ export class LegacyReader {
       { afterId, limit },
     )
     return rows.map((r) => Number(r.id))
+    })
+  }
+
+  /** Include tombstones and drafts when comparing publication state with the mirror. */
+  async reconciliationPage(afterId: number, limit: number): Promise<PostState[]> {
+    return this.guard(async () => {
+      const [rows] = await this.pool.query<(mysql.RowDataPacket & PostState)[]>(
+        `select id, published_at, deleted_at, edit_at, updated_at from posts
+         where id > :afterId order by id asc limit :limit`, { afterId, limit },
+      )
+      return rows
+    })
+  }
+
+  async livePostExists(id: number): Promise<boolean> {
+    return this.guard(async () => {
+      const [rows] = await this.pool.query<mysql.RowDataPacket[]>(
+        'select id from posts where id = :id and published_at is not null and deleted_at is null', { id },
+      )
+      return rows.length > 0
     })
   }
 

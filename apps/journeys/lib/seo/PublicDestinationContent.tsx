@@ -30,7 +30,9 @@ function Cards<T>({
 function WalkSection({ walk, heading, unavailable }: { walk: DestinationWalkSection; heading: string; unavailable: string }) {
   if (walk.status === 'omitted' || walk.status === 'empty') return null;
   return <section><h2>{heading}</h2>
-    {walk.status === 'ready' ? <><DestinationWalk plan={walk.walk} /><WalkTripAdoption walk={walk.walk} flowId={crypto.randomUUID()} /></> : <p role="alert">{unavailable}</p>}
+    {walk.status === 'ready'
+      ? <>{walk.walks.map(item => <div key={item.id}><DestinationWalk plan={item} /><WalkTripAdoption walk={item} flowId={crypto.randomUUID()} /></div>)}</>
+      : <p role="alert">{unavailable}</p>}
   </section>;
 }
 

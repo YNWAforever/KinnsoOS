@@ -1,19 +1,65 @@
 import {apiContext, backendFailure, boundedBody, failure, reply} from '../../../../lib/api/server';
 import {object, uuid} from '../../../../lib/api/validation';
-import {enabledPilotPlans} from '../../../../lib/walks/plans';
-import {readPilotWalk} from '../../../../lib/walks/published-walk';
 import {shopNotesEnabled} from '../../../../lib/walks/shop-notes';
 import {noteHistoryRows, noteTiming} from '../../../../lib/walks/merchant-stops';
-
-type Link = {walkId:string; stopId:string};
+import {branchNoteFields, linkedWalkPreviews, maxOptionPage, merchantWalkOptions, type BranchNoteFields}
+  from '../../../../lib/walks/merchant-walk-options';
 
 export async function GET(request: Request) {
   if (!shopNotesEnabled(process.env)) return failure('NOT_FOUND', 404);
   const ctx = await apiContext(request, 'merchant');
   if (ctx.response) return ctx.response;
   const q = new URL(request.url).searchParams;
-  const merchant = q.get('merchantId'), branch = q.get('branchId');
-  if (!uuid(merchant) || !uuid(branch)) return failure('INVALID', 400);
+  const merchant = q.get('merchantId');
+  if (!uuid(merchant)) return failure('INVALID', 400);
+
+  // The linking picker. It is loaded only while a branch is choosing a stop, and it never
+  // resolves the whole catalogue: one bounded page is read per request.
+  if (q.get('options') === '1') {
+    const branch = q.get('branchId');
+    if (!uuid(branch)) return failure('INVALID', 400);
+    const destination = q.get('destination');
+    if (destination !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/.test(destination)) return failure('INVALID', 400);
+    const limit = q.get('limit') === null ? 5 : Number(q.get('limit'));
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxOptionPage) return failure('INVALID', 400);
+    const cursor = q.get('cursor');
+    if (cursor !== null && !/^[a-z0-9-]{1,80}$/.test(cursor)) return failure('INVALID', 400);
+    // Authorise the caller for this branch. The read resolves no walk on its own.
+    const access = await ctx.client.rpc('get_kinnso_branch_visitor_note', {p_merchant_id:merchant, p_branch_id:branch});
+    if (access.error) return backendFailure(access.error);
+    return reply({ok:true, data:await merchantWalkOptions({destination, cursor, limit}, process.env)});
+  }
+
+  // One bounded summary for the whole branch list, so a route read is not multiplied by
+  // every branch and walk in the dashboard.
+  const branchIds = q.get('branchIds');
+  if (branchIds !== null) {
+    const ids = branchIds.split(',');
+    if (!ids.length || ids.length > 50 || ids.some(id => !uuid(id))) return failure('INVALID', 400);
+    const reads = await Promise.all(ids.map(branchId =>
+      ctx.client.rpc('get_kinnso_branch_visitor_note', {p_merchant_id:merchant, p_branch_id:branchId})));
+    const notes: BranchNoteFields[] = [];
+    for (const read of reads) {
+      if (read.error) return backendFailure(read.error);
+      const note = branchNoteFields(read.data);
+      if (!note) return failure('UNAVAILABLE', 503);
+      notes.push(note);
+    }
+    const {previews, unavailable} = await linkedWalkPreviews(notes.flatMap(note => note.links), process.env);
+    return reply({ok:true, data:{branches: ids.map((branchId, index) => {
+      const note = notes[index];
+      const link = note.links[0] ?? null;
+      const preview = link ? previews.find(item => item.walkId === link.walkId && item.stopId === link.stopId) ?? null : null;
+      return {branchId, revision:note.revision, note:note.note, expiresAt:note.expiresAt,
+        link:link && {walkId:link.walkId, stopId:link.stopId},
+        preview:preview && {walkId:preview.walkId, stopId:preview.stopId, title:preview.title, name:preview.name},
+        unavailable:Boolean(link && unavailable.includes(link.walkId))};
+    })}});
+  }
+
+  // One branch for the editor. Only the walks it links are resolved.
+  const branch = q.get('branchId');
+  if (!uuid(branch)) return failure('INVALID', 400);
   const [noteResult, historyResult] = await Promise.all([
     ctx.client.rpc('get_kinnso_branch_visitor_note', {p_merchant_id:merchant, p_branch_id:branch}),
     ctx.client.rpc('get_kinnso_walk_note_history', {p_merchant_id:merchant, p_branch_id:branch}),
@@ -22,27 +68,11 @@ export async function GET(request: Request) {
   if (historyResult.error) return backendFailure(historyResult.error);
   const history = noteHistoryRows((historyResult.data as {history?: unknown} | null)?.history);
   if (!history) return failure('UNAVAILABLE', 503);
-  const data = noteResult.data;
-  const links: Link[] = data.links;
-  const walks = [], previews = [];
-  for (const plan of enabledPilotPlans()) {
-    const result = await readPilotWalk(plan, process.env);
-    if (result.state === 'unavailable') return failure('UNAVAILABLE', 503);
-    if (result.state !== 'ready') continue;
-    const stops = result.walk.stops.map((stop, index) => ({
-      stop, index,
-      // Approved routes rename stops to snapshot identities; the reviewed stop id stays the link key.
-      reviewedId: stop.reviewedId ?? (plan.stops[index]?.name === stop.name ? plan.stops[index].id : null),
-    }));
-    walks.push({walkId:plan.id, title:result.walk.title, stops:stops.map(entry => ({id:entry.reviewedId ?? entry.stop.id, name:entry.stop.name}))});
-    for (const entry of stops) {
-      const link = links.find(candidate => candidate.walkId === plan.id &&
-        (candidate.stopId === entry.stop.id || candidate.stopId === entry.reviewedId));
-      if (link) previews.push({walkId:plan.id, stopId:link.stopId, title:result.walk.title, position:entry.index+1, name:entry.stop.name, detail:entry.stop.detail});
-    }
-  }
-  return reply({ok:true, data:{revision:data.revision, note:data.note, expiresAt:data.expiresAt, history,
-    timing:noteTiming(history), previews, link:links[0] ?? null, available:walks}});
+  const note = branchNoteFields(noteResult.data);
+  if (!note) return failure('UNAVAILABLE', 503);
+  const {previews, unavailable} = await linkedWalkPreviews(note.links, process.env);
+  return reply({ok:true, data:{revision:note.revision, note:note.note, expiresAt:note.expiresAt, history,
+    timing:noteTiming(history), previews, link:note.links[0] ?? null, unavailable}});
 }
 
 export async function POST(request: Request) {

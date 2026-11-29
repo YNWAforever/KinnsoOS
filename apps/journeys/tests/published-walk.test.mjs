@@ -36,7 +36,7 @@ const guideId = '11111111-1111-4111-8111-111111111111';
 const backend = { KINNSO_ENVIRONMENT: 'staging', KINNSO_SUPABASE_URL: 'https://synthetic.supabase.co',
   KINNSO_APPROVED_SUPABASE_ORIGIN: 'https://synthetic.supabase.co', KINNSO_LEGACY_AUTH_ORIGIN: 'https://synthetic.supabase.co',
   KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic' };
-const binding = (patch={}) => ({walkId:plan.id,destinationSlug:'west-kowloon',locale:'zh-hk',guideId,guideVersion:2,
+const binding = (patch={}) => ({id:'33333333-3333-4333-8333-333333333333',walkId:plan.id,destinationSlug:'west-kowloon',locale:'zh-hk',guideId,guideVersion:2,
   approvedAt:'2026-11-22T00:00:00Z',...patch});
 const guideRecord = (version, id=guideId) => ({kind:'itinerary',id,title:'Harbour walk',destinationId:null,version,
   publishedAt:'2026-11-22T00:00:00Z',creator:{id:creatorId,name:'Test author',handle:'author'},
@@ -65,6 +65,7 @@ for (const [label, version, expected] of [['a matching approved version',2,'appr
     assert.equal(result.walk.credit.guideId, guideId);
     assert.equal(result.walk.credit.version, version);
     assert.equal(result.walk.credit.name, 'Test author');
+    assert.equal(result.walk.publicationId, binding().id);
     assert.deepEqual(result.walk.stops.map(stop => stop.name), ['Gallery','Gallery','Park']);
   } else {
     assert.deepEqual(result.walk, plan);

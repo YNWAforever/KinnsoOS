@@ -21,6 +21,8 @@ Use Node >=22.13.0 and the pinned `pnpm@11.6.0` (`corepack enable`). Run `pnpm i
 
 Database types are a generated, ignored build input. Before checking or building the whole workspace, configure `apps/web/.env.test` for the approved isolated local stack and set `KINNSO_LOCAL_STACK_DIR` to its verified Supabase work directory. Run `pnpm db:types`. The generator checks the local URL, project, Docker label and work-directory identity; it never resets or migrates a database. CI generates these types from its own migration-built local stack. Do not use production credentials or a cloud URL for this command.
 
+On Windows, if the pinned Supabase CLI cannot open the Docker Desktop pipe, set `SUPABASE_CLI_BINARY_OVERRIDE` to the absolute path of an installed Supabase CLI 3.4.0 executable and run the same `pnpm db:types` command against a v3-compatible local stack directory. The generator reads explicit SQL `DEFAULT NULL` arguments from the verified database and writes the result to this checkout.
+
 The pre-existing isolated development target is `kinnsoos-b1-20261002`, API `http://127.0.0.1:58421`, container `supabase_db_kinnsoos-b1-20261002`. CI uses its disposable `kinnso-v3` stack at port 54421 and requires `CI=true`. Starting/resetting any existing target remains a separate explicit operation; installing dependencies does not start or modify a database.
 
 ## Verify

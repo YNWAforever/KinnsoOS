@@ -50,7 +50,7 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} operations approval publ
 
     const requestId = randomUUID(), receipt = await ok(ops.client.rpc('admin_apply_kinnso_walk_command', {p_request_id:requestId, p_command:{type:'approve',
       walkId, destinationSlug, locale, guideId, guideVersion:first.snapshot.version, reason:'Synthetic local review'}}));
-    assert.deepEqual(receipt, {id:receipt.id, walkId, guideId, guideVersion:first.snapshot.version, status:'approved'});
+    assert.deepEqual(receipt, {id:receipt.id, walkId, guideId, guideVersion:first.snapshot.version, status:'approved', articleSlug:null});
     assert.deepEqual(await ok(ops.client.rpc('admin_apply_kinnso_walk_command', {p_request_id:requestId, p_command:{type:'approve',
       walkId, destinationSlug, locale, guideId, guideVersion:first.snapshot.version, reason:'Synthetic local review'}})), receipt);
     assert.equal((await ops.client.rpc('admin_apply_kinnso_walk_command', {p_request_id:requestId, p_command:{type:'approve',

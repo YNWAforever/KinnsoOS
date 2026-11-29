@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { createHmac } from 'node:crypto'
 import { parseRedirectsPhp, type SeoRedirect } from '@kinnso/sync'
 import { safeEqual } from './safe-equal'
+import type { RevalidationResult } from './revalidate'
 import { readWebhookBody } from './webhook-body'
 
 /**
@@ -20,20 +21,34 @@ const MAX_REDIRECTS_BODY_BYTES = 1024 * 1024
 export interface SyncService {
   syncOne(legacyPostId: number, opts?: { deleteIntent?: boolean }): Promise<Record<string, unknown>>
   backfill(): Promise<Record<string, unknown>>
+  reconcilePage(afterId: number): Promise<{ checked: number; withdrawn: number; updated: number; nextAfterId: number | null }>
 }
 
 export interface AppDeps {
   sync: SyncService
   /** HMAC key shared with the legacy webhook publisher. Empty ⇒ every webhook is rejected. */
   webhookSecret: string
-  /** Admin bearer token for /sync/:id, /backfill and /redirects. Empty ⇒ all three are closed. */
+  /** Shared token for the administrative routes. */
   adminToken: string
-  revalidate: (paths: string[]) => Promise<void>
+  revalidate: (paths: string[]) => Promise<RevalidationResult>
   /**
    * Writes the parsed legacy redirect map. Injected like `sync` so the HTTP layer never
    * holds a Supabase client and this route stays unit-testable without one.
    */
   writeRedirects: (rows: SeoRedirect[]) => Promise<{ written: number }>
+}
+
+/**
+ * Localized article lists are the cached editorial pages a sync can affect. Only locales
+ * carried by the changed article are refreshed, plus the locale-less catch-all list.
+ */
+function articlePaths(result: Record<string, unknown>): string[] {
+  const paths = ['/articles']
+  const locales = Array.isArray(result.locales) ? result.locales : []
+  for (const locale of locales) {
+    if (typeof locale === 'string' && /^[a-z]{2}(?:-[a-z]{2})?$/.test(locale)) paths.push(`/${locale}/articles`)
+  }
+  return [...new Set(paths)]
 }
 
 export function createApp(deps: AppDeps) {
@@ -67,8 +82,11 @@ export function createApp(deps: AppDeps) {
     // hide an article that is live again. `deleteIntent` only tells syncOne how to read
     // a MISSING row (hard delete ⇒ propagate the delete, rather than a silent no-op).
     const res = await deps.sync.syncOne(id, { deleteIntent: body.event === 'deleted' })
-    await deps.revalidate(['/articles']).catch(() => {}) // Plan 3 supplies concrete paths
-    return c.json(res)
+    // The content write already committed. A refresh failure is recorded beside it, never
+    // turned into a failed webhook, and only the translations that changed are refreshed.
+    const refresh = await deps.revalidate(articlePaths(res))
+    if (refresh.failed.length) console.warn('[sync-app] revalidation failed', refresh.failed.join(', '))
+    return c.json({ ...res, revalidation: { failed: refresh.failed, skipped: refresh.skipped } })
   })
 
   app.post('/sync/:id', async (c) => {
@@ -76,6 +94,17 @@ export function createApp(deps: AppDeps) {
     const id = Number(c.req.param('id'))
     if (!Number.isFinite(id)) return c.json({ error: 'invalid id' }, 400)
     return c.json(await deps.sync.syncOne(id))
+  })
+
+  app.post('/reconcile', async (c) => {
+    if (!isAdmin(c.req.header('x-admin-token'))) return c.json({ error: 'unauthorized' }, 401)
+    const cursor = c.req.query('afterId') ?? '0'
+    if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor))) return c.json({ error: 'invalid afterId' }, 400)
+    const result = await deps.sync.reconcilePage(Number(cursor))
+    if (!result.withdrawn && !result.updated) return c.json(result)
+    const refresh = await deps.revalidate(['/articles'])
+    if (refresh.failed.length) console.warn('[sync-app] revalidation failed', refresh.failed.join(', '))
+    return c.json({ ...result, revalidation: { failed: refresh.failed, skipped: refresh.skipped } })
   })
 
   app.post('/backfill', async (c) => {

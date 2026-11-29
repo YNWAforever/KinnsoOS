@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import path from 'node:path';
+import ts from 'typescript';
 
 export function resolveGenerationTarget(env, root) {
   const isolated = env.KINNSO_TEST_PROJECT === 'kinnsoos-b1-20261002' &&
@@ -20,18 +21,32 @@ export function resolveGenerationTarget(env, root) {
 }
 
 export function addNullableDefaults(output, definitions) {
-  const nullable = new Map(definitions.map(def => [def.name,
-    Array.from(def.args.matchAll(/\b(p_\w+)\s+[^,]*DEFAULT NULL\b/g), match => match[1])]));
-  const amend = (name, body) => {
-    for (const arg of nullable.get(name) ?? []) {
-      body = body.replace(new RegExp('(\\b' + arg + '\\??:\\s*)(string(?:\\[\\])?|number|boolean|Json)(?!\\s*\\| null)', 'g'), '$1$2 | null');
+  const source = ts.createSourceFile('types.ts', output, ts.ScriptTarget.Latest);
+  const database = source.statements.find(node => ts.isTypeAliasDeclaration(node) && node.name.text === 'Database');
+  const property = (type, name) => type?.members?.find(member => member.name?.text === name)?.type;
+  const functions = property(property(database?.type, 'public'), 'Functions');
+  if (source.parseDiagnostics.length || !functions || !ts.isTypeLiteralNode(functions)) {
+    throw new Error('Invalid generated Database.public.Functions');
+  }
+  const offsets = [];
+  for (const fn of functions.members) {
+    if (!ts.isPropertySignature(fn) || !fn.type) continue;
+    const signatures = definitions.filter(def => def.name === fn.name.text);
+    for (const variant of ts.isUnionTypeNode(fn.type) ? fn.type.types : [fn.type]) {
+      const args = property(variant, 'Args');
+      if (!args || !ts.isTypeLiteralNode(args)) continue;
+      const names = args.members.map(arg => arg.name.text);
+      const matching = signatures.filter(def => def.inputs.length === names.length && def.inputs.every(name => names.includes(name)));
+      for (const arg of args.members) {
+        if (!arg.questionToken || !matching.length || !matching.every(def => def.nullable.includes(arg.name.text))) continue;
+        const types = ts.isUnionTypeNode(arg.type) ? arg.type.types : [arg.type];
+        if (!types.some(type => ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword)) offsets.push(arg.type.end);
+      }
     }
-    return body;
-  };
-  return output.replace(/^( {6}(\w+): \{\n)([\s\S]*?)(^ {6}\})/gm,
-    (_whole, start, name, body, end) => start + amend(name, body) + end)
-    .replace(/^ {6}(\w+): (\{[^\n]+\})$/gm,
-      (_whole, name, body) => '      ' + name + ': ' + amend(name, body));
+  }
+  // Insert in reverse source order to preserve CLI formatting and original node positions.
+  for (const end of offsets.reverse()) output = output.slice(0, end) + ' | null' + output.slice(end);
+  return output;
 }
 
 export function generate(env = process.env) {
@@ -46,11 +61,16 @@ export function generate(env = process.env) {
     throw new Error('BLOCKED: container identity mismatch');
   }
   const cli = fileURLToPath(new URL('../node_modules/supabase/dist/supabase.js', import.meta.url));
-  const output = execFileSync(process.execPath, [cli, 'gen', 'types', '--local', '--lang', 'typescript', '--profile', 'kinnsoos-local-schema', '--workdir', target.workdir],
-    { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
-  if (!output.includes('export type Database =')) throw new Error('Invalid type generation result');
-  const definitions = JSON.parse(execFileSync('docker', ['exec', target.container, 'psql', '-U', 'postgres', '-d', 'postgres', '-Atc',
-    "select coalesce(json_agg(json_build_object('name',proname,'args',pg_get_function_arguments(oid))),'[]'::json) from pg_proc where pronamespace='public'::regnamespace and pg_get_function_arguments(oid) like '%DEFAULT NULL%'"], { encoding: 'utf8' }));
+  const output = execFileSync(process.execPath, [cli, 'gen', 'types', '--local', '--lang', 'typescript', '--workdir', target.workdir],
+    { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, env: { ...env, DO_NOT_TRACK: '1', SUPABASE_INTERNAL_TELEMETRY_DISABLED: '1' } });
+  const definitions = JSON.parse(execFileSync('docker', ['exec', target.container, 'psql', '-X', '-U', 'postgres', '-d', 'postgres', '-Atc', `
+    select coalesce(json_agg(signature), '[]') from (
+      select p.proname as name, array_agg(p.proargnames[i]) as inputs,
+        coalesce(array_agg(p.proargnames[i]) filter (where pg_get_function_arg_default(p.oid, i) ~ '^NULL(::|$)'), '{}') as nullable
+      from pg_proc p cross join lateral generate_subscripts(p.proargnames, 1) as i
+      where p.pronamespace = 'public'::regnamespace and coalesce(p.proargmodes[i], 'i') in ('i','b','v')
+      group by p.oid, p.proname
+    ) signature`], { encoding: 'utf8' }));
   writeFileSync(new URL('../packages/db/types.ts', import.meta.url), addNullableDefaults(output, definitions).trimEnd() + '\n');
   console.log('Database types generated from the verified local migration head (ignored build input).');
 }

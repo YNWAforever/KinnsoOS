@@ -1,9 +1,10 @@
+import { walkStopKeys, type WalkStop } from './plans.ts';
+
 const prefix = 'kinnso:walk:v1:';
 const donePrefix = 'kinnso:walk-done:v1:';
 export const walkChangeEvent = 'kinnso-pilot-walk-changed';
 
-type Stop = { id: string; reviewedId?: string; name: string };
-type Plan = { id: string; title: string; stops: readonly Stop[] };
+type Plan = { id: string; title: string; stops: readonly WalkStop[] };
 
 export const walkStorageKey = (walkId: string) => prefix + walkId;
 export const walkDoneKey = (walkId: string) => donePrefix + walkId;
@@ -46,8 +47,7 @@ export function walkProgress(plan: Plan, get: (key: string) => string | null): W
   for (const stop of plan.stops) {
     let marked = false;
     try {
-      marked = get(`${key}:${stop.id}`) === generation ||
-        Boolean(stop.reviewedId && get(`${key}:${stop.reviewedId}`) === generation);
+      marked = walkStopKeys(stop).some(id => get(`${key}:${id}`) === generation);
     } catch {
       marked = false;
     }

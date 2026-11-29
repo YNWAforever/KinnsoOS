@@ -1,4 +1,5 @@
 import {reviewedPlan} from './plans.ts';
+import {previewWalk, walkRouteEnabled} from './preview.ts';
 
 export type CreatorWalkRow = {
   walkId: string;
@@ -9,6 +10,8 @@ export type CreatorWalkRow = {
   guideVersion: number;
   currentVersion: number | null;
   guideStatus: string;
+  guideTitle: string;
+  destinationPublished: boolean;
   approvedAt: string;
   stale: boolean;
 };
@@ -25,9 +28,13 @@ export type CreatorWalkMetric = {
 
 export type CreatorWalkItem = CreatorWalkRow & {
   title: string;
-  state: 'live' | 'fallsBack' | 'revoked';
+  /** `disabled` means the public page for this route would not load right now. */
+  state: 'live' | 'fallsBack' | 'revoked' | 'disabled';
   href: string | null;
+  /** Events recorded while this creator's approved revision was served. */
   metrics: CreatorWalkMetric | null;
+  /** Route-wide events from before revision attribution existed; never credited here. */
+  routeMetrics: CreatorWalkMetric | null;
 };
 
 const rowShape = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -48,24 +55,39 @@ export function creatorWalkRows(value: unknown): CreatorWalkRow[] | null {
     if (!integer(guideVersion)) return null;
     if (currentVersion !== null && !integer(currentVersion)) return null;
     if (typeof entry.guideStatus !== 'string' || typeof entry.approvedAt !== 'string' || !Number.isFinite(Date.parse(entry.approvedAt))) return null;
+    if (typeof entry.guideTitle !== 'string' || entry.guideTitle.length > 500) return null;
+    if (typeof entry.destinationPublished !== 'boolean') return null;
     if (typeof entry.stale !== 'boolean') return null;
     rows.push({walkId: entry.walkId, destinationSlug: entry.destinationSlug, locale: entry.locale, status: entry.status,
       guideId: entry.guideId, guideVersion, currentVersion, guideStatus: entry.guideStatus,
+      guideTitle: entry.guideTitle, destinationPublished: entry.destinationPublished,
       approvedAt: entry.approvedAt, stale: entry.stale});
   }
   return rows;
 }
 
-/** One plain state per row so the studio never claims a route is live while it falls back. */
-export function creatorWalkItems(rows: CreatorWalkRow[], metrics: CreatorWalkMetric[] = []): CreatorWalkItem[] {
+/**
+ * One plain state per row so the studio never claims a route is live while it falls back
+ * or while the public page would not load. The link only appears when that page exists.
+ */
+export function creatorWalkItems(
+  rows: CreatorWalkRow[],
+  metrics: CreatorWalkMetric[] = [],
+  routeMetrics: CreatorWalkMetric[] = [],
+): CreatorWalkItem[] {
   const byWalk = new Map(metrics.map(metric => [metric.walkId, metric]));
+  const routeByWalk = new Map(routeMetrics.map(metric => [metric.walkId, metric]));
   return rows.map(row => {
     const plan = reviewedPlan(row.walkId);
-    const sameRoute = plan?.locale === row.locale;
-    return {...row, title: sameRoute ? plan.title : row.walkId,
-      state: row.status === 'revoked' ? 'revoked' : row.stale ? 'fallsBack' : 'live',
-      href: sameRoute ? `/${row.locale}/walks/${row.walkId}` : null,
-      metrics: byWalk.get(row.walkId) ?? null};
+    // A registry walk follows the market/demo gates; an authored walk is public while its
+    // destination, approval and guide are current and walk routes are enabled here.
+    const available = plan
+      ? Boolean(previewWalk(row.locale, row.walkId))
+      : row.destinationPublished && !row.stale && walkRouteEnabled(process.env);
+    const state = row.status === 'revoked' ? 'revoked' : !available ? 'disabled' : row.stale ? 'fallsBack' : 'live';
+    return {...row, title: plan?.locale === row.locale ? plan.title : row.guideTitle, state,
+      href: available ? `/${row.locale}/walks/${row.walkId}` : null,
+      metrics: byWalk.get(row.walkId) ?? null, routeMetrics: routeByWalk.get(row.walkId) ?? null};
   });
 }
 

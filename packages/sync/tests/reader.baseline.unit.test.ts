@@ -23,6 +23,18 @@ function fakeReader(rowsFor: (sql: string) => unknown[]) {
 
 const sqlOf = (calls: Array<{ sql: string }>, i = 0) => calls[i].sql.replace(/\s+/g, ' ').trim()
 
+describe('article reconciliation reads', () => {
+  it('includes soft-deleted and draft rows in bounded ID order and confirms restores by exact ID', async () => {
+    const { reader, calls } = fakeReader(() => [])
+    await reader.reconciliationPage(12, 100)
+    expect(sqlOf(calls)).toContain('from posts where id > :afterId order by id asc limit :limit')
+    expect(calls[0].params).toEqual({ afterId: 12, limit: 100 })
+    expect(await reader.livePostExists(19)).toBe(false)
+    expect(sqlOf(calls, 1)).toContain('id = :id and published_at is not null and deleted_at is null')
+    expect(calls[1].params).toEqual({ id: 19 })
+  })
+})
+
 describe('livePostCount', () => {
   it('counts exactly the isPostLive set, so a short scan is detectable', async () => {
     const { reader, calls } = fakeReader(() => [{ n: 1234 }])

@@ -59,3 +59,9 @@ export function destinationPageMetadata(destination:PublicDestination,locale:str
  const labels=publicLabels(locale);if(!labels||!slugPattern.test(destination.slug))throw new Error('destination_schema');
  return publicContentMetadata({locale,path:`/destinations/${encodeURIComponent(destination.slug)}`,title:destination.name,description:destination.description||labels.destinations.metadataDescription(destination.name)});
 }
+
+/** Published destinations an editor can choose, bounded and newest order first. */
+export async function readPublicDestinationOptions(env:Environment,transport:typeof fetch=fetch) {
+ const rows=await read({order:'sort_order.asc,name.asc,slug.asc',limit:'100'},env,transport);
+ return rows.map(row=>({slug:row.slug,name:row.name}));
+}

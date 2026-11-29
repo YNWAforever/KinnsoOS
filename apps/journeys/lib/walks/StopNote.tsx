@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { clearStopNote, readStopNote, saveStopNote, stopNoteLimit } from '../../lib/walks/stop-notes';
 import { walkChangeEvent } from '../../lib/walks/device-walks';
 
-type NoteStop = { id: string; name: string; reviewedId?: string };
+import type { NoteStop } from './stop-notes';
 
 /** A private note on one stop. It is written to this browser only and never sent anywhere. */
 export function StopNote({ walkId, stop, headingId }: { walkId: string; stop: NoteStop; headingId?: string }) {
@@ -11,12 +11,11 @@ export function StopNote({ walkId, stop, headingId }: { walkId: string; stop: No
   const [status, setStatus] = useState('');
   const [failed, setFailed] = useState(false);
   const fieldId = `walk-note-${walkId}-${stop.id}`.replace(/[^\w-]/g, '-');
-  const { id: stopId, reviewedId } = stop;
   useEffect(() => {
-    try { setText(readStopNote(key => localStorage.getItem(key), walkId, { id: stopId, name: '', reviewedId })); }
+    try { setText(readStopNote(key => localStorage.getItem(key), walkId, stop)); }
     catch { setText(''); }
     setStatus('');
-  }, [walkId, stopId, reviewedId]);
+  }, [walkId, stop]);
   function save() {
     try {
       const stored = saveStopNote(localStorage, walkId, stop, text);

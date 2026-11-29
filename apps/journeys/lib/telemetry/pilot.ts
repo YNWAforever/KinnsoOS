@@ -4,23 +4,24 @@ export const pilotPhases=['guide_viewed','started','confirmed','adopted','edited
 export const walkPilotPhases=['walk_viewed','walk_saved','walk_stop_visited','walk_completed','walk_trip_copy'] as const;
 export type WalkPilotPhase=typeof walkPilotPhases[number];
 export type PilotPhase=typeof pilotPhases[number];
-export type PilotEvent={phase:PilotPhase;requestId:string;sessionId:string;flowId?:string;guideId?:string;tripId?:string;experienceId?:string;revision?:number;walkId?:string};
+export type PilotEvent={phase:PilotPhase;requestId:string;sessionId:string;flowId?:string;guideId?:string;tripId?:string;experienceId?:string;revision?:number;walkId?:string;publicationId?:string};
 export type PilotMetrics={adoptionAttempts:number;adoptions:number;adoptionSuccessRate:number|null;firstCompletions:number;firstCompletionP50Ms:number|null;reopenAttempts:number;reopens:number;reopenSuccessRate:number|null;qualifiedGuideViews:number;experienceReferrals:number;merchantReferrals:number;merchantReferralRate:number|null};
 const walkIdPattern=/^[a-z0-9-]{1,80}$/;
 export function parsePilotEvent(value:unknown):PilotEvent|null{
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
  const v=value as Record<string,unknown>;
- if(Object.keys(v).some(key=>!['phase','requestId','sessionId','flowId','guideId','tripId','experienceId','revision','walkId'].includes(key))||!pilotPhases.includes(v.phase as PilotPhase))return null;
+ if(Object.keys(v).some(key=>!['phase','requestId','sessionId','flowId','guideId','tripId','experienceId','revision','walkId','publicationId'].includes(key))||!pilotPhases.includes(v.phase as PilotPhase))return null;
  for(const key of ['requestId','sessionId'])if(typeof v[key]!=='string'||!uuid.test(v[key]))return null;
  for(const key of ['flowId','guideId','tripId','experienceId'])if(v[key]!==undefined&&(typeof v[key]!=='string'||!uuid.test(v[key])))return null;
  if(v.revision!==undefined&&(!Number.isSafeInteger(v.revision)||(v.revision as number)<1))return null;
  if(v.walkId!==undefined&&(typeof v.walkId!=='string'||!walkIdPattern.test(v.walkId)))return null;
+ if(v.publicationId!==undefined&&(typeof v.publicationId!=='string'||!uuid.test(v.publicationId)))return null;
  const phase=v.phase as PilotPhase;
  if((walkPilotPhases as readonly string[]).includes(phase)){
   if(!v.walkId||!v.flowId||v.guideId!==undefined||v.tripId!==undefined||v.experienceId!==undefined||v.revision!==undefined)return null;
   return {...v} as PilotEvent;
  }
- if(v.walkId!==undefined)return null;
+ if(v.walkId!==undefined||v.publicationId!==undefined)return null;
  if(['guide_viewed','started','experience_referral','merchant_referral'].includes(phase)&&(!v.guideId||!v.flowId))return null;
  if(['confirmed','adopted'].includes(phase)&&(!v.guideId||!v.tripId||!v.flowId))return null;
  if(['edited','read','reopen_attempt','reopened'].includes(phase)&&!v.tripId)return null;

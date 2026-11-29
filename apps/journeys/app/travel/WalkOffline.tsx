@@ -1,59 +1,66 @@
 'use client';
-import {useEffect, useState} from 'react';
-import {isCacheableAsset, offlineWarmPlan, shouldWarmOffline} from '../../lib/walks/offline';
-import {walkChangeEvent} from '../../lib/walks/device-walks';
+import {useEffect, useState, useSyncExternalStore} from 'react';
+import {walkChangeEvent, walkStorageKey} from '../../lib/walks/device-walks';
 
-type OfflineState = 'idle' | 'warming' | 'ready' | 'failed';
+function subscribe(update: () => void) {
+  window.addEventListener(walkChangeEvent, update);
+  window.addEventListener('storage', update);
+  return () => {
+    window.removeEventListener(walkChangeEvent, update);
+    window.removeEventListener('storage', update);
+  };
+}
 
-const warmTimeoutMs = 20000;
-
-/** Warms an offline copy of a saved walk and waits for the copy before promising it. */
 export function WalkOffline({walkId, href}:{walkId:string; href:string}) {
-  const [state, setState] = useState<OfflineState>('idle');
+  const generation = useSyncExternalStore(subscribe, () => {
+    try { return localStorage.getItem(walkStorageKey(walkId)); } catch { return null; }
+  }, () => null);
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<{key:string; ok:boolean} | null>(null);
+  const key = JSON.stringify([href, generation, attempt]);
+
   useEffect(() => {
-    let cancelled = false;
-    if (!('serviceWorker' in navigator)) return;
-    const warm = async () => {
-      if (!shouldWarmOffline((key: string) => localStorage.getItem(key), walkId)) {
-        if (!cancelled) setState('idle');
-        return;
-      }
-      if (!cancelled) setState('warming');
-      try {
-        const registration = await navigator.serviceWorker.register('/sw.js');
-        await navigator.serviceWorker.ready;
-        const confirmed = new Promise<boolean>(resolve => {
-          const timer = setTimeout(() => resolve(false), warmTimeoutMs);
-          const onMessage = (event: MessageEvent) => {
-            if (event.data?.type !== 'warm-complete') return;
-            clearTimeout(timer);
-            navigator.serviceWorker.removeEventListener('message', onMessage);
-            resolve(true);
-          };
-          navigator.serviceWorker.addEventListener('message', onMessage);
-        });
-        const html = await (await fetch(href, {cache: 'reload'})).text();
-        // Chunks loaded after the document (for example by hydration) are not in the HTML yet.
-        const loaded = performance.getEntriesByType('resource')
-          .map(entry => { try { return new URL(entry.name); } catch { return null; } })
-          .filter((url): url is URL => Boolean(url && url.origin === location.origin && isCacheableAsset(url.pathname)))
-          .map(url => url.pathname + url.search);
-        registration.active?.postMessage({type: 'warm', urls: [...new Set([...offlineWarmPlan(href, html), ...loaded])]});
-        const stored = await confirmed;
-        if (!cancelled) setState(stored ? 'ready' : 'failed');
-      } catch {
-        if (!cancelled) setState('failed');
-      }
+    if (!generation || !('serviceWorker' in navigator)) return;
+    setResult(null);
+    let finished = false;
+    const channel = new MessageChannel();
+    const requestId = crypto.randomUUID();
+    function finish(ok: boolean) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      channel.port1.close();
+      setResult({key, ok});
+    }
+    const timer = setTimeout(() => finish(false), 30000);
+    channel.port1.onmessage = ({data}) => {
+      if (data?.type === 'walk-prepared' && data.walkId === walkId && data.requestId === requestId) finish(data.ok === true);
     };
-    void warm();
-    window.addEventListener(walkChangeEvent, warm);
+    async function prepare() {
+      const verifyOnly = !navigator.onLine;
+      if (!verifyOnly) await navigator.serviceWorker.register('/sw.js');
+      else if (!await navigator.serviceWorker.getRegistration(href)) return finish(false);
+      const {active} = await navigator.serviceWorker.ready;
+      if (finished) return;
+      if (!active) return finish(false);
+      // Include chunks loaded by hydration in addition to the worker's fresh HTML and stylesheets.
+      const assets = performance.getEntriesByType('resource').map(entry => new URL(entry.name, location.href))
+        .filter(url => url.origin === location.origin && url.pathname.startsWith('/_next/static/')).map(url => url.href);
+      active.postMessage({type:'prepare-walk', href, walkId, requestId, verifyOnly, assets}, [channel.port2]);
+    }
+    void prepare().catch(() => finish(false));
     return () => {
-      cancelled = true;
-      window.removeEventListener(walkChangeEvent, warm);
+      finished = true;
+      clearTimeout(timer);
+      channel.port1.close();
+      channel.port2.close();
     };
-  }, [walkId, href]);
-  if (state === 'idle') return null;
-  return <p className="os-walk-offline" role="status">
-    {state === 'warming' ? '正在準備離線閱讀…' : state === 'ready' ? '已儲存離線副本，可在沒有網絡時閱讀。' : '未能準備離線副本。'}
-  </p>;
+  }, [generation, href, walkId, key]);
+
+  if (!generation || !('serviceWorker' in navigator)) return null;
+  const status = result?.key === key ? result.ok : undefined;
+  return <div className="os-walk-offline">
+    <p role="status">{status === undefined ? '正在準備離線閱讀…' : status ? '已儲存離線副本，可在沒有網絡時閱讀。' : '未能準備離線副本。'}</p>
+    {status === false && <button type="button" className="k-btn" onClick={() => retry(n => n + 1)}>重新準備離線副本</button>}
+  </div>;
 }

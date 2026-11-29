@@ -102,6 +102,14 @@ for(const locale of ['en','zh-HK']){
   await page.getByRole('button',{name:label('Set up a three-stop walk','建立三站步行路線')}).click();
   await expect(titles).toHaveCount(3);await expect(titles.first()).toHaveValue(names[0]);
   for(let i=0;i<3;i++){await titles.nth(i).fill(names[i]);await notes.nth(i).fill(directions[i]);}
+  const saveDraft = page.getByRole('button',{name:label('Save draft','保存草稿'),exact:true});
+  await saveDraft.click();
+  await expect.poll(()=>h.commands.length).toBe(1);
+  const firstIds = h.commands[0].payload.content.days[0].stops.map((stop:{walkStopId:string})=>stop.walkStopId);
+  expect(new Set(firstIds).size).toBe(3);
+  for (const id of firstIds) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(titles.nth(2)).toHaveValue(names[2]);
   await page.getByRole('button',{name:label('Preview','預覽'),exact:true}).click();
   const preview=page.getByRole('region',{name:label('Guide preview','攻略預覽')});
   await expect(preview.getByRole('heading',{level:4})).toHaveText(names);
@@ -112,6 +120,10 @@ for(const locale of ['en','zh-HK']){
   await expect(preview.getByRole('heading',{level:4})).toHaveText([names[1],names[0],names[2]]);
   await notes.nth(1).fill(label('Use the marked entrance.','從有指示牌的入口前往。'));
   await expect(preview.getByText(label('Use the marked entrance.','從有指示牌的入口前往。'))).toBeVisible();
+  await titles.nth(1).fill(names[1]);
+  await saveDraft.click();
+  await expect.poll(()=>h.commands.length).toBe(2);
+  expect(h.commands[1].payload.content.days[0].stops.map((stop:{walkStopId:string})=>stop.walkStopId)).toEqual([firstIds[1],firstIds[0],firstIds[2]]);
  });
 
  test(`a new creator guide saves and leaves without a route-change race (${locale})`,async({page})=>{

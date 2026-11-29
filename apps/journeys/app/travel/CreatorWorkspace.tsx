@@ -9,7 +9,7 @@ import type {StudioGuideBinding} from '../../lib/studio/contracts';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from './ui';
-import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DraftPayload, type GuideDraft, type Profile } from '../../lib/creators/contracts';
+import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DestinationOption, type DraftPayload, type GuideDraft, type Profile } from '../../lib/creators/contracts';
 import { PLATFORMS } from '../../lib/creators/handles';
 import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import {CreatorCollaborationTasks} from './CreatorCollaborationTasks';
@@ -117,6 +117,11 @@ function WalkDraftPreview({ draft, stopKeys }: { draft: DraftPayload; stopKeys: 
   </section>;
 }
 
+function identifyDraftStops(payload: DraftPayload, hints: GuideDraft['walkStopIds']): DraftPayload {
+ return {...payload, content: {days: payload.content.days.map((day, i) => ({...day, stops: day.stops.map((stop, j) =>
+  stop.walkStopId ? stop : {...stop, walkStopId: hints?.[`${i}:${j}`] ?? crypto.randomUUID()})}))}};
+}
+
 type EditorState={payload:DraftPayload;keys:{day:string;stops:string[]}[]};
 function editorState(payload:DraftPayload,key:(day:number,stop?:number)=>string):EditorState{return{payload,keys:payload.content.days.map((d,i)=>({day:key(i),stops:d.stops.map((_,j)=>key(i,j))}))};}
 function CreatorEditor({ path, actorId=null }: { path: string; actorId?: string|null }) {
@@ -129,8 +134,9 @@ function CreatorEditor({ path, actorId=null }: { path: string; actorId?: string|
  const [revision, setRevision] = useState(0), [version, setVersion] = useState(0), [loaded, setLoaded] = useState(isNew), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [conflict, setConflict] = useState(false), [preview, setPreview] = useState(false), [message, setMessage] = useState('');
  const [actionError, setActionError] = useState<{ action: 'save' | 'publish' | 'withdraw'; message: string } | null>(null);
  const [saveRejected,setSaveRejected]=useState(false);
+ const [destinations,setDestinations]=useState<DestinationOption[]>([]);
  const [studio,setStudio]=useState<StudioGuideBinding|null>(null),[confirmation,setConfirmation]=useState<{action:'save'|'publish';payload:string}|null>(null),[confirmed,setConfirmed]=useState(false),[recovering,setRecovering]=useState(false);
- const saved = useRef(JSON.stringify(emptyDraft())), head = useRef(0), busyRef = useRef(false), lifetime = useRef(0);
+ const saved = useRef(JSON.stringify(editor.payload)), head = useRef(0), busyRef = useRef(false), lifetime = useRef(0);
  const intent = useRef<(StudioGuideIntent&{editRevision:number}) | null>(null);
  useEffect(() => {
   lifetime.current++;
@@ -140,13 +146,20 @@ function CreatorEditor({ path, actorId=null }: { path: string; actorId?: string|
   }
   return () => { lifetime.current++; };
  }, []);
- function accept(d: GuideDraft,replace=true) { setStudio(d.studio??null); const p = { ...d.payload, content: d.payload.content ?? emptyDraft().content }; saved.current = JSON.stringify(p); head.current = d.revision; if(replace){const next=editorState(p,()=>crypto.randomUUID());currentEditor.current=next;setEditor(next);setUndo(null);} setRevision(d.revision); setVersion(d.publishedVersion); setLoaded(true); setConflict(d.sourceChanged); }
- function acceptAck(d:GuideDraft,commandEdit:number){const latest=editRevision.current===commandEdit;accept(d,false);if(latest){const next={...currentEditor.current,payload:d.payload};currentEditor.current=next;setEditor(next);}return latest;}
+ function accept(d: GuideDraft,replace=true) { setStudio(d.studio??null); const p = identifyDraftStops({ ...d.payload, content: d.payload.content ?? emptyDraft().content }, d.walkStopIds); saved.current = JSON.stringify(p); head.current = d.revision; if(replace){const next=editorState(p,()=>crypto.randomUUID());currentEditor.current=next;setEditor(next);setUndo(null);} setRevision(d.revision); setVersion(d.publishedVersion); setLoaded(true); setConflict(d.sourceChanged); return p; }
+ function acceptAck(d:GuideDraft,commandEdit:number){const latest=editRevision.current===commandEdit;const payload=accept(d,false);if(latest){const next={...currentEditor.current,payload};currentEditor.current=next;setEditor(next);}return latest;}
  useEffect(() => {
   if (isNew) { setId(crypto.randomUUID()); return; }
   let active = true; creators.get(path.split('/')[2]).then(r => { if (!active) return; if (r.ok) accept(r.data); else setMessage(r.code === 'NOT_FOUND' ? t('Guide not found.', '找不到攻略。') : t('Could not load the draft. Refresh to retry.', '未能載入草稿，請重新整理。')); });
   return () => { active = false; };
  }, [path, isNew]);
+  useEffect(() => {
+   // Destination options are an enhancement; a stubbed or older client contract must not break the editor.
+   let active = true;
+   const loading = creators.destinations?.();
+   if (loading) void loading.then(r => { if (active && r.ok) setDestinations(r.data.destinations); }).catch(() => {});
+   return () => { active = false; };
+  }, []);
   useEffect(()=>{if(!studio||!actorId||!id)return;let active=true;void import('../../lib/studio/guide-editor').then(module=>{if(active&&module.pendingStudioGuide(actorId,id)){setRecovering(true);setPending(true);setMessage(t('An earlier action needs an outcome check.','上次操作需要核對結果。'));}});return()=>{active=false;};},[studio?.artifactId,actorId,id]);
   async function run(action: 'save' | 'publish' | 'withdraw', reviewedCurrentVersion = false, studioConfirmed=false):Promise<boolean> {
    if (!id || busyRef.current || (conflict && !reviewedCurrentVersion)) return false;
@@ -155,7 +168,10 @@ function CreatorEditor({ path, actorId=null }: { path: string; actorId?: string|
    const startedLifetime = lifetime.current;
    intent.current = command; busyRef.current = true; setBusy(true);
    setSaveRejected(false);
-   const r = studio&&actorId&&command.action!=='withdraw' ? await import('../../lib/studio/guide-editor').then(module=>module.runStudioGuideAction(actorId,id,command)).catch(()=>({ok:false as const,code:'UNAVAILABLE' as const,retryable:true})) : command.action === 'save' ? await creators.save(id, command.revision, command.requestId, command.payload) : command.action === 'publish' ? await creators.publish(id, command.revision, command.requestId) : await creators.withdraw(id);
+   // Studio handoffs compare a fixed payload shape, so the destination travels only on the
+   // regular creator route where it is stored beside the draft.
+   const studioCommand = studio ? {...command, payload: (()=>{const {destinationSlug,...rest}=command.payload as DraftPayload; void destinationSlug; return rest;})()} : command;
+   const r = studio&&actorId&&command.action!=='withdraw' ? await import('../../lib/studio/guide-editor').then(module=>module.runStudioGuideAction(actorId,id,studioCommand)).catch(()=>({ok:false as const,code:'UNAVAILABLE' as const,retryable:true})) : command.action === 'save' ? await creators.save(id, command.revision, command.requestId, command.payload) : command.action === 'publish' ? await creators.publish(id, command.revision, command.requestId) : await creators.withdraw(id);
    if (lifetime.current !== startedLifetime) return false;
   busyRef.current = false; setBusy(false);
   if (!r.ok) {
@@ -242,6 +258,7 @@ function CreatorEditor({ path, actorId=null }: { path: string; actorId?: string|
     {(dirty||revision<1)&&<p>{t('Save your latest changes before publishing.','發布前請先保存最新修改。')}</p>}
    </section>
    <fieldset disabled={pending || conflict}><legend>{t('Guide details', '攻略資料')}</legend>{(['title', 'city', 'summary'] as const).map(key => <label key={key}>{({ title: t('Guide title', '攻略名稱'), city: t('Destination', '目的地'), summary: t('Summary', '摘要') })[key]}<input id={fieldPrefix+'-'+key} value={payload[key]} maxLength={key === 'summary' ? 4000 : key === 'city' ? 120 : 200} onChange={e => edit(p => ({ ...p, [key]: e.target.value }))}/></label>)}</fieldset>
+   {!studio && <fieldset disabled={pending || conflict}><legend>{t('Destination walk', '目的地路線')}</legend><label>{t('Destination', '目的地')}<select id={fieldPrefix+'-destination'} value={payload.destinationSlug ?? ''} onChange={e => edit(p => ({ ...p, destinationSlug: e.target.value || undefined }))}><option value="">{t('Not requested yet', '暫未指定')}</option>{destinations.map(option => <option key={option.slug} value={option.slug}>{option.name}</option>)}{payload.destinationSlug && !destinations.some(option => option.slug === payload.destinationSlug) && <option value={payload.destinationSlug}>{payload.destinationSlug}</option>}</select></label><p>{t('Operations reviews this destination before the route becomes public.', '營運核對目的地後，這條路線才會公開。')}</p></fieldset>}
    {payload.content.days.map((day, di) => <fieldset key={editor.keys[di].day} data-testid="editor-day" disabled={pending || conflict}><legend>{t(`Day ${day.offset + 1}`, `第 ${day.offset + 1} 日`)}</legend><label>{t('Day title', '日期名稱')}<input data-editor-focus={editor.keys[di].day} value={day.title} maxLength={200} onChange={e => edit(p => ({ ...p, content: { days: p.content.days.map((d, i) => i === di ? { ...d, title: e.target.value } : d) } }))}/></label>
     <div><button type="button" className="k-btn" disabled={di===0} onClick={()=>reorderDay(di,di-1)}>{t('Move day up','日期上移')}</button><button type="button" className="k-btn" disabled={di===payload.content.days.length-1} onClick={()=>reorderDay(di,di+1)}>{t('Move day down','日期下移')}</button><button type="button" className="k-btn" onClick={()=>{transform(e=>({payload:{...e.payload,content:{days:e.payload.content.days.filter((_,i)=>i!==di)}},keys:e.keys.filter((_,i)=>i!==di)}),editor.keys[di].day);focusAfterEdit("[data-editor-undo]");}}>{t('Delete day','刪除日期')}</button></div>
     {day.stops.map((stop, si) => <div key={editor.keys[di].stops[si]} data-testid="editor-stop"><label>{t('Stop title', '站點名稱')}<input id={fieldPrefix+`-stop-${di}-${si}`} data-editor-focus={editor.keys[di].stops[si]} value={stop.title} maxLength={200} onChange={e => changeStop(di, si, { title: e.target.value })}/></label><label>{t('Public description', '公開描述')}<textarea aria-label={t('Public description', '公開描述')} placeholder={singleDay?.stops.length === 3 ? t('Which exit, entrance or turn should a traveller look for?', '旅人應留意哪個出口、入口或轉彎位置？') : undefined} value={stop.description} maxLength={4000} onChange={e => changeStop(di, si, { description: e.target.value })}/></label><label>{t('Start time (HH:mm, optional)', '開始時間（HH:mm，可選）')}<input type="time" step={60} value={formatTimeOfDay(stop.startMinuteOfDay)} onChange={e => {const parsed=parseTimeOfDay(e.target.value);if(parsed.ok)changeStop(di,si,{startMinuteOfDay:parsed.minutes});}}/></label><label>{t('Duration in minutes (optional)', '停留分鐘（可選）')}<input type="number" min={1} max={1440} value={stop.durationMinutes ?? ''} onChange={e => changeStop(di, si, { durationMinutes: e.target.value === '' ? null : Number(e.target.value) })}/></label>

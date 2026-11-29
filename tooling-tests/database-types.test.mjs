@@ -31,10 +31,29 @@ test('type generation refuses cloud URLs, target mismatches and an implicit loca
   }
 });
 
-test('generation retains nullable RPC defaults without weakening unrelated arguments', () => {
-  const input = '      update_trip: {\n        Args: { p_note?: string; p_id: string }\n      }\n';
-  const result = addNullableDefaults(input, [{ name: 'update_trip', args: 'p_note text DEFAULT NULL, p_id uuid' }]);
-  assert.match(result, /p_note\?: string \| null/);
-  assert.match(result, /p_id: string/);
-  assert.equal(addNullableDefaults(result, [{ name: 'update_trip', args: 'p_note text DEFAULT NULL' }]), result);
+test('only DEFAULT NULL inputs of the matching public RPC signature are widened in either CLI format', () => {
+  const definitions = [
+    {name: 'update_trip', inputs: ['p_id', 'p_note', 'p_tags', 'p_limit'], nullable: ['p_note','p_tags']},
+    {name: 'update_trip', inputs: ['p_note'], nullable: []},
+  ];
+  for (const quote of ['', '"']) {
+    const key = name => quote + name + quote;
+    const body = `{
+      ${key('update_trip')}: { Args: { ${key('p_id')}: string; ${key('p_note')}?: string; ${key('p_tags')}?: (string)[]; ${key('p_limit')}?: number }; Returns: { ${key('p_note')}?: string }[] }
+        | { Args: { ${key('p_note')}?: string }; Returns: number }
+    }`;
+    const document = publicFunctions => `export type Database = {
+      private: { Functions: ${body} };
+      public: { Functions: ${publicFunctions}; Tables: ${body} }
+    }`.replaceAll('\n', '\r\n');
+    const expected = body.replace(`${key('p_note')}?: string`, `${key('p_note')}?: string | null`)
+      .replace(`${key('p_tags')}?: (string)[]`, `${key('p_tags')}?: (string)[] | null`);
+    const result = addNullableDefaults(document(body), definitions);
+    assert.equal(result, document(expected));
+    assert.equal(addNullableDefaults(result, definitions), result);
+  }
+});
+
+test('invalid CLI output is rejected before replacing the generated artifact', () => {
+  assert.throws(() => addNullableDefaults('CLI failed', []), /Invalid generated/);
 });

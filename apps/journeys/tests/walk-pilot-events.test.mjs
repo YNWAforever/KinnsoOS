@@ -7,12 +7,13 @@ const base = () => ({ phase: 'walk_viewed', requestId: uuid(), sessionId: uuid()
 
 test('walk phases carry a walk id, a flow and no private trip or guide identity', () => {
   for (const phase of ['walk_viewed','walk_saved','walk_stop_visited','walk_completed','walk_trip_copy']) {
-    const event = { ...base(), phase };
+    const event = { ...base(), phase, publicationId: uuid() };
     assert.deepEqual(parsePilotEvent(event), event);
     assert.deepEqual(parsePublicPilotEvent(event), event);
   }
   for (const patch of [{ walkId: undefined }, { walkId: 'Not A Walk' }, { walkId: 'x'.repeat(81) },
-    { flowId: undefined }, { guideId: uuid() }, { tripId: uuid() }, { revision: 1 }, { experienceId: uuid() }]) {
+    { flowId: undefined }, { guideId: uuid() }, { tripId: uuid() }, { revision: 1 }, { experienceId: uuid() },
+    { publicationId: 'not-a-uuid' }]) {
     assert.equal(parsePilotEvent({ ...base(), ...patch }), null);
     assert.equal(parsePublicPilotEvent({ ...base(), ...patch }), null);
   }
@@ -23,6 +24,7 @@ test('guide and trip phases reject a walk identity instead of silently mixing fu
   const guide = { phase: 'guide_viewed', requestId: uuid(), sessionId: uuid(), flowId: uuid(), guideId };
   assert.deepEqual(parsePilotEvent(guide), guide);
   assert.equal(parsePilotEvent({ ...guide, walkId: 'west-kowloon-waterfront' }), null);
+  assert.equal(parsePilotEvent({ ...guide, publicationId: uuid() }), null);
   assert.equal(parsePilotEvent({ ...guide, phase: 'walk_saved' }), null);
   const trip = { phase: 'edited', requestId: uuid(), sessionId: uuid(), tripId: uuid(), revision: 2 };
   assert.deepEqual(parsePilotEvent(trip), trip);

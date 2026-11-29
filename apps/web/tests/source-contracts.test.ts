@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -54,11 +54,18 @@ const SOURCE_ROOT_PATHS = new Set(SOURCE_ROOTS.map((name) => join(webRoot, name)
 function walk(directory: string, withinSourceRoot = false): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name)
-    if (!entry.isDirectory()) return [path]
+    // Linked dependency trees (pnpm/junction setups) surface as symbolic links, which
+    // Dirent reports as non-directories; follow them so their names can be excluded.
+    const isDirectory = entry.isDirectory() || (entry.isSymbolicLink() && resolvesToDirectory(path))
+    if (!isDirectory) return [path]
     const nested = withinSourceRoot || SOURCE_ROOT_PATHS.has(path)
     if (!nested && EXCLUDED_SOURCE_DIRECTORIES.has(entry.name)) return []
     return walk(path, nested)
   })
+}
+
+const resolvesToDirectory = (path: string) => {
+  try { return statSync(path).isDirectory() } catch { return false }
 }
 
 type WebFile = {
