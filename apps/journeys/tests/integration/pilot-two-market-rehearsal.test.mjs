@@ -36,6 +36,7 @@ select to_regprocedure('public.list_kinnso_public_walks(text,text)') is null as 
 ${migration('20261126091000_kinnso_public_walk_listing.sql')}
 \endif
 ${migration('20261129080000_kinnso_pilot_publication_attribution.sql')}
+${migration('20261129192652_kinnso_pilot_report_approval_funnel.sql')}
 do $$
 declare
   creator_a uuid := gen_random_uuid(); creator_b uuid := gen_random_uuid(); ops_user uuid := gen_random_uuid();

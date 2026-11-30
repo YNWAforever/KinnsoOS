@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { PilotReport } from '../../lib/ops/pilot-report';
+import { pilotWindowDays, type PilotReport } from '../../lib/ops/pilot-report';
 import { useApp } from './ui';
 
 const percent = (part: number, whole: number) => whole ? `${Math.round((part / whole) * 100)}%` : '—';
@@ -9,11 +9,6 @@ const defaultWindow = () => {
   const to = new Date(Date.now() - 86_400_000);
   const from = new Date(to.getTime() - 13 * 86_400_000);
   return { from: isoDay(from), to: isoDay(to) };
-};
-const validWindow = (from: string, to: string) => {
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`);
-  return Number.isFinite(start) && Number.isFinite(end) && start <= end && end - start <= 366 * 86_400_000;
 };
 
 /**
@@ -46,7 +41,7 @@ export function PilotCohortReport() {
 
   function apply(event: FormEvent) {
     event.preventDefault();
-    if (!validWindow(draft.from, draft.to)) {
+    if (pilotWindowDays(draft.from, draft.to) === null) {
       setInvalid(true);
       setFailed(true);
       setReport(null);

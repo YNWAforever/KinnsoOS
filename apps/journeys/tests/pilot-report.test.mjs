@@ -14,6 +14,16 @@ test('a valid pilot report is accepted and keeps its window', () => {
   assert.equal(pilotReport({...report, markets: []})?.markets.length, 0);
 });
 
+test('counts both UTC endpoints, including leap day', () => {
+  assert.equal(pilotReport({...report, from: '2024-01-01', to: '2024-12-31', windowDays: 366})?.windowDays, 366);
+  assert.equal(pilotReport({...report, from: '2024-02-29', to: '2024-02-29', windowDays: 1})?.windowDays, 1);
+  for (const window of [
+    {from: '2024-01-01', to: '2025-01-01', windowDays: 367},
+    {from: '2026-02-29', to: '2026-03-01', windowDays: 1},
+    {from: report.from, to: report.to, windowDays: 13},
+  ]) assert.equal(pilotReport({...report, ...window}), null);
+});
+
 test('malformed, impossible or identifying report values are rejected', () => {
   for (const bad of [null, [], {...report, from: '13-11-2026'}, {...report, windowDays: 0},
     {...report, extra: true}, {...report, markets: [{...market, savedSessions: -1}]},

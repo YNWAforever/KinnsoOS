@@ -1,6 +1,8 @@
 import 'server-only'
 import { cache } from 'react'
-import { createSupabasePublicClient } from '@/lib/supabase/public'
+import { createClient } from '@supabase/supabase-js'
+import type { Database } from '@kinnso/db'
+import { getSupabasePublicEnv } from '@/lib/env'
 import {
   resolveConfiguredProductState,
   type ProductState,
@@ -9,11 +11,20 @@ import {
 export { resolveConfiguredProductState }
 export type { ProductState }
 
-type PublicClient = ReturnType<typeof createSupabasePublicClient>
+// The locale layout can prerender this public existence check for five minutes.
+function createSessionAvailabilityClient() {
+  const { url, anonKey } = getSupabasePublicEnv()
+  return createClient<Database>(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: 'force-cache', next: { revalidate: 300 } }) },
+  })
+}
+
+type PublicClient = ReturnType<typeof createSessionAvailabilityClient>
 
 export async function getSessionsLive(client?: PublicClient): Promise<boolean> {
   try {
-    const publicClient = client ?? createSupabasePublicClient()
+    const publicClient = client ?? createSessionAvailabilityClient()
     const upcoming = await publicClient
       .from('community_sessions')
       .select('id')

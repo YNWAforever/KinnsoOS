@@ -27,6 +27,7 @@ select not exists(select 1 from information_schema.columns
 ${migration('20261125103000_kinnso_walk_event_attribution.sql')}
 \endif
 ${migration('20261129080000_kinnso_pilot_publication_attribution.sql')}
+${migration('20261129192652_kinnso_pilot_report_approval_funnel.sql')}
 do $$
 declare
   creator uuid := gen_random_uuid(); ops_user uuid := gen_random_uuid(); ops_member uuid := gen_random_uuid();
@@ -101,6 +102,9 @@ begin
       else clock_timestamp() - interval '7 minutes' end
     where session_id = s2;
   update kinnso_internal.pilot_events set recorded_at = clock_timestamp() - interval '6 minutes' where session_id = s3;
+  -- The session saved v1, then visited v2. Only a visit on v1 would complete the funnel.
+  perform public.record_kinnso_pilot_event(null, jsonb_build_object('phase','walk_stop_visited',
+    'requestId',gen_random_uuid(),'sessionId',s3,'flowId',f3,'walkId',walk,'publicationId',p2));
 
   perform set_config('request.jwt.claims', jsonb_build_object('sub', ops_user, 'role', 'authenticated',
     'session_id', ops_user)::text, true);
@@ -125,7 +129,11 @@ begin
   end if;
   reset role;
 
-  -- A legacy row with two pre-event approvals is ambiguous and is reported, not guessed.
+  -- A legacy event with its original guide/version still resolves after a second approval.
+  insert into kinnso_internal.pilot_events(scope_digest, phase, request_id, flow_id, session_id, walk_id,
+    guide_id, walk_version, payload_digest, recorded_at) values ('legacy-version', 'walk_saved',
+    gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), walk, guide, 1, 'version-digest', clock_timestamp());
+  -- A legacy row with two pre-event approvals and no version stays ambiguous.
   insert into kinnso_internal.pilot_events(scope_digest, phase, request_id, flow_id, session_id, walk_id,
     payload_digest, recorded_at) values ('legacy-scope', 'walk_saved', gen_random_uuid(), gen_random_uuid(),
     gen_random_uuid(), walk, 'legacy-digest', clock_timestamp());
@@ -134,7 +142,7 @@ begin
   set local role authenticated;
   result := public.get_kinnso_pilot_report((now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date);
   select value into market from jsonb_array_elements(result->'markets') where value->>'destinationSlug' = 'history-destination';
-  if (market->>'savedSessions')::int <> 3 or (market->>'unattributedSavedSessions')::int <> 1 then
+  if (market->>'savedSessions')::int <> 4 or (market->>'unattributedSavedSessions')::int <> 1 then
     raise exception 'ambiguous legacy save was not reported: %', market;
   end if;
 end $$;

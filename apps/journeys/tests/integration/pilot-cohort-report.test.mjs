@@ -28,6 +28,7 @@ ${events}
 ${report}
 ${migration('20261129064632_kinnso_pilot_report_session_funnel.sql')}
 ${migration('20261129080000_kinnso_pilot_publication_attribution.sql')}
+${migration('20261129192652_kinnso_pilot_report_approval_funnel.sql')}
 do $$
 declare
   creator uuid := gen_random_uuid(); ops_user uuid := gen_random_uuid(); merchant_user uuid := gen_random_uuid();
@@ -89,6 +90,15 @@ begin
 
   perform set_config('request.jwt.claims', jsonb_build_object('sub', ops_user, 'role', 'authenticated', 'session_id', ops_user)::text, true);
   set local role authenticated;
+  if (public.get_kinnso_pilot_report('2024-01-01', '2024-12-31')->>'windowDays')::int <> 366 then
+    raise exception 'incorrect leap-year window';
+  end if;
+  begin
+    perform public.get_kinnso_pilot_report('2024-01-01', '2025-01-01');
+    raise exception 'a 367-day window was accepted';
+  exception when others then
+    if sqlerrm <> 'invalid_window' then raise; end if;
+  end;
   result := public.get_kinnso_pilot_report(null, null);
   begin
     perform public.get_kinnso_pilot_report((now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date - 1);

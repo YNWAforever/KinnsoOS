@@ -15,6 +15,19 @@ export type PilotMarket = {
 export type PilotReport = {from: string; to: string; windowDays: number; generatedAt: string; markets: PilotMarket[]};
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+const dayMs = 86_400_000;
+
+function utcDay(value: string): number {
+  if (!datePattern.test(value) || value.startsWith('0000')) return NaN;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : NaN;
+}
+
+export function pilotWindowDays(from: string, to: string): number | null {
+  const days = (utcDay(to) - utcDay(from)) / dayMs + 1;
+  return days >= 1 && days <= 366 ? days : null;
+}
+
 const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
 const slack = 50;
 
@@ -26,9 +39,9 @@ export function pilotReport(value: unknown): PilotReport | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (Object.keys(row).some(key => !['from', 'to', 'windowDays', 'generatedAt', 'markets'].includes(key))) return null;
-  if (typeof row.from !== 'string' || !datePattern.test(row.from) || !Number.isFinite(Date.parse(row.from))) return null;
-  if (typeof row.to !== 'string' || !datePattern.test(row.to) || !Number.isFinite(Date.parse(row.to))) return null;
-  if (!count(row.windowDays) || Number(row.windowDays) < 1 || Number(row.windowDays) > 367) return null;
+  if (typeof row.from !== 'string' || typeof row.to !== 'string') return null;
+  const windowDays = pilotWindowDays(row.from, row.to);
+  if (windowDays === null || row.windowDays !== windowDays) return null;
   if (!stamp(row.generatedAt)) return null;
   if (!Array.isArray(row.markets) || row.markets.length > slack) return null;
   const markets: PilotMarket[] = [];

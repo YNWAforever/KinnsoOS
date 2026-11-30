@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {transform} from 'esbuild';
+import * as pilotReportContract from '../lib/ops/pilot-report.ts';
 
 const source = await readFile(new URL('../app/api/ops/pilot-report/route.ts', import.meta.url), 'utf8');
 const compiled = await transform(source, {loader:'ts', format:'cjs', target:'es2022'});
@@ -23,7 +24,7 @@ function harness({roles = ['ops'], rpc = async () => ({data: report, error: null
   };
   runInContext(compiled.code, createContext({module, exports: module.exports, Response, URL, JSON, require: name => {
     if (name === '../../../../lib/api/server') return server;
-    if (name === '../../../../lib/ops/pilot-report') return {pilotReport: value => value === report || value?.markets?.length === 0 ? value : null};
+    if (name === '../../../../lib/ops/pilot-report') return pilotReportContract;
     throw new Error('Unexpected dependency ' + name);
   }}));
   return {module, calls};
@@ -43,7 +44,8 @@ test('the report route passes a valid UTC window to the ops RPC', async () => {
 
 test('impossible, reversed and oversized windows are rejected before the database call', async () => {
   for (const query of ['?from=2026-02-31&to=2026-03-01', '?from=2026-11-26&to=2026-11-13',
-    '?from=2025-01-01&to=2026-11-13', '?from=13-11-2026&to=2026-11-26']) {
+    '?from=2024-01-01&to=2025-01-01', '?from=2025-01-01&to=2026-11-13',
+    '?from=13-11-2026&to=2026-11-26', '?from=', '?to=', '?from=9999-01-01']) {
     const {module, calls} = harness();
     const response = await module.exports.GET(new Request('https://local.test/api/ops/pilot-report' + query));
     assert.equal(response.status, 400, query);
