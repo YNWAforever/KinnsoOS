@@ -16,9 +16,11 @@ test('the release command has a safe default and never takes a token on the comm
 
 test('an env file is read without exposing anything but the backend host', () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), 'kinnso-env-')), '.env.pilot');
-  writeFileSync(file, 'KINNSO_SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co\nKINNSO_SUPABASE_PUBLISHABLE_KEY=anon\n', 'utf8');
+  writeFileSync(file, '\uFEFFKINNSO_SUPABASE_URL="https://abcdefghijklmnopqrst.supabase.co" # isolated origin\r\nKINNSO_SUPABASE_PUBLISHABLE_KEY=anon\r\nLABEL = \'district #2\'\r\n', 'utf8');
   const entries = readEnvFile(file);
   assert.equal(entries.KINNSO_SUPABASE_URL, 'https://abcdefghijklmnopqrst.supabase.co');
+  assert.equal(entries.KINNSO_SUPABASE_PUBLISHABLE_KEY, 'anon');
+  assert.equal(entries.LABEL, 'district #2');
   assert.equal(readEnvFile(path.join(tmpdir(), 'missing-env-file')), null);
 });
 

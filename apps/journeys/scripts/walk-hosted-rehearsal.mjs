@@ -19,8 +19,8 @@ import { hostedFixtures } from './walk-hosted-fixtures.mjs';
 
 const app = fileURLToPath(new URL('../', import.meta.url));
 const mode = process.argv[2] ?? '--check';
-if (!['--check', '--run', '--recover'].includes(mode) || process.argv.length > (mode === '--recover' ? 4 : 3))
-  throw Error('Use --check or --run, or --recover <run UUID>.');
+if (!['--check-backend', '--check', '--run', '--recover'].includes(mode) || process.argv.length > (mode === '--recover' ? 4 : 3))
+  throw Error('Use --check-backend, --check, --run or --recover <run UUID>.');
 const profile = readEnvFile(process.env.WALK_PILOT_PROFILE ?? envFile);
 const sha = process.env.WALK_RELEASE_SHA ?? execFileSync('git', ['rev-parse', 'HEAD'], {cwd:repoRoot, encoding:'utf8'}).trim();
 const db = await verifyDatabase(profile, sha);
@@ -37,7 +37,26 @@ async function retire() {
     assert.deepEqual(after, before, 'Completed evidence changed during retirement');
   return after;
 }
-if (mode === '--recover') {
+async function checkBackendAccess() {
+  const serverKey = profile.KINNSO_SUPABASE_SERVICE_ROLE_KEY || profile.KINNSO_SUPABASE_SECRET_KEY;
+  if (!serverKey) throw Error('Configure the isolated Auth admin credential in the private profile.');
+  const admin = createClient(profile.KINNSO_SUPABASE_URL, serverKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const access = await admin.auth.admin.listUsers({ page: 1, perPage: 1 });
+  if (access.error) throw Error('The isolated Auth admin credential could not be verified.');
+  const busy = await sql(
+    "select exists(select 1 from kinnso_internal.pilot_runs where status in ('recruiting','paused','running')) as busy",
+    true,
+  );
+  if (busy[0]?.busy !== false)
+    throw Error('The isolated database has another active pilot. Finish it or select an available isolated target.');
+  return admin;
+}
+if (mode === '--check-backend') {
+  await checkBackendAccess();
+  console.log(JSON.stringify({ ...db, backendReady: true }));
+} else if (mode === '--recover') {
   const record = JSON.parse(readFileSync(path.join(dir, 'target.json'), 'utf8'));
   assert.equal(record.ref, db.ref);
   assert.equal(record.sha, sha);
@@ -85,21 +104,7 @@ if (mode === '--recover') {
     if (!r.ok) throw Error(`Protected preview ${host} returned HTTP ${r.status}.`);
     cookies.push(...scopedCookies);
   }
-  const serverKey = profile.KINNSO_SUPABASE_SERVICE_ROLE_KEY ?? profile.KINNSO_SUPABASE_SECRET_KEY;
-  if (!serverKey) throw Error('Configure the isolated Auth admin credential in the private profile.');
-  const admin = createClient(profile.KINNSO_SUPABASE_URL, serverKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const access = await admin.auth.admin.listUsers({ page: 1, perPage: 1 });
-  if (access.error) throw Error('The isolated Auth admin credential could not be verified.');
-  const busy = await sql(
-    "select exists(select 1 from kinnso_internal.pilot_runs where status in ('recruiting','paused','running')) as busy",
-    true,
-  );
-  if (busy[0]?.busy !== false)
-    throw Error(
-      'The isolated database has another active pilot. Finish it or select an available isolated target.',
-    );
+  const admin = await checkBackendAccess();
   if (mode === '--check') console.log(JSON.stringify({ ...db, previews, ready: true }));
   else {
     mkdirSync(dir, { recursive: true, mode: 0o700 });

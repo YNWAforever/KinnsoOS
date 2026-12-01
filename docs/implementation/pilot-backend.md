@@ -1,5 +1,7 @@
 # Standing up the isolated kinnso-os pilot backend
 
+For the current two-district field pilot, follow the [isolated backend and protected preview procedure](RELEASE_OPERATIONS.md#protected-hosted-rehearsal-for-the-walking-beta). The shared-project deployment below records an earlier synthetic preview.
+
 ## The existing-project method (used)
 
 A new project is not required. The four walk migrations were applied to the existing designated project (`scryfkefedzuetfdtrvl`) through the Supabase Management API, which this account's token can use for SQL even though it cannot create projects. The migrations are additive: they add walk tables, functions and publication/event support without changing existing editorial tables.

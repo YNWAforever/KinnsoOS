@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseEnv} from 'node:util';
 import {locateToken, cliPath, repoRoot, defaultTokenFile} from './provision-pilot-backend.mjs';
 import {verifyDatabase} from './walk-hosted-target.mjs';
 import {markets, resolveSeedEnv} from './seed-walk-pilot.mjs';
@@ -34,14 +35,7 @@ export function parseArgs(argv) {
 
 export function readEnvFile(file) {
   if (!existsSync(file)) return null;
-  const entries = {};
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const separator = trimmed.indexOf('=');
-    if (separator > 0) entries[trimmed.slice(0, separator)] = trimmed.slice(separator + 1);
-  }
-  return entries;
+  return parseEnv(readFileSync(file, 'utf8').trimStart());
 }
 
 export function prerequisiteStatus(tokenFile = null) {

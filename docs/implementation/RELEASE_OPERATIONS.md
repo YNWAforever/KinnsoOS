@@ -91,24 +91,30 @@ Each browser report had four invited and four consented slots per market. The me
 Select the locally rehearsed application commit and obtain release-owner approval for the protected previews. The rehearsal uses the current checkout’s HEAD by default. Set `WALK_RELEASE_SHA` explicitly when running the tooling from a different commit, including during recovery. Use a clean archive of the application candidate for both preview projects. A new application commit needs its own rehearsal. The [field pack](WALK_BETA_FIELD_PACK.md) contains the four creator assignments and the Operations decision checklist.
 
 1. Configure an isolated `kinnso-os-pilot` Supabase project or a verified non-default development branch with the candidate migrations. Set `WALK_PILOT_PROFILE` to the private environment file containing `KINNSO_PILOT_PROJECT_REF`, `KINNSO_SUPABASE_URL`, and `KINNSO_SUPABASE_SERVICE_ROLE_KEY` or `KINNSO_SUPABASE_SECRET_KEY`. A branch also needs `KINNSO_PILOT_PARENT_REF`. Use `SUPABASE_ACCESS_TOKEN` or the private management credential file supported by the provisioning tool. The profile in this checkout points to shared production and fails the preflight.
+   Before deploying, check the backend on its own. From the worktree root, put the private settings in `.local-private/walk-hosted-pilot.env` with `WALK_PILOT_PROFILE=.local-private/walk-hosted-pilot.env` and `WALK_RELEASE_SHA=5b90bab05eabd52081f65529d6088ea4704a85ac`. The same file can hold `SUPABASE_ACCESS_TOKEN` or the process can supply it. Project settings and database read access cover the project and ledger checks. A branch also needs access to read the parent's branch list. The full rehearsal uses database write access on the isolated target for its fixtures. [Supabase token permissions](https://supabase.com/docs/guides/platform/personal-access-tokens)
+
+   ```powershell
+   node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-hosted-rehearsal.mjs --check-backend
+   ```
+
+   `backendReady: true` confirms the project or branch identity, pinned migration ledger, Auth admin read and absence of an active pilot. Then set the two preview bindings using the same private configuration.
+
 2. Use protected Journeys and editorial preview projects under the linked Vercel team. Build and deploy the same pinned Git source in both. Preserve the provider's full commit metadata. For each deployment append the argument array from the command below to the Vercel deploy invocation. It derives the runtime and build URL overrides and their nonsecret receipt from the verified project ref. Keep API keys in the protected project environments. Set the Journeys site origin and the editorial approved Journeys origin to the rehearsal Journeys URL. Enable connected creator, merchant, pilot, trips, Operations and notifications capabilities, merchant notes and HK/TW destination and article walks. Trips supports six-stop account saves. Notifications provides the private support inbox for stop and connector reports. Synthetic browser contexts start with only protection cookies and leave analytics consent unset.
 
    ```powershell
-   node apps/journeys/scripts/walk-preview-bindings.mjs Journeys
-   node apps/journeys/scripts/walk-preview-bindings.mjs editorial
+   node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-preview-bindings.mjs Journeys
+   node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-preview-bindings.mjs editorial
    ```
 
 3. Set `WALK_JOURNEYS_ORIGIN`, `WALK_EDITORIAL_ORIGIN` and `WALK_EDITORIAL_PROJECT_ID`. Use the exact immutable deployment origins. Obtain a fresh exact-host Netscape-format Vercel protection cookie jar for each preview and set `WALK_JOURNEYS_COOKIE_JAR` and `WALK_EDITORIAL_COOKIE_JAR` to the private paths. The Journeys project ID and team ID come from the linked Vercel project. `VERCEL_CLI_PATH` can point to the installed Vercel CLI JavaScript entry. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` when using system Chrome.
 4. Run the read-only check and then the guarded rehearsal. The run repeats the preflight, checks both deployments and opens seven owned accounts in the isolated backend. It reuses the local four-creator scenario, including actual merchant-note expiry, and records the result under the printed private run directory. The deterministic demo seed and legacy deploy command serve a different pilot.
 
    ```powershell
-   # District-day application candidate used in the completed local rehearsal.
-   $env:WALK_RELEASE_SHA = '5b90bab05eabd52081f65529d6088ea4704a85ac'
-   node apps/journeys/scripts/walk-hosted-rehearsal.mjs --check
-   if ($LASTEXITCODE -eq 0) { node apps/journeys/scripts/walk-hosted-rehearsal.mjs --run }
+   node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-hosted-rehearsal.mjs --check
+   if ($LASTEXITCODE -eq 0) { node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-hosted-rehearsal.mjs --run }
    ```
 
-5. After an interruption, stop the original runner and browser worker. On the same tooling checkout and private profile, repeat `node apps/journeys/scripts/walk-hosted-rehearsal.mjs --recover <run-uuid>`. Recovery checks the recorded backend and commit. It disables owned accounts and sessions, unpublishes temporary content, revokes active invites and cancels an unfinished pilot. Completed synthetic runs, bound approvals and both decision snapshots remain available for audit. A fresh rehearsal uses a new UUID.
+5. After an interruption, stop the original runner and browser worker. On the same tooling checkout and private profile, repeat `node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-hosted-rehearsal.mjs --recover <run-uuid>`. Recovery checks the recorded backend and commit. It disables owned accounts and sessions, unpublishes temporary content, revokes active invites and cancels an unfinished pilot. Completed synthetic runs, bound approvals and both decision snapshots remain available for audit. A fresh rehearsal uses a new UUID.
 6. Before issuing real invitations, confirm the hosted result shows browser and retirement passed and the retained run is complete with two decisions on the expected release and origin. The real run needs working consent-based measurement, a reachable support owner and a completed field scout for every published walk. Record the dates of the agreed 14-day UTC window in the real run. Limit real traveller data to the approved isolated environment.
 
 ### Local verification of the beta tooling · 1 December 2026
