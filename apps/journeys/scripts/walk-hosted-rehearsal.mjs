@@ -22,7 +22,7 @@ const mode = process.argv[2] ?? '--check';
 if (!['--check', '--run', '--recover'].includes(mode) || process.argv.length > (mode === '--recover' ? 4 : 3))
   throw Error('Use --check or --run, or --recover <run UUID>.');
 const profile = readEnvFile(process.env.WALK_PILOT_PROFILE ?? envFile);
-const sha = process.env.WALK_RELEASE_SHA ?? 'd27f0ccd4254a0803f8cfffad2fe8d3a84af2ffa';
+const sha = process.env.WALK_RELEASE_SHA ?? execFileSync('git', ['rev-parse', 'HEAD'], {cwd:repoRoot, encoding:'utf8'}).trim();
 const db = await verifyDatabase(profile, sha);
 const f = hostedFixtures(mode === '--recover' ? process.argv[3] : randomUUID());
 const dir = path.join(repoRoot, '.local-private/hosted-walk-rehearsals', f.run);

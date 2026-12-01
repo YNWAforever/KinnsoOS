@@ -1,4 +1,4 @@
-import {object,uuid} from '../api/validation';
+import {object,uuid} from '../api/validation.ts';
 
 export function parseSupportCommand(input:unknown) {
   const command=object(input,['type','id','expectedRevision','subject','message','linkedEventId','ownerId','status','reason','context','replacementId']);

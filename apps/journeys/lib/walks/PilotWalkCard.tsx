@@ -26,9 +26,9 @@ function subscribe(onChange: () => void) {
   }
 }
 
-export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, returnTo, stopNotes = false }: {
+export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, returnTo, stopNotes = false, reportProblems = false }: {
   plan: Walk; walkHref?: string | null; guideHref?: string | null; savedOnly?: boolean; returnTo?: { href: string; label: string };
-  stopNotes?: boolean;
+  stopNotes?: boolean; reportProblems?: boolean;
 }) {
   const key = `kinnso:walk:v1:${plan.id}`
   const [writeFailed, setWriteFailed] = useState(false)
@@ -122,7 +122,7 @@ export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, re
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}
-            {stopNotes && plan.publicationId && stop.walkStopId && <WalkProblem key={plan.publicationId+stop.walkStopId} publicationId={plan.publicationId} stopId={stop.walkStopId} stopName={stop.name}/>}
+            {reportProblems && plan.publicationId && stop.walkStopId && <WalkProblem key={plan.publicationId+stop.walkStopId} publicationId={plan.publicationId} stopId={stop.walkStopId} stopName={stop.name}/>}
             {stopNotes && <StopNote walkId={plan.id} headingId={stopHeadingId(plan.id, stop.id)} stop={stop} />}
           </li>
         ))}

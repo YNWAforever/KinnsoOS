@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { cache } from 'react';
+import { capabilities } from '../contracts/capabilities';
 import { publicLanguage } from '../seo/public-language';
 import type { Walk, WalkTarget } from './plans';
 import { readPilotWalk } from './published-walk';
@@ -20,7 +21,7 @@ export function DestinationWalk({ plan, walkHref, savedOnly = false, stopNotes =
 }) {
   const locale = publicLanguage(plan.locale);
   return <div className="os-destination-walk">
-    <PilotWalkCard plan={plan} walkHref={walkHref} savedOnly={savedOnly} stopNotes={stopNotes} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
+    <PilotWalkCard plan={plan} walkHref={walkHref} savedOnly={savedOnly} stopNotes={stopNotes} reportProblems={stopNotes && capabilities(process.env).notifications.mode === 'connected' && capabilities(process.env).pilot.mode === 'connected'} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
       returnTo={{ href: `/${locale}/destinations#article-pilot-plan`, label: '在目的地查看已儲存路線' }} />
   </div>;
 }
