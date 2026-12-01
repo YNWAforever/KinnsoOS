@@ -90,8 +90,17 @@ Each browser report had four invited and four consented slots per market. The me
 
 Select the locally rehearsed application commit and obtain release-owner approval for the protected previews. The rehearsal uses the current checkout’s HEAD by default. Set `WALK_RELEASE_SHA` explicitly when running the tooling from a different commit, including during recovery. Use a clean archive of the application candidate for both preview projects. A new application commit needs its own rehearsal. The [field pack](WALK_BETA_FIELD_PACK.md) contains the four creator assignments and the Operations decision checklist.
 
-1. Configure an isolated `kinnso-os-pilot` Supabase project or a verified non-default development branch with the candidate migrations. Set `WALK_PILOT_PROFILE` to the private environment file containing `KINNSO_PILOT_PROJECT_REF`, `KINNSO_SUPABASE_URL`, and `KINNSO_SUPABASE_SERVICE_ROLE_KEY` or `KINNSO_SUPABASE_SECRET_KEY`. A branch also needs `KINNSO_PILOT_PARENT_REF`. Use `SUPABASE_ACCESS_TOKEN` or the private management credential file supported by the provisioning tool. The profile in this checkout points to shared production and fails the preflight.
-   Before deploying, check the backend on its own. From the worktree root, put the private settings in `.local-private/walk-hosted-pilot.env` with `WALK_PILOT_PROFILE=.local-private/walk-hosted-pilot.env` and `WALK_RELEASE_SHA=5b90bab05eabd52081f65529d6088ea4704a85ac`. The same file can hold `SUPABASE_ACCESS_TOKEN` or the process can supply it. Project settings and database read access cover the project and ledger checks. A branch also needs access to read the parent's branch list. The full rehearsal uses database write access on the isolated target for its fixtures. [Supabase token permissions](https://supabase.com/docs/guides/platform/personal-access-tokens)
+1. Select the isolated `kinnso-os-pilot` project or its designated non-default development branch. From a terminal in the worktree root, run the interactive setup.
+
+   ```powershell
+   node apps/journeys/scripts/walk-pilot-setup.mjs
+   ```
+
+   Paste the project URL from **Connect**, its dashboard URL or its project reference. For a branch, enter the parent project reference when prompted. The terminal hides the project secret key and management token as you enter them. A new profile pins district-day candidate `5b90bab05eabd52081f65529d6088ea4704a85ac`. Setup fills missing values in `.local-private/walk-hosted-pilot.env` and keeps the existing release and preview configuration. Press Enter at a credential prompt to finish that part later. Rerun the command to resume. Setup runs the read-only backend check when an Auth admin key is configured.
+
+   For an externally managed profile, set `WALK_PILOT_PROFILE` and `WALK_RELEASE_SHA`. Supply `KINNSO_PILOT_PROJECT_REF`, `KINNSO_SUPABASE_URL`, and `KINNSO_SUPABASE_SERVICE_ROLE_KEY` or `KINNSO_SUPABASE_SECRET_KEY` in the profile. Branches also use `KINNSO_PILOT_PARENT_REF`. The management credential can come from `SUPABASE_ACCESS_TOKEN` or the provisioning tool's private credential file. Project settings and database read permissions cover the identity and ledger checks. A branch needs permission to read its parent's branch list. The full rehearsal uses database write permission on the isolated target for its fixtures. [Supabase token permissions](https://supabase.com/docs/guides/platform/personal-access-tokens)
+
+   To repeat the backend check for the local profile, run the following command.
 
    ```powershell
    node --env-file=.local-private/walk-hosted-pilot.env apps/journeys/scripts/walk-hosted-rehearsal.mjs --check-backend
