@@ -56,7 +56,7 @@ const env = {
   KINNSO_SITE_URL: journeysOrigin,
   KINNSO_JOURNEYS_ORIGIN: journeysOrigin,
   KINNSO_APPROVED_JOURNEYS_ORIGIN: journeysOrigin,
-  KINNSO_ENABLED_CAPABILITIES: 'creator,merchant,ops,pilot,trips,bookmarks',
+  KINNSO_ENABLED_CAPABILITIES: 'creator,merchant,ops,pilot,trips,bookmarks,notifications',
   KINNSO_SYNTHETIC_RUN: 'true',
   KINNSO_WALK_SHOP_NOTES: 'true',
   KINNSO_DESTINATION_WALKS: 'true',

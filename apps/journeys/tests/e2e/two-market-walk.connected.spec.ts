@@ -30,6 +30,19 @@ async function signIn(browser: Browser, role: string, next: string) {
   await page.waitForURL(url => url.pathname === next.split('?')[0]);
   return page;
 }
+async function scout(page:Page, meeting:string) {
+  const include=page.getByLabel('Include scouted directions');
+  if (!await include.isChecked()) await include.check();
+  await page.getByLabel('Meeting landmark').fill(meeting);
+  await page.getByLabel('Date checked on foot').fill('2026-01-15');
+  for(let i=0;i<2;i++) {
+    await page.getByLabel('Walking minutes').nth(i).fill(String(5+i));
+    await page.getByLabel('Turns and crossings').nth(i).fill(`Synthetic crossing ${i+1} from ${meeting}`);
+    await page.getByLabel('Arrival cue').nth(i).fill(`Synthetic entrance ${i+1}`);
+    await page.getByLabel('Access check').nth(i).selectOption(i?'barrier':'observed');
+    await page.getByLabel('Observed conditions or alternative path').nth(i).fill(i?'Synthetic path with steps':'Synthetic level crossing');
+  }
+}
 async function publish(page: Page) {
   await page.getByRole('button',{ name:'Publish structured version' }).click();
   await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact:true })).toBeVisible();
@@ -111,6 +124,7 @@ test('four creators publish, Operations approves, merchants link stops and trave
         await stop.getByLabel('Stop title').fill(`Station ${i+1}`);
         await stop.getByLabel('Public description').fill(`Follow the public path to station ${i+1}.`);
       }
+      await scout(author,route.title+' meeting point');
       await expect(author.getByRole('button',{name:'Publish structured version'})).toBeEnabled();
       route.guide = new URL(author.url()).pathname.split('/').at(-2)!;
       expect(route.guide).toMatch(/^[0-9a-f-]{36}$/);
@@ -128,10 +142,16 @@ test('four creators publish, Operations approves, merchants link stops and trave
   for (const route of routes) {
     await page.goto(articleURL(route));
     await expect(page.locator('#article-pilot-plan')).toHaveText(route.title);
+    await expect(page.getByText('集合地標：'+route.title+' meeting point')).toBeVisible();
     await expect(page.locator('aside[aria-labelledby="article-pilot-plan"] h3')).toHaveText(['Station 1','Station 2','Station 3']);
     await page.getByRole('link', { name:'開啟步行路線', exact:true }).click();
     await expect(page).toHaveURL(walkURL(route));
     await expect(page.getByRole('heading',{ name:route.title, exact:true })).toBeVisible();
+    await page.emulateMedia({media:'print'});
+    await expect(page.getByText('集合地標：'+route.title+' meeting point')).toBeVisible();
+    await expect(page.getByText('抵達標誌：Synthetic entrance 2')).toBeVisible();
+    await expect(page.locator('.walk-problem').first()).toBeHidden();
+    await page.emulateMedia({media:'screen'});
     await page.goto(`/${route.locale}/destinations/${route.market}`);
     const card = page.locator('.os-destination-walk').filter({has:page.getByRole('heading',{ name:route.title, exact:true })});
     await card.getByRole('link', { name:'開啟步行路線', exact:true }).click();
@@ -163,16 +183,26 @@ test('four creators publish, Operations approves, merchants link stops and trave
     expect((await offline.goto(walkURL(first)))?.fromServiceWorker()).toBe(true);
     await expect(offline.getByRole('checkbox',{ name:'已到訪Station 1' })).toBeChecked();
     await expect(offline.getByText(ready)).toBeVisible();
+    await expect(offline.getByText('集合地標：'+first.title+' meeting point')).toBeVisible();
+    await expect(offline.getByText('抵達標誌：Synthetic entrance 2')).toBeVisible();
+    const draft=offline.locator('.walk-problem').nth(1);
+    await draft.locator('summary').click();
+    await draft.getByLabel('問題描述').fill('Synthetic crossing is closed');
+    await expect(draft.getByRole('button',{name:'提交路線問題'})).toBeDisabled();
   } finally {
     if (offlineErrors.length) await test.info().attach('offline-errors', { body: offlineErrors.join('\n'), contentType: 'text/plain' });
     await context.setOffline(false);
   }
-  await offline.goto(`/${first.locale}/walks`);
-  const saved = offline.locator('.os-saved-walks li').filter({hasText:first.title});
+  const reportPage=offline;
+  const hub=await context.newPage();
+  await hub.goto(`/${first.locale}/walks`);
+  const saved = hub.locator('.os-saved-walks li').filter({hasText:first.title});
   await expect(saved).toContainText('已到訪 1 / 3 站');
   const stop = firstAuthor.getByTestId('editor-stop').first();
   await stop.getByLabel('Stop title').fill('Renamed station');
   await stop.getByRole('button',{name:'Move stop down'}).click();
+  await expect(firstAuthor.getByLabel('Meeting landmark')).toHaveValue('');
+  await scout(firstAuthor,first.title+' revised meeting point');
   await field.review(firstAuthor,first.title,first.guide,first.market,first.locale,false);
   await publish(firstAuthor);
   const previousArticle = first.article;
@@ -180,6 +210,32 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await approve(ops, first);
   await field.bind('creator1',first.market,first.approvals[1]);
   expect(new Set(first.approvals).size).toBe(2);
+  const send=reportPage.waitForResponse(r=>r.url().endsWith('/api/support') && r.request().method()==='POST');
+  await reportPage.getByRole('button',{name:'提交路線問題'}).click();
+  const response=await send;
+  expect(response.status(),await response.text()).toBe(200);
+  const envelope=response.request().postDataJSON();
+  const {data:issue}=await response.json();
+  await expect(reportPage.getByText('已收到回報 · '+issue.id)).toBeVisible();
+  const duplicate=await traveller.request.post('/api/support',{headers:{Origin:journeys},data:envelope});
+  expect((await duplicate.json()).data.id).toBe(issue.id);
+  const other=await firstAuthor.request.post('/api/support',{headers:{Origin:journeys},data:{...envelope,requestId:crypto.randomUUID(),command:{...envelope.command,id:crypto.randomUUID()}}});
+  expect(other.status()).toBe(403);
+  const receipt=await traveller.request.post('/api/support/receipt',{headers:{Origin:journeys},data:envelope});
+  expect((await receipt.json()).data.result.id).toBe(issue.id);
+  const until=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  const openReport=await ops.request.get(`/api/ops/pilot-report?runId=${run}&from=${until}&to=${until}`);
+  expect((await openReport.json()).data.markets.find((row:{market:string})=>row.market===first.market)).toMatchObject({openRouteProblems:1,fieldCheckedWalks:2});
+  await ops.goto('/en/ops/support');
+  const ticket=ops.locator('article').filter({has:ops.getByRole('heading',{name:'步行路線 · Station 2'})}).filter({hasText:first.approvals[0]});
+  await expect(ticket).toContainText('Synthetic crossing is closed');
+  await ticket.getByLabel('Case decision').selectOption('resolved');
+  await ticket.getByLabel('Replacement approval ID (optional)').fill(first.approvals[1]);
+  await ticket.getByLabel('Internal decision reason').fill('Verified the synthetic replacement directions');
+  await ticket.getByLabel('Response visible to the customer').fill('The revised walk uses the alternate crossing.');
+  await ticket.getByRole('button',{name:'Assign to me and apply decision'}).click();
+  await expect(ticket).toContainText('Replacement approval '+first.approvals[1]);
+  await hub.close();
   await offline.goto(articleURL(first, previousArticle));
   await expect(offline.getByRole('heading',{name:'Editorial '+previousArticle})).toBeVisible();
   await expect(offline.locator('#article-pilot-plan')).toHaveCount(0);
@@ -212,12 +268,25 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await expect(offline.locator('aside ol li').nth(1)).toContainText('Renamed station');
   await expect(offline.getByText('Visitor update west-kowloon',{exact:true})).toHaveCount(0);
   const revoked = routes[1];
+  await ops.goto('/en/ops?view=walks');
+  await offline.goto(walkURL(revoked));
+  await offline.getByRole('button',{name:saveButton}).click();
+  await expect(offline.getByText(ready)).toBeVisible();
   await ops.getByRole('listitem').filter({has:ops.getByText(revoked.walk,{exact:true})}).getByRole('button',{name:'Revoke'}).click();
   await expect(ops.getByRole('listitem').filter({has:ops.getByText(revoked.walk,{exact:true})})).toContainText('revoked');
   await offline.goto(articleURL(revoked));
   await expect(offline.getByRole('heading',{name:'Editorial '+revoked.article})).toBeVisible();
   await expect(offline.locator('#article-pilot-plan')).toHaveCount(0);
   expect((await offline.goto(walkURL(revoked)))?.status()).toBe(404);
+  await expect(offline.locator('[data-walk-unavailable]')).toBeVisible();
+  const retiredCopy=await offline.evaluate(async()=>{
+    const index=await caches.open('kinnso-walk-index-v2');
+    const copy=await index.match(location.href);
+    return copy?.json();
+  });
+  expect(retiredCopy).toMatchObject({unavailable:true});
+  await context.setOffline(true);
+  try { expect((await offline.reload())?.status()).toBe(410); } finally { await context.setOffline(false); }
   await firstAuthor.context().close();
   const neighbour = await browser.newPage(hosted ? {storageState} : {});
   const failures: string[] = [];
@@ -232,5 +301,5 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await neighbour.getByRole('button',{name:saveButton}).click();
   await expect(neighbour.getByText(ready)).toBeVisible({timeout:40_000});
   const decisions=await field.close(traveller);
-  writeFileSync(path.join(process.env.WALK_REHEARSAL_DIR!, 'browser.json'), JSON.stringify({ routes, decisions, merchantNotes:2, offlineReopened:true, savedProgressAfterRevision:'1/3', expiredBranch:branches[0], revoked:revoked.walk, neighbourDownloaded:first.walk },null,2));
+  writeFileSync(path.join(process.env.WALK_REHEARSAL_DIR!, 'browser.json'), JSON.stringify({ routes, decisions, merchantNotes:2, fieldDirections:4, correctedCase:issue.id, offlineReopened:true, savedProgressAfterRevision:'1/3', expiredBranch:branches[0], revoked:revoked.walk, neighbourDownloaded:first.walk },null,2));
 });

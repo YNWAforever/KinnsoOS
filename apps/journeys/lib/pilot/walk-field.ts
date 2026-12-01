@@ -9,7 +9,7 @@ export type WalkMarketStatus = {
 export type WalkWindow = {from:string; to:string; savedSessions:number; firstStopAfterSaveSessions:number};
 export type WalkRunReport = {
   runId:string; reportDigest:string; candidateReleaseSha:string; classification:'synthetic'|'real'; generatedAt:string;
-  markets:Array<Omit<WalkMarketStatus,'expiredBranchIds'> & {window:WalkWindow;comparison:WalkWindow}>;
+  markets:Array<Omit<WalkMarketStatus,'expiredBranchIds'> & {window:WalkWindow;comparison:WalkWindow;fieldCheckedWalks?:number;openRouteProblems?:number}>;
 };
 export type WalkFieldView = {
   ready:boolean; complete:boolean; markets:WalkMarketStatus[];

@@ -6,8 +6,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { trackWalkEvent } from '../telemetry/pilot-client'
 import { clearWalkCompletion, markWalkComplete } from './device-walks'
 import { syncSavedWalk } from './account-saves'
+import {WalkProblem} from './WalkProblem'
 import { StopNote } from './StopNote'
 import { clearWalkNotes } from './stop-notes'
+import {meetingText, legText} from './field-directions'
 import { VisitorNote } from './VisitorNote'
 import { walkStopKeys, type Walk } from './plans'
 
@@ -102,6 +104,7 @@ export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, re
         <h2 id="article-pilot-plan" className="k2-display scroll-mt-28 text-2xl font-semibold">{plan.title}</h2>
         <p className="mt-1 text-sm text-kinnso-muted" role="status">{saved ? progress : `步行路線 · ${plan.stops.length} 站`}</p>
         {plan.credit && <p className="walk-credit">{plan.credit.name} · 第 {plan.credit.version} 版</p>}
+        {plan.fieldDirections && meetingText(plan.fieldDirections).map(line=><p key={line}>{line}</p>)}
         {!saved && <button type="button" disabled={snapshot === null} className="k2-btn-primary mt-4 disabled:opacity-60" onClick={() => updateStorage('save')}>
           {hk ? '儲存路線到此裝置' : '將路線儲存到這台裝置'}
         </button>}
@@ -114,10 +117,12 @@ export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, re
           <li key={stop.id} className="border-b border-kinnso-edge py-3 pl-1 last:border-0">
             <h3 className="font-bold" id={stopHeadingId(plan.id, stop.id)}>{stop.name}</h3>
             <p className="mt-1 text-sm leading-relaxed">{stop.detail}</p>
+            {plan.fieldDirections && index > 0 && legText(plan.fieldDirections.legs[index-1]).map(line=><p key={line}>{line}</p>)}
             {stop.shopNote && <VisitorNote value={stop.shopNote} locale={plan.locale} />}
             {saved && <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
               <input type="checkbox" className="size-5 accent-kinnso-orange" aria-label={`已到訪${stop.name}`} checked={marks[index] === '1'} onChange={event => updateStorage('mark', stop.id, event.target.checked)} />已到訪
             </label>}
+            {stopNotes && plan.publicationId && stop.walkStopId && <WalkProblem key={plan.publicationId+stop.walkStopId} publicationId={plan.publicationId} stopId={stop.walkStopId} stopName={stop.name}/>}
             {stopNotes && <StopNote walkId={plan.id} headingId={stopHeadingId(plan.id, stop.id)} stop={stop} />}
           </li>
         ))}

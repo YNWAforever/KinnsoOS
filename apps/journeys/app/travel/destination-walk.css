@@ -26,7 +26,7 @@
 
 @media print {
   .k-page > nav, .os-walk-share, .os-walk-copy, .os-walk-adoption, .os-walk-complete,
-  .os-walk-print, .os-stop-note, .os-saved-walks, .os-walk-catalogue { display: none !important; }
+  .walk-problem, .os-walk-print, .os-stop-note, .os-saved-walks, .os-walk-catalogue { display: none !important; }
   .k-page { padding: 0; margin: 0; max-width: none; }
   .os-destination-walk { max-width: none; color: #000; }
   .os-destination-walk li { break-inside: avoid; border-color: #000; }

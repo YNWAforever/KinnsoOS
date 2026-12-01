@@ -42,8 +42,20 @@ async function publishedCopy(href) {
   return response ? response.json() : null;
 }
 
+function unavailableDocument(response, html) {
+  // Next can stream the not-found boundary in its router payload before mounting it.
+  return html.includes('data-walk-unavailable="true"') ||
+    ([404,410].includes(response.status) && html.includes('data-walk-unavailable'));
+}
+
+async function rememberUnavailable(href, previous) {
+  const index = await caches.open(indexName);
+  await index.put(href, Response.json({unavailable:true}));
+  if (previous?.name) await caches.delete(previous.name).catch(() => {});
+}
+
 async function verified(copy) {
-  if (!copy || !await caches.has(copy.name)) return false;
+  if (!copy?.name || !await caches.has(copy.name)) return false;
   const cache = await caches.open(copy.name);
   for (const url of copy.urls) {
     const response = await cache.match(url);
@@ -57,11 +69,16 @@ async function download(href, walkId, loaded) {
   const previous = await publishedCopy(href);
   const name = copyPrefix + crypto.randomUUID();
   const cache = await caches.open(name);
-  const options = {cache:'no-store', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(20000)};
+  const options = {cache:'no-store', credentials:'same-origin', redirect:'error', signal:AbortSignal.timeout(20000)};
   try {
     const response = await fetch(href, options);
-    if (response.status !== 200 || !response.headers.get('content-type')?.includes('text/html')) throw Error('document');
+    if (!response.headers.get('content-type')?.includes('text/html')) throw Error('document');
     const html = await response.clone().text();
+    if ([200,404,410].includes(response.status) && unavailableDocument(response, html)) {
+      await rememberUnavailable(href, previous);
+      throw Error('withdrawn');
+    }
+    if (response.status !== 200) throw Error('document');
     if (!html.includes(`data-offline-walk="${walkId}"`)) throw Error('walk unavailable');
     await cache.put(href, response);
     const assets = new Set();
@@ -85,14 +102,14 @@ async function download(href, walkId, loaded) {
     await caches.delete(name);
     throw error;
   }
-  if (previous) await caches.delete(previous.name).catch(() => {});
+  if (previous?.name) await caches.delete(previous.name).catch(() => {});
 }
 
 self.addEventListener('message', event => {
   const data = event.data, port = event.ports[0];
   if (data?.type !== 'prepare-walk' || !port) return;
   event.waitUntil((async () => {
-    let ok = false;
+    let ok = false, withdrawn = false;
     try {
       const url = new URL(data.href, self.location.origin);
       if (url.origin !== self.location.origin || url.search || url.hash || walkPath.exec(url.pathname)?.[1] !== data.walkId ||
@@ -106,8 +123,8 @@ self.addEventListener('message', event => {
       });
       requests.set(url.href, task);
       try { ok = await task; } finally { if (requests.get(url.href) === task) requests.delete(url.href); }
-    } catch { /* Report a failed download or verification only to its caller. */ }
-    port.postMessage({type:'walk-prepared', walkId:data.walkId, requestId:data.requestId, ok});
+    } catch (error) { withdrawn = error?.message === 'withdrawn'; }
+    port.postMessage({type:'walk-prepared', walkId:data.walkId, requestId:data.requestId, ok, withdrawn});
     port.close();
   })());
 });
@@ -123,7 +140,8 @@ async function offlineResponse(request, clientId) {
   if (page.origin === self.location.origin && walkPath.test(page.pathname)) {
     const href = page.origin + page.pathname;
     const copy = await publishedCopy(href);
-    if (copy) {
+    if (copy?.unavailable && request.mode === 'navigate') return new Response('此步行路線現已停止提供。', {status:410, headers:{'Content-Type':'text/plain; charset=utf-8'}});
+    if (copy?.name) {
       const cached = await caches.match(request.mode === 'navigate' ? href : request, {cacheName:copy.name, ignoreVary:true});
       if (cached) return cached;
     }
@@ -136,5 +154,19 @@ self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (request.mode === 'navigate' ? !walkPath.test(url.pathname) : !assetURL(url.href, url)) return;
-  event.respondWith(fetch(request).catch(() => offlineResponse(request, event.clientId)));
+  event.respondWith((async () => {
+    let response;
+    try { response = await fetch(request); } catch { return offlineResponse(request, event.clientId); }
+    if (request.mode === 'navigate' && [200,404,410].includes(response.status) && response.headers.get('content-type')?.includes('text/html')) {
+      const href = url.origin + url.pathname;
+      const previous = await publishedCopy(href);
+      if (previous?.name && unavailableDocument(response, await response.clone().text())) {
+        const earlier = requests.get(href) ?? Promise.resolve();
+        const task = earlier.catch(() => {}).then(() => rememberUnavailable(href, previous));
+        requests.set(href, task);
+        try { await task; } finally { if (requests.get(href) === task) requests.delete(href); }
+      }
+    }
+    return response;
+  })());
 });

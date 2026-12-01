@@ -1,6 +1,6 @@
 # Two-market walking beta · field pack
 
-**Release under review** `d27f0ccd4254a0803f8cfffad2fe8d3a84af2ffa`. The four briefs below are scouting assignments. All meeting points, directions, access and branch details await an on-foot check. The coordinator records the names of the four creators, the merchant contacts, the field observer and the support, privacy and alert owners privately before recruitment. Those assignments are open.
+**Field release**. Pin the field-directions candidate used by both protected previews in the pilot run. The four briefs below are scouting assignments. All meeting points, directions, access and branch details await an on-foot check. The coordinator records the names of the four creators, the merchant contacts, the field observer and the support, privacy and alert owners privately before recruitment. Those assignments are open.
 
 ## Four creator briefs
 
@@ -43,6 +43,12 @@
 3. 信義廣場. Identify a signed public entrance and a sheltered stopping place if available. Record a return direction to public transport.
 
 **Field checks**. The creator checks the exact street sequence with an on-foot map trace, usable crossing time and closures during events. The TW branch owner confirms whether its branch is at an approved stop. The coordinator records a coverage gap when the branch does not serve this route. [Taipei Travel](https://www.travel.taipei/)
+
+## Record and correct a scouted walk
+
+In the three-stop editor, select **Include scouted directions**. Enter the meeting landmark, date checked, and the walking time, crossings and arrival cue for each leg. Mark access as unchecked when the observer could not establish conditions. For an observed barrier, describe what the traveller will encounter. Put the observer or field-note reference in the private intake source summary. The editor reviews that reference with the exact saved draft before publication.
+
+On the walk page, the traveller can open the problem form at the affected stop. A draft stays on the open page while offline. After reconnecting, submit it and keep the case number. Operations opens the support case to see the original market, version, stop and approval. For a route correction, review and bind the replacement, then enter its approval ID and the response when resolving the case. Verify the updated directions and the traveller’s visited stops on the saved walk.
 
 ## Field checklist
 

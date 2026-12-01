@@ -40,6 +40,12 @@ export async function readArticlePilotPlan({ locale, authoredLocale, category, s
   const guideHref = guide && guide.source === 'db' && guide.slug === guideSlug
     ? `/${locale}/g/${guide.slug}`
     : null
+  if (published && publication.id) {
+    const current = await optionalQuery('article-pilot-reviewed-route', () => readPilotWalk(plan, process.env), null)
+    if (current?.state === 'ready' && current.walk.publicationId === publication.id) {
+      return { plan: current.walk, guideHref, source: 'approved' as const }
+    }
+  }
   return { plan, guideHref, source: approvedSlug ? 'approved' as const : 'reviewed' as const }
 }
 

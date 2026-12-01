@@ -60,6 +60,7 @@ export function PilotContentIntakeForm({ intake, consent, disabled, send }: Prop
         <p><label>{t('Title', '標題')}<br/><input style={control} required maxLength={160} value={title} onChange={e => setTitle(e.target.value)}/></label></p>
         <p><label>{t('Destination', '目的地')}<br/><input style={control} required maxLength={160} value={destination} onChange={e => setDestination(e.target.value)}/></label></p>
         <p><label>{t('Content language code', '內容語言代碼')}<br/><input style={control} required minLength={2} maxLength={20} value={authoredLocale} onChange={e => setAuthoredLocale(e.target.value)}/></label></p>
+        <p>{t('For scouted walks, record your observer or field note reference here for the editor.', '實地核對路線請在此填寫觀察者或實地紀錄參考，以供編輯核對。')}</p>
         <p><label>{t('Source summary', '來源摘要')}<br/><textarea style={control} required maxLength={4000} value={sourceSummary} onChange={e => setSourceSummary(e.target.value)}/></label></p>
         <p><label>{t('Source URLs (one per line, up to 20)', '來源網址（每行一個，最多 20 個）')}<br/><textarea style={control} maxLength={40980} value={urls} onChange={e => setUrls(e.target.value)}/></label></p>
         <p><label>{t('Rights basis', '權利依據')}<br/><select style={control} value={rightsBasis} onChange={e => setRightsBasis(e.target.value as typeof rightsBasis)}>

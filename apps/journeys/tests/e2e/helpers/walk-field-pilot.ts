@@ -76,6 +76,7 @@ export function fieldPilot(operator:Page) {
       const result=await operator.request.get(`/api/ops/pilot-report?runId=${id}&from=${from}&to=${to}`);
       expect(result.status()).toBe(200);
       const {data:reviewed}=await result.json();
+      expect(reviewed.markets.find((row:{market:string})=>row.market===market)).toMatchObject({fieldCheckedWalks:market==='xinyi'?2:1,openRouteProblems:0});
       const command:OpsPilotCommand={type:'decideWalkMarket',runId:id,expectedRevision:rev(),reportDigest:reviewed.reportDigest,market,decision:market==='xinyi'?'continue':'revise',reason:'Synthetic field evidence for '+market,from,to};
       for(const stale of [{...command,reportDigest:'0'.repeat(64)},{...command,expectedRevision:rev()-1}]) {
         const rejected=await operator.request.post('/api/ops/pilot',{headers:{Origin:origin},data:{requestId:randomUUID(),command:stale}});

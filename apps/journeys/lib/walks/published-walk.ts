@@ -1,3 +1,4 @@
+import {completeDirections} from './field-directions.ts';
 import { createHash } from 'node:crypto';
 import type { GuideStop } from '../contracts/trips';
 import { readPublicRows } from '../seo/public-http.ts';
@@ -43,9 +44,10 @@ export function publishedWalk(target: WalkTarget, guide: PublicGuide | null, ori
       ? (target.stops ?? []).find(s => s.name === name) : undefined;
     const id = seed?.id ?? (legacyId ? 'legacy:' + createHash('sha256').update(legacyId).digest('hex')
       : `stop:${guide.id}:${stop.walkStopId}`);
-    return {id, legacyId, name:stop.title, detail:stop.description};
+    return {id, legacyId, walkStopId:stop.walkStopId ?? stop.id, name:stop.title, detail:stop.description};
   });
   return { id: target.id, locale: target.locale, title: guide.title, stops: keyedStops,
+    ...(guide.days[0].fieldDirections && completeDirections(guide.days[0].fieldDirections,stops) ? {fieldDirections:guide.days[0].fieldDirections} : {}),
     credit: { guideId: guide.id, name: guide.creator.name, version: guide.version } };
 }
 

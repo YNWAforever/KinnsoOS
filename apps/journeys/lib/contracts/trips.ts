@@ -34,9 +34,10 @@ export type PublicStop = Pick<TripStop, 'id' | 'placeId' | 'title' | 'position' 
 };
 export type PublicDay = { id: string; offset: number; title: string; stops: PublicStop[] };
 export type GuideSummary = { kind: 'summary'; id: string; title: string; summary: string; destinationId: string | null };
+import type {FieldDirections} from '../walks/field-directions';
 export type GuideStop = PublicStop & { walkStopId?: string; walkOriginVersion?: number };
 export type GuideSnapshot = {
   kind: 'itinerary'; id: string; version: number; title: string; destinationId: string | null; publishedAt: string;
-  creator: { id: string; name: string; handle: string | null }; days: (Omit<PublicDay, 'stops'> & { stops: GuideStop[] })[];
+  creator: { id: string; name: string; handle: string | null }; days: (Omit<PublicDay, 'stops'> & { stops: GuideStop[]; fieldDirections?:FieldDirections })[];
 };
 export type PublicTripProjection = { title: string; days: PublicDay[]; approvedMediaIds: string[] };

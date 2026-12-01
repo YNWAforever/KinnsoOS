@@ -16,7 +16,12 @@ export function WalkOffline({walkId, href}:{walkId:string; href:string}) {
     try { return localStorage.getItem(walkStorageKey(walkId)); } catch { return null; }
   }, () => null);
   const [attempt, retry] = useState(0);
-  const [result, setResult] = useState<{key:string; ok:boolean} | null>(null);
+  useEffect(() => {
+    const reconnect = () => retry(n => n + 1);
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, []);
+  const [result, setResult] = useState<{key:string; ok:boolean; withdrawn:boolean} | null>(null);
   const key = JSON.stringify([href, generation, attempt]);
 
   useEffect(() => {
@@ -25,16 +30,16 @@ export function WalkOffline({walkId, href}:{walkId:string; href:string}) {
     let finished = false;
     const channel = new MessageChannel();
     const requestId = crypto.randomUUID();
-    function finish(ok: boolean) {
+    function finish(ok: boolean, withdrawn = false) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       channel.port1.close();
-      setResult({key, ok});
+      setResult({key, ok, withdrawn});
     }
     const timer = setTimeout(() => finish(false), 30000);
     channel.port1.onmessage = ({data}) => {
-      if (data?.type === 'walk-prepared' && data.walkId === walkId && data.requestId === requestId) finish(data.ok === true);
+      if (data?.type === 'walk-prepared' && data.walkId === walkId && data.requestId === requestId) finish(data.ok === true, data.withdrawn === true);
     };
     async function prepare() {
       const verifyOnly = !navigator.onLine;
@@ -58,6 +63,7 @@ export function WalkOffline({walkId, href}:{walkId:string; href:string}) {
   }, [generation, href, walkId, key]);
 
   if (!generation || !('serviceWorker' in navigator)) return null;
+  if (result?.key === key && result.withdrawn) return <p role="alert">這條路線已停止提供。請停止跟隨此頁的指引。<a href={href}>查看路線狀態</a></p>;
   const status = result?.key === key ? result.ok : undefined;
   return <div className="os-walk-offline">
     <p role="status">{status === undefined ? '正在準備離線閱讀…' : status ? '已儲存離線副本，可在沒有網絡時閱讀。' : '未能準備離線副本。'}</p>

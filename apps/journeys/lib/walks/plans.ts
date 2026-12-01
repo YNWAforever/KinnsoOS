@@ -156,7 +156,7 @@ const plans: readonly PilotPlan[] = [
   },
 ];
 
-export type WalkStop = { id: string; name: string; reviewedId?: string; legacyId?: string };
+export type WalkStop = { walkStopId?:string; id: string; name: string; reviewedId?: string; legacyId?: string };
 /**
  * A public walk identity. Reviewed registry routes carry their seeded stops and tip; creator
  * authored walks carry only the identity the publication names, with stops from the guide.
@@ -181,6 +181,7 @@ export type Walk = {
   title: string;
   stops: readonly (WalkStop & { detail: string; shopNote?: ShopNote })[];
   tip?: string;
+  fieldDirections?: import('./field-directions').FieldDirections;
   visitorInfo?: string;
   visitorLabel?: string;
   credit?: { guideId: string; name: string; version: number };

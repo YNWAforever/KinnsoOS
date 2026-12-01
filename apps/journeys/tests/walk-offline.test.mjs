@@ -15,7 +15,7 @@ function worker() {
   const stores = new Map(), handlers = new Map(), fetched = [];
   const urlOf = request => typeof request === 'string' ? request : request.url;
   const caches = {
-    has: name => stores.has(name), delete: name => stores.delete(name),
+    has: name => stores.has(name), delete: async name => stores.delete(name),
     async open(name) {
       if (!stores.has(name)) stores.set(name,new Map());
       const store = stores.get(name);
@@ -39,6 +39,7 @@ function worker() {
     fetched.push(url);
     if (rules.offline) throw Error('offline');
     if (url === rules.failFetch) return new Response('Unavailable', {status:503});
+    if (rules.withdrawn === url) return new Response('<script>"data-walk-unavailable"</script>',{status:404,headers:{'Content-Type':'text/html'}});
     if (url.includes('/walks/')) {
       const id = url.split('/').at(-1);
       return new Response(`<link rel="stylesheet" href="/a.css"><script src="/_next/static/main.js"></script><main data-offline-walk="${id}">${id}</main><img src="/map.png"><script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script>`, {headers:{'Content-Type':'text/html'}});
@@ -110,4 +111,13 @@ test('concurrent requests reply only on their own channel and publish only the c
   w.rules.offline = true;
   assert.equal((await w.read('harbour')).status,200);
   assert.equal((await w.read('museum')).status,503);
+});
+
+for (const method of ['prepare','read']) test(`a confirmed withdrawal during ${method} retires only that offline walk`,async()=>{
+  const w=worker();
+  await w.prepare('harbour'); await w.prepare('museum'); w.rules.withdrawn=href('harbour');
+  await w[method]('harbour'); w.rules.offline=true;
+  assert.equal((await w.read('harbour')).status,410);
+  assert.equal(await w.prepare('harbour',{verifyOnly:true}),false);
+  assert.equal((await w.read('museum')).status,200);
 });
