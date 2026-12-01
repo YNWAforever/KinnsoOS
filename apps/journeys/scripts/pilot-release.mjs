@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Finishes the isolated pilot once a Supabase access token exists: provision, seed, deploy the
 // protected preview and run the both-market acceptance. Nothing prints a key or token.
-import {existsSync, mkdtempSync, mkdirSync, copyFileSync, readFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {locateToken, cliPath, repoRoot, defaultTokenFile} from './provision-pilot-backend.mjs';
+import {verifyDatabase} from './walk-hosted-target.mjs';
 import {markets, resolveSeedEnv} from './seed-walk-pilot.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -83,7 +84,7 @@ function run(command, args, {env = process.env, capture = false} = {}) {
 function pilotEnv() {
   const env = readEnvFile(envFile);
   if (!env) throw new Error('Missing apps/journeys/.env.pilot; run the provisioning step first');
-  return {...process.env, ...env, KINNSO_PILOT_SEED: 'true', KINNSO_PILOT_ALLOW_REMOTE: 'true'};
+  return {...env, SUPABASE_URL:env.KINNSO_SUPABASE_URL, SUPABASE_ANON_KEY:env.KINNSO_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY:env.KINNSO_SUPABASE_SERVICE_ROLE_KEY ?? env.KINNSO_SUPABASE_SECRET_KEY, KINNSO_PILOT_SEED: 'true', KINNSO_PILOT_ALLOW_REMOTE: 'true'};
 }
 
 function seed(step) {
@@ -93,12 +94,12 @@ function seed(step) {
   if (result.status !== 0) throw new Error(`pilot ${step} failed`);
 }
 
-function stageSource() {
+function stageSource(candidate) {
   const stage = mkdtempSync(path.join(tmpdir(), 'kinnso-pilot-release-'));
   const source = path.join(stage, 'source');
   const archive = path.join(stage, 'source.tar');
   mkdirSync(source, {recursive: true});
-  const packed = run('git', ['archive', '--format=tar', '-o', archive, 'HEAD'], {capture: true});
+  const packed = run('git', ['archive', '--format=tar', '-o', archive, candidate], {capture: true});
   if (packed.status !== 0) throw new Error('git archive failed');
   const unpacked = run('tar', ['-xf', archive, '-C', source], {capture: true});
   if (unpacked.status !== 0) throw new Error('tar extraction failed');
@@ -108,11 +109,22 @@ function stageSource() {
   return source;
 }
 
-function deploy() {
-  const source = stageSource();
-  const result = run(process.execPath, [deployTool, 'deploy', source, '--pilot-env', envFile], {capture: true});
+export function publicPreviewProfile(profile) {
+  const key = profile.KINNSO_SUPABASE_PUBLISHABLE_KEY ?? '';
+  let role;
+  try { role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role; } catch {}
+  if (!key.startsWith('sb_publishable_') && role !== 'anon') throw Error('A public Supabase key is required for preview deployment');
+  const keys = ['KINNSO_SUPABASE_URL', 'KINNSO_SUPABASE_PUBLISHABLE_KEY', 'KINNSO_ENABLED_CAPABILITIES', 'KINNSO_WALK_SHOP_NOTES', 'KINNSO_ARTICLE_PILOT_MARKETS', 'KINNSO_WALK_NETWORK_DEMO'];
+  return keys.filter(name => profile[name] !== undefined).map(name => `${name}=${profile[name]}`).join('\n') + '\n';
+}
+
+function deploy(candidate) {
+  const source = stageSource(candidate);
+  const publicProfile = path.join(path.dirname(source), 'preview-public.env');
+  writeFileSync(publicProfile, publicPreviewProfile(readEnvFile(envFile)), {flag:'wx', mode:0o600});
+  const result = run(process.execPath, [deployTool, 'deploy', source, '--pilot-env', publicProfile], {capture: true});
   const output = result.text;
-  if (result.status !== 0) throw new Error(`pilot deploy failed: ${output.trim().split('\n').slice(-6).join(' ')}`);
+  if (result.status !== 0) throw new Error('Protected pilot preview deployment failed');
   const url = output.match(/https:\/\/[a-z0-9-]+\.vercel\.app/)?.[0];
   if (!url) throw new Error('deploy did not report a preview URL');
   return url;
@@ -133,8 +145,10 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   const status = prerequisiteStatus(options.tokenFile);
   const missing = missingPrerequisites(status, {apply: options.apply});
+  const candidate = process.env.WALK_RELEASE_SHA ?? run('git', ['rev-parse','HEAD'], {capture:true}).text.trim();
+  if (status.envFile) await verifyDatabase(readEnvFile(envFile),candidate,{token:locateToken(options.tokenFile)});
   if (!options.apply) {
-    console.log(JSON.stringify({mode: 'check', ...status, ready: missing.length === 0, missing}, null, 2));
+    console.log(JSON.stringify({mode: 'check', ...status, ready: status.envFile && missing.length === 0, missing}, null, 2));
     if (!status.token) process.exitCode = 2;
     return;
   }
@@ -145,11 +159,13 @@ async function main() {
     const provisioned = run(process.execPath, [path.join(scriptDir, 'provision-pilot-backend.mjs'), '--apply', '--org-id', options.orgId]);
     if (provisioned.status !== 0) throw new Error('provisioning failed');
   }
+  if (!status.envFile) await verifyDatabase(readEnvFile(envFile),candidate,{token:locateToken(options.tokenFile)});
+  publicPreviewProfile(readEnvFile(envFile));
   console.log('provisioned pilot backend ready');
   seed('seed');
   seed('verify');
   console.log('pilot content seeded and verified');
-  const url = deploy();
+  const url = deploy(candidate);
   console.log('deployed isolated preview at', url);
   inspect(url);
   const lines = accept(url);

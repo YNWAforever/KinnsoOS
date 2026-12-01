@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {createClient} from '@supabase/supabase-js';
+import {sharedProject} from './walk-hosted-target.mjs';
 import {resolveTarget} from './apply-walk-migrations.mjs';
 import {enabledPilotPlans, reviewedPlans} from '../lib/walks/plans.ts';
 import {readPilotWalk, readWalkForDestination} from '../lib/walks/published-walk.ts';
@@ -42,6 +43,7 @@ export function seedPlan() {
 export function pilotSeedTarget(env = process.env) {
   if (env.KINNSO_PILOT_SEED !== 'true' || env.KINNSO_PILOT_ALLOW_REMOTE !== 'true') return null;
   const ref = env.KINNSO_PILOT_PROJECT_REF ?? '';
+  if (ref === sharedProject || env.KINNSO_PILOT_ALLOW_SHARED === 'true') throw Error('BLOCKED: the isolated seed command cannot target shared production');
   if (!/^[a-z]{20}$/.test(ref)) throw new Error('BLOCKED: pilot seeding needs KINNSO_PILOT_PROJECT_REF');
   const url = env.SUPABASE_URL;
   if (!url || new URL(url).protocol !== 'https:' || new URL(url).hostname !== `${ref}.supabase.co`) {

@@ -1,0 +1,69 @@
+# Two-market walking beta · field pack
+
+**Release under review** `d27f0ccd4254a0803f8cfffad2fe8d3a84af2ffa`. The four briefs below are scouting assignments. All meeting points, directions, access and branch details await an on-foot check. The coordinator records the names of the four creators, the merchant contacts, the field observer and the support, privacy and alert owners privately before recruitment. Those assignments are open.
+
+## Four creator briefs
+
+### West Kowloon A · From M+ to the waterfront · zh-HK
+
+**Meet** outside the M+ main public entrance. The creator records the exact sign a traveller can recognise from the approach. **Editorial entry** is the West Kowloon Cultural District article, `kj-tips-must-go-hong-kong-west-kowloon-cultural-district`. The editor checks the canonical localised article and its walk link.
+
+1. M+ exterior. Start at the verified sign and describe which way to turn towards Art Park. Check the approach with the museum doors closed.
+2. Art Park. Follow the public path towards the harbour. Choose a fixed junction or bench as the second stop and record how to recognise the waterfront turn.
+3. Hong Kong Palace Museum exterior. Follow the promenade west to a labelled public forecourt. Record the nearest exit and a return direction.
+
+**Field checks**. The creator times both legs, checks exposed sections, event barriers, seating and the step-free alternative. The HK merchant contact identifies a consenting branch at one exact stop, verifies its entrance and sets an expiry on its visitor note. Operations records the branch ID and linked stop. Confirm opening and access information on the day. [M+ visitor information](https://www.mplus.org.hk/tc/plan-your-visit/)
+
+### West Kowloon B · A short Art Park loop · zh-HK
+
+**Meet** beside the public Art Park wayfinding map selected by the creator. Photograph or transcribe its label with permission. **Editorial entry** requires a separate published localised article about the Art Park route. The editor records its canonical slug after rights review. The synthetic sculpture article is a rehearsal fixture.
+
+1. Art Park map. Identify the path that leads to the outdoor works and describe the first fork in one sentence.
+2. Outdoor work or garden landmark. Choose a fixed, publicly accessible landmark during scouting. Record the plaque wording and the turn towards the waterfront. Replace temporary exhibits if they will move during the field window.
+3. Harbour promenade. Pick a labelled public exit towards the pier and describe the return path to the map.
+
+**Field checks**. The creator checks temporary installations, unshaded stretches, drainage and step-free turns. The HK branch owner confirms whether the assigned branch is actually at a stop on this walk. Publish a branch note only for a verified stop. The editor checks the day's park notices and records the dated source with the draft. [WestK](https://www.westk.hk/)
+
+### Xinyi A · City Hall Station to Taipei 101 · zh-TW
+
+**Meet** at the Taipei City Hall MRT station concourse map before the exit gates or stairs selected on foot. The creator names an unmistakable meeting side and the accessible exit. **Editorial entry** is the Taipei 101 article, `tips-travel-taiwan-taipei-101-info`.
+
+1. 市政府站. Record the signed exit and lift route. Include the first street-level landmark and turn.
+2. 信義商圈. Select one identifiable pedestrian junction on the way south towards Taipei 101. Record the street names, crossing signals and which side to follow.
+3. 台北 101 exterior. Choose the signed public plaza entrance and describe the final crossing. Supply a surface alternative if a mall passage closes.
+
+**Field checks**. The creator verifies crossings, lift operation and any time-limited indoor shortcut. The TW merchant contact confirms the physical branch, public door, visitor note and expiry against one approved stop. The editor distinguishes plaza access from observatory admission. [Taipei 101 visitor information](https://www.taipei-101.com.tw/tw/observatory)
+
+### Xinyi B · City Hall plaza and Songgao Road · zh-TW
+
+**Meet** at a named public-facing city hall sign beside 市府廣場. The creator records which side faces the square. **Editorial entry** requires a separate published zh-TW article for the plaza walk. The editor records its canonical slug and tests the link independently of the Taipei 101 article.
+
+1. 市府廣場. Start at the verified sign, walk the edge of the plaza and describe the route to the first signalised crossing.
+2. 松高路. Name the verified intersection and the side of the pavement to take. Check recessed driveways, usable kerb ramps and any works.
+3. 信義廣場. Identify a signed public entrance and a sheltered stopping place if available. Record a return direction to public transport.
+
+**Field checks**. The creator checks the exact street sequence with an on-foot map trace, usable crossing time and closures during events. The TW branch owner confirms whether its branch is at an approved stop. The coordinator records a coverage gap when the branch does not serve this route. [Taipei Travel](https://www.travel.taipei/)
+
+## Field checklist
+
+| When | Owner | Evidence to keep in the private pilot workspace |
+| --- | --- | --- |
+| Before invitations | Coordinator and Operations admin | Completed hosted synthetic walk run ID, matching release and environment, named local owners and contact hours, private support channel, approved participation, privacy and content notices with versions and digests. Select an inclusive 14-day UTC window and record start and end dates. |
+| Before publication | Each creator and local editor | Three named stops, meeting sign, turns and crossings, duration of each leg, step-free route or observed barrier, opening/access source, date and local time checked, image rights and fallback for closures. Editor opens the localised article and destination page on the actual device. |
+| At enrolment | Coordinator and participant | Use the existing role-specific private invite, claim and notice acceptance. Assign two distinct creators per market and one merchant and one traveller slot per market. A shared merchant or traveller must be assigned to both. Keep participant contacts private. |
+| At the branch | Merchant and Operations | Record branch ID, walk approval, version and exact stop. Merchant confirms the public entrance and note expiry. Operations reviews the saved draft, binds the published approval and verifies the public note. Repeat the binding for any replacement. |
+| During the walk | Traveller and observer | Start at the assigned article, follow its link, save the walk, wait for offline readiness, close and reopen with networking off, follow the first leg and mark the first stop. On iOS Safari and Android Chrome record device, OS, result and obstacle. Check VoiceOver and TalkBack reading order, save state and stop labels. Record physical arrival only when directly observed or attributed to a participant report. |
+| When blocked | Support and coordinator | Log market, route version, local time, incident, impact, contact and resolution. Offer the verified alternate path or pause the affected route. Send privacy or consent issues to the privacy owner, and service failures to the alert owner. Test the support handoff on a physical device before the first outing. |
+| At window close | Operations admin | Open both market reports after the final UTC day closes. Export the reviewed decision and digest, record the reviewer and action owner, and retain field notes privately. |
+
+## Make the market decision
+
+For each market record invitations, consented participants, eligible saved sessions, sessions with a later first-stop mark, the equal preceding window, and offline attempts/successes observed on each device. State the numerator and denominator together. With zero saves, record the conversion rate as unavailable. Report current approval and merchant-note coverage with its observation time. Synthetic sessions and browser checkbox marks cannot establish physical footfall.
+
+| Outcome | When Operations would choose it | What happens next |
+| --- | --- | --- |
+| Continue | Travellers completed the journey and the team can support the route, with enough observations to justify another cohort. | Repeat in that market with a second cohort, recording what changed. |
+| Revise | A specific obstacle or too little usable evidence prevents a decision to expand. | Name the affected leg, device, article or branch, choose an owner and re-test the affected step before inviting the next cohort. |
+| Stop | An access, consent, reliability or support issue prevents responsible continuation. | Pause invitations and record the condition for reconsideration. |
+
+The admin confirms one reasoned decision per market against the displayed report digest. A stale digest requires reviewing the refreshed figures. Leave both decisions open until real observations exist.

@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {OpsPilotCommand, OpsPilotSnapshot, PilotSelfSnapshot} from '../../../lib/contracts/pilot';
 import type {WalkMarket} from '../../../lib/pilot/walk-field';
 
-const origin='http://127.0.0.1:3495';
+const origin=process.env.WALK_HOSTED==='1' ? process.env.WALK_JOURNEYS_ORIGIN! : 'http://127.0.0.1:3495';
 const markets:WalkMarket[]=['west-kowloon','xinyi'];
 const id=process.env.WALK_REHEARSAL_RUN!;
 const digest=(value:string)=>createHash('sha256').update(id+value).digest('hex');

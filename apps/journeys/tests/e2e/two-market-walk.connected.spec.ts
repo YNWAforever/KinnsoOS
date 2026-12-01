@@ -7,7 +7,11 @@ import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
 
 const run = process.env.WALK_REHEARSAL_RUN;
 test.skip(!run, 'Run through the guarded walk rehearsal command');
-const journeys = 'http://127.0.0.1:3495';
+const hosted = process.env.WALK_HOSTED === '1';
+const journeys = hosted ? process.env.WALK_JOURNEYS_ORIGIN! : 'http://127.0.0.1:3495';
+const merchantExpiry = hosted || process.env.WALK_REHEARSAL_MERCHANT_EXPIRY === 'true';
+const editorial = hosted ? process.env.WALK_EDITORIAL_ORIGIN! : 'http://localhost:3001';
+const storageState = hosted ? JSON.parse(process.env.WALK_PREVIEW_STORAGE!) : undefined;
 const articles = (process.env.WALK_ARTICLES ?? '').split(',');
 const branches = (process.env.WALK_BRANCHES ?? '').split(',');
 const ready = '已儲存離線副本，可在沒有網絡時閱讀。';
@@ -15,10 +19,10 @@ const saveButton = /儲存路線到此裝置|將路線儲存到這台裝置/;
 const markets = ['west-kowloon', 'west-kowloon', 'xinyi', 'xinyi'] as const;
 const routes = markets.map((market, index) => ({ market, title: `Walk ${run?.slice(0,8)} ${index+1}`, locale: index < 2 ? 'zh-hk' : 'zh-tw', article: articles[index], guide: '', walk: '', approvals: [] as string[] }));
 type Route = typeof routes[number];
-const articleURL = (route: Route, slug = route.article) => `http://localhost:3001/${route.locale}/articles/destinations/${slug}`;
+const articleURL = (route: Route, slug = route.article) => `${editorial}/${route.locale}/articles/destinations/${slug}`;
 const walkURL = (route: Route) => `${journeys}/${route.locale === 'zh-hk' ? 'zh-HK' : route.locale}/walks/${route.walk}`;
 async function signIn(browser: Browser, role: string, next: string) {
-  const page = role === 'traveller' ? await (await browser.newContext({baseURL:journeys})).newPage() : await browser.newPage({baseURL:journeys});
+  const page = role === 'traveller' ? await (await browser.newContext({baseURL:journeys, storageState})).newPage() : await browser.newPage({baseURL:journeys, storageState});
   await page.goto('/en/sign-in?next=' + encodeURIComponent(next));
   await page.getByLabel('Email', { exact: true }).fill(`walk-${run}-${role}@example.test`);
   await page.getByLabel('Password', { exact: true }).fill(process.env.WALK_REHEARSAL_PASSWORD!);
@@ -73,7 +77,7 @@ async function linkAndPublish(page: Page, route: Route, branch: string) {
 }
 
 test('four creators publish, Operations approves, merchants link stops and travellers retain progress', async ({ browser, page }) => {
-  const target = verifyTestTarget();
+  const target = hosted ? null : verifyTestTarget();
   const ops = await signIn(browser, 'ops','/en/ops?view=walks');
   const field = fieldPilot(ops);
   await field.setup();
@@ -139,7 +143,7 @@ test('four creators publish, Operations approves, merchants link stops and trave
     await page.goto(walkURL(route));
     await expect(page.getByText('Visitor update '+route.market,{ exact:true })).toBeVisible();
   }
-  await merchant.close();
+  if (!merchantExpiry) await merchant.close();
   const first = routes[0];
   const context=traveller.context();
   await traveller.getByRole('link',{name:first.title}).click();
@@ -186,7 +190,24 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await expect(offline.getByRole('checkbox',{name:'已到訪Renamed station'})).toBeChecked();
   await expect(offline.locator('aside ol li').nth(1)).toContainText('Visitor update west-kowloon');
   expect(branches[0]).toMatch(/^[a-f0-9-]{36}$/);
-  execFileSync('docker',['exec',target.identity.dbId,'psql','-X','-U','postgres','-v','ON_ERROR_STOP=1','-c',`update kinnso_internal.branch_visitor_notes set expires_at=now()-interval '1 minute' where branch_id='${branches[0]}'`]);
+  if (target && !merchantExpiry) {
+    execFileSync('docker',['exec',target.identity.dbId,'psql','-X','-U','postgres','-v','ON_ERROR_STOP=1','-c',`update kinnso_internal.branch_visitor_notes set expires_at=now()-interval '1 minute' where branch_id='${branches[0]}'`]);
+  } else {
+    const form = merchant.locator('#merchant-walk-note');
+    await form.getByRole('combobox', {name:/^Branch/}).selectOption(branches[0]);
+    await expect(form.getByLabel('Visitor note')).toHaveValue('Visitor update west-kowloon');
+    // This form uses wall time in Hong Kong and Taipei, to the minute.
+    const localExpiry = new Date(Date.now() + 8 * 3600000 + 120000).toISOString().slice(0,16);
+    await form.getByLabel('Valid until').fill(localExpiry);
+    await form.getByRole('button',{name:'Publish branch update'}).click();
+    await expect(form.getByText('Branch update published.',{exact:true})).toBeVisible();
+    await expect.poll(async () => {
+      await offline.reload();
+      await expect(offline.locator('aside ol li').nth(1)).toContainText('Renamed station');
+      return offline.getByText('Visitor update west-kowloon',{exact:true}).count();
+    }, {timeout:180000, intervals:[5000]}).toBe(0);
+    await merchant.close();
+  }
   await offline.reload();
   await expect(offline.locator('aside ol li').nth(1)).toContainText('Renamed station');
   await expect(offline.getByText('Visitor update west-kowloon',{exact:true})).toHaveCount(0);
@@ -197,8 +218,17 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await expect(offline.getByRole('heading',{name:'Editorial '+revoked.article})).toBeVisible();
   await expect(offline.locator('#article-pilot-plan')).toHaveCount(0);
   expect((await offline.goto(walkURL(revoked)))?.status()).toBe(404);
-  const neighbour = await browser.newPage();
+  await firstAuthor.context().close();
+  const neighbour = await browser.newPage(hosted ? {storageState} : {});
+  const failures: string[] = [];
+  neighbour.on('pageerror', error => failures.push(error.message));
+  neighbour.on('requestfailed', request => failures.push(`${new URL(request.url()).pathname} ${request.failure()?.errorText}`));
   await neighbour.goto(walkURL(first));
+  try {
+    await expect(neighbour.getByRole('button',{name:saveButton})).toBeEnabled({timeout:60_000});
+  } finally {
+    if (failures.length) await test.info().attach('neighbour-load-errors',{body:failures.join('\n'),contentType:'text/plain'});
+  }
   await neighbour.getByRole('button',{name:saveButton}).click();
   await expect(neighbour.getByText(ready)).toBeVisible({timeout:40_000});
   const decisions=await field.close(traveller);
