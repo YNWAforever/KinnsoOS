@@ -66,6 +66,16 @@ class SourcePackageTests(unittest.TestCase):
         self.manifest(['LICENSE', 'LICENSE'])
         self.assertNotEqual(self.run_pack().returncode, 0)
 
+    def test_source_manifest_covers_application_code_and_public_assets(self):
+        app = Path(__file__).resolve().parents[1]
+        listed = set(json.loads((app / 'scripts/source-manifest.json').read_text(encoding='utf-8'))['files'])
+        required = {path.relative_to(app).as_posix()
+                    for directory in ('app', 'lib', 'public')
+                    for path in (app / directory).rglob('*')
+                    if path.is_file() and not path.is_relative_to(app / 'public/source')
+                    and (directory == 'public' or path.suffix in {'.ts', '.tsx', '.js', '.jsx', '.css'})}
+        self.assertFalse(required - listed, f'Source manifest omits {sorted(required - listed)}')
+
     def test_source_archive_preserves_active_integration_cases(self):
         source_root = Path(__file__).resolve().parents[1]
         source_manifest = json.loads((source_root / 'scripts/source-manifest.json').read_text(encoding='utf-8'))
