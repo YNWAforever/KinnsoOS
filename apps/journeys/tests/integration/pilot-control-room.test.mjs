@@ -9,7 +9,8 @@ import {pilotExecutionReadiness} from '../../lib/pilot/readiness.ts';
 // synthetic Auth rows, then execute each public boundary as authenticated.
 const target=verifyTestTarget();
 const ci=process.env.CI==='true'&&process.env.GITHUB_ACTIONS==='true';
-const expected=ci
+const localWalkRehearsal=process.env.WALK_FIELD_LOCAL_REGRESSION==='1';
+const expected=(ci || localWalkRehearsal)
  ?{projectRef:'kinnsoos-b1-20261002',apiOrigin:'http://127.0.0.1:58421',dbContainer:'supabase_db_kinnsoos-b1-20261002'}
  :{projectRef:'kinnsoos-public-it-20261106',apiOrigin:'http://127.0.0.1:59721',dbContainer:'supabase_db_kinnsoos-public-it-20261106'};
 assert.equal(target.projectRef,expected.projectRef);

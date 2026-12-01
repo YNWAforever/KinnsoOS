@@ -31,7 +31,7 @@ function WalkSection({ walk, heading, unavailable }: { walk: DestinationWalkSect
   if (walk.status === 'omitted' || walk.status === 'empty') return null;
   return <section><h2>{heading}</h2>
     {walk.status === 'ready'
-      ? <>{walk.walks.map(item => <div key={item.id}><DestinationWalk plan={item} /><WalkTripAdoption walk={item} flowId={crypto.randomUUID()} /></div>)}</>
+      ? <>{walk.walks.map(item => <div key={item.id}><DestinationWalk plan={item} walkHref={`/${publicLanguage(item.locale)}/walks/${item.id}`} /><WalkTripAdoption walk={item} flowId={crypto.randomUUID()} /></div>)}</>
       : <p role="alert">{unavailable}</p>}
   </section>;
 }

@@ -24,8 +24,8 @@ function subscribe(onChange: () => void) {
   }
 }
 
-export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, stopNotes = false }: {
-  plan: Walk; guideHref?: string | null; savedOnly?: boolean; returnTo?: { href: string; label: string };
+export function PilotWalkCard({ plan, guideHref, walkHref, savedOnly = false, returnTo, stopNotes = false }: {
+  plan: Walk; walkHref?: string | null; guideHref?: string | null; savedOnly?: boolean; returnTo?: { href: string; label: string };
   stopNotes?: boolean;
 }) {
   const key = `kinnso:walk:v1:${plan.id}`
@@ -126,6 +126,7 @@ export function PilotWalkCard({ plan, guideHref, savedOnly = false, returnTo, st
         {plan.tip && <p className="text-sm text-kinnso-muted">{plan.tip}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2">
           {plan.visitorInfo && <a href={plan.visitorInfo} className="inline-flex min-h-[44px] items-center text-sm font-semibold underline underline-offset-4">{plan.visitorLabel}</a>}
+          {walkHref && <a href={walkHref} className="k2-btn-ghost">開啟步行路線</a>}
           {guideHref && <Link href={guideHref} className="k2-btn-ghost">{plan.credit ? '閱讀創作者攻略' : '查看及收藏路線'}</Link>}
           {saved && !confirmRemoval && <button type="button" className="min-h-[44px] text-sm text-kinnso-muted underline" onClick={() => setConfirmRemoval(true)}>移除已儲存路線</button>}
         </div>

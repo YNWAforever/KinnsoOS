@@ -11,6 +11,9 @@ const checkCodes = new Set([
 const runStatuses = ['draft', 'recruiting', 'paused', 'running', 'completed', 'cancelled'];
 const participantStatuses = ['invited', 'joined', 'active', 'paused', 'withdrawn', 'completed'];
 const rules: Record<PilotMetricAction, { fields: string[]; statuses?: string[] }> = {
+  'pilot.walk.assigned': { fields: [] },
+  'pilot.walk.bound': { fields: [] },
+  'pilot.walk.decided': { fields: [] },
   'pilot.run.created': { fields: [] },
   'pilot.run.configured': { fields: [] },
   'pilot.run.status_changed': { fields: ['status'], statuses: runStatuses },

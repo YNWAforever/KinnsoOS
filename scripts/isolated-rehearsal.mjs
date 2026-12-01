@@ -65,13 +65,16 @@ export async function rehearse() {
   const configPath = path.join(supabase, 'config.toml');
   const markerPath = path.join(workdir, 'OWNER.json');
   writeFileSync(markerPath, JSON.stringify({ project, repository, workdir, head }, null, 2) + '\n');
-  writeFileSync(configPath, readFileSync(path.join(repository, 'supabase/config.toml'), 'utf8')
+  const cli = path.join(repository, 'node_modules/supabase/dist/supabase.js');
+  const cliVersion = execFileSync(process.execPath, [cli, '--version'], { encoding: 'utf8' }).trim();
+  const template = readFileSync(path.join(repository, 'supabase/config.toml'), 'utf8');
+  const config = /^3\./.test(cliVersion) ? template.replace(/^\[inbucket\]/m, '[local_smtp]') : template;
+  writeFileSync(configPath, config
     .replace(/^project_id\s*=.*$/m, `project_id = "${project}"`)
     .replace(/\b5442(\d)\b/g, '5942$1')
     .replace(/(\[db.seed\][\s\S]*?enabled\s*=\s*)true/, '$1false'));
   for (const name of names.filter(name => name.split('_')[0] <= baseline)) copyFileSync(path.join(source, name), path.join(supabase, 'migrations', name));
   const container = `supabase_db_${project}`;
-  const cli = path.join(repository, 'node_modules/supabase/dist/supabase.js');
   const evidencePath = path.join(workdir, 'REHEARSAL.json');
   const evidence = { head, project, environment: 'disposable local database', baseline, migrationHead: expected,
     baselineMethod: 'Canonical source replay; does not establish equality with a live production schema',

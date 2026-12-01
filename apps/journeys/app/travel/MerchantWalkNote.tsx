@@ -18,6 +18,7 @@ const cityInput = (iso:string|null) => iso ? new Date(Date.parse(iso) + 8 * 3600
 export function MerchantWalkNote({actorId, merchantId, branches, locked, onLockChange}: {actorId:string; merchantId:string; branches:Branch[]; locked:boolean; onLockChange:(locked:boolean)=>void}) {
   const {t} = useApp();
   const [selected, select] = useState('');
+  useEffect(() => { select(new URLSearchParams(window.location.search).get('branch') ?? ''); }, [merchantId]);
   const branch = branches.find(item => item.id === selected);
   return <section className="k-card k-collab-card" id="merchant-walk-note"><h2>{t('Visitor updates for walk stops','步行路線分店消息')}</h2>
     <label>{t('Branch','分店')}<select disabled={locked} value={branch?.id ?? ''} onChange={event => select(event.target.value)}>

@@ -38,7 +38,45 @@ Run this on the isolated local target before enabling the walk route for partici
 6. Revoke one approved walk. Confirm its neighbour still opens and downloads, the closed window's saved and first-stop totals do not change, and the report shows separate current coverage.
 7. Record equal 14-day UTC windows for both markets, the fixture counts used for the funnel, the blocked or skipped checks, and the exact source and schema revisions. Browser outcomes and database fixture counts are separate evidence; later participant data is reviewed against them.
 
-The database contract portion of this rehearsal is automated in [pilot-two-market-rehearsal.test.mjs](../apps/journeys/tests/integration/pilot-two-market-rehearsal.test.mjs). It approves four walks, checks both public listings and article links, verifies the two-market funnel, expires a note, revokes one walk and compares equal closed windows. The browser steps still need to be executed against the connected stack because local telemetry is suppressed.
+From the repository root, run `node apps/journeys/scripts/walk-rehearsal.mjs`. The [runner](../../apps/journeys/scripts/walk-rehearsal.mjs) loads the local integration profile from `apps/web/.env.test`, verifies the Docker and API identities, and checks every migration version against the checkout. Start the named local stack with the candidate migrations applied, install workspace dependencies and Playwright Chromium, and leave ports 3495 and 3001 free. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` when using an existing Chromium installation.
+
+Each invocation builds Journeys with Webpack so the offline check uses production assets. The [browser scenario](../../apps/journeys/tests/e2e/two-market-walk.connected.spec.ts) uses seven temporary accounts across both apps. Four creators each author a guide, one merchant manages a branch in each market, one enrolled traveller opens an assigned walk and one Operations admin manages the run. The private `ownership.json` records the local database container and fixture IDs for recovery after an interruption. Its run directory under `.local-private/walk-rehearsals/<run-id>/` contains the stage outcomes, source and migration digests in `result.json`, plus the approval IDs and observed traveller outcomes in `browser.json` on success. Cleanup checks the owned rows by ID. A browser failure returns a nonzero exit and retains Playwright diagnostics there.
+
+After cleanup, the [report fixture](../../apps/journeys/tests/integration/pilot-two-market-rehearsal.test.mjs) records authenticated report responses in `reporting.json`. The recent window ends yesterday in UTC. The preceding 14 days form the comparison window. Compare dated saves and visits across expiry and revocation, and read `publishedWalks` and `branchesWithCurrentNote` at each report’s `generatedAt`. Field results and hosted rollout require a separate Operations decision.
+
+### Verified local rehearsal on 30 November 2026 UTC
+
+Two consecutive runs on `kinnsoos-b1-20261002` passed the browser scenario, owned-row cleanup and all three rollback-only reporting tests. Run IDs in the private evidence directory identify each invocation.
+
+| Run ID | Start–finish (UTC) | Browser outcome |
+| --- | --- | --- |
+| `a9e8520f-c06d-41c3-b366-418e40808898` | 19:09:01–19:13:44 | Four walks, eight discovery links, two merchant notes, offline reopen, revision, expiry and revocation passed |
+| `4eab1eda-66a2-463a-8dcb-f0063f36390b` | 19:13:45–19:18:41 | All stages passed again with freshly provisioned accounts and guides |
+
+Both runs used working-tree source SHA-256 `f51fb74dc19334128035db1fe8a53351104b7efc35c66438ec26db255cb0a778` on base commit `50346635c0c32f02acfb4fac6266b24d1f25c062` and migration head `20261129192652`, digest `f9222599ce78afbd96f049171f7a94c53ece9fe3fa6f0ec6dd6e9536369bd488`. The offline traveller retained one visited stop out of three after the creator renamed and moved that stop. Its branch note followed the stop until expiry, and a fresh traveller downloaded the surviving walk after its neighbour was revoked.
+
+In the rollback fixture for 16–29 November UTC, each market had two creators, two approvals, two saved sessions and one session with a later first-stop visit. West Kowloon’s current branch-note count fell from one to zero on expiry and its current published-walk count fell from two to one on revocation. Xinyi retained two walks and one note. Both closed funnels stayed at one of two. The comparison window of 2–15 November had zero saves and zero conversions in each market.
+
+### Verified field-pilot lifecycle on 30 November 2026 UTC
+
+Two consecutive production-build rehearsals used fresh accounts on `kinnsoos-b1-20261002`. Both completed invitations and consent, four reviewed three-stop walks, two branch notes, offline progress, a re-reviewed revision, expiry, revocation, pause/resume, and two recorded market decisions. Each decision was confirmed in the browser, replayed idempotently, and reopened after completion. The stale run revision and stale report digest were both rejected. Each invocation verified cleanup and passed three reporting integration tests.
+
+| Run ID | Start–finish UTC | West Kowloon | Xinyi |
+| --- | --- | --- | --- |
+| `739c7c6c-928d-4eff-b158-be2f6cedfbe1` | 20:07:36–20:08:54 | Revise | Continue |
+| `dd5de215-377b-4b66-a652-0a7d0305ae5d` | 20:08:55–20:10:07 | Revise | Continue |
+
+The decisions above were scripted for the synthetic exercise. The candidate working-tree SHA-256 was `ab1cdfe32d2e9c9100d26d6dc9dcee30aac8e88abef9e9759243bb3b3127e566` on base `50346635c0c32f02acfb4fac6266b24d1f25c062`. Migration head was `20261130200544` and the migration-set SHA-256 was `e27d64f478f4e90832170d013215ec3ac1e2196037e610778a27008c3251b2ad`.
+
+Each browser report had four invited and four consented slots per market. The merchant and traveller participated in both markets. The separate 16–29 November UTC fixture produced one eligible save and one later visit in West Kowloon, zero in Xinyi, and zero in the preceding comparison window. It exercised exclusions for an unrelated walk and an event before binding. A moderator could read the run but could access neither a stored decision nor the report. An additional rollback check recorded three saved sessions and two same-version conversions across a replacement, and verified that revoking the new approval closed its measurement interval.
+
+### Running a two-market field pilot
+
+1. In Operations → Pilot, create a **Two-market walk pilot**. Pin the participation, privacy and content notices, the candidate release, the environment origin and the responsible owners. For a real run, supply the completed synthetic walk rehearsal in that environment for the same release commit. Local rehearsal evidence uses a working-tree digest and temporary accounts.
+2. Assign two distinct creator slots to West Kowloon and two to Xinyi. Each market also needs a traveller and a merchant slot. A traveller or merchant can participate in both markets. Start recruiting, issue individual invitation codes, then activate participants after they accept the pinned notices. Assign the merchant’s authorised branch in each market.
+3. Review the creator’s saved draft and its rights intake. After the creator publishes, approve the three-stop walk for its market and article. Bind that exact approval in the pilot control room. Review and bind replacements separately. Merchants open their assigned branch to link a stop and publish a timed visitor note. Travellers open assigned walks from their pilot workspace.
+4. Choose a closed UTC reporting window. Read invited and consented counts separately from anonymous saved sessions. The comparison covers the same number of days immediately beforehand. A later visit counts once per session when it follows a save on the same bound approval. Current walks and notes reflect the time the report was generated.
+5. Record **Continue**, **Revise** or **Stop** with a reason for each market. If the report changes during review, refresh the pilot and review the figures for the chosen dates again. Reopen the recorded figures or export the dated decision from the control room. For a real run, complete the physical-device, screen-reader, privacy/support and alert-owner observations before closing the run.
 
 ## Restore and monitoring
 

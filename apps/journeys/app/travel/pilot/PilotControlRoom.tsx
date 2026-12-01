@@ -11,6 +11,7 @@ import { pilotExportSummary } from '../../../lib/pilot/readiness';
 import { opsPilot } from '../../../lib/pilot/repository';
 import { subscribeAccountInvalidation } from '../../../lib/trips/local-drafts';
 import { Modal, useApp } from '../ui';
+import { WalkFieldPilot } from './WalkFieldPilot';
 import { PilotParticipants } from './PilotParticipants';
 import { PilotContentReview } from './PilotContentReview';
 import { PilotChecks } from './PilotChecks';
@@ -202,6 +203,7 @@ function PilotSession({ actorId, enabled, runId }: Props) {
           <PilotRun snapshot={snapshot} {...actions}/>
           {run && <>
             <PilotParticipants snapshot={snapshot} {...actions} canWrite={mutable} regular={regular}/>
+            {snapshot.walk && <WalkFieldPilot snapshot={snapshot} {...actions} canWrite={regular} canReadReport={canWrite}/>}
             <PilotContentReview snapshot={snapshot} {...actions} canWrite={regular}/>
             <PilotChecks snapshot={snapshot} {...actions} canWrite={regular && run.status === 'running'}/>
           </>}

@@ -1,5 +1,6 @@
 import { PilotWalkCard } from './PilotWalkCard'
 import { getGuideBySlug, getGuideSlugById } from '@/lib/guides/queries'
+import { approvedJourneysOrigin } from '@/lib/guides/adoption'
 import { optionalQuery } from '@/lib/resilience/optional'
 import { getApprovedWalkPublication, getArticleWalk } from '@/lib/walks/publication'
 import { readPilotWalk } from '../../../../journeys/lib/walks/published-walk'
@@ -60,5 +61,7 @@ async function authoredArticlePilotPlan({ locale, slug }: { locale: Locale; slug
 
 export function ArticlePilotPlan({ data }: {data: NonNullable<Awaited<ReturnType<typeof readArticlePilotPlan>>>}) {
   const { plan, guideHref } = data
-  return <PilotWalkCard key={plan.id} plan={plan} guideHref={guideHref} />
+  const origin = approvedJourneysOrigin()
+  const walkHref = origin && `${origin}/${plan.locale === 'zh-hk' ? 'zh-HK' : plan.locale}/walks/${encodeURIComponent(plan.id)}`
+  return <PilotWalkCard key={plan.id} plan={plan} guideHref={guideHref} walkHref={walkHref} />
 }

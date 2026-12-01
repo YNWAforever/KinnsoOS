@@ -15,12 +15,12 @@ export const resolvedWalk = cache(async (target: WalkTarget) => {
   return { state: 'ready' as const, walk: await withShopNotes(result.walk, process.env), source: result.source };
 });
 
-export function DestinationWalk({ plan, savedOnly = false, stopNotes = false }: {
-  plan: Walk; savedOnly?: boolean; stopNotes?: boolean;
+export function DestinationWalk({ plan, walkHref, savedOnly = false, stopNotes = false }: {
+  plan: Walk; walkHref?: string; savedOnly?: boolean; stopNotes?: boolean;
 }) {
   const locale = publicLanguage(plan.locale);
   return <div className="os-destination-walk">
-    <PilotWalkCard plan={plan} savedOnly={savedOnly} stopNotes={stopNotes} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
+    <PilotWalkCard plan={plan} walkHref={walkHref} savedOnly={savedOnly} stopNotes={stopNotes} guideHref={plan.credit && `/${locale}/g/${plan.credit.guideId}`}
       returnTo={{ href: `/${locale}/destinations#article-pilot-plan`, label: '在目的地查看已儲存路線' }} />
   </div>;
 }
