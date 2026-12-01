@@ -102,8 +102,10 @@ Select the locally rehearsed application commit and obtain release-owner approva
 4. Run the read-only check and then the guarded rehearsal. The run repeats the preflight, checks both deployments and opens seven owned accounts in the isolated backend. It reuses the local four-creator scenario, including actual merchant-note expiry, and records the result under the printed private run directory. The deterministic demo seed and legacy deploy command serve a different pilot.
 
    ```powershell
+   # District-day application candidate used in the completed local rehearsal.
+   $env:WALK_RELEASE_SHA = '5b90bab05eabd52081f65529d6088ea4704a85ac'
    node apps/journeys/scripts/walk-hosted-rehearsal.mjs --check
-   node apps/journeys/scripts/walk-hosted-rehearsal.mjs --run
+   if ($LASTEXITCODE -eq 0) { node apps/journeys/scripts/walk-hosted-rehearsal.mjs --run }
    ```
 
 5. After an interruption, stop the original runner and browser worker. On the same tooling checkout and private profile, repeat `node apps/journeys/scripts/walk-hosted-rehearsal.mjs --recover <run-uuid>`. Recovery checks the recorded backend and commit. It disables owned accounts and sessions, unpublishes temporary content, revokes active invites and cancels an unfinished pilot. Completed synthetic runs, bound approvals and both decision snapshots remain available for audit. A fresh rehearsal uses a new UUID.

@@ -52,6 +52,8 @@ On the walk page, the traveller can open the problem form at the affected stop. 
 
 ## Run a district day
 
+Use the [local-language article briefs](DISTRICT_DAY_ARTICLE_BRIEFS.md) for the two companion articles. Make a copy of the [blank field workbook](DISTRICT_DAY_FIELD_TEMPLATE.xlsx) in the approved private pilot workspace before entering any information. Its **Run** sheet holds the owners, consent and window references. **Outings** has six places per district. **Device checks** records physical tests against exact editions. **Decision** keeps observed arrivals, traveller reports and account check-ins in distinct rows. Keep the repository copy blank.
+
 In West Kowloon, scout the connection from the final Palace Museum exterior stop to the Art Park meeting sign. In Xinyi, scout the connection from the final Taipei 101 plaza stop to the first City Hall plaza sign. The briefs identify candidate endpoints. Record the actual named signs and stop IDs from the two approved walks. Walk the connection in that order, note the elapsed minutes, turns, crossings, access conditions and the landmark a traveller should see on arrival. Keep the dated observer and evidence reference in the private pilot workspace.
 
 In Operations → Walks → District days, choose the district and the two approved walks in travel order. Enter the public observations and private reference, preview all six stops, and publish the reviewed day. Open it from both localised articles and the destination page. Save the trip, wait for offline readiness, close the page and reopen the edition with networking off. Check the second meeting point, both creator credits, current branch notes and the print sheet. On reconnect, verify any correction using the original edition and both endpoint identities. Suspend the day if the connection becomes unsafe. A replacement walk approval requires a fresh district-day review.
@@ -65,6 +67,24 @@ Before recruiting, the coordinator and Operations owner agree and record a 14-da
 | Pause | The connecting route is unsafe or participation consent has failed. Suspend the edition and contact the assigned support or privacy owner through the private pilot channel. |
 
 Record the market decision with the release, edition, UTC window, counts, direct observations, outstanding cases and named owner. A zero denominator leaves the conversion rate undefined. Local rehearsal editions, sampled routes and simulated check-ins are synthetic evidence.
+
+### Check the edition on a phone
+
+Test each district on a physical iPhone in Safari and an Android phone in Chrome. Use an approved pilot account on that phone. The tester records the model, OS, browser, edition and result in **Device checks**. For a scripted support case, use the synthetic hosted run and record that run's classification. For the real run, confirm the actual contact channel and log genuine incidents there.
+
+| Check | Tester action and evidence |
+| --- | --- |
+| Enter from all three pages | Start from the first article, second article and district destination in turn. Follow the day link on each. Compare the edition URLs, both creator credits, the six stops and the connecting leg. |
+| Save to an account | While online, sign in and select **儲存六站至我的行程**. Open the private trip and verify one day with six stops. Save the same edition again and verify the same trip opens. |
+| Reopen offline | On the edition, select **儲存整日離線指引**. Wait for **已儲存離線副本，可在沒有網絡時閱讀。** Copy the edition URL, close its tab, disable Wi-Fi and mobile data, and reopen the URL in a new tab in the same browser profile. Read the connector, arrival landmark and second meeting point. Restore connectivity after the offline checks. |
+| Listen to the directions | With VoiceOver on iOS or TalkBack on Android, move by heading from walk one to **兩條路線之間** and then to walk two. Read both endpoint names. Check the save control, progress announcement and support form labels. Record where focus or speech becomes ambiguous. The real-run closeout also asks for an NVDA check on Windows. |
+| Print and reach support | Open **列印整日行程** and inspect the print preview for all six stops, both credits and the connector. On the synthetic outing, enter a connector report while offline, keep the form open and reconnect. Submit once, record the case reference and have Operations read back the edition and both endpoints. For a genuine field issue, use the same handoff and record the case in the private workspace. |
+
+### Observe the connecting walk
+
+Start at the last stop of walk one. Ask the traveller to find the second walk’s meeting point using the published edition. They may use their normal accessibility aids and the signed alternative described in the edition. Record any additional route hint, its source and the point where it was needed. If help is needed for safety, intervene immediately. Record what happened using **Assisted** or **Did not reach** as appropriate.
+
+Use **Observed** when the observer saw the attempt and could establish how the traveller reached the meeting point. Use **Self-reported** when the account comes from the traveller. Leave the arrival unknown when neither is available. Mark missed outings and withdrawals in their original slots. Follow the agreed withdrawal process for the private notes and remove withdrawn observations from review. An edition change gets its own reference on every later outing. Before deciding, compare the affected observations by edition.
 
 ## Field checklist
 
