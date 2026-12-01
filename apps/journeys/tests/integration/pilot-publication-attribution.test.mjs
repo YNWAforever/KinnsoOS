@@ -35,6 +35,8 @@ declare
   s1 uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); s3 uuid := gen_random_uuid();
   f1 uuid := gen_random_uuid(); f2 uuid := gen_random_uuid(); f3 uuid := gen_random_uuid();
   r3 uuid := gen_random_uuid(); accepted jsonb; result jsonb; market jsonb;
+  report_day date := (now() at time zone 'UTC')::date - 1;
+  fixture_time timestamptz := (report_day + time '12:00') at time zone 'UTC';
   row_version integer; row_guide uuid; row_publication uuid;
 begin
   insert into auth.users(id, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data) values
@@ -52,18 +54,18 @@ begin
     values (guide, creator, 'history-' || creator, 'History creator', 'history-' || creator, 'History walk', 'Fixture',
       'Hong Kong', 'published', now());
   insert into public.guide_versions(guide_id, version, content, published_at) values
-    (guide, 1, '{"days":[{"stops":[]}]}'::jsonb, now() - interval '4 hours'),
-    (guide, 2, '{"days":[{"stops":[]}]}'::jsonb, now() - interval '3 hours');
+    (guide, 1, '{"days":[{"stops":[]}]}'::jsonb, fixture_time - interval '4 hours'),
+    (guide, 2, '{"days":[{"stops":[]}]}'::jsonb, fixture_time - interval '3 hours');
 
   insert into kinnso_internal.walk_publications(destination_slug, walk_id, locale, guide_id, guide_version,
     status, decided_by_ops_member_id, approved_at)
-    values ('history-destination', walk, 'zh-hk', guide, 1, 'approved', ops_member, now() - interval '2 hours')
+    values ('history-destination', walk, 'zh-hk', guide, 1, 'approved', ops_member, fixture_time - interval '2 hours')
     returning id into p1;
   update kinnso_internal.walk_publications set status = 'revoked', revision = revision + 1,
     updated_at = clock_timestamp() where id = p1;
   insert into kinnso_internal.walk_publications(destination_slug, walk_id, locale, guide_id, guide_version,
     status, decided_by_ops_member_id, approved_at)
-    values ('history-destination', walk, 'zh-hk', guide, 2, 'approved', ops_member, now() - interval '1 hour')
+    values ('history-destination', walk, 'zh-hk', guide, 2, 'approved', ops_member, fixture_time - interval '1 hour')
     returning id into p2;
 
   -- Events name the approval the page served, including one that arrives after the revision changed.
@@ -94,22 +96,24 @@ begin
   end if;
   -- RPC rows share the transaction timestamp; order them so the funnel can prove the sequence.
   update kinnso_internal.pilot_events set recorded_at = case phase
-      when 'walk_saved' then clock_timestamp() - interval '10 minutes'
-      else clock_timestamp() - interval '9 minutes' end
+      when 'walk_saved' then fixture_time - interval '10 minutes'
+      else fixture_time - interval '9 minutes' end
     where session_id = s1;
   update kinnso_internal.pilot_events set recorded_at = case phase
-      when 'walk_saved' then clock_timestamp() - interval '8 minutes'
-      else clock_timestamp() - interval '7 minutes' end
+      when 'walk_saved' then fixture_time - interval '8 minutes'
+      else fixture_time - interval '7 minutes' end
     where session_id = s2;
-  update kinnso_internal.pilot_events set recorded_at = clock_timestamp() - interval '6 minutes' where session_id = s3;
+  update kinnso_internal.pilot_events set recorded_at = fixture_time - interval '6 minutes' where session_id = s3;
   -- The session saved v1, then visited v2. Only a visit on v1 would complete the funnel.
   perform public.record_kinnso_pilot_event(null, jsonb_build_object('phase','walk_stop_visited',
     'requestId',gen_random_uuid(),'sessionId',s3,'flowId',f3,'walkId',walk,'publicationId',p2));
+  update kinnso_internal.pilot_events set recorded_at = fixture_time - interval '5 minutes'
+    where session_id = s3 and phase = 'walk_stop_visited';
 
   perform set_config('request.jwt.claims', jsonb_build_object('sub', ops_user, 'role', 'authenticated',
     'session_id', ops_user)::text, true);
   set local role authenticated;
-  result := public.get_kinnso_pilot_report((now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date);
+  result := public.get_kinnso_pilot_report(report_day, report_day);
   select value into market from jsonb_array_elements(result->'markets') where value->>'destinationSlug' = 'history-destination';
   if market is null or (market->>'savedSessions')::int <> 3 or (market->>'firstStopAfterSaveSessions')::int <> 2
     or (market->>'approvedInWindow')::int <> 2 or (market->>'publishedWalks')::int <> 1
@@ -121,7 +125,7 @@ begin
   update kinnso_internal.walk_publications set status = 'revoked', revision = revision + 1,
     updated_at = clock_timestamp() where id = p2;
   set local role authenticated;
-  result := public.get_kinnso_pilot_report((now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date);
+  result := public.get_kinnso_pilot_report(report_day, report_day);
   select value into market from jsonb_array_elements(result->'markets') where value->>'destinationSlug' = 'history-destination';
   if (market->>'savedSessions')::int <> 3 or (market->>'firstStopAfterSaveSessions')::int <> 2
     or (market->>'approvedInWindow')::int <> 2 or (market->>'publishedWalks')::int <> 0 then
@@ -132,15 +136,15 @@ begin
   -- A legacy event with its original guide/version still resolves after a second approval.
   insert into kinnso_internal.pilot_events(scope_digest, phase, request_id, flow_id, session_id, walk_id,
     guide_id, walk_version, payload_digest, recorded_at) values ('legacy-version', 'walk_saved',
-    gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), walk, guide, 1, 'version-digest', clock_timestamp());
+    gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), walk, guide, 1, 'version-digest', fixture_time);
   -- A legacy row with two pre-event approvals and no version stays ambiguous.
   insert into kinnso_internal.pilot_events(scope_digest, phase, request_id, flow_id, session_id, walk_id,
     payload_digest, recorded_at) values ('legacy-scope', 'walk_saved', gen_random_uuid(), gen_random_uuid(),
-    gen_random_uuid(), walk, 'legacy-digest', clock_timestamp());
+    gen_random_uuid(), walk, 'legacy-digest', fixture_time);
   perform set_config('request.jwt.claims', jsonb_build_object('sub', ops_user, 'role', 'authenticated',
     'session_id', ops_user)::text, true);
   set local role authenticated;
-  result := public.get_kinnso_pilot_report((now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date);
+  result := public.get_kinnso_pilot_report(report_day, report_day);
   select value into market from jsonb_array_elements(result->'markets') where value->>'destinationSlug' = 'history-destination';
   if (market->>'savedSessions')::int <> 4 or (market->>'unattributedSavedSessions')::int <> 1 then
     raise exception 'ambiguous legacy save was not reported: %', market;
