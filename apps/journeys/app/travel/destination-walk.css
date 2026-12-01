@@ -24,7 +24,21 @@
 .os-walk-print p { margin: 0; }
 .os-walk-print textarea { box-sizing: border-box; width: 100%; min-height: 8rem; border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; font: inherit; }
 
+.district-sheet { max-width: 45rem; line-height: 1.6; overflow-wrap: anywhere; }
+.district-sheet h1 { font: 600 clamp(2rem, 6vw, 3.5rem)/1.15 var(--serif); }
+.district-sheet h2 { margin-block: .25rem; font: 600 1.55rem/1.35 var(--serif); }
+.district-sheet h3, .district-sheet p { margin-block: .4rem; }
+.district-sheet > section { padding-block: 1.5rem; border-top: 1px solid var(--line); }
+.district-sheet section[aria-label="兩條路線之間"] { padding: 1rem 1.25rem; background: var(--sand); border-inline-start: 3px solid var(--green); }
+.district-sheet li { padding: .4rem 0; }
+.district-actions .k-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.district-editor, .district-editor form, .district-editor fieldset { display: grid; gap: .75rem; max-width: 45rem; }
+.district-editor label { display: grid; gap: .3rem; }
+.district-editor :is(select,input,textarea) { min-width: 0; min-height: 44px; font: inherit; }
 @media print {
+  .district-actions, .district-sheet a, .district-tools { display: none !important; }
+  .district-sheet li { break-inside: avoid; }
+  .district-sheet { max-width: none; }
   .k-page > nav, .os-walk-share, .os-walk-copy, .os-walk-adoption, .os-walk-complete,
   .walk-problem, .os-walk-print, .os-stop-note, .os-saved-walks, .os-walk-catalogue { display: none !important; }
   .k-page { padding: 0; margin: 0; max-width: none; }

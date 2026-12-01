@@ -3,6 +3,8 @@ const indexName = 'kinnso-walk-index-v2';
 const legacyName = 'kinnso-walk-offline-v1';
 const copyPrefix = 'kinnso-walk-copy-v2-';
 const walkPath = /^\/[a-z]{2}(?:-[a-z]{2})?\/walks\/([a-z0-9-]{1,80})$/i;
+const dayPath = /^\/(?:zh-HK\/days\/west-kowloon|zh-tw\/days\/xinyi)\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/;
+const routeId = pathname => walkPath.exec(pathname)?.[1] ?? dayPath.exec(pathname)?.[1];
 const requests = new Map();
 
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
@@ -112,7 +114,7 @@ self.addEventListener('message', event => {
     let ok = false, withdrawn = false;
     try {
       const url = new URL(data.href, self.location.origin);
-      if (url.origin !== self.location.origin || url.search || url.hash || walkPath.exec(url.pathname)?.[1] !== data.walkId ||
+      if (url.origin !== self.location.origin || url.search || url.hash || routeId(url.pathname) !== data.walkId ||
         typeof data.walkId !== 'string' || typeof data.requestId !== 'string' || !Array.isArray(data.assets)) throw Error('invalid walk');
       // Serialize updates to one walk. Other walks can download concurrently.
       const earlier = requests.get(url.href) ?? Promise.resolve();
@@ -137,7 +139,7 @@ async function offlineResponse(request, clientId) {
     const from = client?.url || request.referrer;
     if (from && from !== 'about:client') page = new URL(from);
   }
-  if (page.origin === self.location.origin && walkPath.test(page.pathname)) {
+  if (page.origin === self.location.origin && routeId(page.pathname)) {
     const href = page.origin + page.pathname;
     const copy = await publishedCopy(href);
     if (copy?.unavailable && request.mode === 'navigate') return new Response('此步行路線現已停止提供。', {status:410, headers:{'Content-Type':'text/plain; charset=utf-8'}});
@@ -153,14 +155,16 @@ async function offlineResponse(request, clientId) {
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate' ? !walkPath.test(url.pathname) : !assetURL(url.href, url)) return;
+  if (request.mode === 'navigate' ? !routeId(url.pathname) : !assetURL(url.href, url)) return;
   event.respondWith((async () => {
     let response;
     try { response = await fetch(request); } catch { return offlineResponse(request, event.clientId); }
     if (request.mode === 'navigate' && [200,404,410].includes(response.status) && response.headers.get('content-type')?.includes('text/html')) {
       const href = url.origin + url.pathname;
       const previous = await publishedCopy(href);
-      if (previous?.name && unavailableDocument(response, await response.clone().text())) {
+      const html = previous?.name ? await response.clone().text() : '';
+      if (dayPath.test(url.pathname) && html.includes('data-district-read-failed="true"')) return offlineResponse(request, event.clientId);
+      if (previous?.name && unavailableDocument(response, html)) {
         const earlier = requests.get(href) ?? Promise.resolve();
         const task = earlier.catch(() => {}).then(() => rememberUnavailable(href, previous));
         requests.set(href, task);

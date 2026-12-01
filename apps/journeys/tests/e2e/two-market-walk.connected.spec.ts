@@ -2,6 +2,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import {rehearseDay,reissueDay} from './helpers/district-day';
 import {fieldPilot} from './helpers/walk-field-pilot';
 import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
 
@@ -163,6 +164,8 @@ test('four creators publish, Operations approves, merchants link stops and trave
     await page.goto(walkURL(route));
     await expect(page.getByText('Visitor update '+route.market,{ exact:true })).toBeVisible();
   }
+  const districtDays=[];
+  for(const i of [0,2])districtDays.push(await rehearseDay(ops,traveller,routes[i],routes[i+1],editorial,journeys));
   if (!merchantExpiry) await merchant.close();
   const first = routes[0];
   const context=traveller.context();
@@ -209,6 +212,17 @@ test('four creators publish, Operations approves, merchants link stops and trave
   first.article = articles[4];
   await approve(ops, first);
   await field.bind('creator1',first.market,first.approvals[1]);
+  const originalDay=districtDays[0];
+  const recoveredDay=await traveller.request.post('/api/trips/district-day',{headers:{Origin:journeys},data:{editionId:originalDay.editionId,requestId:originalDay.requestId}});
+  expect((await recoveredDay.json()).data?.tripId).toBe(originalDay.tripId);
+  const freshSave=await traveller.request.post('/api/trips/district-day',{headers:{Origin:journeys},data:{editionId:originalDay.editionId,requestId:crypto.randomUUID()}});
+  expect(freshSave.ok()).toBe(false);
+  const staleDay=await context.newPage();
+  await staleDay.goto(districtDays[0].dayUrl);
+  await expect(staleDay.locator('[data-walk-unavailable]')).toBeVisible();
+  await context.setOffline(true);
+  try {expect((await staleDay.reload())?.status()).toBe(410);}finally{await context.setOffline(false);}
+  await staleDay.goto(districtDays[1].dayUrl);await expect(staleDay.locator('.district-sheet li')).toHaveCount(6);await staleDay.close();
   expect(new Set(first.approvals).size).toBe(2);
   const send=reportPage.waitForResponse(r=>r.url().endsWith('/api/support') && r.request().method()==='POST');
   await reportPage.getByRole('button',{name:'提交路線問題'}).click();
@@ -226,7 +240,16 @@ test('four creators publish, Operations approves, merchants link stops and trave
   const until=new Date(Date.now()-86400000).toISOString().slice(0,10);
   const openReport=await ops.request.get(`/api/ops/pilot-report?runId=${run}&from=${until}&to=${until}`);
   expect((await openReport.json()).data.markets.find((row:{market:string})=>row.market===first.market)).toMatchObject({openRouteProblems:1,fieldCheckedWalks:2});
+  expect((await openReport.json()).data.markets.find((row:{market:string})=>row.market===first.market).openConnectorProblems).toBe(1);
+  const replacementEdition=await reissueDay(ops,first,routes[1],originalDay.editionId,journeys);
   await ops.goto('/en/ops/support');
+  const connector=ops.locator('article').filter({hasText:'Synthetic connector sign missing'}).filter({hasText:originalDay.editionId});
+  await connector.getByLabel('Case decision').selectOption('resolved');
+  await connector.getByLabel('Replacement edition ID (optional)').fill(replacementEdition);
+  await connector.getByLabel('Internal decision reason').fill('Rechecked the replacement connecting sign');
+  await connector.getByLabel('Response visible to the customer').fill('The new connection uses the rechecked sign.');
+  await connector.getByRole('button',{name:'Assign to me and apply decision'}).click();
+  await expect(connector).toContainText('Replacement edition '+replacementEdition);
   const ticket=ops.locator('article').filter({has:ops.getByRole('heading',{name:'步行路線 · Station 2'})}).filter({hasText:first.approvals[0]});
   await expect(ticket).toContainText('Synthetic crossing is closed');
   await ticket.getByLabel('Case decision').selectOption('resolved');
@@ -301,5 +324,5 @@ test('four creators publish, Operations approves, merchants link stops and trave
   await neighbour.getByRole('button',{name:saveButton}).click();
   await expect(neighbour.getByText(ready)).toBeVisible({timeout:40_000});
   const decisions=await field.close(traveller);
-  writeFileSync(path.join(process.env.WALK_REHEARSAL_DIR!, 'browser.json'), JSON.stringify({ routes, decisions, merchantNotes:2, fieldDirections:4, correctedCase:issue.id, offlineReopened:true, savedProgressAfterRevision:'1/3', expiredBranch:branches[0], revoked:revoked.walk, neighbourDownloaded:first.walk },null,2));
+  writeFileSync(path.join(process.env.WALK_REHEARSAL_DIR!, 'browser.json'), JSON.stringify({ routes, decisions, districtDays, replacementEdition, merchantNotes:2, fieldDirections:4, correctedCase:issue.id, offlineReopened:true, savedProgressAfterRevision:'1/3', expiredBranch:branches[0], revoked:revoked.walk, neighbourDownloaded:first.walk },null,2));
 });

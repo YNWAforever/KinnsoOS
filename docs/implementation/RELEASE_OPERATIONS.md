@@ -44,6 +44,14 @@ Each invocation builds Journeys with Webpack so the offline check uses productio
 
 After cleanup, the [report fixture](../../apps/journeys/tests/integration/pilot-two-market-rehearsal.test.mjs) records authenticated report responses in `reporting.json`. The recent window ends yesterday in UTC. The preceding 14 days form the comparison window. Compare dated saves and visits across expiry and revocation, and read `publishedWalks` and `branchesWithCurrentNote` at each report’s `generatedAt`. Field results and hosted rollout require a separate Operations decision.
 
+### District-day acceptance
+
+In each district the browser publishes a reviewed connection, opens the same edition from both articles and the destination, saves six stops with both creator credits, marks the second meeting point visited and edits the private trip. It then clears Chromium’s HTTP cache, goes offline and reopens the public edition. The run also exercises print, withdrawal, retrying a completed save and resolving a connector report against a successor. The operator can suspend a day without withdrawing either of its source walks. A traveller who already saved the edition keeps their private trip.
+
+The report counts distinct consented travellers who saved a day within the selected UTC window and the subset who marked that copy’s second meeting point visited during the same window. Conversion is undefined for an empty cohort. Operations records observed unaided arrivals separately in the private field record. Use the [district-day field instructions](WALK_BETA_FIELD_PACK.md#run-a-district-day) when scouting and agreeing the decision criteria.
+
+On 1 December 2026 UTC, local run `45ac12d6-60c7-4e98-a285-92296319bbfd` passed the seven-account browser scenario and its three existing report regressions. Source digest `dd6e262dda4807663e57a0b5d6a62d87d24945336080ad9b391b0d7314a47088` used schema head `20261201182712`. Both districts reopened after an HTTP-cache clear with networking off. The West Kowloon report was resolved against a replacement edition. Fixture cleanup passed. The separate rollback fixture verified distinct travellers, both markets, consent withdrawal and a null rate for an empty window. These are synthetic local checks. Hosted acceptance and observations in the field require their own evidence.
+
 ### Verified local rehearsal on 30 November 2026 UTC
 
 Two consecutive runs on `kinnsoos-b1-20261002` passed the browser scenario, owned-row cleanup and all three rollback-only reporting tests. Run IDs in the private evidence directory identify each invocation.

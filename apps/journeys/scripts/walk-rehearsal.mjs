@@ -84,6 +84,9 @@ function cleanup() {
     ['kinnso_internal.pilot_invites', `participant_id in (select id from kinnso_internal.pilot_participants where ${ownedRun})`],
     ...['pilot_walk_decisions','pilot_walk_bindings','pilot_walk_assignments','pilot_participant_audit','pilot_evidence','pilot_checks','pilot_collaborations','pilot_content_intakes','pilot_participants'].map(t=>['kinnso_internal.'+t,ownedRun]),
     ['kinnso_internal.pilot_runs', `id='${run}' and created_by_ops_member_id in (${members})`],
+    ['kinnso_internal.trip_requests', `actor_id in (${users})`],
+    ['public.trips', `owner_user_id in (${users})`],
+    ['kinnso_internal.district_days', `reviewer in (${users})`],
     ['kinnso_internal.walk_publications', `decided_by_ops_member_id in (${members})`],
     ...['walk_publication_requests','creator_requests','workspace_requests','requests'].map(t => ['kinnso_internal.' + t, `actor_id in (${users})`]),
     ['public.ops_audit_log', `actor_ops_member_id in (${members})`],
@@ -146,7 +149,7 @@ try {
   }
 }
 try {
-  execFileSync(process.execPath, ['--test', '--test-concurrency=1', 'tests/integration/pilot-two-market-rehearsal.test.mjs', 'tests/integration/pilot-publication-attribution.test.mjs', 'tests/integration/pilot-cohort-report.test.mjs'], { cwd: app, env, stdio: 'inherit' });
+  execFileSync(process.execPath, ['--test', '--test-concurrency=1', 'tests/integration/pilot-two-market-rehearsal.test.mjs', 'tests/integration/pilot-publication-attribution.test.mjs', 'tests/integration/pilot-cohort-report.test.mjs', 'tests/integration/district-measurement.test.mjs'], { cwd: app, env, stdio: 'inherit' });
   evidence.reporting = JSON.parse(readFileSync(path.join(dir, 'reporting.json'), 'utf8'));
   evidence.status = 'passed';
 } catch (error) {

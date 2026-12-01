@@ -76,7 +76,7 @@ export function fieldPilot(operator:Page) {
       const result=await operator.request.get(`/api/ops/pilot-report?runId=${id}&from=${from}&to=${to}`);
       expect(result.status()).toBe(200);
       const {data:reviewed}=await result.json();
-      expect(reviewed.markets.find((row:{market:string})=>row.market===market)).toMatchObject({fieldCheckedWalks:market==='xinyi'?2:1,openRouteProblems:0});
+      expect(reviewed.markets.find((row:{market:string})=>row.market===market)).toMatchObject({fieldCheckedWalks:market==='xinyi'?2:1,openRouteProblems:0,openConnectorProblems:0,window:{districtDaySaves:0,districtSecondWalkStarts:0,districtSecondWalkStartRate:null}});
       const command:OpsPilotCommand={type:'decideWalkMarket',runId:id,expectedRevision:rev(),reportDigest:reviewed.reportDigest,market,decision:market==='xinyi'?'continue':'revise',reason:'Synthetic field evidence for '+market,from,to};
       for(const stale of [{...command,reportDigest:'0'.repeat(64)},{...command,expectedRevision:rev()-1}]) {
         const rejected=await operator.request.post('/api/ops/pilot',{headers:{Origin:origin},data:{requestId:randomUUID(),command:stale}});
@@ -95,6 +95,7 @@ export function fieldPilot(operator:Page) {
       snapshot=(await receipt.json()).data.snapshot;
       const original=snapshot.walk!.decisions.find(d=>d.market===market)!;
       expect(original.snapshot.reportDigest).toBe(reviewed.reportDigest);
+      expect(original.snapshot.markets.find(m=>m.market===market)?.window).toEqual(reviewed.markets.find((m:{market:string})=>m.market===market).window);
       await send(confirmed,requestId);
       expect(snapshot.walk!.decisions.find(d=>d.market===market)).toEqual(original);
     }

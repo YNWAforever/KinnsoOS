@@ -16,7 +16,7 @@ type LocationsState = {
   data: TripDayLocations | null;
 };
 
-export function TodayItinerary({trip, actorId}: {trip: TripSnapshot; actorId: string}) {
+export function TodayItinerary({trip, actorId, connector}: {trip: TripSnapshot; actorId: string; connector?:{after:string; content:React.ReactNode}}) {
   const {t} = useApp();
   const [now, setNow] = useState(() => Date.now());
   const [manualDay, setManualDay] = useState<string | null>(null);
@@ -104,6 +104,7 @@ export function TodayItinerary({trip, actorId}: {trip: TripSnapshot; actorId: st
                     ? t('Location not loaded', '地點尚未載入')
                     : t('Location unavailable', '地點資料未能提供')}</p>}
               <ProgressActions stop={stop} model={progress}/>
+              {connector?.after===stop.id && connector.content}
             </li>;
           })}
         </ol>

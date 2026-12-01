@@ -9,6 +9,8 @@ export function parseSupportCommand(input:unknown) {
     if (!uuid(context.id)) throw Error('INVALID');
     if (context.type==='walk') {
       if (!uuid(context.stopId) || !['directions','access','closure'].includes(String(context.category))) throw Error('INVALID');
+    } else if (context.type==='district') {
+      if (Object.keys(context).length!==3 || !['directions','access','closure'].includes(String(context.category))) throw Error('INVALID');
     } else if (context.type!=='mission' || Object.keys(context).length!==2) throw Error('INVALID');
   }
   return command;

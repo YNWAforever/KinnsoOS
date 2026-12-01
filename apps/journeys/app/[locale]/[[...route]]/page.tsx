@@ -14,6 +14,8 @@ import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage} from '../../../lib/seo/public-language';
 import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
+import {readDistrictDay} from '../../../lib/walks/district-day';
+import {DistrictDayLink} from '../../../lib/walks/DistrictSheet';
 import {DestinationWalk, resolvedWalk} from '../../../lib/walks/DestinationWalk';
 import {articlePlan} from '../../../lib/walks/plans';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
@@ -125,8 +127,10 @@ export default async function Page({ params,searchParams }: Props) {
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
     const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
-    const result=plan ? await resolvedWalk(plan) : null;
+    const district=article.locale==='zh-hk'?'west-kowloon':article.locale==='zh-tw'?'xinyi':null;
+    const [result,day]=await Promise.all([plan ? resolvedWalk(plan) : null, district && route[1]==='destinations' ? readDistrictDay(district,process.env).catch(()=>null):null]);
     return <main><PublicArticleContent article={article} locale={language}/>
+      {day && [day.first,day.second].some(w=>w.article===article.slug) && <div className="k-page"><DistrictDayLink day={day}/></div>}
       {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
     </main>;
   }
@@ -183,8 +187,8 @@ export default async function Page({ params,searchParams }: Props) {
       return <PublicDestinationUnavailable locale={locale}/>;
     }
     if(!destination)notFound();
-    const related=await readDestinationRelated(destination,locale,process.env);
-    return <PublicDestinationDetail locale={locale} destination={destination} related={related}/>;
+    const [related,day]=await Promise.all([readDestinationRelated(destination,locale,process.env),readDistrictDay(publicRoute.slug,process.env).catch(()=>null)]);
+    return <><PublicDestinationDetail locale={locale} destination={destination} related={related}/>{day&&day.locale===locale.toLowerCase()&&<div className="k-page"><DistrictDayLink day={day}/></div>}</>;
   }
   if(publicRoute?.kind==='creator') {
     const creator=await publishedCreator(publicRoute.handle,publicRoute.page);

@@ -30,6 +30,7 @@ export function hostedFixtures(run) {
   const guides = `select id from public.guides where creator_id in (${users})`;
   const list = (ids) => ids.map((id) => `'${id}'`).join(',');
   const statements = [
+    ['kinnso_internal.district_days', `not suspended and reviewer=${actor('ops')}`, 'suspended=true'],
     [
       `kinnso_internal.walk_publications`,
       `status='approved' and guide_id in (${guides}) and decided_by_ops_member_id in (${ops})`,

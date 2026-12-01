@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
+import {DistrictEditor} from './DistrictEditor';
 import {PilotCohortReport} from './PilotCohortReport';
 import {walkCoverage} from '../../lib/walks/coverage';
 import {readinessSummary, walkReadiness, type ReadinessKey} from '../../lib/walks/readiness';
@@ -103,6 +104,7 @@ export function OpsWalks({actorId,enabled}:{actorId:string;enabled:boolean}){
     <thead><tr><th>{t('Walk','路線')}</th><th>{t('Views','瀏覽')}</th><th>{t('Sessions','工作階段')}</th><th>{t('Saved','已儲存')}</th><th>{t('First stop','首站')}</th><th>{t('Completed','完成')}</th><th>{t('Trip copies','行程副本')}</th></tr></thead>
     <tbody>{data.metrics.walks.map(row=><tr key={row.walkId}><td>{row.walkId}</td><td>{row.views}</td><td>{row.sessions}</td><td>{row.saves} ({rate(row.saves,row.sessions)})</td><td>{row.firstStops} ({rate(row.firstStops,row.sessions)})</td><td>{row.completed} ({rate(row.completed,row.sessions)})</td><td>{row.tripCopies} ({rate(row.tripCopies,row.sessions)})</td></tr>)}</tbody>
    </table>}
+    <DistrictEditor key={actorId+data.publications.map(row=>row.id+row.status).join(',')}/>
     <PilotCohortReport/>
   </>}
  </section>;

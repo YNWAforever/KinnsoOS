@@ -50,6 +50,22 @@ In the three-stop editor, select **Include scouted directions**. Enter the meeti
 
 On the walk page, the traveller can open the problem form at the affected stop. A draft stays on the open page while offline. After reconnecting, submit it and keep the case number. Operations opens the support case to see the original market, version, stop and approval. For a route correction, review and bind the replacement, then enter its approval ID and the response when resolving the case. Verify the updated directions and the traveller’s visited stops on the saved walk.
 
+## Run a district day
+
+In West Kowloon, scout the connection from the final Palace Museum exterior stop to the Art Park meeting sign. In Xinyi, scout the connection from the final Taipei 101 plaza stop to the first City Hall plaza sign. The briefs identify candidate endpoints. Record the actual named signs and stop IDs from the two approved walks. Walk the connection in that order, note the elapsed minutes, turns, crossings, access conditions and the landmark a traveller should see on arrival. Keep the dated observer and evidence reference in the private pilot workspace.
+
+In Operations → Walks → District days, choose the district and the two approved walks in travel order. Enter the public observations and private reference, preview all six stops, and publish the reviewed day. Open it from both localised articles and the destination page. Save the trip, wait for offline readiness, close the page and reopen the edition with networking off. Check the second meeting point, both creator credits, current branch notes and the print sheet. On reconnect, verify any correction using the original edition and both endpoint identities. Suspend the day if the connection becomes unsafe. A replacement walk approval requires a fresh district-day review.
+
+Before recruiting, the coordinator and Operations owner agree and record a 14-day UTC window and decision thresholds. The proposed cohort is six consented travellers per district. Record the number who followed the directions to the second meeting point unaided, with the observer, date and edition kept privately. Record the saved-day and second-walk meeting-point check-in counts separately. A missing check-in provides no observation of physical arrival.
+
+| Decision | Proposed field criterion |
+| --- | --- |
+| Continue | At least four of the six travellers reach the second meeting point unaided, and Operations has resolved every access-critical case. |
+| Revise | The evidence is insufficient or multiple travellers encounter the same difficulty. Record the affected leg, draft a correction and review the replacement edition. |
+| Pause | The connecting route is unsafe or participation consent has failed. Suspend the edition and contact the assigned support or privacy owner through the private pilot channel. |
+
+Record the market decision with the release, edition, UTC window, counts, direct observations, outstanding cases and named owner. A zero denominator leaves the conversion rate undefined. Local rehearsal editions, sampled routes and simulated check-ins are synthetic evidence.
+
 ## Field checklist
 
 | When | Owner | Evidence to keep in the private pilot workspace |

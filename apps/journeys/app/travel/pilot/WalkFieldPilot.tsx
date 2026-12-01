@@ -31,6 +31,7 @@ export function WalkFieldPilot({snapshot,canWrite,confirm,canReadReport}:PilotSe
   if (!walk || !run) return null;
   const common = {runId:run.id,expectedRevision:run.revision};
   const funnel = (window:WalkWindow) => window.savedSessions ? `${window.firstStopAfterSaveSessions} / ${window.savedSessions}` : t('No measured saves','未錄得儲存');
+  const districtFunnel = (window:WalkWindow) => window.districtDaySaves ? `${window.districtSecondWalkStarts??0} / ${window.districtDaySaves}` : null;
   return <section className="k-card">
     <h2>{t('Walk pilot markets','步行試行市場')}</h2>
     {canWrite && <form style={formStyle} onSubmit={event=>{
@@ -64,8 +65,10 @@ export function WalkFieldPilot({snapshot,canWrite,confirm,canReadReport}:PilotSe
       <h4>{t(...marketNames[m.market])}</h4>
       <p>{t('Invited / consented participants','獲邀／已同意參與者')} {m.invited} / {m.consented}</p>
       <p>{t('Later first-stop visits / saved sessions','其後首站到訪／已儲存工作階段')} · {m.window.from} – {m.window.to} · {funnel(m.window)}</p>
-      {m.fieldCheckedWalks!==undefined && <p>{t('Field-checked walks','已實地核對的路線')} {m.fieldCheckedWalks} / {m.currentWalks} · {t('Open route problems','待處理路線問題')} {m.openRouteProblems}</p>}
+      {districtFunnel(m.window) && <p>{t('Second-walk first stops visited / saved district days','第二條路線首站到訪／已儲存一日遊')} · {districtFunnel(m.window)}</p>}
+      {m.fieldCheckedWalks!==undefined && <p>{t('Field-checked walks','已實地核對的路線')} {m.fieldCheckedWalks} / {m.currentWalks} · {t('Open route problems','待處理路線問題')} {m.openRouteProblems}{m.openConnectorProblems!==undefined && <> · {t('Open connector problems','待處理連接段問題')} {m.openConnectorProblems}</>}</p>}
        <p>{t('Comparison','比較')} · {m.comparison.from} – {m.comparison.to} · {funnel(m.comparison)}</p>
+      {districtFunnel(m.comparison) && <p>{t('Comparison second-walk first stops visited / saved district days','比較期第二條路線首站到訪／已儲存一日遊')} · {districtFunnel(m.comparison)}</p>}
       {canWrite && run.status==='running' && !walk.decisions.some(d=>d.market===m.market) && <form style={formStyle} onSubmit={event=>{
         const {value,opener}=submitData(event);confirm({type:'decideWalkMarket',...common,market:m.market,decision:value('decision') as WalkDecision,reason:value('reason'),reportDigest:report.reportDigest,from:m.window.from,to:m.window.to},t('Record market decision','記錄市場決定'),opener);
       }}><label>{t('Market decision','市場決定')}<select name="decision" defaultValue="" required><option value="" disabled>{t('Choose a decision','選擇決定')}</option><option value="continue">{t('Continue','繼續')}</option><option value="revise">{t('Revise','修訂')}</option><option value="stop">{t('Stop','停止')}</option></select></label>
@@ -73,7 +76,7 @@ export function WalkFieldPilot({snapshot,canWrite,confirm,canReadReport}:PilotSe
     </section>)}
     </>}
     {walk.decisions.map(d=><article key={d.market}><h4>{t(...marketNames[d.market])} · {d.decision}</h4><p>{d.reason} · <time>{d.decidedAt}</time></p>
-      <details><summary>{t('View recorded figures','查看已記錄數字')}</summary>{d.snapshot.markets.filter(m=>m.market===d.market).map(m=><p key={m.market}>{m.window.from} – {m.window.to} · {funnel(m.window)} · {t('Current walks','現行路線')} {m.currentWalks} · {t('Current notes','現行消息')} {m.currentNotes}{m.fieldCheckedWalks!==undefined && <> · {t('Field-checked walks','已實地核對的路線')} {m.fieldCheckedWalks} · {t('Open route problems','待處理路線問題')} {m.openRouteProblems}</>}</p>)}<code style={{overflowWrap:'anywhere'}}>{d.snapshot.candidateReleaseSha}</code></details>
+      <details><summary>{t('View recorded figures','查看已記錄數字')}</summary>{d.snapshot.markets.filter(m=>m.market===d.market).map(m=><p key={m.market}>{m.window.from} – {m.window.to} · {funnel(m.window)} · {t('Current walks','現行路線')} {m.currentWalks} · {t('Current notes','現行消息')} {m.currentNotes}{m.fieldCheckedWalks!==undefined && <> · {t('Field-checked walks','已實地核對的路線')} {m.fieldCheckedWalks} · {t('Open route problems','待處理路線問題')} {m.openRouteProblems}{m.openConnectorProblems!==undefined && <> · {t('Open connector problems','待處理連接段問題')} {m.openConnectorProblems}</>}</>}{districtFunnel(m.window) && <> · {t('Second-walk first stops visited / saved district days','第二條路線首站到訪／已儲存一日遊')} {districtFunnel(m.window)}</>}</p>)}<code style={{overflowWrap:'anywhere'}}>{d.snapshot.candidateReleaseSha}</code></details>
       <a href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(d,null,2))} download={`${run.id}-${d.market}.json`}>{t('Export recorded decision','匯出已記錄決定')}</a></article>)}
   </section>;
 }

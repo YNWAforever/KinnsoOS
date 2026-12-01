@@ -10,7 +10,7 @@ const origin = 'https://walks.example';
 const href = id => `${origin}/zh-HK/walks/${id}`;
 const asset = path => origin + path;
 
-function worker() {
+function worker(route = href) {
   const rules = {failFetch:'', failPut:'', missingRead:'', brokenBody:'', offline:false};
   const stores = new Map(), handlers = new Map(), fetched = [];
   const urlOf = request => typeof request === 'string' ? request : request.url;
@@ -40,19 +40,20 @@ function worker() {
     if (rules.offline) throw Error('offline');
     if (url === rules.failFetch) return new Response('Unavailable', {status:503});
     if (rules.withdrawn === url) return new Response('<script>"data-walk-unavailable"</script>',{status:404,headers:{'Content-Type':'text/html'}});
-    if (url.includes('/walks/')) {
+    if (rules.districtOutage === url) return new Response('<main data-district-read-failed="true">暫時未能載入</main>',{headers:{'Content-Type':'text/html'}});
+    if (url.includes('/walks/') || url.includes('/days/')) {
       const id = url.split('/').at(-1);
       return new Response(`<link rel="stylesheet" href="/a.css"><script src="/_next/static/main.js"></script><main data-offline-walk="${id}">${id}</main><img src="/map.png"><script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script>`, {headers:{'Content-Type':'text/html'}});
     }
     if (url.endsWith('.css')) return new Response('src:url(font.woff2)',{headers:{'Content-Type':'text/css'}});
     return new Response('test asset');
   };
-  const self = {location:{origin}, clients:{get:async id => ({url:href(id)})}, addEventListener:(type,handler) => handlers.set(type,handler)};
+  const self = {location:{origin}, clients:{get:async id => ({url:route(id)})}, addEventListener:(type,handler) => handlers.set(type,handler)};
   runInNewContext(source, {self, caches, fetch, URL, Response, crypto:{randomUUID}, AbortSignal});
   function prepare(id, options={}) {
     const requestId = randomUUID(), messages = [];
     let work;
-    handlers.get('message')({data:{type:'prepare-walk', href:href(id), walkId:id, requestId, assets:[asset('/_next/static/lazy.js')], ...options},
+    handlers.get('message')({data:{type:'prepare-walk', href:route(id), walkId:id, requestId, assets:[asset('/_next/static/lazy.js')], ...options},
       ports:[{postMessage:value=>messages.push(value), close(){}}], waitUntil:promise=>{work=promise;}});
     return work.then(() => {
       assert.equal(messages.length,1);
@@ -63,11 +64,24 @@ function worker() {
   }
   function read(id, path) {
     let result;
-    handlers.get('fetch')({request:{method:'GET',mode:path?'cors':'navigate',url:path?asset(path):href(id)}, clientId:id, respondWith:promise=>{result=promise;}});
+    handlers.get('fetch')({request:{method:'GET',mode:path?'cors':'navigate',url:path?asset(path):route(id)}, clientId:id, respondWith:promise=>{result=promise;}});
     return result;
   }
   return {rules, fetched, prepare, read};
 }
+
+test('only the exact district edition is cached, survives outages, and is retired on confirmed withdrawal',async()=>{
+  const route=id=>origin+'/zh-HK/days/west-kowloon/'+id;
+  const w=worker(route), id=randomUUID();
+  assert.equal(await w.prepare(id),true);
+  for(const invalid of [origin+'/en/trips/'+id,origin+'/api/support',route(id)+'?preview=true',origin+'/zh-HK/days/xinyi/'+id])assert.equal(await w.prepare(id,{href:invalid}),false);
+  w.rules.districtOutage=route(id);
+  assert.match(await (await w.read(id)).text(),/data-offline-walk/);
+  assert.equal(await w.prepare(id),false);
+  w.rules.offline=true;assert.equal(await w.prepare(id,{verifyOnly:true}),true);
+  w.rules.offline=false;w.rules.withdrawn=route(id);await w.read(id);
+  w.rules.offline=true;assert.equal((await w.read(id)).status,410);
+});
 
 test('only walks saved on this device qualify', () => {
   assert.equal(shouldWarmOffline(key => key.endsWith(':harbour') ? 'generation' : null,'harbour'),true);
