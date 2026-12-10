@@ -105,6 +105,7 @@ function rpcFailure(error: { message?: string; code?: string } | null): Response
 const metricActions: Record<OpsPilotCommand['type'], PilotMetricAction> = {
   createRun: 'pilot.run.created',
   assignWalkMarket:'pilot.walk.assigned', bindWalkApproval:'pilot.walk.bound', decideWalkMarket:'pilot.walk.decided',
+  configureDistrictFieldPlan: 'pilot.run.configured',
   configureRun: 'pilot.run.configured',
   setRunStatus: 'pilot.run.status_changed',
   addParticipant: 'pilot.participant.status_changed',

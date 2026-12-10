@@ -40,7 +40,7 @@ const journeysOrigin = 'http://127.0.0.1:3495';
 const env = {
   ...process.env,
   WALK_REHEARSAL_RUN: run,
-  WALK_CANDIDATE: evidence.sourceDigest,
+  WALK_CANDIDATE: git('status', '--porcelain') ? evidence.sourceDigest : evidence.head,
   WALK_REHEARSAL_PASSWORD: password,
   WALK_REHEARSAL_DIR: dir,
   WALK_BRANCHES: branches.join(','),

@@ -323,6 +323,6 @@ test('four creators publish, Operations approves, merchants link stops and trave
   }
   await neighbour.getByRole('button',{name:saveButton}).click();
   await expect(neighbour.getByText(ready)).toBeVisible({timeout:40_000});
-  const decisions=await field.close(traveller);
+  const decisions=await field.close(traveller,originalDay.editionId,replacementEdition,districtDays[1].editionId);
   writeFileSync(path.join(process.env.WALK_REHEARSAL_DIR!, 'browser.json'), JSON.stringify({ routes, decisions, districtDays, replacementEdition, merchantNotes:2, fieldDirections:4, correctedCase:issue.id, offlineReopened:true, savedProgressAfterRevision:'1/3', expiredBranch:branches[0], revoked:revoked.walk, neighbourDownloaded:first.walk },null,2));
 });

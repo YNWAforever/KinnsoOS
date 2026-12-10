@@ -86,6 +86,19 @@ Start at the last stop of walk one. Ask the traveller to find the second walk’
 
 Use **Observed** when the observer saw the attempt and could establish how the traveller reached the meeting point. Use **Self-reported** when the account comes from the traveller. Leave the arrival unknown when neither is available. Mark missed outings and withdrawals in their original slots. Follow the agreed withdrawal process for the private notes and remove withdrawn observations from review. An edition change gets its own reference on every later outing. Before deciding, compare the affected observations by edition.
 
+### Review field counts in Operations
+
+While the walk pilot is a draft, open **Agree district field criteria** in the pilot control room. Record the first UTC day, the minimum directly observed unaided arrivals out of six agreed by Operations, and the private approval reference. Copy the run UUID, exact application commit and first UTC day to the **Run** sheet of the private workbook. For a synthetic practice run, use its UUID in the run-ID cell. Check the criteria before recruiting. Recruitment locks this plan.
+
+After the last UTC day closes, review all twelve places, including withdrawals and missed outings. From the worktree root, use Python with `openpyxl` to produce a fresh aggregate file for each district. Use paths in the approved private workspace. Each command requires a new output filename.
+
+```powershell
+python apps/journeys/scripts/district-field-summary.py <private-workbook.xlsx> west-kowloon <private-west-summary.json>
+python apps/journeys/scripts/district-field-summary.py <private-workbook.xlsx> xinyi <private-xinyi-summary.json>
+```
+
+The converter derives its 14-day window from the first UTC day and reads the outing cells directly. It groups observed and self-reported arrivals by edition, excludes withdrawn observations, and counts incomplete and out-of-window attempts as unknown. With six places accounted for, open the district in Operations and choose **Field summary JSON**. Review the edition counts alongside the current and preceding account figures. Enter the open access-critical count from the private case list, a decision, a reason and the next action owner reference. **Continue** requires the agreed observed minimum and zero open access-critical cases. Export the recorded decision and record its private reference in the workbook. If the report changed, refresh and review it again.
+
 ## Field checklist
 
 | When | Owner | Evidence to keep in the private pilot workspace |
