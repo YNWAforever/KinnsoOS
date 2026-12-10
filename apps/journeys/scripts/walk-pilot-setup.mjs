@@ -10,7 +10,7 @@ import { repoRoot } from './provision-pilot-backend.mjs';
 import { isolatedRef } from './walk-hosted-target.mjs';
 
 const profilePath = '.local-private/walk-hosted-pilot.env';
-const candidate = '5b90bab05eabd52081f65529d6088ea4704a85ac';
+const candidate = 'bd834f2bb837b85ed0d0608967b7a5502f00d344';
 const newProfile = `WALK_PILOT_PROFILE=${profilePath}
 WALK_RELEASE_SHA=${candidate}
 KINNSO_PILOT_PROJECT_REF=

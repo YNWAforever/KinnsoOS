@@ -43,7 +43,7 @@ test('new checkout accepts a dashboard URL and never echoes typed credentials', 
   assert.equal(env.KINNSO_PILOT_PROJECT_REF, ref);
   assert.equal(env.KINNSO_SUPABASE_SECRET_KEY, secret);
   assert.equal(env.SUPABASE_ACCESS_TOKEN, token);
-  assert.equal(env.WALK_RELEASE_SHA, '5b90bab05eabd52081f65529d6088ea4704a85ac');
+  assert.equal(env.WALK_RELEASE_SHA, 'bd834f2bb837b85ed0d0608967b7a5502f00d344');
   assert.equal(env.WALK_EDITORIAL_COOKIE_JAR, '');
 });
 
