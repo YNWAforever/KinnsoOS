@@ -1,14 +1,24 @@
 import type { Check, CheckResult } from '../types'
 
-/** The live /sitemap.xml URL set must be a superset of the expected (baseline) published set. */
+/** The live sitemap must cover the expected published URL set. */
 export const sitemapSuperset: Check = async ({ legacy, newstack }) => {
   const expected = await legacy.expectedUrlPaths()
-  const actual = await newstack.sitemapUrls()
+  let actual: Set<string>
+  try {
+    actual = await newstack.sitemapUrls()
+  } catch (error) {
+    return [{
+      check: 'sitemap-superset',
+      target: 'web sitemap',
+      status: 'fail',
+      detail: error instanceof Error ? error.message : 'Unable to read the web sitemap',
+    }]
+  }
   const missing = [...expected].filter((p) => !actual.has(p))
   if (missing.length === 0) {
     return [{
       check: 'sitemap-superset',
-      target: '/sitemap.xml',
+      target: 'web sitemap',
       status: 'pass',
       detail: `${expected.size} expected URLs present`,
     }]

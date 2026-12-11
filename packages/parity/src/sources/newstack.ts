@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from '@kinnso/db'
 import type { NewStackSource, PublishedArticle } from '../types'
+import { readWebSitemap } from './web-sitemap'
 
 export interface NewStackConfig {
   baseUrl: string
@@ -77,10 +78,7 @@ export function createNewStackSource(cfg: NewStackConfig): NewStackSource {
       return await fetchAllPages('seo_redirects', (from, to) =>
         sb.from('seo_redirects').select('from_path, to_path').order('from_path').range(from, to))
     },
-    async sitemapUrls() {
-      const xml = await (await fetch(`${base}/sitemap.xml`, { headers })).text()
-      return new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname))
-    },
+    sitemapUrls: () => readWebSitemap(base, headers),
     async status(path) {
       return (await fetch(`${base}${path}`, { redirect: 'manual', headers })).status
     },

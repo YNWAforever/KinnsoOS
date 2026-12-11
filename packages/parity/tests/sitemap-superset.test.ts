@@ -43,4 +43,12 @@ describe('sitemap-superset', () => {
       { check: 'sitemap-superset', target: '/zh-hk/articles/dining/ramen-guide', status: 'fail', detail: 'missing from sitemap' },
     ])
   })
+
+  it('records an unavailable web sitemap as a failed check', async () => {
+    const newstack = fakeNewstack([])
+    newstack.sitemapUrls = async () => { throw new Error('/sitemap/0.xml returned HTTP 404') }
+    expect(await sitemapSuperset({ legacy: fakeLegacy(['/en']), newstack, sample: 3 })).toEqual([
+      { check: 'sitemap-superset', target: 'web sitemap', status: 'fail', detail: '/sitemap/0.xml returned HTTP 404' },
+    ])
+  })
 })
