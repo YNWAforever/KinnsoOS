@@ -179,7 +179,7 @@ async function interaction(page, kind) {
       else if(kind==='merchantReview'){await input(page,'Deliverable review feedback','Synthetic lab review draft');await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Approve deliverable'&&!b.disabled));await input(page,'Deliverable review feedback','');assertion='Owner private review feedback enables its action; no approval or money command sent';}
       else {const search=kind==='merchantCampaigns'?'Search promotions':'Search collaborations';await input(page,search,workFixture.title);await button(page,search);await ready(page,kind);assertion='Title filter retains owned collaboration rows';}
     } else if (kind === 'home') {
-      await input(page, 'Destination or interest', 'Kyoto');
+      await input(page, 'City, country or interest', 'Kyoto');
       await Promise.all([page.waitForNavigation(), button(page, 'Find guides')]);
       await ready(page, 'explore'); assertion = 'Search reached the published catalog';
     } else if (kind === 'explore') {
