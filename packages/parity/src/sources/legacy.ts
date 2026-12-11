@@ -30,11 +30,17 @@ export async function createLegacySource(cfg: LegacyConfig): Promise<LegacySourc
 }
 
 /** Legacy sitemap mode: baseline URL set is the legacy sitemap's <loc> entries. */
-function createSitemapLegacySource(sitemapUrl: string): LegacySource {
+async function createSitemapLegacySource(sitemapUrl: string): Promise<LegacySource> {
+  const response = await fetch(sitemapUrl, { signal: AbortSignal.timeout(15_000) })
+  if (!response.ok) throw new Error(`Legacy sitemap returned HTTP ${response.status}`)
+  const xml = await response.text()
+  if (!/<urlset(?:\s|>)/.test(xml)) throw new Error('Legacy sitemap must be a URL sitemap (urlset)')
+  const paths = new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1].trim()).pathname))
+  if (!paths.size) throw new Error('Legacy sitemap contains no page URLs')
+
   return {
     async expectedUrlPaths() {
-      const xml = await (await fetch(sitemapUrl)).text()
-      return new Set([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname))
+      return new Set(paths)
     },
     async localeCounts() {
       return {} // not derivable from a sitemap -> row-counts check self-skips (warn)

@@ -30,10 +30,8 @@ import baseConfig from './playwright.config'
  */
 export const PROD_SAFE_SPECS = [
   'funnel-smoke.spec.ts',
-  'honesty.spec.ts',
-  'journey.spec.ts',
   'notfound.spec.ts',
-  'r7-10-preview-smoke.spec.ts',
+  'public-content.spec.ts',
   'redirects.spec.ts',
   'seo.spec.ts',
 ] as const
@@ -41,6 +39,7 @@ export const PROD_SAFE_SPECS = [
 export default defineConfig({
   ...baseConfig,
   // This deploy gate still targets apps/web, whose anonymous Navbar differs from the pilot.
-  metadata: { ...baseConfig.metadata, navigationShell: 'web' },
+  metadata: { ...baseConfig.metadata, navigationShell: 'web', productionWeb: true },
+  testDir: '.',
   testMatch: [...PROD_SAFE_SPECS],
 })

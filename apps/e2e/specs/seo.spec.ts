@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { FIXTURES } from '../fixtures'
+import { productionWebContent } from '../production-web-content'
+
+const deployedContent = () => test.info().config.metadata.productionWeb ? productionWebContent() : undefined
 
 const jsonLd = async (page: import('@playwright/test').Page) =>
   (await page.locator('script[type="application/ld+json"]').allTextContents())
@@ -9,10 +12,11 @@ const jsonLd = async (page: import('@playwright/test').Page) =>
     })
 
 test('flagship SEO head (en): canonical, og:type, hreflang, JSON-LD dateModified', async ({ page }) => {
-  await page.goto(FIXTURES.flagship.path)
+  const path = deployedContent()?.articlePath ?? FIXTURES.flagship.path
+  await page.goto(path)
 
   const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
-  expect(canonical).toContain('/en/articles/dining/ramen-guide')
+  expect(canonical).toContain(path)
 
   await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article')
 
@@ -34,13 +38,14 @@ test('flagship SEO head (en): canonical, og:type, hreflang, JSON-LD dateModified
 })
 
 test('reciprocal hreflang on zh-hk flagship', async ({ page }) => {
-  await page.goto(FIXTURES.flagshipHk.path)
+  await page.goto(deployedContent()?.articleHkPath ?? FIXTURES.flagshipHk.path)
   expect(await page.locator('link[rel="alternate"][hreflang="en"]').count()).toBe(1)
   expect(await page.locator('link[rel="alternate"][hreflang="zh-hk"]').count()).toBe(1)
 })
 
 test('public guide has seven-locale parity and a rendered OG image', async ({ page, request }) => {
-  await page.goto(FIXTURES.seoEntities.guidePath)
+  const path = deployedContent()?.guidePath ?? FIXTURES.seoEntities.guidePath
+  await page.goto(path)
   const expectedHreflangs = [
     'en', 'zh-hk', 'zh-tw', 'ja', 'ko', 'th', 'zh-cn', 'x-default',
   ].sort()
@@ -56,30 +61,37 @@ test('public guide has seven-locale parity and a rendered OG image', async ({ pa
   const xDefault = alternates.find(
     ({ hreflang }) => hreflang === 'x-default',
   )?.href
-  expect(new URL(xDefault!).pathname).toBe(FIXTURES.seoEntities.guidePath)
+  expect(new URL(xDefault!).pathname).toBe(path)
   expect((await jsonLd(page)).some((item) => item['@type'] === 'Article')).toBe(
     true,
   )
   const og = await request.get(
-    `${FIXTURES.seoEntities.guidePath}/opengraph-image`,
+    `${path}/opengraph-image`,
   )
   expect(og.ok()).toBe(true)
   expect(og.headers()['content-type']).toContain('image/')
 })
 
 test('public experience emits Product/Offer and a rendered OG image', async ({ page, request }) => {
-  await page.goto(FIXTURES.seoEntities.experiencePath)
+  const content = deployedContent()
+  const path = content?.experiencePath ?? FIXTURES.seoEntities.experiencePath
+  await page.goto(path)
   const product = (await jsonLd(page)).find(
     (item) => item['@type'] === 'Product',
   )
-  expect(product?.offers?.price).toBe(12000)
-  expect(product?.offers?.priceCurrency).toBe('JPY')
+  if (content) {
+    expect(Number(product?.offers?.price)).toBeGreaterThan(0)
+    expect(product?.offers?.priceCurrency).toMatch(/^[A-Z]{3}$/)
+  } else {
+    expect(product?.offers?.price).toBe(12000)
+    expect(product?.offers?.priceCurrency).toBe('JPY')
+  }
   expect([
     'https://schema.org/InStock',
     'https://schema.org/OutOfStock',
   ]).toContain(product?.offers?.availability)
   const og = await request.get(
-    `${FIXTURES.seoEntities.experiencePath}/opengraph-image`,
+    `${path}/opengraph-image`,
   )
   expect(og.ok()).toBe(true)
   expect(og.headers()['content-type']).toContain('image/')

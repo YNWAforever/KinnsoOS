@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createLegacySource, createMysqlLegacySource, parseLegacyDsn, DsnCarriesTlsSettingsError, InvalidLegacyDsnError } from '../src/sources/legacy'
 import { EmptyBaselineError, ScanIncompleteError, TranslationCeilingExceededError } from '../src/sources/mysql-derive'
 import { UnroutableCategoryError } from '../src/sources/mysql-baseline'
@@ -24,6 +24,38 @@ describe('legacy source (default = fixtures)', () => {
     const negatives = await legacy.negativePaths()
     expect(negatives).toContain('/en/articles/destinations/expired-article')
     expect(negatives).toContain('/ja/articles/dining/ramen-guide')
+  })
+})
+
+describe('legacy URL sitemap', () => {
+  const sitemapUrl = 'https://legacy.example.test/sitemap.xml'
+
+  it('loads and validates the baseline once before running parity', async () => {
+    const fetchSitemap = vi.fn().mockResolvedValue(
+      new Response('<urlset><url><loc>https://legacy.example.test/post/real-article</loc></url></urlset>'),
+    )
+    vi.stubGlobal('fetch', fetchSitemap)
+    try {
+      const source = await createLegacySource({ sitemapUrl })
+      expect(await source.expectedUrlPaths()).toEqual(new Set(['/post/real-article']))
+      expect(await source.expectedUrlPaths()).toEqual(new Set(['/post/real-article']))
+      expect(fetchSitemap).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([
+    [404, '<html>Missing</html>', /HTTP 404/],
+    [200, '<sitemapindex><loc>https://legacy.example.test/sub.xml</loc></sitemapindex>', /URL sitemap/],
+    [200, '<urlset></urlset>', /no page URLs/],
+  ] as const)('rejects an invalid baseline before parity (HTTP %s)', async (status, xml, error) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(xml, { status })))
+    try {
+      await expect(createLegacySource({ sitemapUrl })).rejects.toThrow(error)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

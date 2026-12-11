@@ -5,13 +5,15 @@
 // Playwright target, which legitimately wants the exact deployment under test.
 const base =
   process.env.LHCI_BASE_URL || process.env.E2E_BASE_URL || 'https://remix-kinnso-web.vercel.app'
+const articlePath = process.env.VERIFY_ARTICLE_PATH || '/en/articles/dining/ramen-guide'
+const listingPath = articlePath.slice(0, articlePath.lastIndexOf('/'))
 
 module.exports = {
   ci: {
     collect: {
       url: [
-        `${base}/en/articles/dining/ramen-guide`, // flagship detail
-        `${base}/en/articles/dining`, // listing
+        `${base}${articlePath}`, // flagship detail
+        `${base}${listingPath}`, // listing
         `${base}/en/articles`, // hub
       ],
       // Median of three. A single run on a shared runner is noisy enough that any
