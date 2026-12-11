@@ -41,13 +41,14 @@ class ArchiveContract(unittest.TestCase):
  def tearDown(self):
   self.server.shutdown();self.server.server_close();self.thread.join();assert self.root.is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve());self.temp.cleanup()
  def git(self,*args):return subprocess.check_output(['git','-C',str(self.root),'-c','core.hooksPath='+str(self.root/'empty-hooks'),*args],stderr=subprocess.DEVNULL)
- def prepare(self,mapping=None,omit=(),extra=None,tamper=False,revision=None,version=1):
+ def prepare(self,mapping=None,omit=(),extra=None,tamper=False,revision=None,version=1,documents=None):
   mapping=self.mapping if mapping is None else mapping
   manifest={'version':version,'files':[*self.contents,'scripts/source-manifest.json'],'repositoryFiles':mapping}
+  if documents is not None:manifest['repositoryDocuments']=documents
   if version is None:manifest.pop('version')
   (self.app/'scripts/source-manifest.json').write_text(json.dumps(manifest),encoding='utf8');self.git('add','.');self.git('commit','-qm','Owned fixture');self.sha=self.git('rev-parse','HEAD').decode().strip()
   contents={name:(self.app/name).read_bytes() for name in manifest['files']}
-  for destination,source in mapping.items():
+  for destination,source in {**mapping,**(documents or {})}.items():
    if source in self.repoContents:contents[destination]=self.repoContents[source]
   for name in omit:contents.pop(name,None)
   if extra:contents.update(extra)
@@ -69,6 +70,26 @@ class ArchiveContract(unittest.TestCase):
   self.prepare({},version=None);r=self.verify();self.assertEqual(r['deployedSourceRevision'],self.sha);self.assertEqual(r['repositoryInputsVerified'],0);self.assertEqual(len(r['checks']),10)
  def test_declared_three_repository_sql_inputs_are_verified_against_the_commit(self):
   self.prepare();r=self.verify();self.assertEqual(r['deployedSourceRevision'],self.sha);self.assertEqual(r['repositoryInputsVerified'],3);self.assertEqual(len(r['checks']),10)
+ def test_large_manifest_and_mapped_documents_are_verified(self):
+  for index in range(1000):
+   name=f'fixture-{index}.txt';self.contents[name]=b'fixture\n';(self.app/name).write_bytes(self.contents[name])
+  document='docs/implementation/release.md';self.repoContents[document]=b'# Release fixture\n'
+  path=self.root/document;path.parent.mkdir(parents=True);path.write_bytes(self.repoContents[document])
+  self.prepare(documents={'tests/contracts/release.md':document})
+  report=self.verify()
+  self.assertEqual(report['applicationSourceFilesVerified'],1003)
+  self.assertEqual(report['repositoryInputsVerified'],4)
+ def test_repository_document_mapping_is_bounded_and_disjoint(self):
+  for destination,source in [
+      ('tests/contracts/release.md','docs/../release.md'),
+      ('tests/contracts/release.md','secrets/release.md'),
+      (next(iter(self.mapping)),'docs/release.md'),
+  ]:
+   with self.subTest(source=source,destination=destination):
+    self.requests.clear()
+    self.prepare(documents={destination:source},revision='0'*40)
+    with self.assertRaisesRegex(verifier.CheckFailed,'Invalid or colliding repository document input'):self.verify()
+    self.assertEqual(self.requests,[('GET','/source/kinnsoos-source.zip')])
  def test_missing_declared_input_fails_before_any_page_or_actor_read(self):
   self.prepare(omit=[next(iter(self.mapping))]);self.blocked()
  def test_self_consistent_tampered_sql_cannot_replace_canonical_commit_bytes(self):

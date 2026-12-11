@@ -18,9 +18,8 @@ on:
   workflow_dispatch:
     inputs:
       base_url:
-        description: Target base URL (defaults to the production deploy)
+        description: Web target (defaults to the VERIFY_BASE_URL repository variable)
         required: false
-        default: https://remix-kinnso-web.vercel.app
       allow_external_scan_skip:
         description: Allow creator scan skip only for a live external target
         required: false
@@ -41,10 +40,15 @@ jobs:
        !startsWith(github.event.deployment_status.environment_url, 'https://remix-kinnso-sync-'))
     runs-on: ubuntu-latest
     env:
-      BASE_URL: ${{ github.event.inputs.base_url || github.event.deployment_status.environment_url || vars.VERIFY_BASE_URL || 'https://remix-kinnso-web.vercel.app' }}
+      BASE_URL: ${{ inputs.base_url || github.event.deployment_status.environment_url || vars.VERIFY_BASE_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
     steps:
+      - name: Check parity configuration
+        run: |
+          : "${BASE_URL:?Set VERIFY_BASE_URL or supply the base_url workflow input}"
+          : "${NEXT_PUBLIC_SUPABASE_URL:?Set the NEXT_PUBLIC_SUPABASE_URL Actions secret}"
+          : "${NEXT_PUBLIC_SUPABASE_ANON_KEY:?Set the NEXT_PUBLIC_SUPABASE_ANON_KEY Actions secret}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -69,14 +73,19 @@ jobs:
        github.event.deployment_status.environment == 'Production' &&
        startsWith(github.event.deployment_status.environment_url, 'https://remix-kinnso-') &&
        !startsWith(github.event.deployment_status.environment_url, 'https://remix-kinnso-sync-'))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
-      E2E_BASE_URL: ${{ github.event.inputs.base_url || github.event.deployment_status.environment_url || vars.VERIFY_BASE_URL || 'https://remix-kinnso-web.vercel.app' }}
+      E2E_BASE_URL: ${{ inputs.base_url || github.event.deployment_status.environment_url || vars.VERIFY_BASE_URL }}
+      LHCI_BASE_URL: ${{ vars.VERIFY_PUBLIC_URL || inputs.base_url || vars.VERIFY_BASE_URL }}
       # The shared Playwright config defaults to loopback and rejects any other host
       # without this, so only the callers that legitimately drive a deployed URL declare
       # it — and only alongside a spec selection that cannot mutate the target.
       E2E_ALLOW_REMOTE_TARGET: '1'
     steps:
+      - name: Check browser verification targets
+        run: |
+          : "${E2E_BASE_URL:?Set VERIFY_BASE_URL or supply the base_url workflow input}"
+          : "${LHCI_BASE_URL:?Set VERIFY_PUBLIC_URL to the stable public web alias}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -85,6 +94,7 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium
+        id: chromium
         run: pnpm --filter @kinnso/e2e exec playwright install --with-deps chromium
       - name: Playwright E2E (blocks on failure)
         # --config is load-bearing. The default config collects every spec under specs/,
@@ -104,12 +114,10 @@ jobs:
           name: playwright-report
           path: apps/e2e/playwright-report/
       - name: Lighthouse CWV (CLS is a gate; the rest report)
-        if: always()
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         # Measured against the stable public alias, not the per-deployment URL in
         # E2E_BASE_URL: deployment protection can put that behind SSO, and
         # Lighthouse would score the auth page rather than the site.
-        env:
-          LHCI_BASE_URL: ${{ vars.VERIFY_PUBLIC_URL || 'https://remix-kinnso-web.vercel.app' }}
         run: pnpm --filter @kinnso/e2e cwv
   preview-smoke:
     if: >-
@@ -118,7 +126,7 @@ jobs:
       github.event.deployment_status.environment == 'Preview' &&
       startsWith(github.event.deployment_status.environment_url, 'https://remix-kinnso-') &&
       !startsWith(github.event.deployment_status.environment_url, 'https://remix-kinnso-sync-')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       E2E_BASE_URL: ${{ github.event.deployment_status.environment_url }}
     steps:

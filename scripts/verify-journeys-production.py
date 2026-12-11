@@ -15,6 +15,9 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
+MAX_SOURCE_ENTRIES = 2000
+
+
 class CheckFailed(Exception):
     pass
 
@@ -74,6 +77,7 @@ def verify(args, report):
     require((allowed or loopback) and parsed.path in ('', '/') and not parsed.query and
             not parsed.fragment and not parsed.username and not parsed.password, 'Unapproved target')
     require(re.fullmatch(r'[0-9a-f]{40}', args.expected_sha), 'Expected SHA must be a full commit')
+    report['expectedSourceRevision'] = args.expected_sha
     target_origin = origin(base)
     opener = build_opener(NoRedirect(), ProxyHandler({}))
 
@@ -135,28 +139,40 @@ def verify(args, report):
     source_manifest = json.loads(committed('scripts/source-manifest.json').decode('utf-8-sig'))
     require(isinstance(source_manifest, dict) and source_manifest.get('version', 1) == 1, 'Invalid source manifest')
     manifest = source_manifest.get('files')
-    require(isinstance(manifest, list) and 0 < len(manifest) <= 1000 and
+    require(isinstance(manifest, list) and 0 < len(manifest) <= MAX_SOURCE_ENTRIES and
             all(isinstance(name, str) for name in manifest) and
             len(set(manifest)) == len(manifest), 'Invalid source manifest')
-    repository_files = source_manifest.get('repositoryFiles', {})
-    require(isinstance(repository_files, dict), 'Invalid repository source manifest')
-    for destination, source in repository_files.items():
-        # The producer permits only reviewed canonical migration inputs, never arbitrary parent files.
-        require(isinstance(source, str) and isinstance(destination, str) and
-                re.fullmatch(r'supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql', source) and
-                destination == 'tests/contracts/' + PurePosixPath(source).name and
-                destination not in manifest, 'Invalid or colliding repository SQL input')
+    repository_files = {}
+    app_names = set(manifest)
+    for key, pattern, kind in (
+        ('repositoryFiles', r'supabase/migrations/[0-9]{14}_[a-z0-9_]+\.sql', 'SQL'),
+        ('repositoryDocuments', r'(?:docs/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(?:json|md)|scripts/[A-Za-z0-9._-]+\.mjs)', 'document'),
+    ):
+        mapping = source_manifest.get(key, {})
+        require(isinstance(mapping, dict), 'Invalid repository source manifest')
+        for destination, source in mapping.items():
+            require(isinstance(source, str) and re.fullmatch(pattern, source) and
+                    '..' not in PurePosixPath(source).parts and str(PurePosixPath(source)) == source and
+                    destination == 'tests/contracts/' + PurePosixPath(source).name and
+                    destination not in app_names and destination not in repository_files,
+                    f'Invalid or colliding repository {kind} input')
+            repository_files[destination] = source
     approved_names = [*manifest, *repository_files]
-    require(len(approved_names) <= 1000, 'Source manifest exceeds entry bound')
+    require(len(approved_names) <= MAX_SOURCE_ENTRIES, 'Source manifest exceeds entry bound')
     with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
         entries = zipped.infolist()
+        require(len(entries) <= MAX_SOURCE_ENTRIES + 1, 'Archive exceeds entry bound')
         names = [entry.filename for entry in entries]
-        require(len(names) == len(set(names)) and set(names) == set(approved_names) | {'SOURCE_METADATA.json'}, 'Archive entries differ from the explicit manifest')
+        require(len(names) == len(set(names)) and 'SOURCE_METADATA.json' in names, 'Invalid source archive entries')
         require(sum(entry.file_size for entry in entries) <= 32 * 1024 * 1024 and
                 all(entry.file_size <= 8 * 1024 * 1024 for entry in entries), 'Archive exceeds size bound')
         metadata = json.loads(zipped.read('SOURCE_METADATA.json'))
         require(isinstance(metadata, dict), 'Invalid source metadata')
-        require(metadata.get('sourceRevision') == args.expected_sha, 'Deployed source revision mismatch')
+        revision = metadata.get('sourceRevision')
+        report['deployedSourceRevision'] = revision if isinstance(revision, str) and re.fullmatch(r'[0-9a-f]{40}', revision) else 'UNKNOWN'
+        require(report['deployedSourceRevision'] != 'UNKNOWN', 'Deployed source revision is missing or unbound')
+        require(revision == args.expected_sha, 'Deployed source revision mismatch')
+        require(set(names) == set(approved_names) | {'SOURCE_METADATA.json'}, 'Archive entries differ from the explicit manifest')
         hashes = metadata.get('sha256', {})
         require(isinstance(hashes, dict) and set(hashes) == set(approved_names), 'Source hash manifest mismatch')
         for name in approved_names:
@@ -168,7 +184,7 @@ def verify(args, report):
             actual = hashlib.sha256(zipped.read(name)).hexdigest()
             expected = committed(repository_files[name], repository=True) if name in repository_files else committed(name)
             require(actual == hashes[name] and actual == hashlib.sha256(expected).hexdigest(), 'Deployed source bytes differ from commit')
-        report.update(deployedSourceRevision=metadata['sourceRevision'], sourceFilesVerified=len(approved_names), applicationSourceFilesVerified=len(manifest),
+        report.update(sourceFilesVerified=len(approved_names), applicationSourceFilesVerified=len(manifest),
                       repositoryInputsVerified=len(repository_files), packagingWorkspaceDirty=metadata.get('dirty'), archiveSha256=hashlib.sha256(archive).hexdigest())
 
     page('/', 'zh-HK')
