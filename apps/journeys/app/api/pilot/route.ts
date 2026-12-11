@@ -32,13 +32,14 @@ function intakeView(i: PilotSelfIntake | null | undefined): PilotSelfIntake | nu
   };
 }
 
-function selfView({ run, participant, nextStep, readiness, contentConsent, intake, intakes, acknowledgements, workflowLinks }: PilotSelfSnapshot): PilotSelfSnapshot {
+function selfView({ run, walkAssignments, participant, nextStep, readiness, contentConsent, intake, intakes, acknowledgements, workflowLinks }: PilotSelfSnapshot): PilotSelfSnapshot {
   const active = participant?.status === 'active';
   const creator = active && participant.role === 'creator';
   const contentDigest = creator && digest(contentConsent?.digest);
 
   return {
-    run: run && { id: run.id, name: run.name, status: run.status,
+    ...(run?.runType === 'walk' ? {walkAssignments:active && run.status==='running' ? walkAssignments ?? [] : []} : {}),
+    run: run && { ...(run.runType==='walk'?{runType:run.runType}:{}), id: run.id, name: run.name, status: run.status,
       participationNoticeVersion: (run.participationNoticeVersion === null || typeof run.participationNoticeVersion === 'string') ? run.participationNoticeVersion : undefined,
       participationNoticeDigest: run.participationNoticeDigest === undefined ? undefined : digest(run.participationNoticeDigest),
       privacyNoticeVersion: (run.privacyNoticeVersion === null || typeof run.privacyNoticeVersion === 'string') ? run.privacyNoticeVersion : undefined,

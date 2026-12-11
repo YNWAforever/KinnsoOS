@@ -13,6 +13,11 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage} from '../../../lib/seo/public-language';
+import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
+import {readDistrictDay} from '../../../lib/walks/district-day';
+import {DistrictDayLink} from '../../../lib/walks/DistrictSheet';
+import {DestinationWalk, resolvedWalk} from '../../../lib/walks/DestinationWalk';
+import {articlePlan} from '../../../lib/walks/plans';
 import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
 import {PublicArticleListing,PublicArticlesHub} from '../../../lib/seo/PublicArticleListing';
@@ -121,7 +126,13 @@ export default async function Page({ params,searchParams }: Props) {
   if(route[0]==='articles'&&route.length===3){
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
-    return <main><PublicArticleContent article={article} locale={language}/></main>;
+    const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
+    const district=article.locale==='zh-hk'?'west-kowloon':article.locale==='zh-tw'?'xinyi':null;
+    const [result,day]=await Promise.all([plan ? resolvedWalk(plan) : null, district && route[1]==='destinations' ? readDistrictDay(district,process.env).catch(()=>null):null]);
+    return <main><PublicArticleContent article={article} locale={language}/>
+      {day && [day.first,day.second].some(w=>w.article===article.slug) && <div className="k-page"><DistrictDayLink day={day}/></div>}
+      {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
+    </main>;
   }
   const entryQuery=await searchParams??{};
   const publicQuery=new URLSearchParams();
@@ -155,14 +166,18 @@ export default async function Page({ params,searchParams }: Props) {
     return <PublicSessionContent locale={locale} session={session}/>;
   }
   if(publicRoute?.kind==='destinations-index') {
+    const plan=null;
+    const walkRead=plan ? resolvedWalk(plan) : null;
     let listing;
     try {
       listing=await readDestinationListing(publicRoute.page,process.env);
     } catch {
-      return <PublicDestinationUnavailable locale={locale}/>;
+      const result=await walkRead;
+      return <PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1} walk={result?.state==='ready'?result.walk:undefined}/>;
     }
     if(publicRoute.page>1&&!listing.items.length)notFound();
-    return <PublicDestinationIndex locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>;
+    const result=await walkRead;
+    return <PublicDestinationIndex walk={result?.state==='ready'?result.walk:undefined} locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>;
   }
   if(publicRoute?.kind==='destination') {
     let destination;
@@ -172,8 +187,8 @@ export default async function Page({ params,searchParams }: Props) {
       return <PublicDestinationUnavailable locale={locale}/>;
     }
     if(!destination)notFound();
-    const related=await readDestinationRelated(destination,locale,process.env);
-    return <PublicDestinationDetail locale={locale} destination={destination} related={related}/>;
+    const [related,day]=await Promise.all([readDestinationRelated(destination,locale,process.env),readDistrictDay(publicRoute.slug,process.env).catch(()=>null)]);
+    return <><PublicDestinationDetail locale={locale} destination={destination} related={related}/>{day&&day.locale===locale.toLowerCase()&&<div className="k-page"><DistrictDayLink day={day}/></div>}</>;
   }
   if(publicRoute?.kind==='creator') {
     const creator=await publishedCreator(publicRoute.handle,publicRoute.page);
@@ -230,7 +245,7 @@ export default async function Page({ params,searchParams }: Props) {
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}
-        features={{conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
+        features={{walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
       />
     </Suspense>
   );

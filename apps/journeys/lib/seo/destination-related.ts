@@ -1,4 +1,5 @@
 import { type Environment } from '../contracts/capabilities.ts';
+import { readDestinationWalks, type DestinationWalkSection } from '../walks/destination-walks.ts';
 import { readArticleListing, articleCategories, type ArticleCategory, type ArticleListing } from './article-listing.ts';
 import { readPublicExperienceCardsForTerms, type PublicExperienceCard } from './public-experiences.ts';
 import { readPublicGuidesForTerms, type PublicGuideCard } from './public-guides.ts';
@@ -14,6 +15,7 @@ export type SectionState = 'ready' | 'empty' | 'unavailable' | 'omitted';
 export type Section<T> = { status: SectionState; items: T[] };
 
 export interface DestinationRelated {
+  walk: DestinationWalkSection;
   guides: Section<PublicGuideCard>;
   experiences: Section<PublicExperienceCard>;
   articles: Section<ArticleListing['items'][number]>;
@@ -89,11 +91,12 @@ export async function readDestinationRelated(
   transport: typeof fetch = fetch,
 ): Promise<DestinationRelated> {
   const terms = sanitizeRelatedTerms([destination.name, ...destination.matchTerms]);
-  const [guides, experiences, articles, sessions] = await Promise.all([
+  const [walk, guides, experiences, articles, sessions] = await Promise.all([
+    readDestinationWalks(destination.slug, locale, env, transport),
     section(readPublicGuidesForTerms(terms, 6, env, transport)),
     section(readPublicExperienceCardsForTerms(terms, 6, env, transport)),
     section(readArticles(locale, terms, env, transport)),
     readSessions(terms, env, transport),
   ]);
-  return { guides, experiences, articles, sessions };
+  return { walk, guides, experiences, articles, sessions };
 }

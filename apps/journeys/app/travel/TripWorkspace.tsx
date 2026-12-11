@@ -1,13 +1,14 @@
 'use client';
 import Link from 'next/link';
-import {useEffect,useRef,useState} from 'react';
+import {Fragment,useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
 import {adoptionPath,parseAdoptionPath,afterTripCreation} from '../../lib/guides/adoption-intent';
 import {PendingAdoptionRecovery} from './PendingAdoptionRecovery';
 import {TripIndexShareHolds} from './TripIndexShareHolds';
 import {trips} from '../../lib/trips/repository';
 import {guides} from '../../lib/guides/repository';
-import type {TripSnapshot,TripCommand,TripStop,TripDay} from '../../lib/contracts/trips';
+import type {TripSnapshot,TripCommand,TripStop,TripDay,TripDistrictDay,DistrictConnection} from '../../lib/contracts/trips';
+import {parseTripDistrictDay,districtConnectionSlot} from '../../lib/contracts/trips';
 import {useApp} from './ui';
 import {ImportPreview} from './ImportPreview';
 import {useDraftNavigation} from './UnsavedDraftGuard';
@@ -44,6 +45,13 @@ function StopEditor({stop,dayId,days,busy,save,remove,move,edited}:{stop:TripSto
  <label>{t('Position (first is 0)','排序（首位為 0）')}<input type="number" required min={0} max={Math.max(0,(days.find(day=>day.id===targetDay)?.stops.length??0)-(targetDay===dayId?1:0))} value={position} onChange={event=>setPosition(Number(event.target.value))}/></label>
  <button className="k-btn" disabled={busy||!ready}>{t('Move stop','移動站點')}</button></form></article>
 }
+function DistrictConnector({connection}:{connection:DistrictConnection}) {
+ const {t}=useApp();
+ return <section className="k-connection" data-testid="district-connection" data-from={connection.from} data-to={connection.to}>
+  <p>{connection.directions}</p>
+  <p>{connection.minutes} {t('min','分鐘')} · {connection.arrival} · {connection.access} · {connection.checkedOn}</p>
+ </section>;
+}
 export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false,sharingEnabled=false,shareRecoveryEnabled=false}:{id?:string;actorId:string|null;initialHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;mediaEnabled?:boolean;sharingEnabled?:boolean;shareRecoveryEnabled?:boolean}) {
  const requestNavigation=useDraftNavigation();
  const {t,href,ready,locale}=useApp(),router=useRouter(),query=useSearchParams(),[list,setList]=useState<{id:string;title:string;fromGuide?:string|null;receiptHref?:string}[]>([]),[next,setNext]=useState<string|null>(null),[trip,setTrip]=useState<TripSnapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),[title,setTitle]=useState(''),[date,setDate]=useState(''),[timezone,setTimezone]=useState('UTC'),[accountValid,setAccountValid]=useState(true),[formGeneration,setFormGeneration]=useState(0);
@@ -55,6 +63,16 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  const [origin,setOrigin]=useState<{actorId:string;id:string}|null>(actorId&&validGuide?{actorId,id:validGuide}:null);
  const originActor=useRef(actorId),readVersion=useRef(0),editGeneration=useRef(0),dirtyEdits=useRef(new Map<string,number>()),recoveryReadFailed=useRef(false);
  const originId=origin?.actorId===actorId?origin.id:null;
+ const [district,setDistrict]=useState<TripDistrictDay|null>(null);
+ useEffect(()=>{
+  const tripId=trip?.id;if(!id||!tripId){setDistrict(null);return}
+  let active=true;void(async()=>{try{
+   const response=await fetch('/api/trips/district-day?tripId='+encodeURIComponent(tripId),{cache:'no-store'});
+   if(!active)return;if(!response.ok){setDistrict(null);return}
+   const body=await response.json();if(active)setDistrict(parseTripDistrictDay(body?.data));
+  }catch{if(active)setDistrict(null)}})();
+  return()=>{active=false};
+ },[id,trip?.id]);
  function edited(key='trip'){editGeneration.current++;dirtyEdits.current.set(key,editGeneration.current);setMessage(t('Editing — not yet saved','編輯中 — 尚未保存'));}
  function recoveryFailed(){recoveryReadFailed.current=true;setMessage(t('Local draft could not be read. Your input and pending action are kept; retry recovery.','未能讀取本機草稿，輸入及待處理操作已保留，請重試復原。'));}
  useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
@@ -248,12 +266,17 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  }
  const connected=!!actorId&&accountValid;
  const initialTitle=accountValid&&initialHeading?.actorId===actorId&&initialHeading?.tripId===id?initialHeading.title:null;
+ // The connector belongs after one occurrence, not at a position, and its two
+ // boundary occurrences may end up on different days, so order the whole trip.
+ const orderedStops=(trip?.days??[]).slice().sort((left,right)=>left.offset-right.offset).flatMap(day=>day.stops);
+ const connectorSlot=district?districtConnectionSlot(orderedStops,district.afterStopId,district.beforeStopId):-1;
+ const connectorAfterId=connectorSlot>=0?orderedStops[connectorSlot].id:null;
  return <div className={connected?"k-page os-trips":"k-page"} data-ready={ready} data-trip-editor={!!id}>{connected?<><Link href={href('trips')}>{t('My trips','我的行程')}</Link><h1>{trip?trip.title:initialTitle??t('Your trips','我的行程')}</h1><p role="status" data-testid="trip-save-state" aria-live="polite">{message}</p>{originId&&<Link className="k-btn" href={href('g/'+originId)}>{t('Return to source guide','返回來源攻略')}</Link>}
  <button className="k-btn" disabled={busy} onClick={()=>{reapply.current=false;preserveInputs.current=conflicted.current;setRetry(n=>n+1)}}>{t('Load current version','載入目前版本')}</button>
    {(conflicted.current||reapply.current)&&<section data-testid="conflict-recovery" role="alert"><p>{t('The original request and input are kept. Load the current version before explicitly reapplying an edit, or discard the local draft.','原請求及輸入已保留；請先載入目前版本，再明確重新套用編輯，或捨棄本機草稿。')}</p><button className="k-btn" disabled={busy} onClick={()=>void discardLocalDraft()}>{t('Discard local draft and use current version','捨棄本機草稿並使用目前版本')}</button></section>}
   {!id?<>{returnIntent&&<p>{t('Choose a trip or create one. You will return to the guide to review its days and stops before applying.','選擇或建立行程後，會返回攻略，先核對日期及站點再套用。')}</p>}{creationState&&<p role="status">{creationState.intent.tripId?t('Your empty trip was created. Continue to review the guide; nothing is applied automatically.','你的空白行程已建立，請繼續核對攻略；內容不會自動套用。'):t('An earlier creation is unconfirmed. Retry its original request before starting another.','較早的建立操作未獲確認，請先重試原請求，才開始另一操作。')}</p>}{returnIntent&&<Link href={adoptionPath(locale,returnIntent.guideId,undefined,returnIntent.flowId??undefined,returnIntent.version)}>{t('Back to guide','返回攻略')}</Link>}<form onSubmit={e=>{e.preventDefault();void create()}}><label>{t('Trip title','行程標題')}<input disabled={!ready} required maxLength={200} value={title} onChange={e=>{setTitle(e.target.value);edited()}}/></label><label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={date} onChange={e=>{setDate(e.target.value);edited()}}/></label><label>{t('Time zone','時區')}<input required value={timezone} onChange={e=>{setTimezone(e.target.value);edited()}}/></label><button className="k-btn primary" disabled={busy||!creationReady||!accountValid}>{originalFieldsRequired?t('Confirm original fields and retry','確認原欄位並重試'):creationState?t('Check original trip creation','核對原建立行程操作'):t('Create trip','建立行程')}</button></form>{creationState?.intent.tripId&&!returnIntent&&<button className="k-btn" disabled={busy} onClick={()=>{if(lock.current)return;const generation=epoch.current;lock.current=true;setBusy(true);void clearPendingCreation(actorId!,creationState.intent.guideId,creationState.intent.requestId).then(()=>{if(generation!==epoch.current)return;creation.current=null;setCreationState(null);setMessage(t('Previous creation confirmed. Your current input is kept for a new trip.','原建立操作已確認，現有輸入已保留，可用作新行程。'))}).catch(()=>{if(generation===epoch.current)setMessage(t('The creation receipt could not be cleared. Reload to retry.','未能清除建立收據，請重新載入重試。'))}).finally(()=>{if(generation===epoch.current){lock.current=false;setBusy(false)}})}}>{t('Start another trip','另建一個行程')}</button>}<PendingAdoptionRecovery key={actorId+':list'} actorId={actorId!}/><TripIndexShareHolds key={actorId+':shares'} actorId={actorId!} trips={list} sharingEnabled={sharingEnabled}/><ul>{list.map(item=><li key={item.id}><Link href={item.receiptHref??(returnIntent?afterTripCreation(query.get('next'),item.id,locale):href('trips/'+item.id)+(item.fromGuide?'?fromGuide='+encodeURIComponent(item.fromGuide):''))}>{item.title}</Link></li>)}</ul>{next&&<button className="k-btn" onClick={()=>void loadMore()}>{t('More trips','更多行程')}</button>}
- </>:trip&&<><TodayItinerary key={actorId+':'+trip.id} trip={trip} actorId={actorId!}/><button className="k-btn" onClick={()=>exportPrivateTrip(trip)}>{t('Download private trip for offline reading','下載私人行程供離線閱讀')}</button><button className="k-btn" disabled={busy} onClick={()=>void retryDraft()}>{t('Retry local draft with revision check','以版本檢查重試本機草稿')}</button><p>{t('Revision','版本')} {trip.revision} · {trip.timezone}</p><form onSubmit={e=>{e.preventDefault();void apply({type:'patchTrip',patch:{title,startDate:date||null,timezone}})}}><label>{t('Trip title','行程標題')}<input disabled={!ready} required maxLength={200} value={title} onChange={e=>{setTitle(e.target.value);edited()}}/></label><label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={date} onChange={e=>{setDate(e.target.value);edited()}}/></label><label>{t('Time zone','時區')}<input value={timezone} onChange={e=>{setTimezone(e.target.value);edited()}}/></label><button className="k-btn primary" disabled={busy}>{t('Save trip details','保存行程資料')}</button></form>
- {trip.days.map(day=><section key={day.id}><h2>{t('Day','第')} {day.offset+1} · {day.title}</h2><DayEditor key={day.id+':'+formGeneration} day={day} busy={busy} save={apply} edited={()=>edited('day:'+day.id)}/><button className="k-btn" disabled={busy} onClick={()=>void apply({type:'removeDay',id:day.id})}>{t('Remove day','移除一天')}</button>{day.stops.map(stop=><StopEditor key={stop.id+':'+formGeneration} stop={stop} dayId={day.id} days={trip.days} busy={busy} edited={()=>edited('stop:'+stop.id)} save={apply} remove={()=>void apply({type:'removeStop',id:stop.id})} move={()=>void apply({type:'moveStop',id:stop.id,dayId:day.id,position:0})}/>)}
+ </>:trip&&<><TodayItinerary key={actorId+':'+trip.id} trip={trip} actorId={actorId!} connector={district&&connectorAfterId?{after:connectorAfterId,content:<DistrictConnector connection={district.connection}/>} : undefined}/><button className="k-btn" onClick={()=>exportPrivateTrip(trip,district)}>{t('Download private trip for offline reading','下載私人行程供離線閱讀')}</button><button className="k-btn" disabled={busy} onClick={()=>void retryDraft()}>{t('Retry local draft with revision check','以版本檢查重試本機草稿')}</button><p>{t('Revision','版本')} {trip.revision} · {trip.timezone}</p><form onSubmit={e=>{e.preventDefault();void apply({type:'patchTrip',patch:{title,startDate:date||null,timezone}})}}><label>{t('Trip title','行程標題')}<input disabled={!ready} required maxLength={200} value={title} onChange={e=>{setTitle(e.target.value);edited()}}/></label><label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={date} onChange={e=>{setDate(e.target.value);edited()}}/></label><label>{t('Time zone','時區')}<input value={timezone} onChange={e=>{setTimezone(e.target.value);edited()}}/></label><button className="k-btn primary" disabled={busy}>{t('Save trip details','保存行程資料')}</button></form>
+ {trip.days.map(day=><section key={day.id}><h2>{t('Day','第')} {day.offset+1} · {day.title}</h2><DayEditor key={day.id+':'+formGeneration} day={day} busy={busy} save={apply} edited={()=>edited('day:'+day.id)}/><button className="k-btn" disabled={busy} onClick={()=>void apply({type:'removeDay',id:day.id})}>{t('Remove day','移除一天')}</button>{day.stops.map(stop=><Fragment key={stop.id+':'+formGeneration}><StopEditor stop={stop} dayId={day.id} days={trip.days} busy={busy} edited={()=>edited('stop:'+stop.id)} save={apply} remove={()=>void apply({type:'removeStop',id:stop.id})} move={()=>void apply({type:'moveStop',id:stop.id,dayId:day.id,position:0})}/>{stop.id===connectorAfterId&&district&&<DistrictConnector connection={district.connection}/>}</Fragment>)}
  <button className="k-btn" disabled={busy} onClick={()=>add({type:'addStop',id:crypto.randomUUID(),dayId:day.id,position:day.stops.length,input:{title:t('New stop','新站點'),placeId:null,travellerNote:'',startMinuteOfDay:null,durationMinutes:null}})}>{t('Add stop','加入站點')}</button></section>)}
  <button className="k-btn primary" disabled={busy} onClick={()=>add({type:'addDay',id:crypto.randomUUID(),offset:trip.days.length?Math.max(...trip.days.map(d=>d.offset))+1:0,title:t('New day','新一天')})}>{t('Add day','加入一天')}</button>
  <button className="k-btn" disabled={busy} onClick={()=>void remove()}>{t('Delete trip','刪除行程')}</button>

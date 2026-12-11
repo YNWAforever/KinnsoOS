@@ -21,6 +21,7 @@ function makeDeps(overrides: Partial<AppDeps> = {}) {
   // admin use). The stub carries one so a handler that reached for it would be caught
   // instead of quietly passing — see the "deleted event" tests.
   const syncDelete = vi.fn()
+  const reconcilePage = vi.fn(async (afterId: number) => ({ checked: 1, updated: 0, withdrawn: 1, nextAfterId: afterId + 1 }))
   const sync: SyncService & { syncDelete: typeof syncDelete } = {
     async syncOne(id, opts) {
       calls.syncOne.push([id, opts])
@@ -31,21 +32,39 @@ function makeDeps(overrides: Partial<AppDeps> = {}) {
       return { total: 1, skipped: 0, warnings: 0 }
     },
     syncDelete,
+    reconcilePage,
   }
   const writes: SeoRedirect[][] = []
   const deps: AppDeps = {
     sync,
     webhookSecret: SECRET,
     adminToken: ADMIN,
-    revalidate: async () => {},
+    revalidate: async () => ({ attempted: 0, failed: [], skipped: true }),
     writeRedirects: async (rows) => {
       writes.push(rows)
       return { written: rows.length }
     },
     ...overrides,
   }
-  return { app: createApp(deps), calls, syncDelete, writes }
+  return { app: createApp(deps), calls, syncDelete, writes, reconcilePage }
 }
+
+it('protects reconciliation, validates its cursor and returns the next page after success', async () => {
+  const { app, reconcilePage } = makeDeps()
+  const options = { method: 'POST', headers: { 'x-admin-token': ADMIN } }
+  expect((await app.request('/reconcile', { method: 'POST' })).status).toBe(401)
+  for (const value of ['-1', '0.5', '', '9007199254740992']) {
+    expect((await app.request(`/reconcile?afterId=${value}`, options)).status).toBe(400)
+  }
+  expect(reconcilePage).not.toHaveBeenCalled()
+  expect((await app.request('/reconcile', options)).status).toBe(200)
+  expect(await (await app.request('/reconcile?afterId=42', options)).json()).toMatchObject({ nextAfterId: 43 })
+  expect(reconcilePage.mock.calls).toEqual([[0], [42]])
+  reconcilePage.mockRejectedValueOnce(new Error('source offline'))
+  const failed = await app.request('/reconcile?afterId=43', options)
+  expect(failed.status).toBe(500)
+  expect(await failed.json()).not.toHaveProperty('nextAfterId')
+})
 
 const signed = (body: unknown, secret = SECRET) => {
   const raw = JSON.stringify(body)
@@ -372,4 +391,35 @@ describe('redirect ingest', () => {
     expect(await res.json()).toEqual({ ok: true, parsed: 0, written: 0 })
     expect(writes).toEqual([[]])
   })
+})
+
+it('revalidates only the affected localized lists and records refresh failures on a committed sync', async () => {
+  const paths: string[][] = []
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { app } = makeDeps({
+    revalidate: async (requested) => { paths.push(requested); return { attempted: requested.length, failed: ['/zh-hk/articles'], skipped: false } },
+    sync: {
+      async syncOne() { return { ok: true, skipped: false, locales: ['zh-hk', 'zh-tw'] } },
+      async backfill() { return { total: 0, skipped: 0, warnings: 0 } },
+      async reconcilePage(afterId: number) { return { checked: 0, withdrawn: 0, updated: 0, nextAfterId: afterId } },
+    },
+  })
+  const response = await app.request('/webhook/foso', signed({ legacy_post_id: 22, event: 'updated' }))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ ok: true, revalidation: { failed: ['/zh-hk/articles'], skipped: false } })
+  expect(paths).toEqual([['/articles', '/zh-hk/articles', '/zh-tw/articles']])
+  expect(warn).toHaveBeenCalledWith('[sync-app] revalidation failed', '/zh-hk/articles')
+  warn.mockRestore()
+})
+
+it('a reconcile that changed pages reports its refresh failure without losing the page result', async () => {
+  const { app } = makeDeps({
+    revalidate: async () => ({ attempted: 1, failed: ['/articles'], skipped: false }),
+  })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const options = { method: 'POST', headers: { 'x-admin-token': ADMIN } }
+  const response = await app.request('/reconcile', options)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ nextAfterId: 1, revalidation: { failed: ['/articles'] } })
+  warn.mockRestore()
 })

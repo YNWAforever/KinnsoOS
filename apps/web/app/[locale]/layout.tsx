@@ -21,10 +21,8 @@ import { getProductState } from '@/lib/product-state'
  * queries behind it are `select id ... limit 1` against an indexed column, so
  * the cost of the shorter interval is small.
  *
- * Decoupling the two properly means caching the product-state read on its own
- * TTL. `unstable_cache` would do it but is replaced by `use cache` in Next 16,
- * which requires opting into Cache Components — a bigger change than this is
- * worth today.
+ * The public session availability fetch uses the same five-minute interval so
+ * static routes can render the navigation at build time and refresh it during ISR.
  */
 export const revalidate = 300
 

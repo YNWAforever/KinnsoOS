@@ -35,6 +35,7 @@ const pageDependencies = {
   '../../../lib/catalog-results': {connectedCatalogRedirect:()=>null},
   '../../../lib/auth/actor': {currentActor: async () => null},
   '../../../lib/contracts/capabilities': {capabilities},
+  '../../../lib/walks/shop-notes': {shopNotesEnabled: () => false},
   '../../../lib/seo/public-routes': {parsePublicRoute: () => null, isPublicRouteNamespace: () => false, readLiveArticles: () => false, readLiveSessions: () => false, bareNamespaceIsPublicEntry: () => false},
 };
 const {default: Page} = load('../app/[locale]/[[...route]]/page.tsx',pageDependencies);

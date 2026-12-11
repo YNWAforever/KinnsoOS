@@ -1,6 +1,12 @@
 import Link from 'next/link';
+import { DestinationWalk, DestinationWalkEntry } from '../walks/DestinationWalk';
+import type { DestinationWalkSection } from '../walks/destination-walks.ts';
+import { WalkTripAdoption } from '../walks/WalkTripAdoption';
+import type { Walk } from '../walks/plans';
+import { enabledPilotPlans } from '../walks/plans';
 import type { DestinationRelated, Section } from './destination-related.ts';
 import { publicLabels } from './public-labels.ts';
+import { publicLanguage } from './public-language.ts';
 import type { PublicDestination } from './public-destinations.ts';
 
 function SectionUnavailable({ message }: { message: string }) {
@@ -19,6 +25,15 @@ function Cards<T>({
   if (section.status === 'unavailable') return <SectionUnavailable message={unavailable} />;
   if (section.status === 'ready') return <ul>{section.items.map((item, index) => <li key={index}>{render(item)}</li>)}</ul>;
   return null;
+}
+
+function WalkSection({ walk, heading, unavailable }: { walk: DestinationWalkSection; heading: string; unavailable: string }) {
+  if (walk.status === 'omitted' || walk.status === 'empty') return null;
+  return <section><h2>{heading}</h2>
+    {walk.status === 'ready'
+      ? <>{walk.walks.map(item => <div key={item.id}><DestinationWalk plan={item} walkHref={`/${publicLanguage(item.locale)}/walks/${item.id}`} /><WalkTripAdoption walk={item} flowId={crypto.randomUUID()} /></div>)}</>
+      : <p role="alert">{unavailable}</p>}
+  </section>;
 }
 
 function RelatedSection<T>({
@@ -41,19 +56,25 @@ export function PublicDestinationIndex({
   page,
   hasNext,
   destinations,
+  walk,
 }: {
   locale: string;
   page: number;
   hasNext: boolean;
   destinations: PublicDestination[];
+  walk?: Walk;
 }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
+  const routeCount = enabledPilotPlans().length;
   return (
     <main className="k-page">
       <p>{labels.destinations.eyebrow}</p>
       <h1>{labels.destinations.title}</h1>
       <p>{labels.destinations.body}</p>
+      {walk && <DestinationWalkEntry plan={walk} />}
+      {(publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
+        <Link className="k-btn" href={`/${locale}/walks`}>我的路線{routeCount > 0 ? ` · ${routeCount} 條路線` : ''}</Link>}
       {destinations.length ? (
         <ul>
           {destinations.map(destination => (
@@ -83,10 +104,10 @@ export function PublicDestinationIndex({
   );
 }
 
-export function PublicDestinationUnavailable({ locale }: { locale: string }) {
+export function PublicDestinationUnavailable({ locale, index = false, walk }: { locale: string; index?: boolean; walk?: Walk }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
-  return <main className="k-page"><p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
+  return <main className="k-page">{index && <><h1>{labels.destinations.title}</h1>{walk && <DestinationWalkEntry plan={walk} />}</>}<p role="alert">{labels.common.unavailable}</p><a href={`/${locale}/destinations`}>{labels.common.retry}</a></main>;
 }
 
 export function PublicDestinationDetail({
@@ -108,6 +129,7 @@ export function PublicDestinationDetail({
         <h1>{destination.name}</h1>
         {destination.description && <p>{destination.description}</p>}
       </article>
+      <WalkSection walk={related.walk} heading={labels.destinations.walkHeading} unavailable={labels.destinations.walkUnavailable} />
       <RelatedSection heading={labels.destinations.guidesHeading} section={related.guides} unavailable={labels.common.unavailable} render={guide => (
           <Link className="public-content-link" href={`/${locale}/g/${guide.id}`} lang="">{guide.title}</Link>
         )} />

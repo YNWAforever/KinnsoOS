@@ -56,11 +56,9 @@ function makeDeps(): ScanDeps {
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000
 
 function sweepStaleJobs(): void {
-  sweepExpiredJobs(db)
-    .then((n) => {
-      if (n > 0) console.warn(`[scan] swept ${n} stale job(s) to failed`)
-    })
-    .catch((err: unknown) => console.error('[scan] stale-job sweep failed', err))
+  // The sweeper reports retired rows and table-level failures itself; the caller only
+  // needs to keep an unexpected rejection from escaping the fire-and-forget timer.
+  void sweepExpiredJobs(db).catch((err: unknown) => console.error('[scan] stale-job sweep failed', err))
 }
 
 sweepStaleJobs()

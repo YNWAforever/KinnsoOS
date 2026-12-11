@@ -177,3 +177,24 @@ export async function getGuideBySlug(slug: string): Promise<GuideDetail | null> 
     source: 'db',
   }
 }
+
+
+const guideSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const guideIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Slug of one published guide by id. Used by editorial article cards to link the guide that
+ * Operations currently approved, without exposing an unpublished row.
+ */
+export async function getGuideSlugById(id: string): Promise<string | null> {
+  if (!guideIdPattern.test(id)) return null
+  const supabase = createSupabasePublicClient()
+  const { data } = await supabase
+    .from('guides')
+    .select('slug')
+    .eq('id', id)
+    .eq('status', 'published')
+    .maybeSingle()
+  const slug = (data as { slug?: unknown } | null)?.slug
+  return typeof slug === 'string' && guideSlugPattern.test(slug) ? slug : null
+}

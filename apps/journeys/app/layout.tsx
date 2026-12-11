@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
 import "./travel/workbench.css";
+import "./travel/destination-walk.css";
 import "./integration/integration.css";
 import {UnsavedDraftNavigationProvider} from './travel/UnsavedDraftGuard';
 import {DocumentLanguage} from './DocumentLanguage';

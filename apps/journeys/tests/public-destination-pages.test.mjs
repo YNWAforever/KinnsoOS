@@ -17,6 +17,7 @@ const destination = {
   latestPublishedAt: '2026-01-01T00:00:00Z',
 };
 const related = {
+  walk: { status: 'omitted' },
   guides: {
     status: 'ready',
     items: [{
@@ -197,6 +198,7 @@ test('destination detail omits empty related sections while preserving unavailab
     locale: 'en',
     destination,
     related: {
+      walk: { status: 'omitted' },
       guides: { status: 'empty', items: [] },
       experiences: { status: 'empty', items: [] },
       articles: { status: 'empty', items: [] },

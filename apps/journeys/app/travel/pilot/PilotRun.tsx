@@ -65,10 +65,12 @@ export function PilotRun({ snapshot, canWrite, confirm }: PilotSectionProps) {
     {canWrite && (!run || ['completed','cancelled'].includes(run.status)) && <form style={formStyle} onSubmit={event => {
       const { value, opener } = submitData(event);
       confirm({type:'createRun', id:crypto.randomUUID(), name:value('name'),
+        ...(value('runType')==='walk'?{runType:'walk' as const}:{}),
         dataClassification:value('classification') === 'real' ? 'real' : 'synthetic',
         candidateReleaseSha:value('sha'), environmentOrigin:value('origin')}, t('Create pilot run','建立試行計劃'), opener);
     }}>
       <label>{t('Run name','計劃名稱')}<input style={inputStyle} name="name" maxLength={200} required/></label>
+      <label>{t('Pilot type','試行類型')}<select name="runType"><option value="collaboration">{t('Campaign collaboration','活動協作')}</option><option value="walk">{t('Two-market walk pilot','兩地步行試行')}</option></select></label>
       <label>{t('Data classification','資料分類')}<select style={inputStyle} name="classification"><option value="synthetic">{t('Synthetic rehearsal','模擬演練')}</option><option value="real">{t('Real participation','真實參與')}</option></select></label>
       <label>{t('Candidate release SHA','候選版本 SHA')}<input style={inputStyle} name="sha" maxLength={80} required/></label>
       <label>{t('Environment origin','環境來源網址')}<input style={inputStyle} type="url" name="origin" maxLength={2048} required/></label>

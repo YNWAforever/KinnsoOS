@@ -10,9 +10,7 @@ const { createSupabasePublicClientMock } = vi.hoisted(() => ({
   createSupabasePublicClientMock: vi.fn(),
 }))
 
-vi.mock('@/lib/supabase/public', () => ({
-  createSupabasePublicClient: createSupabasePublicClientMock,
-}))
+vi.mock('@supabase/supabase-js', () => ({ createClient: createSupabasePublicClientMock }))
 
 type QueryResult = { data: Array<{ id: string }> | null; error: Error | null }
 
@@ -59,6 +57,8 @@ describe('product state', () => {
   it('composes configured state with derived Sessions state', async () => {
     const client = publicClient(query({ data: [{ id: 'upcoming' }], error: null }))
     createSupabasePublicClientMock.mockReturnValue(client as never)
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:58421')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'test-public-key')
     vi.stubEnv('AGENT_LIVE', 'false')
     vi.stubEnv('BOOKING_LIVE', 'true')
 
@@ -67,6 +67,11 @@ describe('product state', () => {
       bookingLive: true,
       sessionsLive: true,
     })
+    const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]'))
+    const [url, key, options] = createSupabasePublicClientMock.mock.calls[0]!
+    expect(key).toBe('test-public-key')
+    await options.global.fetch(url, { method: 'GET' })
+    expect(transport).toHaveBeenCalledWith(url, { method: 'GET', cache: 'force-cache', next: { revalidate: 300 } })
   })
 
   it('rejects configured values other than true or false without echoing them', () => {

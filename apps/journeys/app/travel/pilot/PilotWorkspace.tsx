@@ -193,6 +193,11 @@ function ParticipantSession({ actorId, enabled }: Props) {
         {canWork && participant.role === 'creator' && (intake || snapshot?.contentConsent) &&
           <PilotContentIntakeForm key={JSON.stringify([run?.id, participant.id, intake?.id, intake?.revision, intake?.status, snapshot?.contentConsent])}
             intake={intake} consent={snapshot?.contentConsent} disabled={blocked} send={send}/>}
+        {canWork && run?.runType==='walk' && snapshot?.walkAssignments?.map(assignment=><section key={assignment.market}>
+          <h3>{assignment.market==='xinyi'?t('Xinyi','信義'):t('West Kowloon','西九龍')}</h3>
+          {participant.role==='merchant' && assignment.branchId && <Link href={href('merchant?branch='+encodeURIComponent(assignment.branchId)+'#merchant-walk-note')}>{t('Update assigned branch','更新獲分配分店')}</Link>}
+          {assignment.walks.map(w=><p key={w.walkId}><Link href={'/'+(w.locale==='zh-hk'?'zh-HK':'zh-tw')+'/walks/'+encodeURIComponent(w.walkId)}>{w.title}</Link></p>)}
+        </section>)}
         {canWork && <nav aria-label={t('Pilot tasks', '試行計劃任務')}>
           <ul>
             {(roleLink ?? step.href) && <li><Link href={local((roleLink ?? step.href)!)}>

@@ -31,7 +31,11 @@ function safePreview(value: unknown) {
 
 function publicSnapshot(input: RpcSnapshot): OpsPilotSnapshot {
   const { run, participants, contentIntakes, collaboration, checks, facts, beginFacts } = input;
-  const readiness = run && (run.status === 'draft' || run.status === 'recruiting')
+  const walk = run?.runType === 'walk' ? input.walk : undefined;
+  const readiness: OpsPilotSnapshot['readiness'] = walk && run ? {
+    stage: run.status === 'completed' ? 'completed' : ['paused','cancelled'].includes(run.status) ? 'blocked' : run.status === 'running' ? walk.complete ? 'execution_complete' : 'executing' : walk.ready ? 'ready_to_begin' : 'setup_incomplete',
+    readyToBegin: walk.ready, executionComplete: walk.complete, blockers: [],
+  } : run && (run.status === 'draft' || run.status === 'recruiting')
     ? pilotBeginReadiness({
       run, capabilityConnected: beginFacts?.rpcAvailable === true,
       ownersConfigured: beginFacts?.ownersConfigured === true,
@@ -54,7 +58,9 @@ function publicSnapshot(input: RpcSnapshot): OpsPilotSnapshot {
     return uuid(id) ? { id } : {};
   }
   return {
+    ...(walk ? {walk} : {}),
     run: run ? project(run, [
+      'runType',
       'id', 'name', 'status', 'revision', 'dataClassification', 'candidateReleaseSha', 'environmentOrigin',
       'acceptanceStartedAt', 'minimumPublishedGuides', 'participationNoticeVersion',
       'privacyNoticeVersion', 'contentConsentVersion',
@@ -73,7 +79,7 @@ function publicSnapshot(input: RpcSnapshot): OpsPilotSnapshot {
       ...project(collaboration, ['id', 'merchantParticipantId', 'creatorParticipantId', 'missionId']),
       steps: collaboration.steps.map(step => project(step, ['code', 'status'])),
     } : null,
-    checks: checks.map(check => ({ ...project(check, [
+    checks: checks.filter(check => !walk || ['physical_ios','physical_android','voiceover','nvda','privacy_support','alert_owner'].includes(check.code)).map(check => ({ ...project(check, [
       'code', 'category', 'status', 'evidenceReference', 'observedSummary', 'revision', 'derived',
     ]), ...manualCheckIdentity(check) })),
     readiness,
@@ -98,6 +104,8 @@ function rpcFailure(error: { message?: string; code?: string } | null): Response
 
 const metricActions: Record<OpsPilotCommand['type'], PilotMetricAction> = {
   createRun: 'pilot.run.created',
+  assignWalkMarket:'pilot.walk.assigned', bindWalkApproval:'pilot.walk.bound', decideWalkMarket:'pilot.walk.decided',
+  configureDistrictFieldPlan: 'pilot.run.configured',
   configureRun: 'pilot.run.configured',
   setRunStatus: 'pilot.run.status_changed',
   addParticipant: 'pilot.participant.status_changed',

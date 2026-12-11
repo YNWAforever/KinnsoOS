@@ -4,6 +4,7 @@ import { loadConfig, type SyncConfig } from './config'
 import { LegacyReader } from './reader'
 import { Upserter } from './upserter'
 import { transformPost } from './transform'
+import { legacyToIso } from './transform/datetime'
 import { writeRedirects } from './redirect-writer'
 import type { SeoRedirect } from './types'
 
@@ -48,7 +49,9 @@ export function makeSync(cfg: SyncConfig = loadConfig()) {
     const payload = transformPost(bundle, cfg.cdnBase, { legacyTimezone: cfg.legacyTimezone })
     for (const w of payload.warnings) console.warn(`[sync] ${w.kind} ${w.detail}`)
     const res = await up.upsert(payload)
-    return { ok: true as const, skipped: res.skipped, warnings: payload.warnings }
+    // The HTTP layer revalidates only the list pages for the translations that changed.
+    return { ok: true as const, skipped: res.skipped, warnings: payload.warnings,
+      locales: [...new Set(payload.translations.map(t => t.locale))] }
   }
 
   async function backfill(onProgress?: (n: number) => void) {
@@ -71,8 +74,43 @@ export function makeSync(cfg: SyncConfig = loadConfig()) {
     return { total, skipped, warnings }
   }
 
+  async function reconcilePage(afterId: number) {
+    const limit = 100
+    const [posts, articles] = await Promise.all([
+      reader.reconciliationPage(afterId, limit), up.reconciliationPage(afterId, limit),
+    ])
+    const source = new Map(posts.map(post => [post.id, post]))
+    const mirror = new Map(articles.map(article => [article.legacy_post_id, article]))
+    // A shorter result can reflect the server's row cap. Only compare the prefix
+    // covered by both ordered reads. An empty side has no remaining IDs.
+    const through = Math.min(posts.at(-1)?.id ?? Infinity, articles.at(-1)?.legacy_post_id ?? Infinity)
+    const ids = [...new Set([...source.keys(), ...mirror.keys()])]
+      .filter(id => id <= through).sort((a, b) => a - b).slice(0, limit)
+    let withdrawn = 0, updated = 0
+    for (const id of ids) {
+      const post = source.get(id), article = mirror.get(id)
+      if (post && isPostLive(post)) {
+        const synced = article?.source_synced_at && Date.parse(article.source_synced_at)
+        const changed = [post.edit_at, post.updated_at].map(date => legacyToIso(date, cfg.legacyTimezone))
+        if (article && !article.deleted_at && synced && changed.some(Boolean) &&
+          changed.every(date => !date || Date.parse(date) <= synced)) continue
+      } else if (!article || article.deleted_at) continue
+
+      // Page membership is only a hint. Re-read each candidate at write time.
+      let result = await syncOne(id, { deleteIntent: true })
+      if (result.deleted && await reader.livePostExists(id)) {
+        // A restore can commit while the withdrawal is in flight across databases.
+        result = await syncOne(id, { deleteIntent: true })
+      }
+      if (result.deleted) withdrawn++
+      else if (result.ok && !result.skipped) updated++
+    }
+    return { checked: ids.length, withdrawn, updated, nextAfterId: ids.at(-1) ?? null }
+  }
+
   return {
     syncOne,
+    reconcilePage,
     syncDelete: (id: number) => up.syncDelete(id),
     backfill,
     // Exposed here so the redirect ingest reuses this one service-role client rather

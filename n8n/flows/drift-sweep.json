@@ -1,0 +1,36 @@
+{
+  "name": "Reconcile legacy articles",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "hourly", "name": "Hourly", "type": "n8n-nodes-base.scheduleTrigger", "typeVersion": 1.2,
+      "position": [0, 0], "parameters": { "rule": { "interval": [{ "field": "hours", "hoursInterval": 1 }] } }
+    },
+    {
+      "id": "page", "name": "Reconcile page", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2,
+      "position": [240, 0], "retryOnFail": true, "maxTries": 3, "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST", "url": "={{ $env.APPS_SYNC_URL + '/reconcile' }}",
+        "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true, "queryParameters": { "parameters": [{ "name": "afterId", "value": "={{ String($json.nextAfterId ?? 0) }}" }] },
+        "options": { "timeout": 120000 }
+      }
+    },
+    {
+      "id": "more", "name": "More IDs?", "type": "n8n-nodes-base.if", "typeVersion": 2.2, "position": [480, 0],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "typeValidation": "strict", "version": 2 },
+          "conditions": [{ "id": "cursor", "leftValue": "={{ $json.nextAfterId > 0 }}", "rightValue": "", "operator": { "type": "boolean", "operation": "true", "singleValue": true } }],
+          "combinator": "and"
+        }, "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Hourly": { "main": [[{ "node": "Reconcile page", "type": "main", "index": 0 }]] },
+    "Reconcile page": { "main": [[{ "node": "More IDs?", "type": "main", "index": 0 }]] },
+    "More IDs?": { "main": [[{ "node": "Reconcile page", "type": "main", "index": 0 }], []] }
+  }
+}

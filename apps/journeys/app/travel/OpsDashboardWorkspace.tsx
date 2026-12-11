@@ -5,9 +5,10 @@ import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {useApp} from './ui';
 import {OpsRecordActions} from './OpsRecordActions';
 import {OpsContentAdmin} from './OpsContentAdmin';
+import {OpsWalks} from './OpsWalks';
 
 const views=[
- ['overview','Overview','總覽'],['pilot','Pilot control room','試行計劃控制室'],['creators','Creators','創作者'],['merchants','Merchants','商戶'],['missions','Missions','活動'],
+ ['overview','Overview','總覽'],['pilot','Pilot control room','試行計劃控制室'],['walks','Destination walks','目的地步行路線'],['creators','Creators','創作者'],['merchants','Merchants','商戶'],['missions','Missions','活動'],
  ['sessions','Sessions','活動及分享會'],['team','Team','團隊'],['perks','Perks','禮遇'],['testimonials','Testimonials','見證'],
  ['users','Users','用戶'],['enquiries','Enquiries','查詢'],['analytics','Analytics','分析'],
 ] as const;
@@ -24,12 +25,13 @@ export function OpsDashboardWorkspace({actorId,enabled,view,id}:{actorId:string|
   void fetch('/api/ops/dashboard?'+query,{cache:'no-store'}).then(async response=>{const body=await response.json();if(own!==generation.current)return;if(!response.ok||!body.ok)throw Error(body.code??'UNAVAILABLE');loadedKey.current=key;setData(body.data);}).catch((next:unknown)=>{if(own===generation.current)setError(next instanceof Error?next.message:'UNAVAILABLE');});
   return()=>{generation.current++;};
  },[actorId,enabled,view,id,refreshKey]);
- const label=views.find(item=>item[0]===view),title=label?(locale==='en'?label[1]:label[2]):t('Operations record','營運紀錄');
+ const label=views.find(item=>item[0]===view),title=label?(locale==='en'?label[1]:label[2]):t('Operations record','營運紀錄'),walksView=view==='walks';
  if(!enabled)return <section className="k-page"><h1>{title}</h1><p role="status">{t('Operations services are not connected yet.','營運服務尚未接通。')}</p></section>;
  if(!actorId||!valid)return <section className="k-page"><h1>{title}</h1><Link href={`/${locale}/sign-in?next=${encodeURIComponent('/'+locale+'/ops?view='+view)}`}>{t('Sign in to continue','登入後繼續')}</Link></section>;
  return <section className="k-page"><div className="k-page-heading"><div><p className="k-eyebrow">{t('KINNSO OPERATIONS','KINNSO 營運')}</p><h1>{title}</h1></div><Link className="k-btn" href={href('ops')}>{t('Review queue','審核待辦')}</Link></div>
   <nav className="k-nav-chips" aria-label={t('Operations sections','營運功能')}>{views.map(([key,en,zh])=><Link key={key} className={key===view?'active':''} href={href('ops?view='+key)}>{locale==='en'?en:zh}</Link>)}</nav>
-  {error&&<p role="alert">{t('Operations record could not be loaded: ','未能載入營運紀錄：')}{error}</p>}{!data&&!error&&<p role="status">{t('Loading operations records…','正在載入營運紀錄…')}</p>}
+  {walksView&&actorId&&<OpsWalks actorId={actorId} enabled={enabled}/>}
+  {error&&!walksView&&<p role="alert">{t('Operations record could not be loaded: ','未能載入營運紀錄：')}{error}</p>}{!data&&!error&&!walksView&&<p role="status">{t('Loading operations records…','正在載入營運紀錄…')}</p>}
   {data?.items&&actorId&&contentAdminViews.has(view)&&<OpsContentAdmin actorId={actorId} view={view as 'sessions'|'perks'|'testimonials'|'enquiries'} items={data.items} onChanged={()=>setRefreshKey(value=>value+1)}/>}
   {data?.status==='GATED'&&<div className="k-card" role="status"><h2>{t('This capability remains gated','此功能仍暫停啟用')}</h2><p>{data.reason==='PROVIDER_OR_FINANCIAL_ACTION_GATED'?t('Booking, payment and payout execution is outside this release. No zero totals are being shown.','訂位、付款及提款執行不在此版本內；此處不會以零值代替未讀取資料。'):t('The service is unavailable in this release.','此服務未在此版本啟用。')}</p></div>}
   {data?.counts&&<div className="k-card"><h2>{t('Operational counts','營運數量')}</h2><dl>{Object.entries(data.counts).map(([key,value])=><div key={key}><dt>{key.replaceAll('_',' ')}</dt><dd>{value}</dd></div>)}</dl></div>}

@@ -3,7 +3,7 @@ import { formStyle, inputStyle, submitData, uuidPattern, type PilotSectionProps 
 
 export function PilotContentReview({ snapshot, canWrite, confirm }: PilotSectionProps) {
   const { t } = useApp();
-  return <section className="k-card">
+  return <section className="k-card" id="pilot-intake-review">
     <h2>{t('Content intake review','內容提交審核')}</h2>
     {!snapshot.contentIntakes.length && <p>{t('Content intake records are missing.','缺少內容提交紀錄。')}</p>}
     {snapshot.contentIntakes.map(intake => {

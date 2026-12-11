@@ -99,23 +99,44 @@ describe('sweepExpiredJobs', () => {
     }
   })
 
-  it('returns the total number of rows retired across both tables', async () => {
+  it('returns what was retired across both tables', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const db = makeDb({
       rowsByTable: {
         creator_scan_jobs: [{ id: 'a' }, { id: 'b' }],
         mission_verification_jobs: [{ id: 'c' }],
       },
     })
-    expect(await sweepExpiredJobs(db as never, NOW)).toBe(3)
+    expect(await sweepExpiredJobs(db as never, NOW)).toEqual({
+      total: 3,
+      scanJobs: 2,
+      verificationJobs: 1,
+      failedTables: [],
+    })
+    expect(warn).toHaveBeenCalledWith('[scan] interrupted jobs retired',
+      JSON.stringify({ scanJobs: 2, verificationJobs: 1, total: 3 }))
+    warn.mockRestore()
   })
 
-  it('still sweeps the second table when the first errors', async () => {
+  it('does not log an interruption when nothing was stranded', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await sweepExpiredJobs(makeDb() as never, NOW)).toMatchObject({ total: 0 })
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('still sweeps the second table when the first errors and names the failed table', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const db = makeDb({
       errorsByTable: { creator_scan_jobs: { message: 'boom' } },
       rowsByTable: { mission_verification_jobs: [{ id: 'c' }] },
     })
-    expect(await sweepExpiredJobs(db as never, NOW)).toBe(1)
+    expect(await sweepExpiredJobs(db as never, NOW)).toEqual({
+      total: 1,
+      scanJobs: 0,
+      verificationJobs: 1,
+      failedTables: ['creator_scan_jobs'],
+    })
     expect(spy).toHaveBeenCalled()
     spy.mockRestore()
   })

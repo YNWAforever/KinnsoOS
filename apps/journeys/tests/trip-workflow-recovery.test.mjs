@@ -1,3 +1,4 @@
+import * as tripContracts from '../lib/contracts/trips.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -39,6 +40,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/trips/guest-drafts')return{readGuestTrips:ports.readGuestTrips??(async()=>[]),restorableDeviceDrafts:x=>x};
   if(path==='./GuestPlanner')return{};
   if(path==='../../lib/trips/local-drafts')return drafts;
+  if(path==='../../lib/contracts/trips')return tripContracts;
   if(path==='../../lib/trips/input-validation')return schedule;
   if(path==='../../lib/guides/adoption-intent')return adoptionIntent;
   if(path==='../../lib/guides/repository')return{guides:ports.guides??{get:async()=>({ok:false,code:'NOT_FOUND',retryable:false})}};

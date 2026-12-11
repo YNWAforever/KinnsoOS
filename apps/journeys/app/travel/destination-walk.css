@@ -1,0 +1,102 @@
+.os-destination-walk { max-width: 40rem; }
+.os-walk-draft { width: min(100%, 390px); }
+.os-walk-draft h4 { margin: 0; }
+.os-branch-preview { padding: 1rem 1.25rem; }
+.os-shop-note { margin-block: .75rem; border-inline-start: 3px solid var(--green); padding: .65rem .9rem; background: var(--sand); overflow-wrap: anywhere; }
+.os-shop-note small { display: block; margin-top: .35rem; }
+.os-shop-note p { white-space: pre-line; }
+.os-walk-complete { display: grid; gap: .5rem; margin-block: .5rem 1rem; padding: .75rem 1rem; border-radius: .75rem; background: var(--lime); color: var(--ink); }
+.os-walk-complete p { margin: 0; font-weight: 600; }
+.os-walk-complete .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.os-walk-complete button, .os-walk-complete a { min-height: 44px; }
+.os-stop-note { display: grid; gap: .35rem; margin-block: .5rem 0; max-width: 30rem; }
+.os-stop-note label { font-size: var(--text-small); font-weight: 600; }
+.os-stop-note textarea { box-sizing: border-box; width: 100%; min-height: 4.5rem; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .75rem; font: inherit; resize: vertical; }
+.os-stop-note .k-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.os-stop-note button { min-height: 44px; }
+.os-stop-note p { margin: 0; }
+.os-walk-catalogue { display: grid; gap: 1rem; max-width: 40rem; list-style: none; padding: 0; margin-block: 1rem 2rem; }
+.os-walk-catalogue li { display: grid; gap: .4rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); padding: 1rem 1.25rem; }
+.os-walk-catalogue p { margin: 0; }
+.os-walk-catalogue a.k-btn { justify-self: start; min-height: 44px; }
+.os-walk-print { display: grid; gap: .5rem; max-width: 40rem; margin-block: .5rem 1rem; }
+.os-walk-print .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.os-walk-print p { margin: 0; }
+.os-walk-print textarea { box-sizing: border-box; width: 100%; min-height: 8rem; border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; font: inherit; }
+
+.district-sheet { max-width: 45rem; line-height: 1.6; overflow-wrap: anywhere; }
+.district-sheet h1 { font: 600 clamp(2rem, 6vw, 3.5rem)/1.15 var(--serif); }
+.district-sheet h2 { margin-block: .25rem; font: 600 1.55rem/1.35 var(--serif); }
+.district-sheet h3, .district-sheet p { margin-block: .4rem; }
+.district-sheet > section { padding-block: 1.5rem; border-top: 1px solid var(--line); }
+.district-sheet section[aria-label="兩條路線之間"] { padding: 1rem 1.25rem; background: var(--sand); border-inline-start: 3px solid var(--green); }
+.district-sheet li { padding: .4rem 0; }
+.district-actions .k-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.district-editor, .district-editor form, .district-editor fieldset { display: grid; gap: .75rem; max-width: 45rem; }
+.district-editor label { display: grid; gap: .3rem; }
+.district-editor :is(select,input,textarea) { min-width: 0; min-height: 44px; font: inherit; }
+@media print {
+  .district-actions, .district-sheet a, .district-tools { display: none !important; }
+  .district-sheet li { break-inside: avoid; }
+  .district-sheet { max-width: none; }
+  .k-page > nav, .os-walk-share, .os-walk-copy, .os-walk-adoption, .os-walk-complete,
+  .walk-problem, .os-walk-print, .os-stop-note, .os-saved-walks, .os-walk-catalogue { display: none !important; }
+  .k-page { padding: 0; margin: 0; max-width: none; }
+  .os-destination-walk { max-width: none; color: #000; }
+  .os-destination-walk li { break-inside: avoid; border-color: #000; }
+  .os-destination-walk header { background: #fff; color: #000; border-bottom: 2px solid #000; }
+  .os-destination-walk header button, .os-destination-walk input { display: none; }
+  .os-destination-walk a { color: #000; text-decoration: none; }
+}
+.os-walk-update { display: grid; gap: .5rem; margin-block: .25rem 1rem; padding: .75rem 1rem; border: 1px solid var(--ink); border-left: 4px solid var(--orange); border-radius: .75rem; background: var(--white); }
+.os-walk-update p { margin: 0; }
+.os-walk-update .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.os-walk-update button { min-height: 44px; }
+.os-walk-install { display: grid; gap: .5rem; margin-block: .25rem 1rem; }
+.os-walk-install button { justify-self: start; min-height: 44px; }
+.os-walk-install p { margin: 0; }
+.os-walk-offline { margin-block: .25rem 1rem; color: var(--muted-ink); font-size: var(--text-small); }
+.os-walk-share { display: grid; gap: .5rem; margin-block: .5rem 1rem; max-width: 40rem; }
+.os-walk-share button { min-height: 44px; justify-self: start; }
+.os-walk-share p { margin: 0; }
+.os-walk-share input { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .75rem; font: inherit; }
+.os-saved-walks { display: grid; gap: 1rem; max-width: 40rem; padding: 0; margin-block: 1rem 2rem; list-style: none; }
+.os-saved-walks li { display: grid; gap: .5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); padding: 1rem 1.25rem; }
+.os-saved-market { margin: 0; color: var(--muted-ink); font-size: var(--text-caption); letter-spacing: .04em; }
+.os-saved-walks h2 { margin: 0; font: 600 1.25rem/1.3 var(--serif); }
+.os-saved-walks p { margin: 0; }
+.os-saved-walks .k-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.os-walk-adoption { display: grid; gap: .5rem; margin-block: .5rem 1.5rem; max-width: 40rem; }
+.os-walk-adoption p { margin: 0; }
+.os-walk-adoption a { min-height: 44px; }
+.os-walk-copy { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: 1rem 2rem; max-width: 40rem; }
+.os-walk-copy p { margin: 0; }
+.os-walk-copy button, .os-walk-copy a { min-height: 44px; }
+.os-walk-link { display: grid; gap: 1rem; margin-block: .5rem 1rem; }
+.os-walk-link label { display: grid; gap: .35rem; font-weight: 600; }
+.os-walk-link p, #merchant-walk-note > p { margin: 0; }
+.os-shop-trial, #merchant-walk-note { display: grid; gap: 1rem; max-width: 42rem; }
+.os-shop-trial label, #merchant-walk-note label { display: grid; gap: .35rem; font-weight: 600; }
+.os-shop-trial fieldset, #merchant-walk-note fieldset { display: grid; gap: 1rem; padding: 0; margin: 0 0 1rem; border: 0; min-width: 0; }
+.os-shop-trial :is(select,input,textarea), #merchant-walk-note :is(select,input,textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .75rem; color: var(--ink); background: var(--white); font: inherit; font-weight: 400; }
+.os-shop-trial textarea, #merchant-walk-note textarea { min-height: 5rem; resize: vertical; }
+.os-walk-day { padding: 1rem 1.25rem 0; }
+.os-destination-walk { overflow-wrap: anywhere; }
+.os-destination-walk aside, .os-walk-sheet { margin: 1rem 0 2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); overflow: hidden; }
+.os-destination-walk header, .os-destination-walk footer { padding: 1.25rem; }
+.os-destination-walk header { background: var(--green); color: var(--white); }
+.os-destination-walk h2, .os-destination-walk h3, .os-destination-walk p { margin: 0; }
+.os-destination-walk h2 { font: 600 clamp(1.5rem, 4vw, 2rem)/1.3 var(--serif); scroll-margin-block-start: 1rem; }
+.os-destination-walk p { line-height: 1.65; margin-top: .5rem; }
+.os-destination-walk ol { margin: 0; padding-inline: 3rem 1.25rem; }
+.os-destination-walk li { padding-block: 1rem; }
+.os-destination-walk li + li, .os-destination-walk footer { border-top: 1px solid var(--line); }
+.os-destination-walk li::marker { color: var(--accent-text); font-weight: 700; }
+.os-destination-walk label, .os-destination-walk a, .os-destination-walk button { display: inline-flex; align-items: center; min-height: 44px; }
+.os-destination-walk a { text-decoration: underline; text-underline-offset: 3px; }
+.os-destination-walk label { cursor: pointer; gap: .5rem; }
+.os-destination-walk input { width: 1.2rem; height: 1.2rem; accent-color: var(--green); }
+.os-destination-walk button { cursor: pointer; border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .9rem; background: var(--white); color: var(--ink); }
+.os-destination-walk header button { margin-top: .75rem; border: 0; background: var(--lime); }
+.os-destination-walk button:disabled { opacity: .6; cursor: wait; }
+.os-destination-walk footer div { display: flex; gap: .5rem 1rem; flex-wrap: wrap; margin-top: .5rem; align-items: center; }

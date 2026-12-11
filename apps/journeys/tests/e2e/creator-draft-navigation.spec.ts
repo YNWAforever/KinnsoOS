@@ -52,18 +52,23 @@ test.beforeAll(async()=>{
 
 for(const locale of ['en','zh-HK']){
  const label=(en:string,zh:string)=>locale==='en'?en:zh;
+ const walkDestination={slug:label('taipei','hong-kong'),name:label('Taipei','香港')};
  async function fixture(page:import('@playwright/test').Page,save?:(body:any)=>Promise<any>,historyFixture=false,isNew=false,prehydration=false){
   let draft={id,revision:1,publishedVersion:0,sourceChanged:false,status:'draft',payload:{title:'Saved authored title',city:'Kyoto',summary:'Authored summary',content:{days:[]}}};
   const commands:any[]=[];
   await page.route('**/*',async route=>{
    if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<div id="root"></div><script>window.nativeHistory={push:history.pushState.bind(history),replace:history.replaceState.bind(history)};if(location.hash==="#prehydration"){history.replaceState(null,"","/'+locale+'/studio/guides");history.pushState(null,"","/'+locale+'/studio/guides/'+id+'/edit");}</script><script src="/fixture.js"></script>'});
-   if(new URL(route.request().url()).pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
-   if(new URL(route.request().url()).pathname.startsWith('/api/creator/guides/')){
+   const {pathname}=new URL(route.request().url());
+   if(pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
+   if(pathname==='/api/creator/destinations'&&route.request().method()==='GET'){
+    return route.fulfill({json:{ok:true,data:{destinations:[walkDestination]}}});
+   }
+   if(pathname.startsWith('/api/creator/guides/')){
     if(route.request().method()==='PUT'){
      const body=route.request().postDataJSON();commands.push(body);
      const error=await save?.(body);
      if(error)return route.fulfill({status:503,json:error});
-     draft={...draft,id:new URL(route.request().url()).pathname.split('/').at(-1)!,revision:draft.revision+1,payload:body.payload};
+     draft={...draft,id:pathname.split('/').at(-1)!,revision:draft.revision+1,payload:body.payload};
     }
     return route.fulfill({json:{ok:true,data:draft}});
    }
@@ -85,6 +90,48 @@ for(const locale of ['en','zh-HK']){
   await page.clock.install({time:new Date('2026-10-01T00:00:00Z')});await page.clock.pauseAt(new Date('2026-10-01T00:00:01Z'));
   return{title,commands,draft:()=>draft,back:()=>page.getByRole('link',{name:label('Back to guides','返回攻略'),exact:true}).click(),dialog:page.getByRole('dialog',{name:label('Unsaved guide draft','未保存的攻略草稿'),exact:true})};
  }
+
+ test(`three-stop private walk preview follows the editor order on mobile (${locale})`,async({page}, testInfo)=>{
+  await page.setViewportSize({width:390,height:844});
+  const h=await fixture(page,undefined,false,true);
+  for(const file of ['globals.css','travel/workbench.css','travel/destination-walk.css']) {
+   await page.addStyleTag({path:fileURLToPath(new URL('../../app/'+file,import.meta.url))});
+  }
+  await h.title.fill(label('A morning in Xinyi','西九海濱散步'));
+  await page.getByRole('textbox',{name:label('Destination','目的地'),exact:true}).fill(walkDestination.name);
+  await page.getByRole('group',{name:label('Destination walk','目的地路線')}).getByRole('combobox').selectOption(walkDestination.slug);
+  const titles=page.getByLabel(label('Stop title','站點名稱'),{exact:true});
+  const notes=page.getByLabel(label('Public description','公開描述'),{exact:true});
+  const names=locale==='en'?['City Hall Station','Xinyi shopping district','Taipei 101']:['M+ 博物館','藝術公園','香港故宮文化博物館'];
+  const directions=locale==='en'?['Start at the station concourse.','Follow the pedestrian walkway.','Finish outside the tower.']:['從博物館外圍出發，沿公共通道前行。','走到藝術公園，在草地旁稍作休息。','沿海濱長廊步行至博物館一帶。'];
+  await titles.first().fill(names[0]);
+  await page.getByRole('button',{name:label('Set up a three-stop walk','建立三站步行路線')}).click();
+  await expect(titles).toHaveCount(3);await expect(titles.first()).toHaveValue(names[0]);
+  for(let i=0;i<3;i++){await titles.nth(i).fill(names[i]);await notes.nth(i).fill(directions[i]);}
+  const saveDraft = page.getByRole('button',{name:label('Save draft','保存草稿'),exact:true});
+  await saveDraft.click();
+  await expect.poll(()=>h.commands.length).toBe(1);
+  expect(h.commands[0].payload.destinationSlug).toBe(walkDestination.slug);
+  const firstIds = h.commands[0].payload.content.days[0].stops.map((stop:{walkStopId:string})=>stop.walkStopId);
+  expect(new Set(firstIds).size).toBe(3);
+  for (const id of firstIds) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(titles.nth(2)).toHaveValue(names[2]);
+  await page.getByRole('button',{name:label('Preview','預覽'),exact:true}).click();
+  const preview=page.getByRole('region',{name:label('Guide preview','攻略預覽')});
+  await expect(preview.getByRole('heading',{level:4})).toHaveText(names);
+  await expect(preview.getByText(directions[1])).toBeVisible();
+  expect((await preview.boundingBox())!.width).toBeLessThanOrEqual(390);
+  await preview.screenshot({path:testInfo.outputPath('private-walk-preview.png'),animations:'disabled'});
+  await page.getByRole('button',{name:label('Move stop down','站點下移'),exact:true}).first().click();
+  await expect(preview.getByRole('heading',{level:4})).toHaveText([names[1],names[0],names[2]]);
+  await notes.nth(1).fill(label('Use the marked entrance.','從有指示牌的入口前往。'));
+  await expect(preview.getByText(label('Use the marked entrance.','從有指示牌的入口前往。'))).toBeVisible();
+  await titles.nth(1).fill(names[1]);
+  await saveDraft.click();
+  await expect.poll(()=>h.commands.length).toBe(2);
+  expect(h.commands[1].payload.content.days[0].stops.map((stop:{walkStopId:string})=>stop.walkStopId)).toEqual([firstIds[1],firstIds[0],firstIds[2]]);
+ });
 
  test(`a new creator guide saves and leaves without a route-change race (${locale})`,async({page})=>{
   const h=await fixture(page,undefined,false,true);await h.title.fill('First saved guide');await h.back();

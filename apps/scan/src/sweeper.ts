@@ -17,12 +17,20 @@ import { JOB_STALE_AFTER_MS } from './policy'
  * cutoff is derived from JOB_STALE_AFTER_MS, which is set well above the
  * worst-case bounded runtime of a single job.
  *
- * @returns the number of rows retired, for logging.
+ * @returns what was retired, so a restart interruption is observable rather than inferred
+ * from a bare count.
  */
+export type SweepSummary = {
+  total: number
+  scanJobs: number
+  verificationJobs: number
+  failedTables: Array<'creator_scan_jobs' | 'mission_verification_jobs'>
+}
+
 export async function sweepExpiredJobs(
   db: SupabaseClient<Database>,
   now: number = Date.now()
-): Promise<number> {
+): Promise<SweepSummary> {
   const cutoff = new Date(now - JOB_STALE_AFTER_MS).toISOString()
   const timestamp = new Date(now).toISOString()
   let swept = 0
@@ -41,8 +49,10 @@ export async function sweepExpiredJobs(
     .lt('updated_at', cutoff)
     .select('id')
 
+  let scanJobs = 0
   if (scanErr) console.error('[scan] stale scan-job sweep failed', scanErr.message)
-  else swept += scanRows?.length ?? 0
+  else scanJobs = scanRows?.length ?? 0
+  swept += scanJobs
 
   const { data: verifyRows, error: verifyErr } = await db
     .from('mission_verification_jobs')
@@ -56,8 +66,18 @@ export async function sweepExpiredJobs(
     .lt('updated_at', cutoff)
     .select('id')
 
+  let verificationJobs = 0
   if (verifyErr) console.error('[scan] stale verification-job sweep failed', verifyErr.message)
-  else swept += verifyRows?.length ?? 0
+  else verificationJobs = verifyRows?.length ?? 0
+  swept += verificationJobs
 
-  return swept
+  const failedTables: SweepSummary['failedTables'] = []
+  if (scanErr) failedTables.push('creator_scan_jobs')
+  if (verifyErr) failedTables.push('mission_verification_jobs')
+  if (swept > 0) {
+    // Interruptions are expected after a restart; one structured line per non-zero sweep
+    // makes their frequency readable in logs without a schema change.
+    console.warn('[scan] interrupted jobs retired', JSON.stringify({ scanJobs, verificationJobs, total: swept }))
+  }
+  return { total: swept, scanJobs, verificationJobs, failedTables }
 }

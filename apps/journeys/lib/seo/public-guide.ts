@@ -1,3 +1,4 @@
+import {publicFieldDirections} from '../walks/field-directions.ts';
 import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import type {GuideSummary,GuideSnapshot} from '../contracts/trips';
 export type GuidePublication={author:string|null;authorHandle:string|null;publishedAt:string|null;coverUrl:string|null};
@@ -7,6 +8,12 @@ function text(v:unknown):string{if(typeof v!=='string')throw new Error('guide_sc
 function nullable(v:unknown):string|null{return v===null?null:text(v);}
 function integer(v:unknown):number{if(typeof v!=='number'||!Number.isInteger(v)||v<0)throw new Error('guide_schema');return v;}
 function optionalInteger(v:unknown):number|null{return v===null?null:integer(v);}
+export function walkStopFields(stop: Record<string,unknown>, version: number) {
+ if (stop.walkStopId === undefined && stop.walkOriginVersion === undefined) return {};
+ const id=text(stop.walkStopId), origin=integer(stop.walkOriginVersion);
+ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) || origin < 1 || origin > version) throw new Error('guide_schema');
+ return {walkStopId:id, walkOriginVersion:origin};
+}
 export function publicGuide(value:unknown):PublicGuide {
  const r=record(value),id=text(r.id),title=text(r.title),destinationId=nullable(r.destinationId);
  if(!id||!title.trim())throw new Error('guide_schema');
@@ -16,7 +23,8 @@ export function publicGuide(value:unknown):PublicGuide {
  if(!version||!Number.isFinite(Date.parse(publishedAt)))throw new Error('guide_schema');
  return {kind:'itinerary',id,title,destinationId,version,publishedAt,creator:{id:text(creator.id),name:text(creator.name),handle:nullable(creator.handle)},days:r.days.map(value=>{
   const day=record(value);if(!Array.isArray(day.stops)||day.stops.length>200)throw new Error('guide_schema');
-  return {id:text(day.id),offset:integer(day.offset),title:text(day.title),stops:day.stops.map(value=>{const stop=record(value);if(stop.source!==null)throw new Error('guide_schema');return {id:text(stop.id),title:text(stop.title),description:text(stop.description),placeId:nullable(stop.placeId),position:integer(stop.position),startMinuteOfDay:optionalInteger(stop.startMinuteOfDay),durationMinutes:optionalInteger(stop.durationMinutes),source:null};})};
+  const stops=day.stops.map(value=>{const stop=record(value);if(stop.source!==null)throw new Error('guide_schema');return {...walkStopFields(stop,version),id:text(stop.id),title:text(stop.title),description:text(stop.description),placeId:nullable(stop.placeId),position:integer(stop.position),startMinuteOfDay:optionalInteger(stop.startMinuteOfDay),durationMinutes:optionalInteger(stop.durationMinutes),source:null};});
+  return {id:text(day.id),offset:integer(day.offset),title:text(day.title),stops,...(day.fieldDirections === undefined ? {} : {fieldDirections:publicFieldDirections(day.fieldDirections,stops)})};
  })};
 }
 /** Anonymous, published-only RPC; no cookies, identity adapter, private draft or client API proxy. */

@@ -17,7 +17,7 @@ export function PilotParticipants({ snapshot, canWrite, regular, confirm }: Pilo
     {!participants.length && <p>{t('Participant slot records are missing.','缺少參與者名額紀錄。')}</p>}
     {participants.map(slot => <article className="k-card" key={slot.id}>
       <h3>{t(roles[slot.role][0], roles[slot.role][1])} · {slot.cohortRole === 'observer' ? t('Observer','觀察員') : t('Required slot','必要名額')}</h3>
-      <p><code>{slot.id}</code> · {t(statuses[slot.status][0], statuses[slot.status][1])}</p>
+      <p>{slot.displayLabel} · <code>{slot.id}</code> · {t(statuses[slot.status][0], statuses[slot.status][1])}</p>
       <p>{slot.userLinked ? t('Account linked','已連結帳戶') : t('Account link missing','未連結帳戶')} · {slot.consentAccepted ? t('Consent recorded','已記錄同意') : t('Consent missing','缺少同意紀錄')}</p>
       {canWrite && <SlotActions slot={slot} regular={regular} confirm={confirm}/>}
     </article>)}
@@ -34,7 +34,7 @@ export function PilotParticipants({ snapshot, canWrite, regular, confirm }: Pilo
       <label>{t('Slot label (no personal details)','名額代號（請勿填寫個人資料）')}<input style={inputStyle} name="label" maxLength={80} required/></label>
       <button className="k-btn">{t('Add participant slot','新增參與者名額')}</button>
     </form>}
-    <h3>{t('Campaign collaboration','活動協作')}</h3>
+    {run.runType !== 'walk' && <><h3>{t('Campaign collaboration','活動協作')}</h3>
     {collaboration?.missionId ? <>
       <p>{t('Bound campaign record','已連結的活動紀錄')} <code>{collaboration.missionId}</code></p>
       <ul>{collaboration.steps.map(step => <li key={step.code}>{step.code.replaceAll('_',' ')}: {step.status}</li>)}</ul>
@@ -52,7 +52,7 @@ export function PilotParticipants({ snapshot, canWrite, regular, confirm }: Pilo
         </label>)}
         <label>{t('Campaign ID','活動 ID')}<input style={inputStyle} name="mission" pattern={uuidPattern} required/></label>
         <button className="k-btn">{t('Bind campaign','連結活動')}</button>
-      </form>}
+      </form>}</>}
   </section>;
 }
 
