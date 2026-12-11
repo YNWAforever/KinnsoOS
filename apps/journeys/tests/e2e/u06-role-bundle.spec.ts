@@ -129,7 +129,8 @@ test('U06 signed-out role entries retain local sign-in headings, language and pr
     expect(response?.status()).toBe(200);
     expect(response?.headers()['cache-control']).toContain('private');
     expect(response?.headers()['cache-control']).toContain('no-store');
-    const heading=path.startsWith('/en/')?'Sign in to Kinnso':'登入 Kinnso';
+    const creator=path.includes('/studio');
+    const heading=path.startsWith('/en/')?creator?'Sign in to your creator studio':'Sign in to Kinnso':creator?'登入你的創作者工作室':'登入 Kinnso';
     expect(await response!.text()).toContain(heading);
     await expect(page.getByRole('heading',{level:1,name:heading,exact:true})).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang',path.startsWith('/en/')?'en':'zh-HK');

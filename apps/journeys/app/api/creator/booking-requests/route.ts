@@ -1,5 +1,5 @@
 import { apiContext, boundedBody, failure, reply } from '../../../../lib/api/server';
-import { serverClient } from '../../../../lib/supabase/server';
+import { uuid } from '../../../../lib/api/validation';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +22,7 @@ function encodeCursor(value: CursorToken): string {
 
 function mapError(message: string) {
   if (/creator_required|actor_required|forbidden/.test(message)) return failure('FORBIDDEN', 403);
+  if (message === 'booking_not_found') return failure('NOT_FOUND', 404);
   if (/request_not_found_or_decided|trip_not_finished/.test(message)) return failure('CONFLICT', 409);
   if (/invalid_/.test(message)) return failure('INVALID', 400);
   return failure('UNAVAILABLE', 503);
@@ -32,10 +33,16 @@ export async function GET(request: Request) {
   const ctx = await apiContext(request, 'creator');
   if (ctx.response) return ctx.response;
   try {
-    const client = await serverClient();
-    if (!client) throw new Error('unavailable');
-    const cursor = decodeCursor(new URL(request.url).searchParams.get('cursor'));
-    const response = await client.rpc('kinnso_creator_booking_requests', {
+    const search = new URL(request.url).searchParams;
+    const id = search.get('id');
+    if (id !== null) {
+      if (!uuid(id)) return failure('INVALID', 400);
+      const { data, error } = await ctx.client.rpc('kinnso_creator_booking_response_state', { p_id: id });
+      if (error) throw new Error(error.message);
+      return reply({ ok: true, data });
+    }
+    const cursor = decodeCursor(search.get('cursor'));
+    const response = await ctx.client.rpc('kinnso_creator_booking_requests', {
       p_limit: 50,
       p_cursor_pending: cursor?.p ?? null,
       p_cursor_created_at: cursor?.c ?? null,
@@ -46,7 +53,7 @@ export async function GET(request: Request) {
     const items = Array.isArray(data.items) ? data.items : [];
     const last = items[items.length - 1];
     const nextCursor = data.hasMore === true && last ? encodeCursor({ p: last.status === 'requested' ? 0 : 1, c: last.createdAt, i: last.id }) : null;
-    return reply({ ok: true, data: { items, hasMore: data.hasMore === true, nextCursor } });
+    return reply({ ok: true, data: { actorId: ctx.actor.id, items, hasMore: data.hasMore === true, nextCursor } });
   } catch (error) {
     return mapError(error instanceof Error ? error.message : '');
   }
@@ -67,11 +74,9 @@ export async function PATCH(request: Request) {
   if (body.status !== 'accepted' && body.status !== 'declined' && body.status !== 'completed') return failure('INVALID', 400);
   if (body.note !== undefined && body.note !== null && (typeof body.note !== 'string' || body.note.length > 500)) return failure('INVALID', 400);
   try {
-    const client = await serverClient();
-    if (!client) throw new Error('unavailable');
     const response = body.status === 'completed'
-      ? await client.rpc('kinnso_creator_complete_booking', { p_id: body.id })
-      : await client.rpc('kinnso_respond_booking_request', { p_id: body.id, p_status: body.status, p_note: typeof body.note === 'string' ? body.note : null });
+      ? await ctx.client.rpc('kinnso_creator_complete_booking', { p_id: body.id })
+      : await ctx.client.rpc('kinnso_respond_booking_request', { p_id: body.id, p_status: body.status, p_note: typeof body.note === 'string' ? body.note : null });
     if (response.error) throw new Error(response.error.message);
     return reply({ ok: true, data: response.data });
   } catch (error) {

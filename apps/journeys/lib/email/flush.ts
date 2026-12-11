@@ -37,46 +37,63 @@ export async function flushEmailOutbox(env: Record<string, string | undefined> =
   if (!origin || !key) return { ...result, reason: 'service-role-missing' };
   const client = createClient(origin, key, { auth: { autoRefreshToken: false, persistSession: false } });
 
-  const enabled = await client.rpc('kinnso_email_delivery_enabled');
-  if (enabled.error || enabled.data !== true) return { ...result, reason: 'outbox-flag-off' };
+  const scope = await client.rpc('kinnso_booking_email_worker_scope');
+  if (scope.error) {
+    const reason = [401, 403].includes(scope.status) ? 'outbox-credential-rejected' : 'outbox-scope-unavailable';
+    return { ...result, reason };
+  }
+  if (scope.data?.mode === 'off') return { ...result, reason: 'outbox-flag-off' };
+  const pilotId = scope.data?.mode === 'pilot' && typeof scope.data.id === 'string' ? scope.data.id : null;
+  if (!pilotId && scope.data?.mode !== 'global') return { ...result, reason: 'outbox-scope-unavailable' };
 
-  const due = await client
+  const pending = client
     .from('email_outbox')
     .select('id, recipient_user_id, event_type, entity_type, entity_id, payload, attempts')
     .eq('status', 'pending')
     .lte('next_attempt_at', new Date().toISOString())
     .order('next_attempt_at')
     .limit(limit);
+  const due = await (pilotId ? pending.eq('booking_email_pilot_id', pilotId) : pending.is('booking_email_pilot_id', null));
   const rows = (due.data ?? []) as OutboxRow[];
   if (due.error) return { ...result, reason: 'outbox-read-failed' };
 
   for (const row of rows) {
-    const claimed = await client
-      .from('email_outbox')
-      .update({ status: 'sending', updated_at: new Date().toISOString() })
-      .eq('id', row.id)
-      .eq('status', 'pending')
-      .select('id');
-    if (claimed.error || !claimed.data || claimed.data.length === 0) {
+    const pilotRecipient = pilotId ? await client.auth.admin.getUserById(row.recipient_user_id) : null;
+    if (pilotId && (pilotRecipient?.error || !pilotRecipient?.data.user?.email)) {
+      return { ...result, reason: 'pilot-recipient-unavailable' };
+    }
+    const claimed = pilotId
+      ? await client.rpc('kinnso_claim_booking_pilot_email', { p_pilot: pilotId, p_row: row.id })
+      : await client.from('email_outbox')
+        .update({ status: 'sending', updated_at: new Date().toISOString() })
+        .eq('id', row.id).eq('status', 'pending').is('booking_email_pilot_id', null).select('id');
+    if (claimed.error && pilotId) return { ...result, reason: 'pilot-claim-unavailable' };
+    if (claimed.error || (pilotId ? claimed.data !== true : !claimed.data?.length)) {
       result.skipped += 1;
       continue;
     }
     result.processed += 1;
     const attempts = row.attempts + 1;
     try {
-      const user = await client.auth.admin.getUserById(row.recipient_user_id);
+      const user = pilotRecipient ?? await client.auth.admin.getUserById(row.recipient_user_id);
       const to = user.data?.user?.email ?? '';
       if (!to) throw new Error('recipient-email-missing');
       const site = env.KINNSO_SITE_URL ?? '';
       const body = renderBookingEmail(row.event_type, row.payload ?? {}, site);
       const sent = await provider.send({ to, subject: body.subject, text: body.text, idempotencyKey: row.id });
-      await client
-        .from('email_outbox')
+      const recorded = await client.from('email_outbox')
         .update({ status: 'sent', attempts, provider_message_id: sent.id, last_error: null, updated_at: new Date().toISOString() })
         .eq('id', row.id);
+      if (recorded.error && pilotId) return { ...result, reason: 'pilot-record-unavailable' };
       result.sent += 1;
     } catch (error) {
       const message = (error instanceof Error ? error.message : 'send-failed').slice(0, 200);
+      if (pilotId) {
+        const recorded = await client.from('email_outbox')
+          .update({ status: 'failed', attempts, last_error: 'pilot-send-failed', updated_at: new Date().toISOString() })
+          .eq('id', row.id);
+        return { ...result, failed: result.failed + 1, reason: recorded.error ? 'pilot-record-unavailable' : 'pilot-send-failed' };
+      }
       if (attempts >= MAX_ATTEMPTS) {
         await client
           .from('email_outbox')

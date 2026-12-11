@@ -16,12 +16,13 @@ export type GuideHonesty = {
   id: string;
   status: GuideHonestyStatus;
   synthetic: boolean;
-  /** Basis declared by the latest attestation when one exists, otherwise the
-   * guides.rights_basis projection (default 'unknown' before any attestation). */
+  /** Basis attested for the current public version, otherwise the guide's
+   * rights_basis declaration. A fallback declaration is not verification. */
   rightsBasis: GuideRightsBasis;
   sourceCount: number;
   placeVerifiedAt: string | null;
   attestedAt: string | null;
+  /** Existing wire name: matching current public version; null if not attested. */
   latestAttestedVersion: number | null;
 };
 
@@ -41,8 +42,23 @@ export type ContentReadiness = {
   fixtureArticles: number | null;
 };
 
+/** Authoritative launch gate for the published corpus, shared by ops UI and health. */
+export function isContentLaunchReady(
+  counts: Pick<ContentReadiness, 'published' | 'verified' | 'unverified' | 'synthetic'>,
+): boolean {
+  return counts.published > 0 && counts.verified > 0 && counts.unverified === 0 && counts.synthetic === 0;
+}
+
 export type AttestInput = {
   version: number;
+  rightsBasis: AttestationRightsBasis;
+  statement: string;
+};
+
+/** POST /api/creator/guides/{id}/draft-attest: the saved draft revision the
+ * statement reviews, not the version number. */
+export type DraftAttestInput = {
+  expectedRevision: number;
   rightsBasis: AttestationRightsBasis;
   statement: string;
 };
@@ -117,6 +133,24 @@ export function parseAttestInput(value: unknown): AttestInput | null {
   const length = characterLength(trimmed);
   if (length < ATTESTATION_STATEMENT_MIN || length > ATTESTATION_STATEMENT_MAX) return null;
   return { version, rightsBasis, statement: trimmed };
+}
+
+/** Validates a POST /api/creator/guides/{id}/draft-attest body. Same statement
+ * and rights bounds as parseAttestInput; the revision must be a positive
+ * PostgreSQL integer. The RPC re-checks ownership and that the draft still has
+ * this exact revision. */
+export function parseDraftAttestInput(value: unknown): DraftAttestInput | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !['expectedRevision', 'rightsBasis', 'statement'].includes(key))) return null;
+  const { expectedRevision, rightsBasis, statement } = input;
+  if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > MAX_ATTESTATION_VERSION) return null;
+  if (rightsBasis !== 'original' && rightsBasis !== 'licensed') return null;
+  if (typeof statement !== 'string') return null;
+  const trimmed = btrimSpaces(statement);
+  const length = characterLength(trimmed);
+  if (length < ATTESTATION_STATEMENT_MIN || length > ATTESTATION_STATEMENT_MAX) return null;
+  return { expectedRevision, rightsBasis, statement: trimmed };
 }
 
 // ---------------------------------------------------------------------------

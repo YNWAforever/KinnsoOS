@@ -513,7 +513,7 @@ export function CreatorContentStatus({
       if (data.attestedAt === null) {
         missing.push({
           key: 'attestation',
-          text: t('Author rights attestation for the current version', '為目前版本提交作者權利聲明'),
+          text: t('Author rights attestation required for the current published version', '目前已發布版本須提交作者權利聲明'),
         });
       }
       if (data.sourceCount === null) {

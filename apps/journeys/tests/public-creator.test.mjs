@@ -32,10 +32,10 @@ test('creator reads bind handle, public projection and bounded published guides 
  const dto=await subject.readPublicCreator('real-creator',env,async(input,options)=>{
   const url=new URL(input);assert.equal(options.method,'GET');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
   assert.deepEqual(options.headers,{apikey:env.KINNSO_SUPABASE_PUBLISHABLE_KEY});assert.equal(url.searchParams.get('limit'),calls===0?'1':'7');
-  if(calls++===0){assert.equal(url.pathname,'/rest/v1/creators');assert.equal(url.searchParams.get('handle'),'eq.real-creator');assert.equal(url.searchParams.get('status'),'eq.active');assert.equal(url.searchParams.get('public_profile'),'not.is.null');assert.equal(url.searchParams.get('select'),'id,handle,display_name,bio');return Response.json([row]);}
+  if(calls++===0){assert.equal(url.pathname,'/rest/v1/creators');assert.equal(url.searchParams.get('handle'),'eq.real-creator');assert.equal(url.searchParams.get('status'),'eq.active');assert.equal(url.searchParams.get('public_profile'),'not.is.null');assert.equal(url.searchParams.get('select'),'id,handle,display_name,bio,avatar_path');return Response.json([row]);}
   assert.equal(url.pathname,'/rest/v1/guides');assert.equal(url.searchParams.get('creator_id'),'eq.'+id);assert.equal(url.searchParams.get('status'),'eq.published');assert.equal(url.searchParams.get('select'),'id,title');assert.equal(url.searchParams.get('order'),'published_at.desc.nullslast,id.asc');return Response.json([{id,title:'Real published guide',travellerNote:'NEVER'}]);
  });
- assert.equal(calls,2);assert.deepEqual(dto,{id,handle:'real-creator',name:'Public name',bio:'Public bio',guides:[{id,title:'Real published guide'}],hasMore:false,page:1});assert.ok(!JSON.stringify(dto).includes('NEVER'));
+ assert.equal(calls,2);assert.deepEqual(dto,{id,handle:'real-creator',name:'Public name',bio:'Public bio',avatarUrl:null,guides:[{id,title:'Real published guide'}],hasMore:false,page:1});assert.ok(!JSON.stringify(dto).includes('NEVER'));
 });
 test('absent, invalid and private creators never fall back to demo or owner projections',async()=>{
  assert.equal(typeof subject.readPublicCreator,'function');let calls=0;
@@ -52,6 +52,17 @@ test('wrong identity, oversized result and malformed guide projection fail close
  let calls=0;const dto=await subject.readPublicCreator('real-creator',env,async()=>Response.json(calls++?guides:[{...row,display_name:null,bio:null}]));
  assert.equal(dto.guides.length,6);assert.equal(dto.hasMore,true);assert.equal(dto.name,'real-creator');assert.equal(dto.bio,'');assert.equal('guideCount' in dto,false);
 });
+test('a stored avatar path becomes an approved public image, and a malformed path is ignored',async()=>{
+ const avatarPath=id+'/'+id+'.webp';
+ let calls=0;const dto=await subject.readPublicCreator('real-creator',env,async()=>Response.json(calls++?[]:[{...row,avatar_path:avatarPath}]));
+ assert.equal(dto.avatarUrl,env.KINNSO_SUPABASE_URL+'/storage/v1/object/public/kinnso-creator-avatars/'+avatarPath);
+ const html=renderToStaticMarkup(component.exports.PublicCreatorContent({creator:dto,locale:'en'}));
+ assert.match(html,new RegExp('<img[^>]*src="'+dto.avatarUrl.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'"'));
+ assert.match(html,/referrerPolicy="no-referrer"/i);
+ let malformed=0;const unsafe=await subject.readPublicCreator('real-creator',env,async()=>Response.json(malformed++?[]:[{...row,avatar_path:'javascript:alert(1)'}]));
+ assert.equal(unsafe.avatarUrl,null);
+});
+
 test('creator metadata uses the canonical native locale URL without inventing authored translations or dates',()=>{
  assert.equal(typeof subject.creatorPageMetadata,'function');
  const meta=subject.creatorPageMetadata({id,handle:row.handle,name:row.display_name,bio:row.bio,guides:[],hasMore:false},'zh-HK');

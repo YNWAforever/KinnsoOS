@@ -58,6 +58,7 @@ export async function workspaceHarness(name,ports={},initial={}) {
     guideNavigation:'export const useDraftNavigation=()=>()=>{};export const useUnsavedDraftGuard=()=>()=>false;',
     guideGuest:'export const GuestPlanner=()=>null;',
     creatorPerformance:'export const CreatorPerformance=()=>null;',
+    creatorAvatar:'export const CreatorAvatar=()=>null;',
     creatorBooking:'export const CreatorBookingInbox=()=>null;',
     bookingPanel:'export const BookingRequestPanel=()=>null;',
     availabilityPanel:'export const AvailabilityPanel=()=>null;',
@@ -69,6 +70,7 @@ export async function workspaceHarness(name,ports={},initial={}) {
       else if(name==='GuideWorkspace'&&args.path==='./GuestPlanner')path='guideGuest';
       else if(args.path==='./UnsavedDraftGuard')path='guideNavigation';
       else if(args.path==='./CreatorPerformance')path='creatorPerformance';
+      else if(args.path==='./CreatorAvatar')path='creatorAvatar';
       else if(args.path==='./CreatorBookingInbox')path='creatorBooking';
       else if(args.path==='./BookingRequestPanel')path='bookingPanel';
       else if(args.path==='./AvailabilityPanel')path='availabilityPanel';
@@ -89,7 +91,7 @@ export async function workspaceHarness(name,ports={},initial={}) {
     b.onLoad({filter:/.*/,namespace:'test'},args=>({loader:'js',contents:snippets[args.path]}));
   }}]});
   const session=new Map();const module={exports:{}};const router={refresh(){},push(){},replace(){}};
-  const context=createContext({fetch:async()=>({ok:false}),module,exports:module.exports,Date,URL,URLSearchParams,console,setTimeout,clearTimeout,document:initial.document,crypto:{randomUUID:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`},window:{location:{pathname:'/'+(initial.locale??'en')+'/'+props.path,search:initial.search??'',hash:initial.hash??'',reload(){}},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn);},removeEventListener(type,fn){listeners.get(type)?.delete(fn);},sessionStorage:{getItem:key=>session.get(key)??null,setItem:(key,value)=>session.set(key,value),removeItem:key=>session.delete(key)}},__locale:initial.locale??'en',__ports:ports,__invalidate:owner=>{for(const callback of [...invalidators])callback(owner);},__subscribe:fn=>{invalidators.add(fn);return()=>invalidators.delete(fn);},require:name=>{
+  const context=createContext({fetch:async()=>({ok:false}),module,exports:module.exports,Date,URL,URLSearchParams,AbortController,AbortSignal,console,setTimeout,clearTimeout,document:initial.document,crypto:{randomUUID:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`},window:{location:{pathname:'/'+(initial.locale??'en')+'/'+props.path,search:initial.search??'',hash:initial.hash??'',reload(){}},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn);},removeEventListener(type,fn){listeners.get(type)?.delete(fn);},sessionStorage:{getItem:key=>session.get(key)??null,setItem:(key,value)=>session.set(key,value),removeItem:key=>session.delete(key)},localStorage:initial.localStorage},__locale:initial.locale??'en',__ports:ports,__invalidate:owner=>{for(const callback of [...invalidators])callback(owner);},__subscribe:fn=>{invalidators.add(fn);return()=>invalidators.delete(fn);},require:name=>{
     if(name==='react')return react;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return'a';if(name==='next/image')return'img';if(name==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>new URLSearchParams(context.window.location.search)};
     return require(name);
   }});

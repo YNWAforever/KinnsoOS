@@ -14,11 +14,7 @@ export const maxDuration = 60;
  * backoff before going to `failed`.
  */
 export async function GET(request: Request) {
-  if (!process.env.CRON_SECRET) {
-    const result = await safeFlush();
-    return reply({ ok: true, data: { ...result, skippedReason: 'cron-secret-not-configured' } });
-  }
-  const denied = cronAccess(request, process.env);
+  const denied = cronAccess(request, process.env, { allowProductionDeploymentOrigin: true });
   if (denied) return failure(denied, denied === 'FORBIDDEN' ? 403 : 401);
   const result = await safeFlush();
   return reply({ ok: true, data: result });

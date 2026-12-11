@@ -2,7 +2,7 @@
 export type EntryLocale = 'en' | 'zh-HK';
 export type EntryCapabilities = {creator:boolean;merchant:boolean;support:boolean};
 type Text = readonly [en:string,zh:string];
-type Definition = {title:Text;body:readonly Text[];service?:keyof EntryCapabilities;target?:string;label?:Text;unavailable?:boolean;demo?:string};
+type Definition = {title:Text;body:readonly Text[];productionBody?:readonly Text[];service?:keyof EntryCapabilities;target?:string;label?:Text;unavailable?:boolean;demo?:string};
 export type PublicEntryView = {
  kind:'information'|'workspace-link'|'unavailable';title:string;bodyKey:string;body:string[];notice:string|null;
  primary:{label:string;href:string};secondary?:{label:string;href:string};
@@ -32,11 +32,11 @@ const merchantFlow:Text=['Apply for a company workspace, then use your authorise
 const definitions:Record<PublicEntryPath,Definition>={
  'about':{title:['About Kinnso Journeys','關於 Kinnso Journeys'],body:[['Discover published guides, explicitly adopt a structured version into your private trip, and keep your own notes. Creator and merchant workspaces support the collaboration workflow when connected.','探索已發布攻略，明確採用結構化版本成為私人行程，並保存自己的筆記。已接通的創作者及商戶工作區提供合作流程。']]},
  'how-kinnso-works':{title:['How Kinnso works','Kinnso 如何運作'],body:[['Browse a guide → check its source and version → preview a structured itinerary → choose your private trip → confirm adoption. Summary guides are reading material and cannot be adopted as an itinerary.','瀏覽攻略 → 核對來源及版本 → 預覽結構化行程 → 選擇私人行程 → 確認採用。摘要攻略供閱讀，不能當作行程採用。'],['Your private notes and photos stay separate from published author content. Saving, sharing and creator collaboration require the corresponding connected service and account access.','私人筆記及照片與作者公開內容分開。保存、分享及創作者合作需要相應服務已接通及帳戶權限。']]},
- 'contact':{title:['Contact and support','聯絡與支援'],body:[['A dedicated public contact and privacy-request channel have not yet been published. Do not send private evidence through demo pages. If support is connected, use your account support workspace.','專門的公開聯絡及私隱要求渠道尚未刊載。請勿透過示範頁提供私人證明。如支援服務已接通，請使用帳戶支援工作區。']],service:'support',target:'support',label:support},
+ 'contact':{title:['Contact and support','聯絡與支援'],body:[['A dedicated public contact and privacy-request channel have not yet been published. Do not send private evidence through demo pages. If support is connected, use your account support workspace.','專門的公開聯絡及私隱要求渠道尚未刊載。請勿透過示範頁提供私人證明。如支援服務已接通，請使用帳戶支援工作區。']],productionBody:[['A dedicated public contact and privacy-request channel have not yet been published. If support is connected, use your account support workspace.','專門的公開聯絡及私隱要求渠道尚未刊載。如支援服務已接通，請使用帳戶支援工作區。']],service:'support',target:'support',label:support},
  'help':{title:['Help & support','支援與協助'],body:[]},
  'credits':{title:['Credits & source','來源及授權'],body:[]},
  'booking-support':{title:['Help with an existing booking','已有訂位的支援'],body:[commerce,['Use the provider and reference on your original confirmation. Kinnso support cannot promise a refund or change a provider booking.','請使用原有確認中的服務提供者及參考編號。Kinnso 支援不能承諾退款或更改提供者的訂位。']],unavailable:true},
- 'creator-stories':{title:['Creator stories','創作者故事'],body:[['No consented creator case studies are published on this page yet. Read published guides and their author credits; sample profiles are not customer testimonials.','本頁暫未刊載獲同意的創作者案例。你可閱讀已發布攻略及作者資料；示範檔案不是客戶見證。']],unavailable:true},
+ 'creator-stories':{title:['Creator stories','創作者故事'],body:[['No consented creator case studies are published on this page yet. Read published guides and their author credits; sample profiles are not customer testimonials.','本頁暫未刊載獲同意的創作者案例。你可閱讀已發布攻略及作者資料；示範檔案不是客戶見證。']],productionBody:[['No consented creator case studies are published on this page yet. Read published guides and their author credits.','本頁暫未刊載獲同意的創作者案例。你可閱讀已發布攻略及作者資料。']],unavailable:true},
  'for-creators':{title:['Create with Kinnso','與 Kinnso 一起創作'],body:[creatorFlow],service:'creator',target:'studio',label:creator},
  'for-creators/apply':{title:['Start as a creator','開始成為創作者'],body:[creatorFlow,['Complete the existing onboarding in your workspace. Opening this page does not submit an application or approve an account.','請在工作區完成現有初始設定。開啟本頁不會提交申請或核准帳戶。']],service:'creator',target:'studio',label:creator},
  'for-creators/how-it-works':{title:['How creator collaboration works','創作者合作流程'],body:[['Read the brief and deadlines → apply or accept an invitation → submit evidence for the selected milestone → respond to revision feedback → read the review result. Approval confirms delivery; it is not payment.','閱讀合作簡介及期限 → 申請或接受邀請 → 按所選里程碑提交證明 → 回應修訂意見 → 查看審核結果。核准代表交付獲接納，不等於付款。']],service:'creator',target:'studio/missions',label:['Creator collaborations','創作者合作']},
@@ -49,7 +49,7 @@ const definitions:Record<PublicEntryPath,Definition>={
  'for-business/attribution':{title:['Understanding collaboration results','了解合作成果'],body:[['Insights distinguish current snapshots from events in a selected period. Check the company, time window, as-of time, coverage and numerator/denominator. Unavailable attribution stays unknown; approvals and redemptions do not prove revenue or causal ROI.','成果資料會區分目前快照及所選期間事件。請核對公司、時間範圍、截至時間、涵蓋範圍及分子／分母。缺少歸因維持未知；核准或核銷不代表收入或因果 ROI。']],service:'merchant',target:'merchant',label:merchant},
  'for-business/contact':{title:['Business support','商戶支援'],body:[['Use the connected support workspace for a specific company or collaboration reference. A public sales contact is not published here yet.','請使用已接通的支援工作區，提供具體公司或合作參考編號。本頁尚未刊載公開銷售聯絡方式。']],service:'support',target:'support',label:support},
  'for-business/pricing':{title:['Business pricing','商戶收費資訊'],body:[['Approved pricing and commercial terms are not published here. No price, free plan, trial or purchase is offered by this page.','本頁尚未刊載核准收費及商業條款，亦不提供價格、免費方案、試用或購買。']],unavailable:true},
- 'for-business/case-studies':{title:['Business case studies','商戶案例'],body:[['No verified, consented business case studies are published here yet. Demo earnings, conversions and sample companies are not evidence of customer results.','本頁暫未刊載經核實及獲同意的商戶案例。示範收益、轉化及樣本公司不代表客戶成果。']],unavailable:true},
+ 'for-business/case-studies':{title:['Business case studies','商戶案例'],body:[['No verified, consented business case studies are published here yet. Demo earnings, conversions and sample companies are not evidence of customer results.','本頁暫未刊載經核實及獲同意的商戶案例。示範收益、轉化及樣本公司不代表客戶成果。']],productionBody:[['No verified, consented business case studies are published here yet.','本頁暫未刊載經核實及獲同意的商戶案例。']],unavailable:true},
  'for-business/list-an-experience':{title:['Experience listings','體驗上架'],body:[commerce,unavailable],unavailable:true},
  'for-business/ticketing':{title:['Business ticketing','商戶票務'],body:[commerce,unavailable],unavailable:true},
  'for-business/merchant-offers':{title:['Merchant offers','商戶優惠'],body:[['Existing company access controls govern redemption records. This public page does not create offers, sell vouchers or accept payment. Check the merchant workspace for your authorised tools.','既有公司權限控制核銷紀錄。本公開頁不會建立優惠、售賣禮券或接受付款；請在商戶工作區查看獲授權工具。']],service:'merchant',target:'merchant',label:merchant},
@@ -64,7 +64,7 @@ const definitions:Record<PublicEntryPath,Definition>={
  'tickets':{title:['Tickets','門票'],body:[commerce],unavailable:true},
  'events':{title:['Events','活動'],body:[['Event booking is not connected here. Published guides may describe events; check dates, admission and availability with the event provider.','本網站尚未接通活動訂位。已發布攻略可能介紹活動；日期、入場要求及供應請向活動提供者核實。']],unavailable:true},
  'gift-cards':{title:['Gift cards','禮品卡'],body:[commerce],unavailable:true},
- 'creators':{title:['Find published creators','尋找已發布的創作者'],body:[['Find author credits and public profiles through published guides. Demo creator profiles are sample data. This page does not expose private applications or contact details.','可透過已發布攻略查看作者資料及公開檔案。示範創作者檔案屬樣本資料；本頁不公開私人申請或聯絡資料。']]},
+ 'creators':{title:['Find published creators','尋找已發布的創作者'],body:[['Find author credits and public profiles through published guides. Demo creator profiles are sample data. This page does not expose private applications or contact details.','可透過已發布攻略查看作者資料及公開檔案。示範創作者檔案屬樣本資料；本頁不公開私人申請或聯絡資料。']],productionBody:[['Find author credits and public profiles through published guides. This page does not expose private applications or contact details.','可透過已發布攻略查看作者資料及公開檔案；本頁不公開私人申請或聯絡資料。']]},
  'articles':{title:['Articles and travel reading','文章及旅遊閱讀'],body:[['Explore published travel content and follow its source. Article text is not a structured itinerary and is not automatically adopted into a trip.','探索已發布旅遊內容並查看來源。文章文字不等於結構化行程，亦不會自動採用到行程。']]},
  'sessions':{title:['Travel sessions','旅遊活動場次'],body:[commerce],unavailable:true},
  'merchants':{title:['Merchant participation','商戶參與'],body:[merchantFlow],service:'merchant',target:'merchant',label:merchant},
@@ -77,17 +77,18 @@ const definitions:Record<PublicEntryPath,Definition>={
  'offers/demo-offer-hk':{title:['Sample offer information','示範優惠資訊'],body:[['This offer is sample data. Open the explicitly labelled demo to inspect its layout; it cannot create a real booking, redemption or payment.','此優惠屬樣本資料。你可開啟明示的示範版查看版面；它不能建立真實訂位、核銷或付款。']],unavailable:true,demo:'offers/demo-offer-hk'},
  'demo-lab':{title:['Explore sample workspaces','探索示範工作區'],body:[['Demo routes use sample data and local browser storage. A demo identity grants no account, company or operations permission.','示範路徑使用樣本資料及瀏覽器本機儲存。示範身份不會授予帳戶、公司或營運權限。']],demo:'demo-lab'},
 };
-export function resolvePublicEntry(path:string,locale:EntryLocale,enabled:EntryCapabilities):PublicEntryView|null {
+export function resolvePublicEntry(path:string,locale:EntryLocale,enabled:EntryCapabilities,demoEnabled=true):PublicEntryView|null {
  if(!isPublicEntryPath(path))return null;
  const definition=definitions[path],text=(value:Text)=>value[locale==='en'?0:1];
  const connected=definition.service?enabled[definition.service]:false;
  const href=(route:string)=>`/${locale}/${route}`;
+ const body=!demoEnabled&&definition.productionBody?definition.productionBody:definition.body;
  const notice=definition.service?connected
   ?text(['Service enabled. The workspace checks your account and, where needed, company permission.','服務已啟用。工作區會核對帳戶及所需公司權限。'])
   :text(['This service is not connected yet. Signing in cannot enable it.','這項服務尚未接通，登入不能啟用服務。']):null;
  return {kind:definition.unavailable||definition.service&&!connected?'unavailable':connected?'workspace-link':'information',
-  title:text(definition.title),bodyKey:path,body:definition.body.map(text),notice,
+  title:text(definition.title),bodyKey:path,body:body.map(text),notice,
   primary:connected&&definition.target?{label:text(definition.label??workspace),href:href(definition.target)}:{label:text(['Explore guides','探索攻略']),href:href('explore')},
-  secondary:definition.demo?{label:text(['Open sample demo','開啟示範版']),href:href(`demo/${definition.demo}`)}:{label:text(workspace),href:href('workspace')},
+  secondary:definition.demo&&demoEnabled?{label:text(['Open sample demo','開啟示範版']),href:href(`demo/${definition.demo}`)}:{label:text(workspace),href:href('workspace')},
  };
 }

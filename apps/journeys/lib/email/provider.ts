@@ -13,6 +13,15 @@ export type EmailAdapter = {
   send(message: EmailMessage): Promise<{ id: string }>;
 };
 
+export class EmailProviderHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, detail: string) {
+    super(`resend ${status}: ${detail || 'send-failed'}`);
+    this.status = status;
+  }
+}
+
 const RESEND_DEFAULT_BASE = 'https://api.resend.com';
 
 export function emailProvider(env: Record<string, string | undefined> = process.env): EmailAdapter {
@@ -38,7 +47,7 @@ export function emailProvider(env: Record<string, string | undefined> = process.
           signal: AbortSignal.timeout(10_000),
         });
         const detail = (await response.text().catch(() => '')).slice(0, 160);
-        if (!response.ok) throw new Error(`resend ${response.status}: ${detail || 'send-failed'}`);
+        if (!response.ok) throw new EmailProviderHttpError(response.status, detail);
         let id = '';
         try {
           id = (JSON.parse(detail) as { id?: string }).id ?? '';

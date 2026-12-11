@@ -105,11 +105,15 @@ test('pilot rehearsal completes; real-classified replay retains the four manual 
       }
       const creator = members[1];
       await creator.goto(origin + '/en/studio');
-      const confirm = creator.getByRole('button', { name: 'Confirm creator profile', exact: true });
-      await expect(confirm).toBeVisible();
+      const finish = creator.getByRole('button', { name: 'Finish setup', exact: true });
+      await expect(finish).toBeVisible();
+      await creator.getByLabel('Display name', { exact: true }).fill('Synthetic Rehearsal Author');
+      await creator.getByLabel('Public handle', { exact: true }).fill('synthetic-rehearsal-' + randomUUID().slice(0, 8));
       await creator.getByLabel('Bio', { exact: true }).fill('Synthetic local rehearsal author');
+      await finish.click();
+      await creator.getByRole('button', { name: 'Review and publish creator profile', exact: true }).click();
       await creator.getByLabel('I have reviewed this profile and confirm publication.', { exact: true }).check();
-      await confirm.click();
+      await creator.getByRole('button', { name: 'Publish profile', exact: true }).click();
       await expect(creator.getByRole('link', { name: 'Create guide', exact: true })).toBeVisible();
       async function submitIntakeUI(input: any, existing?: string) {
         await creator.goto('/en/pilot');

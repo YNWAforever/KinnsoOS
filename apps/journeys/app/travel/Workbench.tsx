@@ -8,6 +8,8 @@ import * as m from "./model";
 import { AppContext, Chip, Empty, Icon, Modal, useApp } from "./ui";
 import { HomePage, ExplorePage, AdventurePage, TripsPage } from "./explore";
 import { ConnectedHome } from './ConnectedHome';
+import { AccountMenu } from './AccountMenu';
+import { AccountCenter } from './AccountCenter';
 import {isStudioRoute} from '../../lib/studio/navigation';
 import {retainGuestQuestionForRoute} from '../../lib/studio/guest-draft';
 import { TripWorkspace } from './TripWorkspace';
@@ -291,7 +293,7 @@ export function Workbench({
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
-  features?:{media:boolean;sharing:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
+  features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
 }) {
   const requestNavigation = useDraftNavigation(), router = useRouter(),
     query = useSearchParams(),
@@ -563,7 +565,7 @@ export function Workbench({
     return () => ac.abort();
   }, [locale,mode]);
   let content: ReactNode;
-  if (path === "library") content = <CatalogPanel />;
+  if (path === "library") content = <CatalogPanel demoEnabled={mode === "demo"} />;
   else if (path === "workspace" || path === "admin")
     content = <WorkspacePanel mode={mode} features={features} />;
   else if (!path) content = <HomePage />;
@@ -673,7 +675,7 @@ export function Workbench({
   )
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
-    if(!path) content=<ConnectedHome actorId={workspaceActor?.id??null}/>;
+    if(!path) content=<ConnectedHome actor={workspaceActor}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
@@ -693,6 +695,7 @@ export function Workbench({
     else if(path==='inbox'||path==='studio/inbox')content=<InboxWorkspace actorId={actor?.id??null} enabled={features.notifications===true}/>;
     else if(path==='reports'||path==='ops/reports')content=<ReportWorkspace actorId={actor?.id??null} enabled={path==='reports'?features.notifications===true:features.ops===true} opsMode={path==='ops/reports'}/>;
     else if(path==='support'||path==='ops/support')content=<SupportWorkspace actorId={actor?.id??null} enabled={features.notifications===true} opsMode={path==='ops/support'}/>;
+    else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor}/>;
     else if(path==='account/data')content=<DataRights/>;
     else if(path==='requests')content=<MyBookingRequests/>;
     else if(path==='assistant')content=<AssistantWorkspace actorId={actor?.id??null}/>;
@@ -706,7 +709,7 @@ export function Workbench({
     else if(path==='ops'||path.startsWith('ops/'))content=<ConnectedOpsWorkspace actorId={workspaceActor?.id??null} enabled={features.ops===true} pilotEnabled={path==='ops'&&features.pilot===true} allowPilotView={path==='ops'}/>;
     else if(path==='merchant/invitation')content=<MerchantInvitationRecipient actorId={workspaceActor?.id??null} enabled={features.merchant===true}/>;
     else if(path==='merchant'||path.startsWith('merchant/')||path.startsWith('merchants/dashboard'))content=<RealMerchantWorkspace key={workspaceActor?.id+':'+(merchantSection??'')} section={merchantSection} walkNotes={features.walkNotes} initialSnapshot={merchantEntry?.actorId===workspaceActor?.id?merchantEntry:null} actorId={workspaceActor?.id??null} enabled={features.merchant===true} onboarding={<MerchantOnboarding actorId={workspaceActor?.id??null} enabled={features.merchant===true}/>} profile={(merchantId,onLockChange)=><MerchantProfile key={merchantId} actorId={workspaceActor?.id??null} merchantId={merchantId} onLockChange={onLockChange}/>}/>;
-    else if(path==='me'||path==='settings')content=<div className="k-page"><h1>{t('Your Kinnso account','你的 Kinnso 帳戶')}</h1>{actor?<><p>{t('Signed in · account data is private','已登入 · 帳戶資料屬私人')}</p><AccountSignOut label={t('Sign out','登出')}/></>:<Link className="k-btn primary" href={`/${locale}/sign-in`}>{t('Sign in','登入')}</Link>}<Link className="k-btn" href={`/${locale}/demo/me`}>{t('Local demo export and recovery','本機示範匯出及復原')}</Link></div>;
+    else if(path==='me'||path==='settings')content=<div className="k-page"><h1>{t('Your Kinnso account','你的 Kinnso 帳戶')}</h1>{actor?<><p>{t('Signed in · account data is private','已登入 · 帳戶資料屬私人')}</p><AccountSignOut label={t('Sign out','登出')}/></>:<Link className="k-btn primary" href={`/${locale}/sign-in`}>{t('Sign in','登入')}</Link>}{features.demo && <Link className="k-btn" href={`/${locale}/demo/me`}>{t('Local demo export and recovery','本機示範匯出及復原')}</Link>}</div>;
     else if(gatedLegacyRoute(path))content=<LegacyCapabilityGate kind={gatedLegacyRoute(path)!} locale={locale}/>;
     else if(isPublicEntryPath(path))content=<PublicInformation path={path} creatorEnabled={features.creator===true} merchantEnabled={features.merchant===true} supportEnabled={features.notifications===true}/>;
     else content=<WorkspacePanel mode={mode} features={features}/>;
@@ -738,7 +741,7 @@ export function Workbench({
           </Link>
           <nav aria-label={t("Main navigation", "主導航")}>
             <Link
-              className={!path || path === "explore" ? "active" : ""}
+              className={path === "explore" ? "active" : ""}
               href={href("explore")}
             >
               <Icon name="compass" />
@@ -752,6 +755,13 @@ export function Workbench({
               {t("My trips", "我的行程")}
             </Link>
             <Link
+              className={path === "requests" ? "active" : ""}
+              href={href("requests")}
+            >
+              <Icon name="calendar" />
+              {t("Requests", "預訂")}
+            </Link>
+            <Link
               className={path === "record" ? "active" : ""}
               href={href("record")}
             >
@@ -760,12 +770,6 @@ export function Workbench({
             </Link>
           </nav>
           <div className="k-header-end">
-            <Link className="k-audience" href={href("studio")}>
-              {t("For creators", "創作者")}
-            </Link>
-            <Link className="k-audience" href={href("merchants/dashboard")}>
-              {t("For business", "商戶")}
-            </Link>
             <Link
               className="k-language"
               href={`/${locale === "en" ? "zh-HK" : "en"}${mode === "demo" ? "/demo" : ""}${path ? "/" + path : ""}${query.toString() ? "?" + query.toString() : ""}`}
@@ -773,7 +777,7 @@ export function Workbench({
               <Icon name="globe" size={18} />
               {locale === "en" ? "繁中" : "EN"}
             </Link>
-            {mode !== 'demo' && actor ? <Link className="k-avatar" href={href('me')} aria-label={t('My account','我的帳戶')}><Icon name="user"/></Link> : store.session ? (
+            {mode === 'demo' ? (store.session ? (
               <Link
                 className="k-avatar"
                 href={href("me")}
@@ -785,12 +789,12 @@ export function Workbench({
               <button className="k-btn compact" onClick={() => auth()}>
                 {t("Sign in", "登入")}
               </button>
-            )}
+            )) : <AccountMenu actor={workspaceActor}/>}
           </div>
         </header>
-        <div className="k-mode">
+        {mode === 'demo' && <><div className="k-mode">
           <span>
-            {mode !== 'demo' ? (mode==='connected'?(actor?t('Kinnso · account connected','Kinnso · 已接通帳戶'):t('Kinnso · Browsing published guides','Kinnso · 瀏覽已發布攻略')):t('Account services unavailable','帳戶服務尚未接通')) : ["library", "workspace", "admin"].includes(path)
+            {["library", "workspace", "admin"].includes(path)
               ? t("KinnsoOS · connection workspace", "KinnsoOS · 接駁工作區")
               : t(
                   "Demo — sample data, saved on this device",
@@ -803,21 +807,14 @@ export function Workbench({
           </Link>
         </div>
         <div className="os-handoff">
-          <Link href={mode === "demo" ? href("library") : href("explore")}>
+          <Link href={href("library")}>
             {t("Published guides", "已發布攻略")}
           </Link>
           <Link href={href("workspace")}>
             {t("Workspaces", "工作區")}
           </Link>
-          {mode==='connected'&&actor&&features.notifications&&<Link href={href('inbox')}>{t('Inbox','通知')}</Link>}
-          {mode==='connected'&&actor&&features.agent&&<Link href={href('agent')}>{t('Task preview','任務預覽')}</Link>}
-          <span>
-            {mode === 'demo' ? t(
-              "Travel editing remains device-local in this first version.",
-              "首期行程編輯仍儲存於此裝置。",
-            ) : t('Booking and payments are currently unavailable.','訂位及付款目前尚未提供。')}
-          </span>
-        </div>
+          <span>{t("Travel editing remains device-local in this first version.","首期行程編輯仍儲存於此裝置。")}</span>
+        </div></>}
         {storageError && (
           <div className="k-alert error" role="alert">
             {t(
@@ -848,10 +845,13 @@ export function Workbench({
           <span>© Kinnso 2026</span>
           <div>
             <Link href={href("help")}>{t("Help", "支援")}</Link>
-            <Link href={href("legal/privacy")}>{t("Privacy", "私隱")}</Link>
+            <Link href={href("for-creators")}>
+              {t("For creators", "創作者")}
+            </Link>
             <Link href={href("for-business")}>
               {t("For business", "商戶合作")}
             </Link>
+            <Link href={href("legal/privacy")}>{t("Privacy", "私隱")}</Link>
             <Link href={href("credits")}>
               {t("Credits & source", "來源及授權")}
             </Link>
@@ -865,10 +865,10 @@ export function Workbench({
           {[
             ["explore", "compass", "Explore", "探索"],
             ["trips", "trip", "Trips", "行程"],
-            ["record", "plus", "Record", "記錄"],
-            ["me", "user", "Me", "我的"],
+            ["requests", "calendar", "Requests", "預訂"],
+            ["me", "user", "Account", "帳戶"],
           ].map(([p, icon, en, zh]) => (
-            <Link key={p} href={href(p)} className={path === p ? "active" : ""}>
+            <Link key={p} href={href(p)} className={path === p || (p === 'trips' && path.startsWith('trips')) ? "active" : ""}>
               <Icon name={icon} />
               <span>{t(en, zh)}</span>
             </Link>

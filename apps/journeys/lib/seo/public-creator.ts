@@ -1,8 +1,9 @@
 import type {Metadata} from 'next';
 import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {publicContentMetadata} from './public-presentation.ts';
+import {creatorAvatarUrl} from '../creators/avatar.ts';
 
-export type PublicCreator={id:string;handle:string;name:string;bio:string;guides:{id:string;title:string}[];hasMore:boolean;page?:number};
+export type PublicCreator={id:string;handle:string;name:string;bio:string;avatarUrl:string|null;guides:{id:string;title:string}[];hasMore:boolean;page?:number};
 const handlePattern=/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
 const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function record(value:unknown):Record<string,unknown> {
@@ -29,7 +30,7 @@ export async function readPublicCreator(handle:string,env:Environment,transport:
  if(typeof handle!=='string'||!handlePattern.test(handle))return null;
  const target=backendTarget(env);if(!target)throw new Error('creator_unconfigured');
  const url=new URL('/rest/v1/creators',target.origin);
- url.search=new URLSearchParams({select:'id,handle,display_name,bio',handle:'eq.'+handle,status:'eq.active',public_profile:'not.is.null',limit:'1'}).toString();
+ url.search=new URLSearchParams({select:'id,handle,display_name,bio,avatar_path',handle:'eq.'+handle,status:'eq.active',public_profile:'not.is.null',limit:'1'}).toString();
  const creators=await rows(url,target.key,transport);
  if(creators.length>1)throw new Error('creator_schema');if(!creators.length)return null;
  const creator=record(creators[0]);
@@ -44,7 +45,7 @@ export async function readPublicCreator(handle:string,env:Environment,transport:
   if(typeof guide.id!=='string'||!uuidPattern.test(guide.id)||typeof guide.title!=='string'||!guide.title.trim())throw new Error('creator_schema');
   return {id:guide.id,title:guide.title};
  });
- return {id:creator.id,handle,name:name.trim()?name:handle,bio,guides:projected.slice(0,6),hasMore:guides.length>6,page};
+ return {id:creator.id,handle,name:name.trim()?name:handle,bio,avatarUrl:creatorAvatarUrl(target.origin,creator.avatar_path),guides:projected.slice(0,6),hasMore:guides.length>6,page};
 }
 export function creatorPageMetadata(creator:PublicCreator,locale:string):Metadata {
  if(!handlePattern.test(creator.handle))throw new Error('creator_schema');

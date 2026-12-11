@@ -58,7 +58,7 @@ export async function GET(request: Request) {
   if (!process.env.CRON_SECRET) {
     return reply({ ok: true, data: { skipped: 'cron-secret-not-configured', delivered: false } });
   }
-  const denied = cronAccess(request, process.env);
+  const denied = cronAccess(request, process.env, { allowProductionDeploymentOrigin: true });
   if (denied) return failure(denied, denied === 'FORBIDDEN' ? 403 : 401);
 
   const destination = alertDestination(process.env);
