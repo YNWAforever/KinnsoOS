@@ -26,8 +26,6 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} branch links itself to o
     const plan = enabledPilotPlan(locale);
     const walk = {...plan, id:'self-link-'+plan.id.replace(/[^a-z0-9-]/gi,'')};
     const [first,second,third] = walk.stops;
-    const link = (actorId) => actor => actor.client.rpc('link_kinnso_walk_shop_stop',{p_merchant_id:merchant,p_branch_id:actorId === 'branch' ? branch : sibling,
-      p_request_id:randomUUID(),p_walk_id:walk.id,p_stop_id:first.id});
     const linkAs = (actor,targetBranch,stopId=first.id,requestId=randomUUID()) =>
       actor.client.rpc('link_kinnso_walk_shop_stop',{p_merchant_id:merchant,p_branch_id:targetBranch,p_request_id:requestId,p_walk_id:walk.id,p_stop_id:stopId});
     const unlinkAs = (actor,targetBranch,requestId=randomUUID()) =>

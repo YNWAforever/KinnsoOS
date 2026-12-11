@@ -38,8 +38,6 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} operations approval publ
     assert.equal((await ok(anonymous.rpc('get_kinnso_walk_publication',{p_walk_id:walkId}))), null);
     assert.deepEqual(await readPilotWalk(plan, readEnv).then(result => ({state:result.state, source:result.source})), {state:'ready', source:'reviewed'});
 
-    const approve = (patch={}) => ops.client.rpc('admin_apply_kinnso_walk_command', {p_request_id:randomUUID(), p_command:{type:'approve',
-      walkId, destinationSlug, locale, guideId, guideVersion:first.snapshot.version, reason:'Synthetic local review', ...patch}});
     assert.equal((await client.rpc('admin_apply_kinnso_walk_command', {p_request_id:randomUUID(), p_command:{type:'approve',
       walkId, destinationSlug, locale, guideId, guideVersion:1}})).error?.message, 'forbidden');
     const moderator = await f.actor();

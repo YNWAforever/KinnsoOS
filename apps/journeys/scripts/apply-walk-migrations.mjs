@@ -3,7 +3,7 @@
 // It refuses any target that is not a local Supabase container: this tool must never touch a
 // shared or production database.
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 
@@ -14,7 +14,8 @@ export const walkMigrations = [
   '20261122101428_kinnso_walk_events.sql',
 ];
 
-const migrationsDir = new URL('../../../supabase/migrations/', import.meta.url);
+const packagedSource = existsSync(new URL('../SOURCE_METADATA.json', import.meta.url));
+const migrationsDir = new URL(packagedSource ? '../tests/contracts/' : '../../../supabase/migrations/', import.meta.url);
 const ledger = 'public.kinnso_pilot_migrations';
 const allowedContainer = /^supabase_db_(kinnsoos-pilot-\d{8}|kinnsoos-public-it-\d{8}|kinnso-v3)$/;
 
