@@ -5,13 +5,13 @@ import {actor,admin,cleanup,guide,trip} from './helpers/kinnso-local'
 afterAll(cleanup,60000)
 const content={days:[{offset:0,title:'Day',stops:[{title:'Authored stop',description:'Distinct creator instructions',placeId:null,startMinuteOfDay:600,durationMinutes:30}]}]}
 it('null revision/version adoption is refused atomically',async()=>{
- const c=await actor(true),a=await actor(),id=await guide(c.client,c.id),t=await trip(a.client)
+ const c=await actor(true),a=await actor(),id=await guide(c.id),t=await trip(a.client)
  expect((await c.client.rpc('publish_guide_version',{p_guide_id:id,p_expected_version:0,p_request_id:randomUUID(),p_content:content})).error).toBeNull()
  for(const invalid of [{p_expected_revision:null,p_version:1},{p_expected_revision:1,p_version:null},{p_expected_revision:0,p_version:1}])expect((await a.client.rpc('adopt_guide_to_trip',{p_guide_id:id,p_trip_id:t.id,p_request_id:randomUUID(),...invalid})).error?.message).toContain('invalid_command')
  expect((await a.client.rpc('get_trip_snapshot',{p_trip_id:t.id})).data).toMatchObject({revision:1,days:[]})
 })
 it('adopted source instructions remain separate from private notes after edit and reload',async()=>{
- const c=await actor(true),a=await actor(),id=await guide(c.client,c.id),t=await trip(a.client)
+ const c=await actor(true),a=await actor(),id=await guide(c.id),t=await trip(a.client)
  expect((await c.client.rpc('publish_guide_version',{p_guide_id:id,p_expected_version:0,p_request_id:randomUUID(),p_content:content})).error).toBeNull()
  const saved=await a.client.rpc('adopt_guide_to_trip',{p_guide_id:id,p_version:1,p_trip_id:t.id,p_expected_revision:1,p_request_id:randomUUID()});expect(saved.error).toBeNull();const stop=saved.data.days[0].stops[0]
  expect(stop.sourceDescription).toBe('Distinct creator instructions');expect(stop.travellerNote).toBe('')
@@ -19,7 +19,7 @@ it('adopted source instructions remain separate from private notes after edit an
  expect((await a.client.rpc('get_trip_snapshot',{p_trip_id:t.id})).data.days[0].stops[0]).toMatchObject({sourceDescription:'Distinct creator instructions',travellerNote:'My private instruction'})
 })
 it('fresh suspension refuses queued publication and withdrawal without touching traveller revisions',async()=>{
- const c=await actor(true),a=await actor(),id=await guide(c.client,c.id),t=await trip(a.client)
+ const c=await actor(true),a=await actor(),id=await guide(c.id),t=await trip(a.client)
  expect((await c.client.rpc('publish_guide_version',{p_guide_id:id,p_expected_version:0,p_request_id:randomUUID(),p_content:content})).error).toBeNull();expect((await a.client.rpc('adopt_guide_to_trip',{p_guide_id:id,p_version:1,p_trip_id:t.id,p_expected_revision:1,p_request_id:randomUUID()})).error).toBeNull()
  expect((await admin.from('creators').update({status:'suspended'}).eq('id',c.id)).error).toBeNull()
  expect((await c.client.rpc('publish_guide_version',{p_guide_id:id,p_expected_version:1,p_request_id:randomUUID(),p_content:content})).error?.message).toContain('creator_required')

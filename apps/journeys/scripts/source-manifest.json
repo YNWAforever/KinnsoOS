@@ -1305,6 +1305,8 @@
     "tests/contracts/20261113212912_harden_owned_api_role_maintenance_privileges.sql": "supabase/migrations/20261113212912_harden_owned_api_role_maintenance_privileges.sql",
     "tests/contracts/20261114040000_redact_erased_privacy_receipts.sql": "supabase/migrations/20261114040000_redact_erased_privacy_receipts.sql",
     "tests/contracts/20261117090000_creator_profile_identity.sql": "supabase/migrations/20261117090000_creator_profile_identity.sql",
+    "tests/contracts/20261117150000_creator_prepublication_attestation.sql": "supabase/migrations/20261117150000_creator_prepublication_attestation.sql",
+    "tests/contracts/20261117160000_creator_avatar.sql": "supabase/migrations/20261117160000_creator_avatar.sql",
     "tests/contracts/20261121065927_booking_email_pilot.sql": "supabase/migrations/20261121065927_booking_email_pilot.sql",
     "tests/contracts/20261121165728_booking_request_replay.sql": "supabase/migrations/20261121165728_booking_request_replay.sql",
     "tests/contracts/20261121172249_booking_email_pilot_status.sql": "supabase/migrations/20261121172249_booking_email_pilot_status.sql",
@@ -1337,7 +1339,8 @@
     "tests/contracts/20261201180443_kinnso_district_evidence.sql": "supabase/migrations/20261201180443_kinnso_district_evidence.sql",
     "tests/contracts/20261201181524_kinnso_district_reissue.sql": "supabase/migrations/20261201181524_kinnso_district_reissue.sql",
     "tests/contracts/20261201182712_kinnso_district_case_binding.sql": "supabase/migrations/20261201182712_kinnso_district_case_binding.sql",
-    "tests/contracts/20261210195059_kinnso_district_field_decisions.sql": "supabase/migrations/20261210195059_kinnso_district_field_decisions.sql"
+    "tests/contracts/20261210195059_kinnso_district_field_decisions.sql": "supabase/migrations/20261210195059_kinnso_district_field_decisions.sql",
+    "tests/contracts/20261211211838_replay_attested_guide_publication.sql": "supabase/migrations/20261211211838_replay_attested_guide_publication.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",

@@ -45,6 +45,15 @@ test('creator drafts persist with atomic revision and request replay; published 
   const published = await rpc(a, 'publish_kinnso_guide_draft', pubArgs);
   assert.equal(published.draft.revision, 3); assert.equal(published.snapshot.kind, 'itinerary'); assert.equal(published.snapshot.version, 1);
   assert.deepEqual(await rpc(a, 'publish_kinnso_guide_draft', pubArgs), published);
+  const newerDraft = await rpc(a, 'save_kinnso_guide_draft', {
+   ...args, p_expected_revision: published.draft.revision, p_request_id: randomUUID(), p_payload: {...input, title:'Later draft'},
+  });
+  assert.deepEqual(await rpc(a, 'publish_kinnso_guide_draft', pubArgs), published);
+  assert.equal((await a.client.rpc('publish_kinnso_guide_draft', {...pubArgs,p_request_id:randomUUID()})).error?.message, 'revision_conflict');
+  const afterRetry = await rpc(a, 'get_kinnso_guide_draft', {p_draft_id:id});
+  assert.equal(afterRetry.revision,newerDraft.revision);
+  assert.deepEqual(afterRetry.payload,newerDraft.payload);
+  assert.equal(afterRetry.publishedVersion,published.snapshot.version);
   const trip = await rpc(traveller, 'create_trip_v2', { p_request_id: randomUUID(), p_payload: { title: 'Private traveller copy', timezone: 'Asia/Tokyo', startDate: null } });
   const adopted = await rpc(traveller, 'adopt_guide_to_trip', { p_guide_id: id, p_version: 1, p_trip_id: trip.id, p_expected_revision: 1, p_request_id: randomUUID() });
   const stop = adopted.days[0].stops[0];

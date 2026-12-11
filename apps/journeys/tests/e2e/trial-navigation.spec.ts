@@ -85,6 +85,6 @@ test.describe('creator entry without JavaScript',()=>{
   await page.locator(`main a[href="/${language}/studio"]`).click();
   await expect(page).toHaveURL(new RegExp(`/${language}/sign-in\\?`));
   expect(new URL(page.url()).searchParams.get('next')).toBe(`/${language}/studio`);
-  await expect(page.getByRole('heading',{name:language==='en'?'Sign in to Kinnso':'登入 Kinnso',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:language==='en'?'Sign in to your creator studio':'登入你的創作者工作室',exact:true})).toBeVisible();
  });
 });

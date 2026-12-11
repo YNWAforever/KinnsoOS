@@ -26,8 +26,9 @@ export async function trip(client:SupabaseClient) {
   if (result.error) throw result.error
   return result.data
 }
-export async function guide(client:SupabaseClient, id:string) {
-  const result = await client.from('guides').insert({creator_id:id,creator_name:'Synthetic rights fixture',creator_handle:'synthetic',slug:`synthetic-${randomUUID()}`,title:'Synthetic structured route',summary:'Explicit test fixture, not live content',city:'Kyoto',cover_url:'',status:'published',published_at:new Date().toISOString()}).select('id').single()
+export async function guide(id:string) {
+  if (!created.includes(id)) throw new Error('The guide fixture needs an actor created by this test')
+  const result = await admin.from('guides').insert({creator_id:id,creator_name:'Synthetic rights fixture',creator_handle:'synthetic',slug:`synthetic-${randomUUID()}`,title:'Synthetic structured route',summary:'Explicit test fixture, not live content',city:'Kyoto',cover_url:'',status:'published',published_at:new Date().toISOString()}).select('id').single()
   if (result.error) throw result.error
   return result.data.id as string
 }

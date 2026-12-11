@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { transform } from 'esbuild';
+import { migrationUrl } from './packaged-source.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const actor = '11111111-1111-4111-8111-111111111111';
@@ -25,7 +26,7 @@ test('avatar paths are actor-bound, WebP-only and resolve through the public sto
 });
 
 test('the avatar migration stores only a path and keeps uploads out of direct caller URLs', async () => {
-  const sql = await readFile(new URL('../../../supabase/migrations/20261117160000_creator_avatar.sql', import.meta.url), 'utf8');
+  const sql = await readFile(migrationUrl('20261117160000_creator_avatar.sql', import.meta.url), 'utf8');
   assert.match(sql, /kinnso-creator-avatars/);
   assert.match(sql, /avatar_path text/);
   assert.match(sql, /v_path !~ \('\^' \|\| actor::text \|\| '\/\[0-9a-f-\]\{36\}\\\.webp\$'\)/);

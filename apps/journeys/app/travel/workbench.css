@@ -2806,6 +2806,7 @@ body:has(.k-app) {
   .k-bottom-nav a {
     display: flex;
     flex: 1;
+    min-width: 0;
     min-height: 48px;
     flex-direction: column;
     align-items: center;
@@ -2813,6 +2814,11 @@ body:has(.k-app) {
     gap: 3px;
     color: #68775e;
     font-size: 0.75rem;
+  }
+  .k-bottom-nav a > span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
   .k-bottom-nav a.active {
     color: var(--k-orange);
