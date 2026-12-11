@@ -55,6 +55,7 @@ test('guest home has one clear entry point and no demo or workroom scaffolding',
   assert.match(html,/action="\/en\/explore"/);
   assert.match(html,/Become a creator/);
   assert.match(html,/Sign in to plan/);
+  assert.match(html,/href="\/en\/workroom\/plan">Plan with Studio/);
   assert.match(html,/k-home-guide-skeleton/);
   assert.doesNotMatch(html,/[Oo]pen explicit demo/);
   assert.doesNotMatch(html,/Demoo?|Task templates|All traveller tasks|All creator tasks|All merchant tasks/);
@@ -67,6 +68,7 @@ test('signed-in home greets the account and exposes only role-appropriate worksp
   const creator=home.renderHome(actor);
   assert.match(creator,/Welcome back, Mei Lin\./);
   assert.match(creator,/Creator studio/);
+  assert.match(creator,/href="\/en\/workroom\/plan">Plan with Studio/);
   assert.doesNotMatch(creator,/Merchant dashboard|Operations/);
   assert.doesNotMatch(creator,/[Oo]pen explicit demo|Task templates/);
   const traveller=home.renderHome({...actor,roles:['traveller']});

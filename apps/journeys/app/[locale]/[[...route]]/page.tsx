@@ -97,6 +97,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return guidePageMetadata(published,locale);
   }
   if(!['en','zh-HK'].includes(locale))notFound();
+  if(route.join('/')==='workroom/plan'){
+    return {title:locale==='en'?'Plan with Studio':'用 Studio 規劃行程',robots:{index:false,follow:false}};
+  }
   const entryMetadata=route[0]!=='demo'?publicEntryMetadata(route.join('/'),locale as 'en'|'zh-HK'):null;
   if(entryMetadata)return entryMetadata;
   const guide = route[0]==='demo'&&route[1]==='g'?fixtures.find(g=>g.slug===route[2]):undefined;
@@ -213,6 +216,7 @@ export default async function Page({ params,searchParams }: Props) {
     !["en", "zh-HK"].includes(locale) ||
     (!["library", "workspace", "admin"].includes(path) &&
       !isKnownRoute(path) && !(!demo && path === "pilot") && !(route[0]==='g'&&route.length===2&&!demo&&(/^g\/[0-9a-f-]{36}$/i.test(path)||isGuideSlug(route[1])))) ||
+    (demo && path === 'workroom/plan') ||
     path.startsWith("legacy/")
   )
     notFound();

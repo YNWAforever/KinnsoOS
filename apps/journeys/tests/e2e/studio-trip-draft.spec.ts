@@ -2,6 +2,7 @@ import {test,expect,type Page} from '@playwright/test';
 
 async function openPlanner(page:Page,locale='en'){
  await page.goto('/'+locale);
+ await page.getByRole('link',{name:locale==='en'?'Plan with Studio':'用 Studio 規劃行程',exact:true}).click();
  await page.getByRole('textbox',{name:locale==='en'?'What would you like to work on?':'想去哪裏、寫甚麼，或讓旅客找到你的店？'}).fill(locale==='en'?'Plan my trip PRIVATE_PLANNING_REQUEST':'規劃行程 PRIVATE_PLANNING_REQUEST');
  await page.getByRole('button',{name:locale==='en'?'Start a conversation':'開始聊聊'}).click();
  await page.getByRole('button',{name:locale==='en'?'Review brief':'檢視 brief',exact:true}).click();

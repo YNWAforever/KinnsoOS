@@ -94,10 +94,13 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
           <label>{t('City, country or interest','城市、國家或興趣')}<input name="q" maxLength={120} placeholder={t('Search by city, country or interest…','搜尋城市、國家或興趣…')}/></label>
           <button className="k-btn primary">{t('Find guides','尋找攻略')}</button>
         </form>
-        {!actor&&<div className="k-home-cta-row">
-          <Link className="k-text-btn" href={href('for-creators')}>{t('Become a creator','成為創作者')}<Icon name="arrow" size={14}/></Link>
-          <Link className="k-text-btn" href={href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{t('Sign in to plan','登入後規劃行程')}<Icon name="arrow" size={14}/></Link>
-        </div>}
+        <div className="k-home-cta-row">
+          <Link className="k-text-btn" href={href('workroom/plan')}>{t('Plan with Studio','用 Studio 規劃行程')}<Icon name="arrow" size={14}/></Link>
+          {!actor&&<>
+            <Link className="k-text-btn" href={href('for-creators')}>{t('Become a creator','成為創作者')}<Icon name="arrow" size={14}/></Link>
+            <Link className="k-text-btn" href={href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{t('Sign in to plan','登入後規劃行程')}<Icon name="arrow" size={14}/></Link>
+          </>}
+        </div>
       </div>
       <div className="k-home-aside">
         {latest?<Link className="k-home-continue" href={href('trips/'+latest.id)}>

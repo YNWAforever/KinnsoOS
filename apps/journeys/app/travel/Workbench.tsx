@@ -70,6 +70,7 @@ const CreatorWorkspace = dynamic(
   () => import('./CreatorWorkspace').then(mod => mod.CreatorWorkspace),
   {loading: RoleWorkspaceLoading},
 );
+const StudioPlanner = dynamic(() => import('../workroom/ConversationHome').then(mod => mod.ConversationHome), {loading: RoleWorkspaceLoading});
 const WorkroomShell = dynamic(() => import('../workroom/WorkroomShell').then(mod => mod.WorkroomShell), {loading: RoleWorkspaceLoading});
 const SpacesApp = dynamic(() => import('../workroom/SpacesApp').then(mod => mod.SpacesApp), {loading: RoleWorkspaceLoading});
 const CreatorMissionsWorkspace = dynamic(() => import('./CreatorMissionsWorkspace').then(mod => mod.CreatorMissionsWorkspace), {loading: RoleWorkspaceLoading});
@@ -676,6 +677,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;

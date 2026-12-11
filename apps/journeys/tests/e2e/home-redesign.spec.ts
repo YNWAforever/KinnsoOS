@@ -10,6 +10,7 @@ for(const locale of ['en','zh-HK'] as const){
     hero:zh?'跟著熟悉當地的人旅行。':'Travel with someone who knows the place.',
     search:zh?'城市、國家或興趣':'City, country or interest',
     find:zh?'尋找攻略':'Find guides',
+    plan:zh?'用 Studio 規劃行程':'Plan with Studio',
     signIn:zh?'登入':'Sign in',
     empty:zh?'暫未有已發布攻略。':'No published guides yet.',
     requests:zh?'預訂':'Requests',
@@ -21,6 +22,7 @@ for(const locale of ['en','zh-HK'] as const){
     await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.getByLabel(copy.search,{exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:copy.find,exact:true})).toBeVisible();
+    await expect(page.getByRole('link',{name:copy.plan,exact:true})).toHaveAttribute('href','/'+locale+'/workroom/plan');
     await expect(page.getByRole('link',{name:copy.signIn,exact:true})).toBeVisible();
     await expect(page.getByText(copy.empty,{exact:true})).toBeVisible();
     await expect(page.locator('.k-mode')).toHaveCount(0);
