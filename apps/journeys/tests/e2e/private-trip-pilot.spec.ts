@@ -1,3 +1,4 @@
+import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
 import {test,expect,type Page,type Browser,type BrowserContext} from '@playwright/test';
 import {createClient} from '@supabase/supabase-js';
 import {randomUUID} from 'node:crypto';
@@ -59,6 +60,7 @@ async function creatorGuide(index:number){
  await expect(editor.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
  const published=authorPage.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/publish')&&response.request().method()==='POST');
  await editor.getByRole('button',{name:'Publish structured version',exact:true}).click();
+ await attestOriginalFixtureDraft(authorPage);
  await editor.getByLabel('I reviewed this content and have permission to use every included item.',{exact:true}).check();
  await editor.getByRole('button',{name:'Confirm publication now',exact:true}).click();
  const response=await published;expect(response.status()).toBe(200);

@@ -79,7 +79,7 @@ async function setup() {
   checked(await admin.from('creators').update({status: 'active', display_name: 'Synthetic lab author', handle: 'synthetic-lab-'+user.id, public_profile: {languages: ['en']}}).eq('id', user.id));
   actor = createClient(target.apiOrigin, process.env.SUPABASE_ANON_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
   checked(await actor.auth.signInWithPassword({email, password}));
-  const guide = checked(await actor.from('guides').insert({creator_id: user.id, creator_name: 'Synthetic lab author',
+  const guide = checked(await admin.from('guides').insert({creator_id: user.id, creator_name: 'Synthetic lab author',
     creator_handle: 'synthetic', slug: 'synthetic-lab-'+randomUUID(), title: 'Synthetic mobile lab guide',
     summary: 'One explicitly authored day for isolated performance measurements.', cover_url: '', city: 'Kyoto',
     status: 'published', published_at: new Date().toISOString()}).select('id').single());

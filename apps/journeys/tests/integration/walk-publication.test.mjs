@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {admin, anonymous, fixture} from './local-fixtures.mjs';
+import { attestFixtureDraft,admin, anonymous, fixture} from './local-fixtures.mjs';
 import {enabledPilotPlan} from '../../lib/walks/plans.ts';
 import {readPilotWalk, readWalkForDestination} from '../../lib/walks/published-walk.ts';
 
@@ -33,6 +33,7 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} operations approval publ
     const stops = plan.stops.map(({name, detail}) => ({title:name, description:detail, placeId:null, startMinuteOfDay:null, durationMinutes:null}));
     const payload = { title:`Synthetic ${locale} walk`, city:'Synthetic', summary:'Synthetic local verification', content:{days:[{offset:0,title:'Walk',stops}]}};
     const draft = await command('save_kinnso_guide_draft', {p_draft_id:guideId, p_expected_revision:0, p_request_id:randomUUID(), p_payload:payload});
+    await attestFixtureDraft(client,guideId,draft.revision);
     const first = await command('publish_kinnso_guide_draft', {p_draft_id:guideId, p_expected_revision:draft.revision, p_request_id:randomUUID()});
 
     assert.equal((await ok(anonymous.rpc('get_kinnso_walk_publication',{p_walk_id:walkId}))), null);
@@ -79,6 +80,7 @@ for (const locale of ['zh-hk','zh-tw']) test(`${locale} operations approval publ
     stops.reverse();
     stops[0].description = 'Use the marked side entrance.';
     const edit = await command('save_kinnso_guide_draft', {p_draft_id:guideId, p_expected_revision:first.draft.revision, p_request_id:randomUUID(), p_payload:payload});
+    await attestFixtureDraft(client,guideId,edit.revision);
     const second = await command('publish_kinnso_guide_draft', {p_draft_id:guideId, p_expected_revision:edit.revision, p_request_id:randomUUID()});
     assert.equal(second.snapshot.version, first.snapshot.version + 1);
     assert.equal((await ok(anonymous.rpc('get_kinnso_walk_publication',{p_walk_id:walkId}))), null);

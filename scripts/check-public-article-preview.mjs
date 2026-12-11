@@ -40,7 +40,7 @@ const output=path.join(root,'.local-private/single-origin/articles-preview');awa
 const checks=[];
 try{
  let ready=false;for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error('Preview exited');try{const r=await fetch(appOrigin+'/robots.txt');if(r.ok){ready=true;break;}}catch{/* preview not ready */ }await new Promise(r=>setTimeout(r,250));}assert.ok(ready,'Preview did not start');
- browser=await chromium.launch({headless:true});
+ browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
  for(const viewport of [{width:390,height:844},{width:1280,height:900}])for(const javaScriptEnabled of [false,true]){
   const context=await browser.newContext({javaScriptEnabled,viewport}),page=await context.newPage();
   for(const locale of locales){

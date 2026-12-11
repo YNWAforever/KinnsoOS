@@ -1,3 +1,4 @@
+import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
 import { test, expect, type Page } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +27,7 @@ async function completeManualOnboarding(page: Page) {
  await expect(page.getByRole('link', { name: 'Create guide', exact: true })).toBeVisible();
 }
 async function confirmGuidePublication(page: Page) {
+ await attestOriginalFixtureDraft(page);
  await page.getByLabel('I reviewed this content and have permission to use every included item.', { exact: true }).check();
  await page.getByRole('button', { name: 'Confirm publication now', exact: true }).click();
 }
