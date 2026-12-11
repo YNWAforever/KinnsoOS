@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   workspace-fixtures:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Dependency setup and both browser suites share this job budget.
     timeout-minutes: 15
     defaults:
@@ -42,7 +42,7 @@ jobs:
             apps/journeys/evidence/public-entry-browser/
             apps/journeys/evidence/ci/browser-mirror.json
   studio-planning:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
@@ -125,7 +125,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apps/journeys
@@ -189,7 +189,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
