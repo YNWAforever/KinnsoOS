@@ -52,18 +52,23 @@ test.beforeAll(async()=>{
 
 for(const locale of ['en','zh-HK']){
  const label=(en:string,zh:string)=>locale==='en'?en:zh;
+ const walkDestination={slug:label('taipei','hong-kong'),name:label('Taipei','香港')};
  async function fixture(page:import('@playwright/test').Page,save?:(body:any)=>Promise<any>,historyFixture=false,isNew=false,prehydration=false){
   let draft={id,revision:1,publishedVersion:0,sourceChanged:false,status:'draft',payload:{title:'Saved authored title',city:'Kyoto',summary:'Authored summary',content:{days:[]}}};
   const commands:any[]=[];
   await page.route('**/*',async route=>{
    if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<div id="root"></div><script>window.nativeHistory={push:history.pushState.bind(history),replace:history.replaceState.bind(history)};if(location.hash==="#prehydration"){history.replaceState(null,"","/'+locale+'/studio/guides");history.pushState(null,"","/'+locale+'/studio/guides/'+id+'/edit");}</script><script src="/fixture.js"></script>'});
-   if(new URL(route.request().url()).pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
-   if(new URL(route.request().url()).pathname.startsWith('/api/creator/guides/')){
+   const {pathname}=new URL(route.request().url());
+   if(pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
+   if(pathname==='/api/creator/destinations'&&route.request().method()==='GET'){
+    return route.fulfill({json:{ok:true,data:{destinations:[walkDestination]}}});
+   }
+   if(pathname.startsWith('/api/creator/guides/')){
     if(route.request().method()==='PUT'){
      const body=route.request().postDataJSON();commands.push(body);
      const error=await save?.(body);
      if(error)return route.fulfill({status:503,json:error});
-     draft={...draft,id:new URL(route.request().url()).pathname.split('/').at(-1)!,revision:draft.revision+1,payload:body.payload};
+     draft={...draft,id:pathname.split('/').at(-1)!,revision:draft.revision+1,payload:body.payload};
     }
     return route.fulfill({json:{ok:true,data:draft}});
    }
@@ -93,7 +98,8 @@ for(const locale of ['en','zh-HK']){
    await page.addStyleTag({path:fileURLToPath(new URL('../../app/'+file,import.meta.url))});
   }
   await h.title.fill(label('A morning in Xinyi','西九海濱散步'));
-  await page.getByLabel(label('Destination','目的地'),{exact:true}).fill(label('Taipei','香港'));
+  await page.getByRole('textbox',{name:label('Destination','目的地'),exact:true}).fill(walkDestination.name);
+  await page.getByRole('group',{name:label('Destination walk','目的地路線')}).getByRole('combobox').selectOption(walkDestination.slug);
   const titles=page.getByLabel(label('Stop title','站點名稱'),{exact:true});
   const notes=page.getByLabel(label('Public description','公開描述'),{exact:true});
   const names=locale==='en'?['City Hall Station','Xinyi shopping district','Taipei 101']:['M+ 博物館','藝術公園','香港故宮文化博物館'];
@@ -105,6 +111,7 @@ for(const locale of ['en','zh-HK']){
   const saveDraft = page.getByRole('button',{name:label('Save draft','保存草稿'),exact:true});
   await saveDraft.click();
   await expect.poll(()=>h.commands.length).toBe(1);
+  expect(h.commands[0].payload.destinationSlug).toBe(walkDestination.slug);
   const firstIds = h.commands[0].payload.content.days[0].stops.map((stop:{walkStopId:string})=>stop.walkStopId);
   expect(new Set(firstIds).size).toBe(3);
   for (const id of firstIds) expect(id).toMatch(/^[0-9a-f-]{36}$/);
