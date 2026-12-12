@@ -221,5 +221,40 @@ begin
   result:=public.kinnso_sme_inbox(b,n);
   if jsonb_array_length(result->'receipts')<>1 or (result#>>'{receipts,0,id}')::uuid is distinct from receipt
     then raise exception 'branch reactivation restored retired references'; end if;
+
+  -- One used receipt, one explicit revocation, and three active codes.
+  -- This transaction cannot naturally change xmin across commits, so vary
+  -- just one stored branch stamp while keeping both destination names equal.
+  company_id:=(public.kinnso_sme_issue(b,sb,n,null,repeat('3',64))->>'id')::uuid;
+  perform public.kinnso_sme_manage(b,n,'revoke',company_id);
+  grant_id:=(public.kinnso_sme_issue(b,sb,n,foreign_branch,repeat('4',64))->>'id')::uuid;
+  perform public.kinnso_sme_issue(b,sb,n,null,repeat('5',64));
+  perform public.kinnso_sme_issue(b,sb,n,foreign_branch,repeat('6',64));
+  update kinnso_internal.sme_handoffs set branch_version='stale-fixture' where id=grant_id;
+  begin perform public.kinnso_sme_preview(repeat('4',64)); raise exception 'stale branch stamp preview';
+  exception when raise_exception then if sqlerrm<>'forbidden' then raise; end if; end;
+  result:=public.kinnso_sme_inbox(b,n);
+  if result->'branches' is distinct from jsonb_build_array(jsonb_build_object('id',foreign_branch,'name','Other'))
+    or jsonb_array_length(result->'codes')<>4
+    or exists(select from jsonb_array_elements(result->'codes') c where c->>'id'=grant_id::text
+      or c-array['id','branchId','branchName','createdAt','expiresAt','revokedAt','usedAt']<>'{}'::jsonb)
+    then raise exception 'stale branch code or private fields listed'; end if;
+  perform public.kinnso_sme_issue(b,sb,n,null,repeat('7',64));
+  begin perform public.kinnso_sme_issue(b,sb,n,null,repeat('8',64)); raise exception 'active quota bypassed';
+  exception when raise_exception then if sqlerrm<>'sme_limit' then raise; end if; end;
+
+  -- An unrelated profile edit bumps updated_at without changing the display
+  -- name. Issue before reading the inbox to check quota independently.
+  update public.merchant_profiles set contact_name='Edited' where id=n;
+  grant_id:=(public.kinnso_sme_issue(b,sb,n,foreign_branch,repeat('8',64))->>'id')::uuid;
+  result:=public.kinnso_sme_inbox(b,n);
+  if jsonb_array_length(result->'codes')<>3
+    or not exists(select from jsonb_array_elements(result->'codes') c where c->>'id'=grant_id::text
+      and c->>'usedAt' is null and c->>'revokedAt' is null)
+    or not exists(select from jsonb_array_elements(result->'codes') c where c->>'id'=company_id::text
+      and c->>'revokedAt' is not null)
+    or not exists(select from jsonb_array_elements(result->'codes') c where c->>'usedAt' is not null)
+    or (result#>>'{receipts,0,id}')::uuid is distinct from receipt
+    then raise exception 'profile change left stale codes or lost private history'; end if;
 end $$;
 rollback;

@@ -170,8 +170,17 @@ begin
 
   t:=clock_timestamp();
   perform kinnso_internal.sme_handoff_prune(t);
-  if (select count(*) from kinnso_internal.sme_handoffs where owner_id=p_actor
-      and revoked_at is null and used_at is null and expires_at>t)>=3
+  -- Only currently usable destinations occupy an active slot. Every issue
+  -- still counts toward the rolling daily limit, including invalidated ones.
+  if (select count(*) from kinnso_internal.sme_handoffs h
+      join public.merchant_profiles m on m.id=h.merchant_id and m.user_id=h.owner_id and m.status='active'
+      where h.owner_id=p_actor and h.revoked_at is null and h.used_at is null and h.expires_at>t
+        and h.company_name=m.company_name and h.profile_version=m.updated_at
+        and (h.branch_id is null or exists (
+          select from kinnso_internal.merchant_branches b
+          where b.id=h.branch_id and b.merchant_id=h.merchant_id and b.active
+            and b.name=h.branch_name and b.xmin::text=h.branch_version
+        )))>=3
     or (select count(*) from kinnso_internal.sme_handoffs where owner_id=p_actor
       and created_at>t-interval '24 hours')>=10
     then raise exception 'sme_limit'; end if;
@@ -247,18 +256,27 @@ begin
   t:=clock_timestamp();
   perform kinnso_internal.sme_handoff_prune(t);
   with branches as (
-    select id,name from kinnso_internal.merchant_branches where merchant_id=p_merchant and active for share
+    select id,name,xmin::text as stamp from kinnso_internal.merchant_branches
+    where merchant_id=p_merchant and active for share
   ), owned as (
     select h.* from kinnso_internal.sme_handoffs h where h.owner_id=p_actor and h.merchant_id=p_merchant
       and (h.branch_id is null or exists(select from branches b where b.id=h.branch_id))
   )
   select jsonb_build_object('actorId',p_actor,'merchantId',p_merchant,'companyName',dest.company,
     'enabled',exists(select from kinnso_internal.runtime_flags where flag='sme_owner_handoff' and enabled),
-    'branches',coalesce((select jsonb_agg(b order by b.name,b.id) from branches b),'[]'::jsonb),
+    'branches',coalesce((select jsonb_agg(jsonb_build_object('id',b.id,'name',b.name) order by b.name,b.id)
+      from branches b),'[]'::jsonb),
     'codes',coalesce((select jsonb_agg(c order by c."createdAt" desc,c.id) from (
       select id,branch_id as "branchId",branch_name as "branchName",created_at as "createdAt",
         expires_at as "expiresAt",revoked_at as "revokedAt",used_at as "usedAt"
-      from owned where created_at>t-interval '24 hours'
+      from owned h where h.created_at>t-interval '24 hours'
+        -- Keep history, but never present a stale destination as copyable.
+        and (h.revoked_at is not null or h.used_at is not null or (
+          h.company_name=dest.company and h.profile_version=dest.profile_stamp
+          and (h.branch_id is null or exists (
+            select from branches b where b.id=h.branch_id and b.name=h.branch_name and b.stamp=h.branch_version
+          ))
+        ))
     ) c),'[]'::jsonb),
     'receipts',coalesce((select jsonb_agg(r order by r."receivedAt" desc,r.id) from (
       select receipt_id as id,branch_id as "branchId",branch_name as "branchName",used_at as "receivedAt",
