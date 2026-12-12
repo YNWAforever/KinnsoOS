@@ -180,6 +180,7 @@ const messages: Messages = {
     publish: 'プロフィールを公開',
     saving: '公開中…',
     invalid: '公開する前に強調された項目を修正してください。',
+    publishFailed: 'プロフィールの公開を確認できませんでした。もう一度お試しください。',
     readBackHeading: 'プロフィールが公開されました',
     readBackIntro: '公開されたクリエイターDNAはこちらです。',
     enterStudio: 'クリエイタースタジオへ',

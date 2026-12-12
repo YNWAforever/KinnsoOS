@@ -180,6 +180,7 @@ const messages: Messages = {
     publish: '發佈檔案',
     saving: '發佈中…',
     invalid: '請先修正標示的欄位再發佈。',
+    publishFailed: '未能確認你的檔案已發佈，請再試一次。',
     readBackHeading: '你的檔案已上線',
     readBackIntro: '以下是你已發佈的創作者 DNA。',
     enterStudio: '前往創作者工作室',
