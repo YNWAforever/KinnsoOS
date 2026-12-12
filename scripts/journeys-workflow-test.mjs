@@ -47,7 +47,7 @@ test('operations release assessment is required after collection and retains evi
 });
 
 test('every owned browser job prepares its mirror before the unchanged complete dependency installer',()=>{
- for(const name of ['workspace-fixtures','connected','auth-mailbox','operations-performance']){
+ for(const name of ['workspace-fixtures','studio-planning','connected','auth-mailbox','operations-performance']){
   const job=workflow.split('  '+name+':')[1]?.split(/\n {2}[a-z][a-z-]*:/)[0];
   assert.ok(job,'browser job must exist: '+name);
   const installer=job.indexOf('npm exec playwright install -- --with-deps chromium');
@@ -58,4 +58,9 @@ test('every owned browser job prepares its mirror before the unchanged complete 
  }
  assert.match(workflow.split('  workspace-fixtures:')[1].split('  studio-planning:')[0],/timeout-minutes: 15/);
  assert.match(workflow.split('  operations-performance:')[1],/timeout-minutes: 45/);
+});
+
+test('the editorial browser job uses the scoped installer and its locked Playwright version',async()=>{
+ const rootWorkflow=await readFile(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
+ assert.match(rootWorkflow,/KINNSO_CI_RUNNER_ENVIRONMENT:[^\n]*runner\.environment[^\n]*\n\s*run: node apps\/journeys\/scripts\/ci-browser-mirror\.mjs -- pnpm --filter @kinnso\/e2e e2e:install/);
 });
