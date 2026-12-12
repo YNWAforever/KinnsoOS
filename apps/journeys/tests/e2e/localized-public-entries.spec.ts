@@ -8,6 +8,35 @@ const languages = [
   {locale:'zh-tw', name:'繁體中文（台灣）', contact:'聯絡我們', script:/[\u3400-\u9fff]/},
 ];
 
+test('a public planner question typed before hydration reaches the submit handler intact', async ({page}) => {
+  let allowScripts!: () => void;
+  const scriptsReady = new Promise<void>(resolve => { allowScripts = resolve; });
+  const navigations: string[] = [];
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url());
+  });
+  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async route => {
+    await scriptsReady;
+    await route.continue();
+  });
+  try {
+    await page.goto('/zh-cn/agent', {waitUntil:'commit'});
+    const field = page.getByRole('textbox', {name:/问题/});
+    const submit = page.locator('form').filter({has:field}).getByRole('button');
+    const question = '想去京都旅行，有什么攻略？';
+    await field.fill(question);
+    await expect(submit).toBeDisabled();
+    allowScripts();
+    await expect(submit).toBeEnabled({timeout:20000});
+    await expect(field).toHaveValue(question);
+    await submit.click();
+    await expect(page.locator('#public-planner-status q')).toHaveText(question);
+    expect(navigations.map(url => new URL(url).pathname + new URL(url).search)).toEqual(['/zh-cn/agent']);
+  } finally {
+    allowScripts();
+  }
+});
+
 for (const language of languages) {
   test('public translations can be read from the homepage and merchant alias: '+language.locale, async ({page}) => {
     const {locale, name, contact, script} = language;

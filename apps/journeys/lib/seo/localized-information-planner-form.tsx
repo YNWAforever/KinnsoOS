@@ -1,30 +1,35 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { PublicLanguage } from './public-language';
 import { matchPlannerGuides, type PlannerCatalogue } from './localized-information-planner-match';
 
 type Labels = typeof import('./localized-information-copy.json')['en']['agent'];
 
+// The field is usable in server HTML. Enable submission once React owns the form.
+const subscribeToHydration = () => () => {};
+const onClient = () => true;
+const onServer = () => false;
+
 export function PublicPlannerForm({ locale, catalogue, labels }: {
   locale: PublicLanguage; catalogue: PlannerCatalogue; labels: Labels;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const [draft, setDraft] = useState('');
+  const canSubmit = useSyncExternalStore(subscribeToHydration, onClient, onServer);
   const [question, setQuestion] = useState('');
   const [invalid, setInvalid] = useState(false);
   const answer = useMemo(() => matchPlannerGuides(question, locale, catalogue.guides), [question, locale, catalogue.guides]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = draft.trim();
+    const text = input.current?.value.trim() ?? '';
     setInvalid(!text || text.length > 200);
     setQuestion(text && text.length <= 200 ? text : '');
   }
 
   function nextQuestion() {
-    setDraft('');
+    if (input.current) input.current.value = '';
     setQuestion('');
     setInvalid(false);
     input.current?.focus();
@@ -45,9 +50,9 @@ export function PublicPlannerForm({ locale, catalogue, labels }: {
         {/* Deliberately unnamed: even a native form submission before hydration
             cannot serialize the question into navigation or a request body. */}
         <textarea ref={input} id="public-travel-question" rows={3} maxLength={200} required
-          value={draft} onChange={event => setDraft(event.currentTarget.value)} placeholder={labels.placeholder}
+          placeholder={labels.placeholder}
           aria-invalid={invalid || undefined} aria-describedby={invalid ? 'public-planner-status' : undefined} />
-        <button className="k-btn primary" type="submit">{labels.send}</button>
+        <button className="k-btn primary" type="submit" disabled={!canSubmit}>{labels.send}</button>
       </form>
       <div id="public-planner-status" role="status" aria-live="polite" aria-atomic="true">
         {question && <p>{labels.reply} · <q>{question}</q></p>}
