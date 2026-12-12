@@ -279,6 +279,8 @@ export function Workbench({
   publicGuide = null,
   publicCreator = null,
   publicArticle = null,
+  publicEntryContent,
+  publicEntryLanguages,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
@@ -291,6 +293,8 @@ export function Workbench({
   publicGuide?:PublicGuide|null;
   publicCreator?:PublicCreator|null;
   publicArticle?:PublicArticle|null;
+  publicEntryContent?:ReactNode;
+  publicEntryLanguages?:ReactNode;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
@@ -840,7 +844,7 @@ export function Workbench({
               </button>
             </Empty>
           ) : (
-            content
+            <>{content}{publicEntryContent}</>
           )}
         </main>
         <footer className="k-footer">
@@ -858,6 +862,7 @@ export function Workbench({
               {t("Credits & source", "來源及授權")}
             </Link>
           </div>
+          {publicEntryLanguages}
         </footer>
         {mode==='connected'&&!path.startsWith('ops')&&<TelemetryConsent enabled={features.telemetry===true} fieldEnabled={features.fieldMetrics===true}/>}
         <nav

@@ -17,7 +17,8 @@
       "codex/phase-b-hps-synthetic-prep-20261027": false,
       "codex/aud-09-10-lint-deps": false,
       "codex/homepage-trip-planning-20261104": false,
-      "codex/single-site-integration-20261212": false
+      "codex/single-site-integration-20261212": false,
+      "codex/localized-legacy-pages": false
     }
   }
 }

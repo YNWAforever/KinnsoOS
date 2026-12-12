@@ -1,0 +1,751 @@
+{
+  "en": {
+    "about": {
+      "metaTitle": "About KINNSO",
+      "title": "A creator-first travel & lifestyle community.",
+      "intro": "KINNSO helps travel and lifestyle creators turn real expertise into published guides, brand missions, and affiliate earnings — with the tools and the audience to grow.",
+      "missionHeading": "What we do",
+      "missionBody": "We connect creators with merchants and travellers across Hong Kong, Taipei, Tokyo and beyond. Creators publish guides, join brand missions, and earn through affiliate offers; merchants reach trusted local voices.",
+      "creatorsHeading": "For creators",
+      "creatorsBody": "Build a public profile, publish guides, and join real missions and affiliate offers — paid honestly, with no fabricated metrics.",
+      "merchantsHeading": "For merchants",
+      "merchantsBody": "Post a mission, work with vetted creators, and track participation through a transparent pipeline.",
+      "ctaHeading": "Want to create with KINNSO?",
+      "ctaBody": "Apply as a creator and start building your profile today.",
+      "ctaButton": "Apply as a creator"
+    },
+    "contact": {
+      "metaTitle": "Contact KINNSO",
+      "title": "Get in touch.",
+      "intro": "Questions, partnerships, or press? Email us and we’ll get back to you.",
+      "emailLabel": "Email",
+      "emailCta": "Email us",
+      "responseNote": "We typically reply within a few business days."
+    },
+    "for-creators": {
+      "metaTitle": "Become a KINNSO travel creator",
+      "title": "Turn your travel taste into income",
+      "intro": "Publish the guides you already give friends, run real brand missions, and earn from the places you genuinely recommend.",
+      "primaryAction": "Apply as a creator",
+      "secondaryAction": "See creator guides",
+      "howHeading": "How it works",
+      "steps": [
+        {
+          "heading": "Publish guides",
+          "body": "Turn your favourite city into a guide travellers actually use — your voice, your picks."
+        },
+        {
+          "heading": "Run missions",
+          "body": "Take on briefs from vetted brands that fit your niche. No spray-and-pray sponsorships."
+        },
+        {
+          "heading": "Earnings",
+          "body": "Payouts, commission and history."
+        }
+      ],
+      "whyHeading": "Why creators choose KINNSO",
+      "benefits": [
+        "You keep your voice — merchants brief you, they don’t script you.",
+        "Transparent payouts with a real ledger, not a black box."
+      ]
+    },
+    "for-business": {
+      "metaTitle": "Work with vetted travel creators — KINNSO for merchants",
+      "title": "Reach travellers through creators they trust",
+      "intro": "Brief vetted travel creators, pay on published results, and turn their genuine recommendations into your next customers.",
+      "primaryAction": "Post a mission",
+      "secondaryAction": "Talk to us",
+      "howHeading": "Launch a campaign in three steps",
+      "steps": [
+        {
+          "heading": "Post a brief",
+          "body": "Describe the mission, target cities and payout — it takes minutes."
+        },
+        {
+          "heading": "Creators apply",
+          "body": "Vetted creators who fit your brand pick up the brief and produce real content."
+        },
+        {
+          "heading": "Your missions",
+          "body": "Review applicants, submissions, and settlement status."
+        }
+      ],
+      "whyHeading": "Why merchants choose KINNSO",
+      "benefits": [
+        "Creators are vetted with real audience data, not follower counts.",
+        "You approve work before you pay — no surprises."
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "Creator Terms",
+      "title": "Creator Terms (MVP draft)",
+      "draftNotice": "This is an early draft of our creator terms for KINNSO’s soft launch. It is written in plain language, is not a final legal contract, and may change. We’ll notify creators of material updates.",
+      "back": "Back to home"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI Agent",
+      "title": "Your travel agent, grounded in real creator guides",
+      "intro": "Ask about a destination or an activity. This planner recommends guides using only published KINNSO sources. Open a guide to read its route and recommendations.",
+      "question": "Your travel question",
+      "results": "Guides that match your question",
+      "places": "Guides for the places in your question",
+      "reply": "Planner response",
+      "noMatch": "No guide in this selection matched your question. Try another city, neighbourhood, or activity, or browse all published guides.",
+      "invalid": "Enter one travel question of up to 200 characters.",
+      "unavailable": "The guide catalogue could not be loaded. Reload the planner to try again.",
+      "next": "Ask another question",
+      "placeholder": "Ask about a destination, dates, or style of trip...",
+      "send": "Send",
+      "taskPreview": "",
+      "retry": "Reload planner",
+      "noScript": "Enable JavaScript to ask a question here, or browse the published guides.",
+      "browse": "See creator guides"
+    },
+    "workspace": {
+      "languageName": "English",
+      "commerceNotice": "Booking, payments and automatic payouts are not available here."
+    }
+  },
+  "zh-HK": {
+    "about": {
+      "metaTitle": "關於 KINNSO",
+      "title": "以創作者為先的旅遊與生活方式社群。",
+      "intro": "KINNSO 協助旅遊與生活方式創作者，把真實的專業知識化為已發佈的指南、品牌任務及聯盟收益，並提供成長所需的工具與受眾。",
+      "missionHeading": "我們做甚麼",
+      "missionBody": "我們連結香港、台北、東京等地的創作者、商家與旅客。創作者發佈指南、參與品牌任務，並透過聯盟優惠賺取收益；商家則接觸值得信賴的本地聲音。",
+      "creatorsHeading": "給創作者",
+      "creatorsBody": "建立公開檔案、發佈指南，並參與真實的任務與聯盟優惠——誠實付酬，沒有虛構數據。",
+      "merchantsHeading": "給商家",
+      "merchantsBody": "發佈任務，與經過審核的創作者合作，並透過透明的流程追蹤參與情況。",
+      "ctaHeading": "想與 KINNSO 一起創作嗎？",
+      "ctaBody": "申請成為創作者，今天就開始打造你的檔案。",
+      "ctaButton": "申請成為創作者"
+    },
+    "contact": {
+      "metaTitle": "聯絡 KINNSO",
+      "title": "與我們聯絡。",
+      "intro": "有疑問、合作或傳媒查詢？給我們發電郵，我們會盡快回覆。",
+      "emailLabel": "電郵",
+      "emailCta": "發電郵給我們",
+      "responseNote": "我們通常會在數個工作天內回覆。"
+    },
+    "for-creators": {
+      "metaTitle": "成為 KINNSO 旅遊創作者",
+      "title": "將你嘅旅行品味變成收入",
+      "intro": "將你本身會推介畀朋友嘅路線出成攻略，接真實品牌任務，靠你真心推薦嘅地方賺錢。",
+      "primaryAction": "申請成為創作者",
+      "secondaryAction": "睇創作者攻略",
+      "howHeading": "點運作",
+      "steps": [
+        {
+          "heading": "發佈攻略",
+          "body": "將你最熟嘅城市寫成旅人真係用得着嘅攻略——你嘅風格，你嘅私藏。"
+        },
+        {
+          "heading": "接任務",
+          "body": "接啱你定位、經審核品牌嘅brief，唔使亂接廣告。"
+        },
+        {
+          "heading": "收益",
+          "body": "付款、佣金及歷史記錄。"
+        }
+      ],
+      "whyHeading": "點解創作者揀KINNSO",
+      "benefits": [
+        "你保留自己把聲——商戶只會畀brief，唔會寫稿畀你讀。",
+        "透明數簿，每筆收入有紀錄，唔係黑盒。"
+      ]
+    },
+    "for-business": {
+      "metaTitle": "同經審核嘅旅遊創作者合作 — KINNSO 商家專區",
+      "title": "透過旅行者信任嘅創作者接觸佢哋",
+      "intro": "向經審核嘅旅遊創作者發布brief，按已發佈成效付費，將佢哋真心嘅推薦變成你嘅下一批客人。",
+      "primaryAction": "發佈任務",
+      "secondaryAction": "聯絡我哋",
+      "howHeading": "三步啟動推廣活動",
+      "steps": [
+        {
+          "heading": "發佈brief",
+          "body": "描述任務、目標城市同報酬——只需幾分鐘。"
+        },
+        {
+          "heading": "創作者申請",
+          "body": "啱你品牌嘅經審核創作者接單，製作真實內容。"
+        },
+        {
+          "heading": "你嘅任務",
+          "body": "審核申請人、提交內容同結算狀態。"
+        }
+      ],
+      "whyHeading": "點解商家揀KINNSO",
+      "benefits": [
+        "創作者經真實受眾數據審核，唔止睇追蹤人數。",
+        "你可以先審批作品先付款——冇意外。"
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "創作者條款",
+      "title": "創作者條款（MVP 草案）",
+      "draftNotice": "這是 KINNSO 軟啟動階段創作者條款的早期草案。以淺白語言撰寫，並非最終法律合約，內容可能會更改。如有重大更新，我們會通知創作者。",
+      "back": "返回首頁"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI 旅行助理",
+      "title": "你嘅旅行助理，建基於真實創作者攻略",
+      "intro": "想去哪裡，或想做甚麼？此規劃工具只會根據 KINNSO 已發佈的指南作出推介。開啟指南即可閱讀路線及作者的建議。",
+      "question": "你的旅遊問題",
+      "results": "切合你問題的指南",
+      "places": "你提及的地點有哪些指南",
+      "reply": "規劃工具的回覆",
+      "noMatch": "在這批指南中找不到符合你問題的內容。試試另一個城市、地區或活動，或瀏覽所有已發佈指南。",
+      "invalid": "請輸入一個不多於 200 個字元的旅遊問題。",
+      "unavailable": "暫時無法載入指南。請重新載入規劃工具以重試。",
+      "next": "再問一個問題",
+      "placeholder": "講吓你想去邊、幾時去、鍾意點玩……",
+      "send": "傳送",
+      "taskPreview": "",
+      "retry": "重新載入規劃工具",
+      "noScript": "啟用 JavaScript 即可在此提問，你亦可直接瀏覽已發佈指南。",
+      "browse": "睇創作者攻略"
+    },
+    "workspace": {
+      "languageName": "香港繁體中文",
+      "commerceNotice": "本網站目前未提供訂位、付款及自動出款。"
+    }
+  },
+  "ja": {
+    "about": {
+      "metaTitle": "KINNSOについて",
+      "title": "クリエイターを第一に考える旅とライフスタイルのコミュニティ。",
+      "intro": "KINNSOは、旅とライフスタイルのクリエイターが本物の専門知識を、公開ガイド・ブランドミッション・アフィリエイト収益に変えるお手伝いをします。成長に必要なツールとオーディエンスを提供します。",
+      "missionHeading": "私たちの取り組み",
+      "missionBody": "香港、台北、東京をはじめとする各地で、クリエイターと加盟店、旅行者をつなぎます。クリエイターはガイドを公開し、ブランドミッションに参加し、アフィリエイトオファーで収益を得ます。加盟店は信頼される現地の声に届きます。",
+      "creatorsHeading": "クリエイターの方へ",
+      "creatorsBody": "公開プロフィールを作成し、ガイドを公開し、本物のミッションやアフィリエイトオファーに参加しましょう。誇張された数値はなく、誠実に報酬をお支払いします。",
+      "merchantsHeading": "加盟店の方へ",
+      "merchantsBody": "ミッションを投稿し、審査済みのクリエイターと協業し、透明なパイプラインで参加状況を追跡できます。",
+      "ctaHeading": "KINNSOで活動しませんか？",
+      "ctaBody": "クリエイターとして応募し、今日からプロフィールを作り始めましょう。",
+      "ctaButton": "クリエイターとして応募"
+    },
+    "contact": {
+      "metaTitle": "お問い合わせ",
+      "title": "お気軽にご連絡ください。",
+      "intro": "ご質問、提携、取材のご依頼はメールにてご連絡ください。折り返しご返信いたします。",
+      "emailLabel": "メール",
+      "emailCta": "メールで問い合わせる",
+      "responseNote": "通常、数営業日以内にご返信いたします。"
+    },
+    "for-creators": {
+      "metaTitle": "KINNSOのトラベルクリエイターになる",
+      "title": "あなたの旅の目利きを収入に変える",
+      "intro": "友達によく教えているあのガイドを公開し、信頼できるブランドのミッションに参加して、心から勧められる場所で収入を得ましょう。",
+      "primaryAction": "クリエイターに応募",
+      "secondaryAction": "クリエイターのガイドを見る",
+      "howHeading": "仕組み",
+      "steps": [
+        {
+          "heading": "ガイドを公開",
+          "body": "あなたが一番詳しい街を、旅行者が本当に使えるガイドにしましょう。あなたの視点、あなたのおすすめで。"
+        },
+        {
+          "heading": "ミッションに参加",
+          "body": "審査済みで、あなたのジャンルに合うブランドの依頼だけを引き受けます。手当たり次第のPR案件はありません。"
+        },
+        {
+          "heading": "収益",
+          "body": "支払い、手数料、履歴。"
+        }
+      ],
+      "whyHeading": "クリエイターがKINNSOを選ぶ理由",
+      "benefits": [
+        "自分らしさはそのまま——ブランドが伝えるのは依頼内容だけで、台本は渡されません。",
+        "ブラックボックスではない、実際の台帳に基づく透明な報酬管理。"
+      ]
+    },
+    "for-business": {
+      "metaTitle": "審査済みのトラベルクリエイターと組む — KINNSO加盟店向け",
+      "title": "旅行者が信頼するクリエイターを通じてリーチする",
+      "intro": "審査済みのトラベルクリエイターにブリーフを送り、公開された成果に応じて支払い、彼らの本物のおすすめを次の顧客に変えましょう。",
+      "primaryAction": "ミッションを投稿",
+      "secondaryAction": "お問い合わせ",
+      "howHeading": "3ステップでキャンペーンを開始",
+      "steps": [
+        {
+          "heading": "ブリーフを投稿",
+          "body": "ミッション、対象都市、報酬を記載するだけ——数分で完了します。"
+        },
+        {
+          "heading": "クリエイターが応募",
+          "body": "あなたのブランドに合った審査済みクリエイターが引き受け、本物のコンテンツを制作します。"
+        },
+        {
+          "heading": "あなたのミッション",
+          "body": "応募者、提出物、精算状況を確認できます。"
+        }
+      ],
+      "whyHeading": "加盟店がKINNSOを選ぶ理由",
+      "benefits": [
+        "クリエイターはフォロワー数ではなく、実際のオーディエンスデータで審査されています。",
+        "支払う前にコンテンツを承認できます——予想外の出費はありません。"
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "クリエイター利用規約",
+      "title": "クリエイター規約（MVPドラフト）",
+      "draftNotice": "これはKINNSOのソフトローンチに向けたクリエイター規約の初期ドラフトです。平易な言葉で書かれており、最終的な法的契約ではなく、変更される可能性があります。重要な更新があればクリエイターにお知らせします。",
+      "back": "ホームに戻る"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AIエージェント",
+      "title": "本物のクリエイターガイドに根ざした、あなたの旅行エージェント",
+      "intro": "旅行先や現地でやりたいことを質問してください。KINNSO で公開されているガイドだけをもとに、おすすめのガイドを紹介します。各ガイドでルートや作者のアドバイスを確認できます。",
+      "question": "旅行についての質問",
+      "results": "質問に合うガイド",
+      "places": "質問に出てきた場所のガイド",
+      "reply": "プランナーの回答",
+      "noMatch": "この中には質問に合うガイドが見つかりませんでした。別の都市名やエリア、現地でやりたいことを入力するか、公開ガイドの一覧をご覧ください。",
+      "invalid": "旅行についての質問を1件、200文字以内で入力してください。",
+      "unavailable": "ガイドを読み込めませんでした。プランナーを再読み込みしてください。",
+      "next": "別の質問をする",
+      "placeholder": "行き先や日程、旅のスタイルを教えてください…",
+      "send": "送信",
+      "taskPreview": "タスクプレビューを開く",
+      "retry": "プランナーを再読み込み",
+      "noScript": "ここで質問するには JavaScript を有効にしてください。公開ガイドの一覧もご覧いただけます。",
+      "browse": "クリエイターのガイドを見る"
+    },
+    "workspace": {
+      "languageName": "英語",
+      "commerceNotice": "このサイトでは予約、決済、報酬の自動振込は利用できません。"
+    }
+  },
+  "ko": {
+    "about": {
+      "metaTitle": "KINNSO 소개",
+      "title": "크리에이터 중심의 여행·라이프스타일 커뮤니티.",
+      "intro": "KINNSO는 여행과 라이프스타일 크리에이터가 실제 전문성을 공개 가이드, 브랜드 미션, 제휴 수익으로 전환하도록 돕습니다. 성장에 필요한 도구와 오디언스를 함께 제공합니다.",
+      "missionHeading": "우리가 하는 일",
+      "missionBody": "홍콩, 타이베이, 도쿄를 비롯한 여러 도시에서 크리에이터와 가맹점, 여행자를 연결합니다. 크리에이터는 가이드를 게시하고 브랜드 미션에 참여하며 제휴 오퍼로 수익을 얻고, 가맹점은 신뢰받는 현지 목소리에 도달합니다.",
+      "creatorsHeading": "크리에이터에게",
+      "creatorsBody": "공개 프로필을 만들고 가이드를 게시하며 실제 미션과 제휴 오퍼에 참여하세요. 과장된 수치 없이 정직하게 보상을 지급합니다.",
+      "merchantsHeading": "가맹점에게",
+      "merchantsBody": "미션을 등록하고 검증된 크리에이터와 협업하며 투명한 파이프라인으로 참여 현황을 추적하세요.",
+      "ctaHeading": "KINNSO에서 활동해 보시겠어요?",
+      "ctaBody": "크리에이터로 지원하고 오늘 바로 프로필을 만들어 보세요.",
+      "ctaButton": "크리에이터로 지원"
+    },
+    "contact": {
+      "metaTitle": "KINNSO 문의",
+      "title": "연락 주세요.",
+      "intro": "질문, 제휴, 보도 문의가 있으신가요? 이메일을 보내 주시면 회신드리겠습니다.",
+      "emailLabel": "이메일",
+      "emailCta": "이메일 보내기",
+      "responseNote": "보통 영업일 기준 며칠 이내에 회신드립니다."
+    },
+    "for-creators": {
+      "metaTitle": "KINNSO 여행 크리에이터 되기",
+      "title": "당신의 여행 취향을 수익으로 바꾸세요",
+      "intro": "친구들에게 늘 알려주던 그 코스를 가이드로 발행하고, 검증된 브랜드의 리얼 미션에 참여해 진심으로 추천하는 장소로 수익을 만드세요.",
+      "primaryAction": "크리에이터 지원하기",
+      "secondaryAction": "크리에이터 가이드 보기",
+      "howHeading": "진행 방식",
+      "steps": [
+        {
+          "heading": "가이드 발행",
+          "body": "가장 잘 아는 도시를 여행자가 실제로 활용하는 가이드로 만드세요. 당신의 시선, 당신의 추천으로."
+        },
+        {
+          "heading": "미션 진행",
+          "body": "내 결에 맞고 검증을 거친 브랜드의 브리프만 골라 진행하세요. 마구잡이 협찬은 없습니다."
+        },
+        {
+          "heading": "수익",
+          "body": "지급금, 수수료 및 내역."
+        }
+      ],
+      "whyHeading": "크리에이터가 KINNSO를 선택하는 이유",
+      "benefits": [
+        "당신의 목소리는 그대로 — 브랜드는 브리프만 줄 뿐, 대본을 주지 않습니다.",
+        "실제 장부에 기반한 투명한 정산, 블랙박스가 아닙니다."
+      ]
+    },
+    "for-business": {
+      "metaTitle": "검증된 여행 크리에이터와 함께하기 — KINNSO 판매자를 위해",
+      "title": "여행자들이 신뢰하는 크리에이터를 통해 도달하세요",
+      "intro": "검증된 여행 크리에이터에게 브리프를 전달하고, 게시된 성과에 따라 비용을 지불하며, 그들의 진심 어린 추천을 다음 고객으로 만드세요.",
+      "primaryAction": "미션 게시",
+      "secondaryAction": "문의하기",
+      "howHeading": "3단계로 캠페인 시작하기",
+      "steps": [
+        {
+          "heading": "브리프 게시",
+          "body": "미션, 타깃 도시, 보상을 설명하세요 — 몇 분이면 충분합니다."
+        },
+        {
+          "heading": "크리에이터 지원",
+          "body": "당신의 브랜드에 맞는 검증된 크리에이터가 브리프를 맡아 실제 콘텐츠를 제작합니다."
+        },
+        {
+          "heading": "내 미션",
+          "body": "지원자, 제출물, 정산 상태를 확인하세요."
+        }
+      ],
+      "whyHeading": "판매자가 KINNSO를 선택하는 이유",
+      "benefits": [
+        "크리에이터는 팔로워 수가 아닌 실제 오디언스 데이터로 검증됩니다.",
+        "비용을 지불하기 전에 작업물을 승인할 수 있습니다 — 예상치 못한 지출이 없습니다."
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "크리에이터 이용약관",
+      "title": "크리에이터 약관 (MVP 초안)",
+      "draftNotice": "이는 KINNSO의 소프트 론칭을 위한 크리에이터 약관의 초기 초안입니다. 쉬운 표현으로 작성되었으며 최종 법적 계약이 아니고 변경될 수 있습니다. 중요한 업데이트가 있으면 크리에이터에게 알려드립니다.",
+      "back": "홈으로"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI 에이전트",
+      "title": "진짜 크리에이터 가이드에 기반한, 당신의 여행 에이전트",
+      "intro": "여행지나 현지에서 하고 싶은 활동에 대해 질문하세요. 이 플래너는 KINNSO에 공개된 가이드만을 바탕으로 추천합니다. 가이드를 열어 경로와 작성자의 추천을 확인할 수 있습니다.",
+      "question": "여행에 관한 질문",
+      "results": "질문에 맞는 가이드",
+      "places": "질문에서 언급한 장소의 가이드",
+      "reply": "플래너의 답변",
+      "noMatch": "이 가이드 모음에서 질문에 맞는 내용을 찾지 못했습니다. 다른 도시, 동네 또는 활동을 입력하거나 전체 공개 가이드를 둘러보세요.",
+      "invalid": "여행에 관한 질문 한 개를 200자 이내로 입력하세요.",
+      "unavailable": "가이드를 불러올 수 없습니다. 플래너를 새로고침해 주세요.",
+      "next": "다른 질문하기",
+      "placeholder": "목적지, 날짜, 원하는 여행 스타일을 알려주세요…",
+      "send": "보내기",
+      "taskPreview": "작업 미리보기 열기",
+      "retry": "플래너 새로고침",
+      "noScript": "여기서 질문하려면 자바스크립트를 켜 주세요. 공개 가이드를 바로 둘러볼 수도 있습니다.",
+      "browse": "크리에이터 가이드 보기"
+    },
+    "workspace": {
+      "languageName": "영어",
+      "commerceNotice": "이 사이트에서는 예약, 결제 및 수익금 자동 지급을 지원하지 않습니다."
+    }
+  },
+  "th": {
+    "about": {
+      "metaTitle": "About KINNSO",
+      "title": "ชุมชนท่องเที่ยวและไลฟ์สไตล์ที่ให้ครีเอเตอร์มาก่อน",
+      "intro": "KINNSO ช่วยให้ครีเอเตอร์สายท่องเที่ยวและไลฟ์สไตล์เปลี่ยนความเชี่ยวชาญจริงให้เป็นไกด์ที่เผยแพร่ ภารกิจของแบรนด์ และรายได้จากพันธมิตร พร้อมเครื่องมือและผู้ติดตามเพื่อการเติบโต",
+      "missionHeading": "สิ่งที่เราทำ",
+      "missionBody": "เราเชื่อมครีเอเตอร์กับร้านค้าและนักเดินทางทั่วฮ่องกง ไทเป โตเกียว และที่อื่น ๆ ครีเอเตอร์เผยแพร่ไกด์ เข้าร่วมภารกิจของแบรนด์ และสร้างรายได้ผ่านข้อเสนอพันธมิตร ส่วนร้านค้าเข้าถึงเสียงท้องถิ่นที่น่าเชื่อถือ",
+      "creatorsHeading": "สำหรับครีเอเตอร์",
+      "creatorsBody": "สร้างโปรไฟล์สาธารณะ เผยแพร่ไกด์ และเข้าร่วมภารกิจและข้อเสนอพันธมิตรจริง โดยจ่ายอย่างซื่อสัตย์ ไม่มีตัวเลขที่ปั้นแต่ง",
+      "merchantsHeading": "สำหรับร้านค้า",
+      "merchantsBody": "โพสต์ภารกิจ ทำงานกับครีเอเตอร์ที่ผ่านการคัดกรอง และติดตามการเข้าร่วมผ่านกระบวนการที่โปร่งใส",
+      "ctaHeading": "อยากสร้างสรรค์ไปกับ KINNSO ไหม?",
+      "ctaBody": "สมัครเป็นครีเอเตอร์และเริ่มสร้างโปรไฟล์ของคุณได้วันนี้",
+      "ctaButton": "สมัครเป็นครีเอเตอร์"
+    },
+    "contact": {
+      "metaTitle": "Contact KINNSO",
+      "title": "ติดต่อเรา",
+      "intro": "มีคำถาม ความร่วมมือ หรือเรื่องสื่อมวลชน? อีเมลหาเราแล้วเราจะติดต่อกลับ",
+      "emailLabel": "อีเมล",
+      "emailCta": "อีเมลหาเรา",
+      "responseNote": "โดยปกติเราตอบกลับภายในไม่กี่วันทำการ"
+    },
+    "for-creators": {
+      "metaTitle": "มาเป็นครีเอเตอร์ท่องเที่ยวของ KINNSO",
+      "title": "เปลี่ยนรสนิยมการท่องเที่ยวของคุณให้เป็นรายได้",
+      "intro": "เผยแพร่เส้นทางที่คุณแนะนำเพื่อนอยู่แล้วให้เป็นไกด์ รับภารกิจจริงจากแบรนด์ที่ผ่านการคัดกรอง แล้วสร้างรายได้จากสถานที่ที่คุณแนะนำด้วยใจจริง",
+      "primaryAction": "สมัครเป็นครีเอเตอร์",
+      "secondaryAction": "ดูไกด์ของครีเอเตอร์",
+      "howHeading": "ขั้นตอนการทำงาน",
+      "steps": [
+        {
+          "heading": "เผยแพร่ไกด์",
+          "body": "เปลี่ยนเมืองที่คุณรู้จักดีที่สุดให้เป็นไกด์ที่นักท่องเที่ยวใช้ได้จริง ด้วยมุมมองและตัวเลือกของคุณเอง"
+        },
+        {
+          "heading": "รับภารกิจ",
+          "body": "รับบรีฟจากแบรนด์ที่ผ่านการคัดกรองและตรงกับแนวทางของคุณ ไม่ต้องรับงานสปอนเซอร์แบบสุ่มสี่สุ่มห้า"
+        },
+        {
+          "heading": "รายได้",
+          "body": "การชำระเงิน ค่าคอมมิชชัน และประวัติ"
+        }
+      ],
+      "whyHeading": "ทำไมครีเอเตอร์ถึงเลือก KINNSO",
+      "benefits": [
+        "คุณยังคงเป็นตัวเอง — แบรนด์ให้แค่บรีฟ ไม่ได้เขียนสคริปต์ให้คุณอ่าน",
+        "การจ่ายเงินโปร่งใส มีบัญชีรายรับจริง ไม่ใช่กล่องดำ"
+      ]
+    },
+    "for-business": {
+      "metaTitle": "ร่วมงานกับครีเอเตอร์ท่องเที่ยวที่ผ่านการคัดกรอง — KINNSO สำหรับผู้ประกอบการ",
+      "title": "เข้าถึงนักท่องเที่ยวผ่านครีเอเตอร์ที่พวกเขาไว้วางใจ",
+      "intro": "ส่งบรีฟให้ครีเอเตอร์ท่องเที่ยวที่ผ่านการคัดกรอง จ่ายตามผลงานที่เผยแพร่จริง แล้วเปลี่ยนคำแนะนำจริงใจของพวกเขาให้เป็นลูกค้ารายต่อไปของคุณ",
+      "primaryAction": "โพสต์ภารกิจ",
+      "secondaryAction": "ติดต่อเรา",
+      "howHeading": "เริ่มแคมเปญในสามขั้นตอน",
+      "steps": [
+        {
+          "heading": "โพสต์บรีฟ",
+          "body": "อธิบายภารกิจ เมืองเป้าหมาย และค่าตอบแทน — ใช้เวลาเพียงไม่กี่นาที"
+        },
+        {
+          "heading": "ครีเอเตอร์สมัคร",
+          "body": "ครีเอเตอร์ที่ผ่านการคัดกรองและเหมาะกับแบรนด์ของคุณจะรับงานและสร้างเนื้อหาจริง"
+        },
+        {
+          "heading": "ภารกิจของคุณ",
+          "body": "ตรวจสอบผู้สมัคร ผลงานที่ส่ง และสถานะการชำระเงิน"
+        }
+      ],
+      "whyHeading": "ทำไมผู้ประกอบการถึงเลือก KINNSO",
+      "benefits": [
+        "ครีเอเตอร์ผ่านการคัดกรองด้วยข้อมูลผู้ติดตามจริง ไม่ใช่แค่จำนวนผู้ติดตาม",
+        "คุณอนุมัติผลงานก่อนจ่ายเงิน — ไม่มีเรื่องเซอร์ไพรส์"
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "ข้อกำหนดสำหรับครีเอเตอร์",
+      "title": "ข้อกำหนดครีเอเตอร์ (ฉบับร่าง MVP)",
+      "draftNotice": "นี่คือฉบับร่างแรกของข้อกำหนดครีเอเตอร์สำหรับการเปิดตัวแบบซอฟต์ลอนช์ของ KINNSO เขียนด้วยภาษาที่เข้าใจง่าย ไม่ใช่สัญญาทางกฎหมายฉบับสมบูรณ์ และอาจเปลี่ยนแปลงได้ เราจะแจ้งครีเอเตอร์เมื่อมีการอัปเดตที่สำคัญ",
+      "back": "กลับสู่หน้าแรก"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI เอเจนต์",
+      "title": "เอเจนต์ท่องเที่ยวของคุณ อิงจากไกด์จริงของครีเอเตอร์",
+      "intro": "ถามเกี่ยวกับจุดหมายปลายทางหรือกิจกรรมที่คุณสนใจได้เลย เครื่องมือวางแผนนี้แนะนำเฉพาะคู่มือที่เผยแพร่บน KINNSO เปิดคู่มือเพื่อดูเส้นทางและคำแนะนำจากผู้เขียน",
+      "question": "คำถามเกี่ยวกับการเดินทางของคุณ",
+      "results": "คู่มือที่ตรงกับคำถามของคุณ",
+      "places": "คู่มือสำหรับสถานที่ที่คุณกล่าวถึง",
+      "reply": "คำตอบจากเครื่องมือวางแผน",
+      "noMatch": "ไม่พบคู่มือในชุดนี้ที่ตรงกับคำถาม ลองระบุเมือง ย่าน หรือกิจกรรมอื่น หรือเลือกดูคู่มือที่เผยแพร่ทั้งหมด",
+      "invalid": "กรุณาป้อนคำถามเกี่ยวกับการเดินทางหนึ่งคำถาม ความยาวไม่เกิน 200 ตัวอักษร",
+      "unavailable": "ไม่สามารถโหลดคู่มือได้ โปรดโหลดเครื่องมือวางแผนอีกครั้ง",
+      "next": "ถามคำถามใหม่",
+      "placeholder": "บอกจุดหมาย วันเดินทาง หรือสไตล์ทริปที่ต้องการ…",
+      "send": "ส่ง",
+      "taskPreview": "เปิดหน้าตัวอย่างงาน",
+      "retry": "โหลดเครื่องมือวางแผนอีกครั้ง",
+      "noScript": "เปิดใช้ JavaScript เพื่อถามคำถามที่นี่ หรือเลือกดูคู่มือที่เผยแพร่แล้ว",
+      "browse": "ดูไกด์ของครีเอเตอร์"
+    },
+    "workspace": {
+      "languageName": "ภาษาอังกฤษ",
+      "commerceNotice": "เว็บไซต์นี้ยังไม่รองรับการจอง การชำระเงิน หรือการโอนค่าตอบแทนอัตโนมัติ"
+    }
+  },
+  "zh-cn": {
+    "about": {
+      "metaTitle": "关于 KINNSO",
+      "title": "以创作者为先的旅行与生活方式社区。",
+      "intro": "KINNSO 帮助旅行与生活方式创作者，将真实的专业知识转化为已发布的指南、品牌任务和联盟收益，并提供成长所需的工具与受众。",
+      "missionHeading": "我们做什么",
+      "missionBody": "我们连接香港、台北、东京等地的创作者、商家与旅行者。创作者发布指南、参与品牌任务，并通过联盟优惠获得收益；商家则触达值得信赖的本地声音。",
+      "creatorsHeading": "给创作者",
+      "creatorsBody": "建立公开主页、发布指南，并参与真实的任务与联盟优惠——诚实付酬，没有虚构数据。",
+      "merchantsHeading": "给商家",
+      "merchantsBody": "发布任务，与经过审核的创作者合作，并通过透明的流程追踪参与情况。",
+      "ctaHeading": "想和 KINNSO 一起创作吗？",
+      "ctaBody": "申请成为创作者，今天就开始打造你的主页。",
+      "ctaButton": "申请成为创作者"
+    },
+    "contact": {
+      "metaTitle": "联系 KINNSO",
+      "title": "与我们联系。",
+      "intro": "有疑问、合作或媒体咨询？给我们发邮件，我们会尽快回复。",
+      "emailLabel": "邮箱",
+      "emailCta": "发邮件给我们",
+      "responseNote": "我们通常会在几个工作日内回复。"
+    },
+    "for-creators": {
+      "metaTitle": "成为 KINNSO 旅行创作者",
+      "title": "把你的旅行品味变成收入",
+      "intro": "把你平时推荐给朋友的路线写成攻略，接真实的品牌任务，靠你真心推荐的地方赚钱。",
+      "primaryAction": "申请成为创作者",
+      "secondaryAction": "看创作者攻略",
+      "howHeading": "运作方式",
+      "steps": [
+        {
+          "heading": "发布攻略",
+          "body": "把你最熟悉的城市写成旅行者真正用得上的攻略——你的风格，你的私藏推荐。"
+        },
+        {
+          "heading": "接任务",
+          "body": "接下符合你定位、经过审核的品牌 brief，不用乱接广告合作。"
+        },
+        {
+          "heading": "收益",
+          "body": "付款、佣金及历史记录。"
+        }
+      ],
+      "whyHeading": "创作者为什么选择 KINNSO",
+      "benefits": [
+        "你保留自己的风格——商家只给 brief，不会要你照稿念。",
+        "透明的收支记录，每一笔都看得到，不是黑箱操作。"
+      ]
+    },
+    "for-business": {
+      "metaTitle": "与经过审核的旅行创作者合作 — KINNSO 商家专区",
+      "title": "通过旅行者信任的创作者触达他们",
+      "intro": "向经过审核的旅行创作者发布 brief，按已发布成效付款，把他们真心的推荐变成你的下一批顾客。",
+      "primaryAction": "发布任务",
+      "secondaryAction": "联系我们",
+      "howHeading": "三步启动推广活动",
+      "steps": [
+        {
+          "heading": "发布 brief",
+          "body": "描述任务、目标城市及报酬——只需几分钟。"
+        },
+        {
+          "heading": "创作者申请",
+          "body": "符合你品牌调性、经过审核的创作者接单，产出真实内容。"
+        },
+        {
+          "heading": "你的任务",
+          "body": "审核申请者、提交内容与结算状态。"
+        }
+      ],
+      "whyHeading": "商家为什么选择 KINNSO",
+      "benefits": [
+        "创作者以真实受众数据审核，不只看粉丝数。",
+        "你可以先审核作品再付款——没有意外。"
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "创作者条款",
+      "title": "创作者条款（MVP 草案）",
+      "draftNotice": "这是 KINNSO 试运营阶段创作者条款的早期草案。以通俗语言撰写，并非最终法律合同，可能会有所更改。如有重大更新，我们会通知创作者。",
+      "back": "返回首页"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI 旅行助理",
+      "title": "你的旅行助理，基于真实创作者攻略",
+      "intro": "你想去哪里，或想体验什么活动？这个规划工具只根据 KINNSO 已发布的指南进行推荐。打开指南即可查看路线和作者的建议。",
+      "question": "你的旅行问题",
+      "results": "与你的问题匹配的指南",
+      "places": "你提到的地点有哪些指南",
+      "reply": "规划工具的回答",
+      "noMatch": "这组指南中没有与你的问题匹配的内容。试试其他城市、街区或活动，或浏览全部已发布的指南。",
+      "invalid": "请输入一个不超过 200 个字符的旅行问题。",
+      "unavailable": "暂时无法加载指南。请重新加载规划工具。",
+      "next": "再问一个问题",
+      "placeholder": "告诉我们你想去哪里、什么时候去、喜欢怎样的旅行风格……",
+      "send": "发送",
+      "taskPreview": "打开任务预览",
+      "retry": "重新加载规划工具",
+      "noScript": "启用 JavaScript 即可在此提问，你也可以直接浏览已发布的指南。",
+      "browse": "看创作者攻略"
+    },
+    "workspace": {
+      "languageName": "香港繁体中文",
+      "commerceNotice": "本网站暂不支持预订、付款或自动发放报酬。"
+    }
+  },
+  "zh-tw": {
+    "about": {
+      "metaTitle": "關於 KINNSO",
+      "title": "以創作者為先的旅遊與生活風格社群。",
+      "intro": "KINNSO 協助旅遊與生活風格創作者，把真實的專業知識化為已發布的指南、品牌任務及聯盟收益，並提供成長所需的工具與受眾。",
+      "missionHeading": "我們做什麼",
+      "missionBody": "我們連結香港、台北、東京等地的創作者、商家與旅客。創作者發布指南、參與品牌任務，並透過聯盟優惠賺取收益；商家則接觸值得信賴的在地聲音。",
+      "creatorsHeading": "給創作者",
+      "creatorsBody": "建立公開檔案、發布指南，並參與真實的任務與聯盟優惠——誠實付酬，沒有虛構數據。",
+      "merchantsHeading": "給商家",
+      "merchantsBody": "發布任務，與經過審核的創作者合作，並透過透明的流程追蹤參與情況。",
+      "ctaHeading": "想與 KINNSO 一起創作嗎？",
+      "ctaBody": "申請成為創作者，今天就開始打造你的檔案。",
+      "ctaButton": "申請成為創作者"
+    },
+    "contact": {
+      "metaTitle": "聯絡 KINNSO",
+      "title": "與我們聯絡。",
+      "intro": "有疑問、合作或媒體洽詢？寄電子郵件給我們，我們會盡快回覆。",
+      "emailLabel": "電子郵件",
+      "emailCta": "寄電子郵件給我們",
+      "responseNote": "我們通常會在數個工作日內回覆。"
+    },
+    "for-creators": {
+      "metaTitle": "成為 KINNSO 旅遊創作者",
+      "title": "把你的旅行品味變成收入",
+      "intro": "把你平常推薦給朋友的路線寫成攻略，接真實的品牌任務，靠你真心推薦的地方賺錢。",
+      "primaryAction": "申請成為創作者",
+      "secondaryAction": "看創作者攻略",
+      "howHeading": "運作方式",
+      "steps": [
+        {
+          "heading": "發佈攻略",
+          "body": "把你最熟悉的城市寫成旅人真的會用到的攻略——你的觀點，你的私房推薦。"
+        },
+        {
+          "heading": "接任務",
+          "body": "接下符合你定位、通過審核的品牌 brief，不必亂接業配。"
+        },
+        {
+          "heading": "收益",
+          "body": "付款、佣金及歷史記錄。"
+        }
+      ],
+      "whyHeading": "創作者為什麼選擇 KINNSO",
+      "benefits": [
+        "你保留自己的聲音——商家只給 brief，不會要你照稿念。",
+        "透明的收支紀錄，每一筆都看得到，不是黑箱作業。"
+      ]
+    },
+    "for-business": {
+      "metaTitle": "與經審核的旅遊創作者合作 — KINNSO 商家專區",
+      "title": "透過旅行者信任的創作者接觸他們",
+      "intro": "向經審核的旅遊創作者發布 brief，按已發佈成效付款，把他們真心的推薦變成你的下一批顧客。",
+      "primaryAction": "發佈任務",
+      "secondaryAction": "聯絡我們",
+      "howHeading": "三步驟啟動推廣活動",
+      "steps": [
+        {
+          "heading": "發佈 brief",
+          "body": "描述任務、目標城市及報酬——只需幾分鐘。"
+        },
+        {
+          "heading": "創作者申請",
+          "body": "符合你品牌調性、經審核的創作者接下任務，產出真實內容。"
+        },
+        {
+          "heading": "你的任務",
+          "body": "審核申請者、提交內容與結算狀態。"
+        }
+      ],
+      "whyHeading": "商家為什麼選擇 KINNSO",
+      "benefits": [
+        "創作者以真實受眾數據審核，不只看追蹤人數。",
+        "你可以先審核作品再付款——沒有意外。"
+      ]
+    },
+    "legal/creator-terms": {
+      "metaTitle": "創作者條款",
+      "title": "創作者條款（MVP 草案）",
+      "draftNotice": "這是 KINNSO 軟啟動階段創作者條款的早期草案。以淺白語言撰寫，並非最終法律合約，內容可能會變更。如有重大更新，我們會通知創作者。",
+      "back": "返回首頁"
+    },
+    "agent": {
+      "metaTitle": "KINNSO AI 旅遊助理",
+      "title": "你的旅遊助理，根植於真實創作者攻略",
+      "intro": "你想去哪裡，或想體驗什麼活動？這項規劃工具只根據 KINNSO 已發布的指南提供推薦。開啟指南即可查看路線與作者的建議。",
+      "question": "你的旅遊問題",
+      "results": "符合你問題的指南",
+      "places": "你提到的地點有哪些指南",
+      "reply": "規劃工具的回答",
+      "noMatch": "這組指南中找不到符合你問題的內容。試試其他城市、街區或活動，或瀏覽所有已發布的指南。",
+      "invalid": "請輸入一個不超過 200 個字元的旅遊問題。",
+      "unavailable": "暫時無法載入指南。請重新載入規劃工具。",
+      "next": "再問一個問題",
+      "placeholder": "告訴我們你想去哪裡、什麼時候去、喜歡怎樣的旅行風格……",
+      "send": "傳送",
+      "taskPreview": "開啟任務預覽",
+      "retry": "重新載入規劃工具",
+      "noScript": "啟用 JavaScript 即可在此提問，也可以直接瀏覽已發布的指南。",
+      "browse": "看創作者攻略"
+    },
+    "workspace": {
+      "languageName": "香港繁體中文",
+      "commerceNotice": "本站目前不提供預訂、付款或自動撥款。"
+    }
+  }
+}

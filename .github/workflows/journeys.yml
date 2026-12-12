@@ -27,6 +27,10 @@ jobs:
         env:
           KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
+      - name: Verify the translated and original public readings in Chromium
+        env:
+          CHECK_PUBLIC_READING_BROWSER: '1'
+        run: node --experimental-strip-types --test tests/legacy-equivalents.test.mjs
       - name: Native workspace contracts without a database
         run: npm exec playwright test -- --config=playwright.service-state.config.ts
       - name: Public entries on a backend-disabled Next server

@@ -8,6 +8,15 @@ test('legacy entry preserves native paths and normalizes only supported locale a
  assert.equal(legacyEntry('/en/trips','GET'),null);
  for(const locale of ['ja','ko','th','zh-tw','zh-cn'])assert.equal(legacyEntry(`/${locale}/creator`,'GET'),null);
 });
+test('each public merchant alias retains the requested language and the native workspace boundary', () => {
+ for (const locale of ['en','zh-HK','zh-hk','zh-cn','zh-tw','ja','ko','th']) {
+  const canonical = locale === 'zh-hk' ? 'zh-HK' : locale;
+  assert.deepEqual(legacyEntry('/'+locale+'/for-merchants','GET'), {pathname:'/'+canonical+'/for-business'});
+  assert.equal(legacyEntry('/'+locale+'/for-merchants','POST'), null);
+ }
+ assert.equal(legacyEntry('/fr/for-merchants','GET'),null);
+ assert.equal(legacyEntry('/ja/merchants/dashboard','GET'),null);
+});
 test('legacy creator entry maps to the native workspace',()=>{
  assert.deepEqual(legacyEntry('/en/creator','GET'),{pathname:'/en/studio'});
  assert.deepEqual(legacyEntry('/zh-hk/creator','HEAD'),{pathname:'/zh-HK/studio'});

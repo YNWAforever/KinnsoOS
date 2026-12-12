@@ -4,6 +4,12 @@ export function publicLanguage(value:string):PublicLanguage|null{
  const normalized=value==='zh-hk'?'zh-HK':value;
  return (publicLanguages as readonly string[]).includes(normalized)?normalized as PublicLanguage:null;
 }
+// The account workspace currently serves English and Hong Kong Chinese.
+export function publicAccountLanguage(locale: string): 'en' | 'zh-HK' {
+ const language = publicLanguage(locale);
+ if (!language) throw new Error('unsupported_public_language');
+ return language === 'zh-HK' ? 'zh-HK' : 'en';
+}
 export function authoredLanguage(value:string):string|null{
  const language=publicLanguage(value);return language==='zh-HK'?'zh-hk':language;
 }

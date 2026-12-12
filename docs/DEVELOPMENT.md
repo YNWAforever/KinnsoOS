@@ -92,6 +92,12 @@ The Journeys build first runs `source:pack`, then `next build`. Its generated `p
 
 ### Moving existing links
 
+Journeys serves the public sitemap in English, Hong Kong and Taiwan Traditional Chinese, Simplified Chinese, Japanese, Korean and Thai. Public pages use their original locale path. Hong Kong Chinese normalizes to `/zh-HK`, and each `/for-merchants` entry resolves to `/for-business` in the same language. The English and Hong Kong Chinese travel homepages retain their booking and Studio entry points.
+
+Public guide, creator, merchant and destination pages read the published records. Reading translations for the release catalog live in `apps/journeys/lib/seo/catalogue-readings` and apply only to matching source text. An edit to the source removes the old translation from the display until its reading is updated. The public creator terms identify the English draft and provide reading translations.
+
+From the repository root, run `node apps/journeys/scripts/verify-legacy-equivalents.mjs .local-private/legacy-equivalents.json` to compare the live Remix sitemap with the canonical site. The report records the original and final URLs, page language, identity and content checks.
+
 Use the [legacy route inventory](legacy-route-matrix.json) for the supported destination of each link. Run `node apps/journeys/scripts/check-url-parity.mjs <local-output.json>` to discover the legacy sitemap. Compare translated article content, guide identity and private sign-in returns in the combined release. Check any drafts still saved on the old origin through an export and recovery flow.
 
 After each supported destination and its data have been verified, the old hostname can redirect public GET and HEAD requests to matching pages. Authentication callbacks and write requests require their own handlers. Release Journeys and verify its public links before switching the old hostname. The [single-site design](superpowers/specs/2026-11-05-kinnso-single-origin-design.md) records these requirements and the rollback order.

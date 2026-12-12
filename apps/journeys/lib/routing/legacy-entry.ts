@@ -1,7 +1,15 @@
+import {publicLanguage} from '../seo/public-language.ts';
+
 /** Only verified same-app page aliases. Never forward a mutation or auth callback. */
 type LegacyEntry={pathname:string;campaignId?:string;search?:Record<string,string>};
 export function legacyEntry(pathname:string,method:string):LegacyEntry|null {
- if(!['GET','HEAD'].includes(method)||!/^\/(en|zh-hk|zh-HK)(?:\/|$)/.test(pathname))return null;
+ if(!['GET','HEAD'].includes(method))return null;
+ const merchantLanding = /^\/([^/]+)\/for-merchants$/.exec(pathname);
+ if (merchantLanding) {
+  const locale = publicLanguage(merchantLanding[1]);
+  if (locale) return {pathname:`/${locale}/for-business`};
+ }
+ if(!/^\/(en|zh-hk|zh-HK)(?:\/|$)/.test(pathname))return null;
  try{
   const segments=pathname.split('/').slice(1);
   if(segments.some(segment=>{const decoded=decodeURIComponent(segment);return !decoded||decoded==='.'||decoded==='..'||! /^[\p{L}\p{M}\p{N}_.-]+$/u.test(decoded);}))return null;
@@ -9,7 +17,6 @@ export function legacyEntry(pathname:string,method:string):LegacyEntry|null {
  const [,language,...parts]=pathname.split('/');
  const locale=language==='zh-hk'?'zh-HK':language,path=parts.join('/');
  if(path==='feed')return{pathname:`/${locale}/explore`};
- if(path==='for-merchants')return{pathname:`/${locale}/for-business`};
  if(path==='auth/reset-password')return{pathname:`/${locale}/reset-password`};
  if(['auth','callback'].includes(decodeURIComponent(parts[0]??'')))return null;
  const campaign=path.match(/^merchants\/(?:dashboard\/)?missions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);

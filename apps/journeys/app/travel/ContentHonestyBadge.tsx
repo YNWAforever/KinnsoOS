@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { honestyLabels } from '../../lib/seo/honesty-labels.ts';
+import { publicLanguage, type PublicLanguage } from '../../lib/seo/public-language.ts';
 import type { GuideHonesty, GuideHonestyStatus, GuideRightsBasis } from '../../lib/content-honesty/contracts';
 import { useApp } from './ui';
 
@@ -70,12 +72,12 @@ function readHonesty(value: unknown): Honesty | null {
 }
 
 /** Locale-aware date; an unparseable or absent date stays absent rather than guessed. */
-function formatDate(value: string | null, locale: 'en' | 'zh-HK'): string | null {
+function formatDate(value: string | null, locale: PublicLanguage): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
   try {
-    return new Intl.DateTimeFormat(locale === 'zh-HK' ? 'zh-HK' : 'en-HK', {
+    return new Intl.DateTimeFormat(locale === 'en' ? 'en-HK' : locale, {
       year: 'numeric',
       // The API stores a calendar date, so never shift it into the reader's zone.
       timeZone: 'UTC',
@@ -87,10 +89,8 @@ function formatDate(value: string | null, locale: 'en' | 'zh-HK'): string | null
   }
 }
 
-export function ContentHonestyBadge({ guideId, className }: { guideId: string; className?: string }) {
+export function ContentHonestyBadge({ guideId, locale, className }: { guideId: string; locale?: string; className?: string }) {
   const app = useApp();
-  // Public pages can render this badge without an AppContext (e.g. server rendering in tests); fall back to English copy.
-  const t = (en: string, zh: string) => (app ? app.t(en, zh) : en);
   const [honesty, setHonesty] = useState<Honesty | null>(null);
 
   useEffect(() => {
@@ -124,59 +124,18 @@ export function ContentHonestyBadge({ guideId, className }: { guideId: string; c
   }, [guideId]);
 
   if (!honesty) return null;
-
+  const language = publicLanguage(locale ?? app?.locale ?? 'en');
+  if (!language) throw new Error('unsupported_public_language');
+  const labels = honestyLabels[language];
   const { status } = honesty;
-  const label =
-    status === 'synthetic'
-      ? t('Sample content', '示範內容')
-      : status === 'unverified'
-        ? t('Unverified author-published', '作者發布・未核實')
-        : status === 'attested'
-          ? t('Author-attested', '作者已聲明')
-          : t('Verified', '已核實');
   const chipClass = status === 'verified' ? 'k-chip green' : status === 'attested' ? 'k-chip' : 'k-chip amber';
-  const basisLabel =
-    honesty.rightsBasis === 'original'
-      ? t('Original work', '原創作品')
-      : honesty.rightsBasis === 'licensed'
-        ? t('Licensed content', '授權內容')
-        : t('Rights basis not provided', '未提供授權依據');
-
   let note: string;
-  if (status === 'synthetic') {
-    note = t('Sample content, not real editorial content.', '示範內容，並非真實編輯內容。');
-  } else if (status === 'unverified') {
-    note = t(
-      'No author attestation, no source references, place details unverified.',
-      '未有作者聲明、未有來源引用，地點資料未核實。',
-    );
-  } else if (status === 'attested') {
-    note = t(
-      'Author attestation only; sources and place details are still unverified.',
-      '僅作者聲明；來源及地點資料仍未核實。',
-    );
+  if (status === 'verified') {
+    const sources = honesty.sourceCount === null ? labels.missingSources : labels.sources(honesty.sourceCount);
+    const date = formatDate(honesty.placeVerifiedAt, language);
+    note = `${sources} · ${date ? labels.verifiedPlace(date) : labels.missingDate}`;
   } else {
-    const sourcesEn =
-      honesty.sourceCount === null
-        ? 'Sources not provided'
-        : honesty.sourceCount === 1
-          ? '1 source'
-          : `${honesty.sourceCount} sources`;
-    const sourcesZh =
-      honesty.sourceCount === null
-        ? '來源數未提供'
-        : honesty.sourceCount === 1
-          ? '1 個來源'
-          : `${honesty.sourceCount} 個來源`;
-    const dateEn = formatDate(honesty.placeVerifiedAt, 'en');
-    const dateZh = formatDate(honesty.placeVerifiedAt, 'zh-HK');
-    note =
-      dateEn && dateZh
-        ? t(`${sourcesEn} · place details verified ${dateEn}`, `${sourcesZh} · 地點資料已於 ${dateZh} 核實`)
-        : t(
-            `${sourcesEn} · place verification date not provided`,
-            `${sourcesZh} · 地點核實日期未提供`,
-          );
+    note = labels.note[status];
   }
 
   return (
@@ -184,18 +143,19 @@ export function ContentHonestyBadge({ guideId, className }: { guideId: string; c
       className={className ? `k-honesty ${className}` : 'k-honesty'}
       role="status"
       aria-live="polite"
-      aria-label={t('Content status', '內容狀態')}
+      aria-label={labels.heading}
+      lang={language}
       data-testid="content-honesty-badge"
       data-status={status}
       data-rights-basis={status === 'attested' ? honesty.rightsBasis : undefined}
       style={WRAP_STYLE}
     >
       <span className={chipClass} data-testid="content-honesty-label">
-        {label}
+        {labels.status[status]}
       </span>
       {status === 'attested' && (
         <span className="k-chip" data-testid="content-honesty-rights">
-          {basisLabel}
+          {labels.rightsBasis[honesty.rightsBasis]}
         </span>
       )}
       <p style={NOTE_STYLE} data-testid="content-honesty-note">

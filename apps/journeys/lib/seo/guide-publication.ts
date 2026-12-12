@@ -30,7 +30,10 @@ export function publication(guide:PublicGuide,value:unknown):GuidePublication {
  if(publishedAt&&!Number.isFinite(Date.parse(publishedAt)))throw new Error('guide_schema');
  const authorHandle=optionalText(row.creator_handle);
  if(authorHandle&&!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(authorHandle))throw new Error('guide_schema');
- return {author:optionalText(row.creator_name),authorHandle,publishedAt,coverUrl:publicCover(row.cover_url)};
+ const city = optionalText(row.city ?? null);
+ const summary = optionalText(row.summary ?? null);
+ return {author:optionalText(row.creator_name),authorHandle,publishedAt,coverUrl:publicCover(row.cover_url),
+  ...(city ? {city} : {}), ...(summary ? {summary} : {})};
 }
 /** Anonymous reads deliberately exclude any incoming actor/session from both publication checks. */
 export async function readPublicGuidePage(id:string,env:Environment,transport:typeof fetch=fetch):Promise<PublicGuide|null> {
@@ -41,7 +44,7 @@ export async function readPublicGuidePage(id:string,env:Environment,transport:ty
   if(!active.has(guide.creator.id))return null;
  }
  const url=new URL('/rest/v1/guides',target.origin);
- url.search=new URLSearchParams({select:'id,title,creator_name,creator_handle,creator_id,published_at,cover_url',id:'eq.'+id,status:'eq.published',limit:'1'}).toString();
+ url.search=new URLSearchParams({select:'id,title,creator_name,creator_handle,creator_id,published_at,cover_url,city,summary',id:'eq.'+id,status:'eq.published',limit:'1'}).toString();
  const response=await transport(url,{method:'GET',headers:{apikey:target.key},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw new Error('guide_unavailable');
  const rows:unknown=await response.json();
@@ -59,7 +62,7 @@ export function guidePageMetadata(guide:PublicGuide,locale='en'):Metadata {
  if(!publicLanguage(locale))throw new Error('guide_locale');
  const author=guide.kind==='itinerary'?guide.creator.name:guide.publication?.author;
  const publishedAt=guide.kind==='itinerary'?guide.publishedAt:guide.publication?.publishedAt;
- const description=guide.kind==='summary'?guide.summary:undefined;
+ const description=guide.kind==='summary'?guide.summary:guide.publication?.summary;
  const images=guide.publication?.coverUrl?[{url:guide.publication.coverUrl,alt:guide.title}]:[];
  const base=publicContentMetadata({locale,path:`/g/${encodeURIComponent(guide.id)}`,title:guide.title,description:description??'',type:'article'});
  return {...base,
