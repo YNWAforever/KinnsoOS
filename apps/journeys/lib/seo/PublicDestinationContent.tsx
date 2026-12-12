@@ -1,3 +1,4 @@
+import { PublishedReadingSwitch, PublishedText } from './catalogue-readings/PublishedText';
 import Link from 'next/link';
 import { DestinationWalk, DestinationWalkEntry } from '../walks/DestinationWalk';
 import type { DestinationWalkSection } from '../walks/destination-walks.ts';
@@ -71,6 +72,7 @@ export function PublicDestinationIndex({
     <main className="k-page">
       <p>{labels.destinations.eyebrow}</p>
       <h1>{labels.destinations.title}</h1>
+      <PublishedReadingSwitch />
       <p>{labels.destinations.body}</p>
       {walk && <DestinationWalkEntry plan={walk} />}
       {(publicLanguage(locale) === 'zh-HK' || publicLanguage(locale) === 'zh-tw') &&
@@ -81,9 +83,9 @@ export function PublicDestinationIndex({
             <li key={destination.slug} lang="">
               <Link href={`/${locale}/destinations/${encodeURIComponent(destination.slug)}`}>
                 {destination.heroImageUrl && <img src={destination.heroImageUrl} alt="" loading="lazy" style={{ maxWidth: '100%', height: 'auto' }} />}
-                <h2>{destination.name}</h2>
+                <h2><PublishedText>{destination.name}</PublishedText></h2>
               </Link>
-              {destination.description && <p>{destination.description}</p>}
+              {destination.description && <p><PublishedText>{destination.description}</PublishedText></p>}
               <p lang={locale}>
                 {destination.guideCount > 0 && labels.destinations.guideCount(destination.guideCount)}
                 {destination.guideCount > 0 && destination.experienceCount > 0 && ' · '}
@@ -126,18 +128,19 @@ export function PublicDestinationDetail({
       <nav aria-label={labels.destinations.eyebrow}><Link href={`/${locale}/destinations`}>{labels.destinations.eyebrow}</Link></nav>
       <article lang="">
         {destination.heroImageUrl && <img src={destination.heroImageUrl} alt={destination.name} loading="lazy" style={{ maxWidth: '100%', height: 'auto' }} />}
-        <h1>{destination.name}</h1>
-        {destination.description && <p>{destination.description}</p>}
+        <h1><PublishedText>{destination.name}</PublishedText></h1>
+        <PublishedReadingSwitch />
+        {destination.description && <p><PublishedText>{destination.description}</PublishedText></p>}
       </article>
       <WalkSection walk={related.walk} heading={labels.destinations.walkHeading} unavailable={labels.destinations.walkUnavailable} />
       <RelatedSection heading={labels.destinations.guidesHeading} section={related.guides} unavailable={labels.common.unavailable} render={guide => (
-          <Link className="public-content-link" href={`/${locale}/g/${guide.id}`} lang="">{guide.title}</Link>
+          <Link className="public-content-link" href={`/${locale}/g/${guide.id}`} lang=""><PublishedText>{guide.title}</PublishedText></Link>
         )} />
       <RelatedSection heading={labels.destinations.experiencesHeading} section={related.experiences} unavailable={labels.common.unavailable} render={experience => (
           <Link className="public-content-link" href={`/${locale}/experiences/${encodeURIComponent(experience.slug)}`} lang="">{experience.title}</Link>
         )} />
       <RelatedSection heading={labels.destinations.articlesHeading} section={related.articles} unavailable={labels.common.unavailable} render={article => (
-          article.canOpen ? <Link className="public-content-link" href={article.href} lang="">{article.title}</Link> : <span lang="">{article.title}</span>
+          article.canOpen ? <Link className="public-content-link" href={article.href} lang={locale}>{article.title}</Link> : <span lang="">{article.title}</span>
         )} />
       <RelatedSection heading={labels.destinations.sessionsHeading} section={related.sessions} unavailable={labels.common.unavailable} render={session => (
             <Link className="public-content-link" href={`/${locale}/sessions/${encodeURIComponent(session.slug)}`} lang="">{session.title}</Link>

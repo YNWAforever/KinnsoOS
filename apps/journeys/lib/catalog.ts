@@ -1,6 +1,9 @@
 /** Server-side catalog boundary. Public/published records only; never an identity adapter. */
 import { backendTarget } from './contracts/capabilities.ts';
 import { destinationAlias } from './catalog/destinations.ts';
+import { catalogFieldReadings } from './seo/catalogue-readings/server.ts';
+import { readPublicRows } from './seo/public-http.ts';
+import type { PublicLanguage } from './seo/public-language.ts';
 export type CatalogItem = {
   id: string;
   slug: string;
@@ -32,24 +35,19 @@ type Environment = {
   KINNSO_SUPABASE_PUBLISHABLE_KEY?: string;
   [key:string]:string|undefined;
 };
+const searchText = (value: string) => value
+  .normalize("NFKC")
+  .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+  .replace(/\s+/g, " ")
+  .trim();
+
 const clean = (value: unknown, max: number) =>
-  typeof value === "string"
-    ? value
-        .normalize("NFKC")
-        .replace(/[^\p{L}\p{N}\s-]/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, max)
-    : "";
-/**
- * PostgREST treats space, comma, period, colon and parentheses as filter
- * syntax. Quote those values (and doubled quotes) so a guide title such as
- * "Quiet Kyoto" stays one ilike pattern instead of a rejected filter.
- * `*` stays outside the quote rules: PostgREST maps it to `%` after unquoting.
- */
+  typeof value === "string" ? searchText(value).slice(0, max) : "";
+
+/** Quote PostgREST filter syntax and escape literal quotes and backslashes. */
 export function postgrestValue(value: string): string {
-  if (!/[\s,.:()"]/.test(value)) return value;
-  return `"${value.replaceAll('"', '""')}"`;
+  if (!/[\s,.:()"\\]/.test(value)) return value;
+  return JSON.stringify(value);
 }
 
 const SEARCH_STOPWORDS = new Set([
@@ -126,10 +124,64 @@ function mapRow(value: unknown): CatalogItem {
     publishedAt: typeof r.published_at === "string" ? r.published_at : null,
   };
 }
+function textClauses(terms: string[], includeCreator = false): string[] {
+  const columns = includeCreator ? ['title', 'city', 'summary', 'creator_name'] : ['title', 'city', 'summary'];
+  return terms.flatMap(term => {
+    const pattern = postgrestValue('*' + term + '*');
+    return columns.map(column => column + '.ilike.' + pattern);
+  });
+}
+
+async function localizedCatalogUrl(
+  original: URL, query: CatalogQuery, terms: string[], language: PublicLanguage, key: string, transport: typeof fetch,
+): Promise<URL | null> {
+  const needles = terms.map(term => term.toLowerCase());
+  const city = query.city.toLowerCase();
+  const exact: string[] = [];
+  const cities: string[] = [];
+  for (const {column, source, reading} of await catalogFieldReadings(language)) {
+    const display = searchText(reading).toLowerCase();
+    if (column === 'city' && city && city === display && source !== query.city) cities.push(source);
+    if (needles.some(term => display.includes(term)) && !needles.some(term => source.toLowerCase().includes(term))) {
+      exact.push(column + '.eq.' + postgrestValue(source));
+    }
+  }
+  if (!exact.length && !cities.length) return null;
+
+  const url = new URL(original);
+  const author = ',creators!inner()';
+  url.searchParams.set('select', url.searchParams.get('select') + author);
+  url.searchParams.set('creators.status', 'eq.active');
+  url.searchParams.set('creators.public_profile', 'not.is.null');
+  if (cities.length) url.searchParams.set('city', 'in.(' + [query.city, ...cities].map(postgrestValue).join(',') + ')');
+  if (terms.length) {
+    const clauses = [...textClauses(terms, terms.length > 1), ...exact];
+    url.searchParams.set('or', '(' + clauses.join(',') + ')');
+  }
+
+  // An unpublished or edited source must not displace the native ranked reader.
+  // Probe the same public filters before pagination, requiring a translated match.
+  const probe = new URL(url);
+  probe.searchParams.set('select', 'id' + author);
+  probe.searchParams.set('limit', '1');
+  probe.searchParams.delete('offset');
+  probe.searchParams.delete('order');
+  if (cities.length) {
+    const translated = [...exact, ...cities.map(value => 'city.eq.' + postgrestValue(value))];
+    probe.searchParams.set('and', '(or(' + translated.join(',') + '))');
+  } else {
+    probe.searchParams.set('or', '(' + exact.join(',') + ')');
+  }
+  const rows = await readPublicRows(probe, key, transport);
+  if (rows.length > 1) throw new Error('catalog_invalid_response');
+  return rows.length ? url : null;
+}
+
 export async function queryCatalog(
   input: Partial<CatalogQuery>,
   env: Environment,
   transport: typeof fetch = fetch,
+  language: PublicLanguage | null = null,
 ): Promise<CatalogResult> {
   const target = endpoint(env);
   if (!target)
@@ -150,11 +202,23 @@ export async function queryCatalog(
   url.searchParams.set("order", "published_at.desc.nullslast,id.asc");
   url.searchParams.set("limit", String(query.pageSize + 1));
   url.searchParams.set("offset", String((query.page - 1) * query.pageSize));
-  const destination=query.city ? null : destinationAlias(query.q);
+  const destination = query.city ? null : destinationAlias(query.q);
   const tokens = searchTokens(query.q);
-  // Multi-word searches use the ranked RPC; single-word and aliased searches keep
-  // the existing REST path. A failed RPC falls back to REST rather than erroring.
-  if (query.q && !destination && tokens.length > 1) {
+  const terms = !query.q || destination ? [] : tokens.length > 1 ? tokens : [query.q];
+  if (query.city) url.searchParams.set("city", "eq." + postgrestValue(query.city));
+  else if (destination) url.searchParams.set('city', destination === 'Kyoto' ? 'in.(Kyoto,京都)' : 'in.("Hong Kong",香港)');
+  if (terms.length) url.searchParams.set("or", '(' + textClauses(terms).join(',') + ')');
+
+  let localized: URL | null = null;
+  if (language && (terms.length || query.city)) {
+    try {
+      localized = await localizedCatalogUrl(url, query, terms, language, key, transport);
+    } catch {
+      return { status: "error", code: "catalog_unavailable" };
+    }
+  }
+  // Keep the native ranking and REST fallback when no translated match participates.
+  if (!localized && terms.length > 1) {
     try {
       const rpcUrl = new URL("/rest/v1/rpc/search_kinnso_catalog", url.origin);
       const response = await transport(rpcUrl, {
@@ -176,27 +240,8 @@ export async function queryCatalog(
       // Fall through to the REST search below; ranking is an improvement, not a precondition.
     }
   }
-  if (query.city) url.searchParams.set("city", "eq." + postgrestValue(query.city));
-  else if (destination) url.searchParams.set('city', destination==='Kyoto' ? 'in.(Kyoto,京都)' : 'in.("Hong Kong",香港)');
-  if (query.q && !destination) {
-    const tokens = searchTokens(query.q);
-    if (tokens.length > 1) {
-      const clauses: string[] = [];
-      for (const token of tokens) {
-        const pattern = postgrestValue(`*${token}*`);
-        clauses.push(`title.ilike.${pattern}`, `city.ilike.${pattern}`, `summary.ilike.${pattern}`);
-      }
-      url.searchParams.set("or", `(${clauses.join(",")})`);
-    } else {
-      const pattern = postgrestValue(`*${query.q}*`);
-      url.searchParams.set(
-        "or",
-        `(title.ilike.${pattern},city.ilike.${pattern},summary.ilike.${pattern})`,
-      );
-    }
-  }
   try {
-    const response = await transport(url, {
+    const response = await transport(localized ?? url, {
       headers: { apikey: key, Accept: "application/json" },
       cache: "no-store",
       signal: AbortSignal.timeout(8000),

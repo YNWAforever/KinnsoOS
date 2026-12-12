@@ -25,6 +25,7 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
     const controller = new AbortController();
     setResult(null);
     fetch("/api/catalog?" + query, {
+      headers: {"x-kinnso-catalog-language": locale},
       signal: controller.signal,
       cache: "no-store",
     })
@@ -39,7 +40,7 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
           setResult({ status: "error", code: "connection_failed" });
       });
     return () => controller.abort();
-  }, [query, retry]);
+  }, [locale, query, retry]);
   function navigate(page: number) {
     const next = new URLSearchParams();
     if (q.trim()) next.set("q", q.trim());

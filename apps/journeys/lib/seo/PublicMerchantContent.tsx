@@ -1,3 +1,4 @@
+import { PublishedReadingSwitch, PublishedText } from './catalogue-readings/PublishedText';
 import Link from 'next/link';
 import { publicLabels } from './public-labels.ts';
 import type { PublicExperienceCard } from './public-experiences.ts';
@@ -25,9 +26,10 @@ export function PublicMerchantContent({
             style={{ width: 96, height: 96, objectFit: 'cover' }}
           />
         )}
-        {merchant.city && <p lang="">{merchant.city}</p>}
-        <h1 lang="">{merchant.companyName}</h1>
-        {merchant.tagline && <p lang="">{merchant.tagline}</p>}
+        {merchant.city && <p lang=""><PublishedText>{merchant.city}</PublishedText></p>}
+        <h1 lang=""><PublishedText>{merchant.companyName}</PublishedText></h1>
+        <PublishedReadingSwitch />
+        {merchant.tagline && <p lang=""><PublishedText>{merchant.tagline}</PublishedText></p>}
         {merchant.websiteUrl && (
           <a href={merchant.websiteUrl} target="_blank" rel="noopener noreferrer">
             {labels.merchants.websiteLabel}

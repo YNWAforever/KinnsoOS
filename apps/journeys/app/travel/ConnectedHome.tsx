@@ -27,7 +27,7 @@ function GuideCover({cover,city}:{cover:string|null;city:string}) {
 }
 
 export function ConnectedHome({actor}:{actor:Actor|null}) {
-  const {t,href}=useApp(),
+  const {t,href,locale}=useApp(),
     [catalog,setCatalog]=useState<CatalogResult|null>(null),
     [retry,setRetry]=useState(0),
     [latest,setLatest]=useState<LatestTrip|null>(null),
@@ -39,12 +39,12 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
     let active=true;
     const controller=new AbortController();
     setCatalog(null);
-    fetch('/api/catalog',{cache:'no-store',signal:controller.signal})
+    fetch('/api/catalog',{cache:'no-store',signal:controller.signal,headers:{'x-kinnso-catalog-language':locale}})
       .then(response=>response.json())
       .then(result=>{if(active)setCatalog(result as CatalogResult)})
       .catch(()=>{if(active)setCatalog({status:'error',code:'UNAVAILABLE'})});
     return()=>{active=false;controller.abort()};
-  },[retry]);
+  },[locale,retry]);
 
   useEffect(()=>{
     if(!actorId) {

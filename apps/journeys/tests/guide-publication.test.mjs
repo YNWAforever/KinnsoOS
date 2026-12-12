@@ -9,6 +9,9 @@ const env={KINNSO_SUPABASE_URL:'https://approved.supabase.co',KINNSO_APPROVED_SU
 
 test('publication projects only known public fields and binds guide identity and title',()=>{
  assert.equal(typeof page.publication,'function');
+ const overview=page.publication(guide,{...row,city:'Kyoto',summary:'Published guide introduction'});
+ assert.equal(overview.city,'Kyoto');
+ assert.equal(overview.summary,'Published guide introduction');
  assert.deepEqual(page.publication(guide,{...row,privateNote:'hidden',email:'private@example.test'}),{author:'Published author',authorHandle:'published-author',publishedAt:row.published_at,coverUrl:row.cover_url});
  assert.throws(()=>page.publication(guide,{...row,id:'22222222-2222-4222-8222-222222222222'}),/guide_schema/);
  assert.throws(()=>page.publication(guide,{...row,title:'A different current publication'}),/guide_schema/);
@@ -31,7 +34,7 @@ test('page read uses the public key with exact published-ID filtering and a boun
   assert.equal(options.headers.apikey,'sb_publishable_test');assert.equal('Authorization' in options.headers,false);
   assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
   if(u.pathname.endsWith('/rpc/kinnso_guide'))return Response.json(guide);
-  if(u.pathname==='/rest/v1/guides'){assert.equal(options.method,'GET');assert.equal(u.searchParams.get('id'),'eq.'+id);assert.equal(u.searchParams.get('status'),'eq.published');assert.equal(u.searchParams.get('limit'),'1');assert.equal(u.searchParams.get('select'),'id,title,creator_name,creator_handle,creator_id,published_at,cover_url');return Response.json([row]);}
+  if(u.pathname==='/rest/v1/guides'){assert.equal(options.method,'GET');assert.equal(u.searchParams.get('id'),'eq.'+id);assert.equal(u.searchParams.get('status'),'eq.published');assert.equal(u.searchParams.get('limit'),'1');assert.equal(u.searchParams.get('select'),'id,title,creator_name,creator_handle,creator_id,published_at,cover_url,city,summary');return Response.json([row]);}
   assert.equal(u.pathname,'/rest/v1/creators');assert.equal(u.searchParams.get('id'),'in.('+creatorId+')');assert.equal(u.searchParams.get('status'),'eq.active');return Response.json([{id:creatorId}]);
  });
  assert.deepEqual(result,{...guide,publication:{author:row.creator_name,authorHandle:row.creator_handle,publishedAt:row.published_at,coverUrl:row.cover_url}});assert.equal(calls.length,3);

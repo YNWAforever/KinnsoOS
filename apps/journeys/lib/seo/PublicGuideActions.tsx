@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {uuid} from '../api/validation';
 import {subscribeAccountInvalidation} from '../trips/local-drafts';
 import {bookmarks} from '../bookmarks/repository.ts';
+import {publicAccountLanguage} from './public-language.ts';
 import {publicLabels} from './public-labels.ts';
 
 export function PublicGuideActions({guideId,locale}:{guideId:string;locale:string}){
@@ -61,9 +62,9 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
   busy.current=false;setSaving(false);
  }
  const next=encodeURIComponent(`/${locale}/g/${guideId}?bookmark=1`);
- const authLocale=['en','zh-HK'].includes(locale)?locale:'en';
- if(state==='anonymous')return <a className="k-btn" href={`/${authLocale}/sign-in?next=${next}`}>{labels.guides.signInToBookmark}</a>;
+ const authLocale=publicAccountLanguage(locale);
+ if(state==='anonymous')return <a className="k-btn" href={`/${authLocale}/sign-in?next=${next}`} hrefLang={authLocale}>{labels.guides.signInToBookmark}</a>;
  if(state==='checking')return <p role="status">{labels.guides.checkingBookmark}</p>;
- if(state==='readError')return <div><p role="alert">{locale==='en'?'Bookmark status could not be loaded. Retry.':locale==='zh-HK'?'未能載入收藏狀態，請重試。':labels.guides.bookmarkError}</p><button className="k-btn" type="button" onClick={()=>{setState('checking');setAttempt(n=>n+1)}}>{locale==='en'?'Retry bookmark status':locale==='zh-HK'?'重試載入收藏狀態':labels.guides.retryBookmark}</button></div>;
- return <div><button className="k-btn" type="button" disabled={saving} aria-pressed={saved} onClick={()=>void change(!saved)}>{state==='writeError'?labels.guides.retryBookmark:saving?labels.guides.checkingBookmark:saved?labels.guides.removeBookmark:labels.guides.bookmarkGuide}</button>{state==='writeError'&&<p role="alert">{labels.guides.bookmarkError}</p>}</div>;
+ if(state==='readError')return <div><p role="alert">{labels.guides.bookmarkStatusError}</p><button className="k-btn" type="button" onClick={()=>{setState('checking');setAttempt(n=>n+1)}}>{labels.guides.retryBookmarkStatus}</button></div>;
+ return <div><button className="k-btn" type="button" disabled={saving} aria-pressed={saved} onClick={()=>void change(!saved)}>{state==='writeError'?labels.guides.retryBookmark:saving?labels.guides.updatingBookmark:saved?labels.guides.removeBookmark:labels.guides.bookmarkGuide}</button>{state==='writeError'&&<p role="alert">{labels.guides.bookmarkError}</p>}</div>;
 }

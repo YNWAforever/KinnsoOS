@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import ts from 'typescript';
 import {capabilities} from '../lib/contracts/capabilities.ts';
+import * as localizedEntries from '../lib/routing/localized-entries.ts';
 
 // Exercise the actual server route and route validator without starting Next or contacting Auth.
 function load(file, dependencies, env={}, window) {
@@ -32,6 +33,7 @@ const pageDependencies = {
   '../../travel/Workbench': {Workbench},
   '../../travel/routes': routes,
   '../../../lib/auth/auth-intent':authIntent,
+  '../../../lib/routing/localized-entries':localizedEntries,
   '../../../lib/catalog-results': {connectedCatalogRedirect:()=>null},
   '../../../lib/auth/actor': {currentActor: async () => null},
   '../../../lib/contracts/capabilities': {capabilities},

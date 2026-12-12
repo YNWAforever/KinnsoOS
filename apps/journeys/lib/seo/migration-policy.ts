@@ -18,7 +18,7 @@ export function publicUrl(value: string): string {
   if (!['g','c','articles','m','experiences','sessions','destinations'].includes(parts[1]) || parts.length < 3) throw new Error('Invalid public content URL');
   return url.href;
 }
-const publicPages = new Set(['explore','creators','agent','about','contact','merchants','legal/creator-terms','for-creators','for-merchants','sessions','destinations','articles']);
+const publicPages = new Set(['explore','creators','agent','about','contact','merchants','legal/creator-terms','for-creators','for-merchants','for-business','sessions','destinations','articles']);
 /** Mapping includes verified public hubs; content metadata still requires a content route. */
 export function publicMappingUrl(value: string): string {
   const {url,parts} = checkedPublicUrl(value);
