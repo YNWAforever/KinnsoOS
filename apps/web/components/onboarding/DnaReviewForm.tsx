@@ -1,11 +1,19 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { z } from 'zod'
 import { DnaSchema, type Dna } from '@kinnso/scan'
 import { createSupabaseBrowserClient } from '@/lib/supabase/client'
 import type { Messages } from '@/lib/i18n/messages/en'
 
 type DnaDict = Messages['dna']
+
+const publicationSchema = z.object({
+  creatorId: z.string(),
+  creatorStatus: z.literal('active'),
+  dnaStatus: z.literal('published'),
+  final: DnaSchema,
+})
 
 const splitList = (s: string): string[] =>
   s
@@ -35,6 +43,7 @@ export function DnaReviewForm({
   const [locales, setLocales] = useState(joinList(draft.audience.top_locales))
   const [languages, setLanguages] = useState(joinList(draft.languages))
 
+  const request = useRef<{ input: string; id: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -44,8 +53,6 @@ export function DnaReviewForm({
     setInvalid(false)
     setSaveError(null)
 
-    // Rebuild the DNA. platforms[] is carried VERBATIM from the draft (read-only),
-    // with verified always false (enforced by the schema literal).
     const candidate: Dna = {
       bio,
       niches: splitList(niches),
@@ -55,7 +62,7 @@ export function DnaReviewForm({
         top_geos: splitList(geos),
         top_locales: splitList(locales),
       },
-      platforms: draft.platforms.map((p) => ({ ...p, verified: false as const })),
+      platforms: draft.platforms,
       languages: splitList(languages),
     }
 
@@ -66,30 +73,29 @@ export function DnaReviewForm({
       return
     }
 
-    const supabase = createSupabaseBrowserClient()
-
-    const { error: dnaError } = await supabase
-      .from('creator_dna')
-      .update({ final: parsed.data, status: 'published' })
-      .eq('creator_id', creatorId)
-    if (dnaError) {
-      setSaveError(dnaError.message)
+    try {
+      const input = JSON.stringify([creatorId, parsed.data])
+      if (request.current?.input !== input) request.current = { input, id: crypto.randomUUID() }
+      const { data, error } = await createSupabaseBrowserClient().rpc('publish_reviewed_creator_dna', {
+        p_creator_id: creatorId,
+        p_request_id: request.current.id,
+        p_final: parsed.data,
+      })
+      if (error) {
+        setSaveError(error.message)
+        return
+      }
+      const receipt = publicationSchema.safeParse(data)
+      if (!receipt.success || receipt.data.creatorId !== creatorId || JSON.stringify(receipt.data.final) !== JSON.stringify(parsed.data)) {
+        setSaveError(t.publishFailed)
+        return
+      }
+      onPublished(receipt.data.final)
+    } catch {
+      setSaveError(t.publishFailed)
+    } finally {
       setSaving(false)
-      return
     }
-
-    const { error: creatorError } = await supabase
-      .from('creators')
-      .update({ status: 'active' })
-      .eq('id', creatorId)
-    if (creatorError) {
-      setSaveError(creatorError.message)
-      setSaving(false)
-      return
-    }
-
-    setSaving(false)
-    onPublished(parsed.data)
   }
 
   return (
@@ -132,7 +138,7 @@ export function DnaReviewForm({
       </div>
 
       {invalid ? <p className="text-sm text-red-600">{t.invalid}</p> : null}
-      {saveError ? <p className="text-sm text-red-600">{saveError}</p> : null}
+      {saveError ? <p role="alert" className="text-sm text-red-600">{saveError}</p> : null}
 
       <button
         type="button"

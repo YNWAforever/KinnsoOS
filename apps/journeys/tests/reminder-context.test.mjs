@@ -27,7 +27,7 @@ test('W08: reminder links identify each milestone; legacy and malformed context 
 });
 for(const locale of ['en','zh-HK'])test(`W08 ${locale}: same-campaign deadlines show distinct work, event deadline and timezone`,async()=>{
  const items=[event(first,'Publish original guide','2026-10-13T06:00:00Z'),event(second,'Share original video','2026-10-13T08:00:00Z')];
- const h=await workspaceHarness('InboxWorkspace',{request:async()=>({ok:true,data:{items,nextCursor:null,unreadCount:2,externalDelivery:'unconfigured'}})},{locale,path:'inbox'});
+ const h=await workspaceHarness('InboxWorkspace',{request:async(url)=>({ok:true,data:url==='/api/notifications/mutes'?{mutes:[],email:{emailEnabled:null,automaticBookingEmail:false,participatingInPilot:false}}:{items,nextCursor:null,unreadCount:2,externalDelivery:'unconfigured'}})},{locale,path:'inbox'});
  assert.match(h.text(),/Publish original guide/);assert.match(h.text(),/Share original video/);assert.match(h.text(),/UTC/);
  const dates=h.elements().filter(n=>n.type==='time').map(n=>n.props.dateTime);
  for(const item of items)assert.ok(dates.includes(item.payload.dueAt),'deadline must not be replaced by the event creation time');

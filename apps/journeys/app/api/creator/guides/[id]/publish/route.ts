@@ -19,6 +19,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     switch (result.error.message) {
       case 'CONFLICT':
       case 'REQUEST_ID_REUSED': return failure('CONFLICT', 409);
+      case 'attestation_required': return failure('ATTESTATION_REQUIRED', 409);
+      case 'source_required': return failure('SOURCE_REQUIRED', 422);
       case 'AUTH_REQUIRED': return failure('AUTH_REQUIRED', 401);
       case 'FORBIDDEN': return failure('FORBIDDEN', 403);
       case 'INVALID': return failure('INVALID', 400);

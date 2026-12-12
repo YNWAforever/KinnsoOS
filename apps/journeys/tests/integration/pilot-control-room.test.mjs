@@ -218,8 +218,10 @@ const draft={title:'Synthetic guide',city:'Kyoto',summary:'Synthetic summary',co
 const approval=(guide, id, revision, reason, overrides='{}')=>
  `format('select public.admin_apply_kinnso_pilot_command(%L,%L::jsonb)',gen_random_uuid(),${json({type:'reviewContentIntake',id,expectedRevision:revision,decision:'approve',reason})}||
   (select jsonb_build_object('expectedDraftRevision',d.revision,'expectedContentDigest',kinnso_internal.pilot_review_digest(d.payload,i)) from kinnso_internal.guide_drafts d join kinnso_internal.pilot_content_intakes i on i.guide_id=d.guide_id where d.guide_id=${q(guide)})||${q(overrides)}::jsonb)`;
+const attestPilotFixture = (actor,guide,revision) => `select pg_temp.rpc(${q(actor)},${q(`select public.attest_kinnso_guide_draft(${q(guide)},${revision},'original','I wrote the original content for this isolated pilot fixture.')`)});`;
 function contentSeed(i,initialize=true){return `${initialize?seed(i):''}
 select pg_temp.rpc(${q(i.creator)},${q(`select public.save_kinnso_guide_draft(${q(i.guide)},0,${q(randomUUID())},${json(draft)})`)});
+${attestPilotFixture(i.creator,i.guide,1)}
 select pg_temp.rpc(${q(i.creator)},${q(pc({type:'submitContentIntake',intake:content}))});
 update kinnso_internal.pilot_content_intakes set id=${q(i.intake)} where run_id=${q(i.run)} and creator_participant_id=${q(i.creatorSlot)} and guide_id is null;
 ${invoke(i,{type:'bindGuide',intakeId:i.intake,guideId:i.guide,expectedRevision:1})}
@@ -235,7 +237,7 @@ select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_gu
 update kinnso_internal.pilot_runs set status='paused' where id=${q(i.run)};
 select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.guide)},1,${q(randomUUID())})`)},'CONFLICT');
 select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_guide_draft(${q(i.guide)},1,${q(randomUUID())})`)});
-select pg_temp.denied(${q(i.creator)},${q(`update public.guides set status='published',published_at=now() where id=${q(i.guide)} returning to_jsonb(guides)`)},'CONFLICT');
+select pg_temp.denied(${q(i.creator)},${q(`update public.guides set status='published',published_at=now() where id=${q(i.guide)} returning to_jsonb(guides)`)},'permission denied for table guides');
 update kinnso_internal.pilot_runs set status='running' where id=${q(i.run)};
 select pg_temp.rpc(${q(i.creator)},${q(`select public.save_kinnso_guide_draft(${q(i.guide)},1,${q(randomUUID())},${json({...draft,title:'Changed'})})`)});
 select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.guide)},2,${q(randomUUID())})`)},'PILOT_REVIEW_REQUIRED');
@@ -248,6 +250,7 @@ select pg_temp.ok((select value->'_pilotReplay'='false'::jsonb from published) a
 select pg_temp.ok((select status='published' and reviewed_guide_version=1 from kinnso_internal.pilot_content_intakes where id=${q(i.intake)}),'publication link');
 select pg_temp.ok(pg_temp.rpc(${q(i.ops)},${q(`select public.get_kinnso_ops_pilot(${q(i.run)})`)})->'facts'->'publications'->0 ?& array['publishedContentDigest','publishedVersion','currentDraftRevision','currentContentDigest'],'publication facts');
 select pg_temp.rpc(${q(i.creator)},${q(`select public.save_kinnso_guide_draft(${q(i.other)},0,${q(randomUUID())},${json(draft)})`)});
+${attestPilotFixture(i.creator,i.other,1)}
 select pg_temp.ok((select value ?& array['draft','snapshot'] from published),'delegate fields retained');
 select pg_temp.ok((select count(*)=1 from kinnso_internal.pilot_participant_audit where entity_id=${q(i.guide)} and command_type='publishGuide'),'one publication audit across replay');
 select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.other)},2,${q(randomUUID())})`)},'revision_conflict');
@@ -836,10 +839,11 @@ check('normalized intake duplicates conflict and exact request replay remains di
  `;
 });
 
-check('FINAL cover owner direct update invalidates exact approval',i=>`
+check('FINAL cover changes invalidate exact approval and owners cannot update the table directly',i=>`
  ${contentSeed(i)}
- select pg_temp.rpc(${q(i.creator)},${q(`with changed as (update public.guides set cover_url='https://example.test/changed.jpg' where id=${q(i.guide)} returning id) select to_jsonb(count(*)) from changed`)});
- select pg_temp.ok((select cover_url='https://example.test/changed.jpg' from public.guides where id=${q(i.guide)}),'authenticated owner changed cover');
+ select pg_temp.denied(${q(i.creator)},${q(`with changed as (update public.guides set cover_url='https://example.test/changed.jpg' where id=${q(i.guide)} returning id) select to_jsonb(count(*)) from changed`)},'permission denied for table guides');
+ update public.guides set cover_url='https://example.test/changed.jpg' where id=${q(i.guide)};
+ select pg_temp.ok((select cover_url='https://example.test/changed.jpg' from public.guides where id=${q(i.guide)}),'fixture cover changed before review');
  select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.guide)},1,${q(randomUUID())})`)},'PILOT_REVIEW_REQUIRED');
  select pg_temp.ok((select count(*)=0 from public.guide_versions where guide_id=${q(i.guide)}),'no publication');
  ${invoke(i,{type:'reviewContentIntake',id:i.intake,expectedRevision:3,decision:'reject',reason:'Review changed cover rights'})}
@@ -932,6 +936,7 @@ test('FINAL owner waiting for lock loses authority after demotion',async()=>{
 check('unconfirmed creator can publish ordinary content but cannot publish pilot content',i=>`
 ${contentSeed(i)}
 select pg_temp.rpc(${q(i.creator)},${q(`select public.save_kinnso_guide_draft(${q(i.other)},0,${q(randomUUID())},${json(draft)})`)});
+${attestPilotFixture(i.creator,i.other,1)}
 update auth.users set email_confirmed_at=null where id=${q(i.creator)};
 select pg_temp.denied(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.guide)},1,${q(randomUUID())})`)},'FORBIDDEN');
 select pg_temp.rpc(${q(i.creator)},${q(`select public.publish_kinnso_pilot_guide_draft(${q(i.other)},1,${q(randomUUID())})`)});

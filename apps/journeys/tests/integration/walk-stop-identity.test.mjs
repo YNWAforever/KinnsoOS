@@ -49,6 +49,7 @@ begin
     raise exception 'duplicate stop ID accepted';
   exception when others then if sqlerrm <> 'invalid_draft' then raise; end if; end;
   request := gen_random_uuid();
+  perform public.attest_kinnso_guide_draft(guide,3,'original','I wrote the original content for this walk identity fixture.');
   receipt := public.publish_kinnso_pilot_guide_draft(guide,3,request);
   if (receipt-'_pilotReplay') is distinct from (public.publish_kinnso_pilot_guide_draft(guide,3,request)-'_pilotReplay') then raise exception 'publish replay mismatch'; end if;
   stops := public.kinnso_guide(guide)#>'{days,0,stops}';

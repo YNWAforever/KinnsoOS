@@ -16,17 +16,8 @@
       "codex/docs-core-flow-tests-20261025": false,
       "codex/phase-b-hps-synthetic-prep-20261027": false,
       "codex/aud-09-10-lint-deps": false,
-      "codex/homepage-trip-planning-20261104": false
+      "codex/homepage-trip-planning-20261104": false,
+      "codex/single-site-integration-20261212": false
     }
-  },
-  "crons": [
-    {
-      "path": "/api/cron/health-alert",
-      "schedule": "*/15 * * * *"
-    },
-    {
-      "path": "/api/cron/email-outbox",
-      "schedule": "*/15 * * * *"
-    }
-  ]
+  }
 }

@@ -121,7 +121,7 @@ try {
   const rows=Array.from({length:2401},(_,i)=>({creator_id:ownerId,creator_name:'Synthetic latency author',creator_handle:'synthetic',
     slug:tag+'-'+i,title:'Synthetic latency guide '+i,summary:'Explicitly authored local scale data',cover_url:'',city:tag,
     status:'published',published_at:new Date(Date.UTC(2090,0,1,0,0,i)).toISOString()}));
-  for(let i=0;i<rows.length;i+=200)checked(await actor.from('guides').insert(rows.slice(i,i+200)));
+  for(let i=0;i<rows.length;i+=200)checked(await admin.from('guides').insert(rows.slice(i,i+200)));
   guideId=checked(await actor.from('guides').select('id').eq('creator_id',ownerId).order('id').limit(1).single()).id;
   checked(await actor.rpc('publish_guide_version',{p_guide_id:guideId,p_expected_version:0,p_request_id:randomUUID(),
     p_content:{days:[{offset:0,title:'Authored latency day',stops:[{title:'Authored latency stop',description:'Public instruction',placeId:null,startMinuteOfDay:600,durationMinutes:30}]}]}}));

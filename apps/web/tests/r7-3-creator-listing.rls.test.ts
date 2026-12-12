@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -130,9 +131,14 @@ d('R7.3 creator listing boundary (explicit local Postgres only)', () => {
     const owner = await authedClient(ownerEmail)
 
     const denied = await owner.from('creators').update({ is_listed: true }).eq('id', ownerId)
-    expect(denied.error).not.toBeNull()
+    expect(denied.error?.code).toBe('42501')
 
-    const normalUpdate = await owner.from('creators').update({ display_name: 'Owner Edit' }).eq('id', ownerId)
+    const normalUpdate = await owner.rpc('save_kinnso_creator_profile', {
+      p_request_id: randomUUID(),
+      p_display_name: 'Owner Edit',
+      p_handle: `r73-${ownerId.slice(0, 8)}`,
+      p_profile: { bio: 'Owner bio', niches: [], content_pillars: [], tone: [], languages: ['en'] },
+    })
     expect(normalUpdate.error).toBeNull()
 
     const creator = await localSvc.from('creators').select('display_name, is_listed').eq('id', ownerId).single()

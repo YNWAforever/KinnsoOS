@@ -42,6 +42,7 @@ import {readPrivateTripHeading} from '../../../lib/trips/private-heading';
 import{readPrivateMerchantEntry}from '../../../lib/merchants/private-entry';
 import{readPrivateCreatorMissionEntry}from '../../../lib/creators/private-mission-entry';
 import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
+import {demoModeEnabled} from '../../../lib/demo-mode';
 type Props = { params: Promise<{ locale: string; route?: string[] }>;searchParams?:Promise<Record<string,string|string[]|undefined>> };
 const publishedGuide=cache(async(reference:string)=>{
  const id=isGuideSlug(reference)?await resolvePublishedGuideId(reference,process.env):reference;
@@ -96,6 +97,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return guidePageMetadata(published,locale);
   }
   if(!['en','zh-HK'].includes(locale))notFound();
+  if(route.join('/')==='workroom/plan'){
+    return {title:locale==='en'?'Plan with Studio':'用 Studio 規劃行程',robots:{index:false,follow:false}};
+  }
   const entryMetadata=route[0]!=='demo'?publicEntryMetadata(route.join('/'),locale as 'en'|'zh-HK'):null;
   if(entryMetadata)return entryMetadata;
   const guide = route[0]==='demo'&&route[1]==='g'?fixtures.find(g=>g.slug===route[2]):undefined;
@@ -204,7 +208,7 @@ export default async function Page({ params,searchParams }: Props) {
       const actor=await currentActor();
       return <Suspense fallback={<main className="k-page">Loading Kinnso…</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>;
     }
-    return <div><ContentHonestyBadge guideId={guide.id}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id}/></div>;
+    return <div><ContentHonestyBadge guideId={guide.id}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></div>;
   }
   const demo=route[0]==='demo';
   const path = (demo?route.slice(1):route).join("/");
@@ -212,15 +216,22 @@ export default async function Page({ params,searchParams }: Props) {
     !["en", "zh-HK"].includes(locale) ||
     (!["library", "workspace", "admin"].includes(path) &&
       !isKnownRoute(path) && !(!demo && path === "pilot") && !(route[0]==='g'&&route.length===2&&!demo&&(/^g\/[0-9a-f-]{36}$/i.test(path)||isGuideSlug(route[1])))) ||
+    (demo && path === 'workroom/plan') ||
     path.startsWith("legacy/")
   )
     notFound();
+  if (demo && !demoModeEnabled(process.env)) redirect(`/${locale}`);
+  if (!demoModeEnabled(process.env) && (path === "demo-lab" || path === "offers/demo-offer-hk")) notFound();
   const catalogTarget = connectedCatalogRedirect(locale, path, demo, entryQuery);
   if (catalogTarget) redirect(catalogTarget);
   const actor=demo?null:await currentActor();
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
   if (!demo && !actor && !['merchant/invitation','ops/accept-invite'].includes(path) && /^(?:(?:studio|merchant|ops)(?:\/|$)|merchants\/dashboard(?:\/|$)|admin$)/.test(path)) {
+    const next = `/${locale}/${path}${publicQuery.size?'?'+publicQuery:''}`;
+    redirect(authPath(parseAuthIntent(new URLSearchParams({next}),locale),'sign-in'));
+  }
+  if (!demo && !actor && ['requests','inbox','saved','bookmarks','account/data'].includes(path)) {
     const next = `/${locale}/${path}${publicQuery.size?'?'+publicQuery:''}`;
     redirect(authPath(parseAuthIntent(new URLSearchParams({next}),locale),'sign-in'));
   }
@@ -245,7 +256,7 @@ export default async function Page({ params,searchParams }: Props) {
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}
-        features={{walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
+        features={{demo:demoModeEnabled(process.env),walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
       />
     </Suspense>
   );

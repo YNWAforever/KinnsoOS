@@ -44,10 +44,18 @@ for(const locale of ['en','zh-HK']){
   await mount(page,{kind:'guide',locale,guide});
   await expect(page.getByRole('heading',{level:1})).toHaveText('Original authored text');
   const source=page.getByRole('complementary',{name:label('Guide source','攻略來源'),exact:true});
-  await expect(source).toHaveAttribute('lang',locale);await expect(source).toContainText(label('Place verification date','地點查核日期'));
-  await expect(source).toContainText(kind==='summary'?label('Reading summary','閱讀摘要'):'v3');
-  if(kind==='summary')await expect(source.locator('time')).toHaveCount(0);
-  else await expect(source.locator('time')).toHaveAttribute('datetime','2026-10-20T10:00:00Z');
+  await expect(source).toHaveAttribute('lang',locale);
+  const placeDate = source.getByText(label('Place verification date','地點查核日期'),{exact:true});
+  if(kind==='summary'){
+   await expect(source).toContainText(label('Reading summary','閱讀摘要'));
+   await expect(placeDate).toBeVisible();
+   await expect(source.locator('time')).toHaveCount(0);
+  }else{
+   await expect(source).toContainText('v3');
+   await expect(source).toContainText(label('Publication time is not a verification date.','發布時間不等於查核日期。'));
+   await expect(source.locator('time')).toHaveAttribute('datetime','2026-10-20T10:00:00Z');
+   await expect(placeDate).toHaveCount(0);
+  }
   await reflow(page);
  });
  test(`U21 ${locale}: merchant preview has keyboard field destinations and never publishes`,async({page})=>{

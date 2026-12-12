@@ -1,3 +1,4 @@
+import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -46,6 +47,9 @@ async function scout(page:Page, meeting:string) {
 }
 async function publish(page: Page) {
   await page.getByRole('button',{ name:'Publish structured version' }).click();
+  await attestOriginalFixtureDraft(page);
+  await page.getByLabel('I reviewed this content and have permission to use every included item.',{exact:true}).check();
+  await page.getByRole('button',{name:'Confirm publication now',exact:true}).click();
   await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact:true })).toBeVisible();
 }
 async function approve(page: Page, route: Route) {

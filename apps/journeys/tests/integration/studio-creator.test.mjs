@@ -1,7 +1,7 @@
 // NOT RUN in the local-only review: requires separately approved migration target.
 // Existing fixture verifies the isolated target before creating synthetic actors.
 import {test} from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
-import {fixture} from './local-fixtures.mjs';
+import {fixture,admin} from './local-fixtures.mjs';
 const rpc=async(a,name,args)=>{const r=await a.client.rpc(name,args);assert.equal(r.error,null,JSON.stringify(r.error));return r.data;};
 const command=(a,id,rev,kind,data,requestId=randomUUID())=>rpc(a,'apply_kinnso_studio_command',{p_target_id:id,p_expected_revision:rev,p_request_id:requestId,p_command:{kind,...data}});
 test('studio owner isolation, original writer guard, UUID replay, public selection and revoked-source denial',async()=>{
@@ -28,8 +28,9 @@ test('studio owner isolation, original writer guard, UUID replay, public selecti
   const traveller=await f.actor();await rpc(traveller,'kinnso_bookmark',{p_guide_id:guide,p_desired_state:true,p_request_id:randomUUID()});await rpc(traveller,'kinnso_bookmark',{p_guide_id:guide,p_desired_state:false,p_request_id:randomUUID()});
   await command(a,source,1,'restrictSource',{});assert.ok((await a.client.rpc('get_kinnso_guide_draft',{p_draft_id:guide})).error);assert.ok((await a.client.rpc('save_kinnso_guide_draft',args)).error);
   const read=await rpc(a,'get_kinnso_studio_thread',{p_thread_id:thread});assert.equal(read.sources[0].text,'');assert.deepEqual(read.artifacts,[]);
-  assert.equal((await a.client.from('guides').delete().eq('id',guide)).error,null);
+  assert.ok((await a.client.from('guides').delete().eq('id',guide)).error);
   const recreated=await a.client.from('guides').insert({id:guide,creator_id:a.id,creator_handle:'synthetic',creator_name:'Synthetic author',slug:'synthetic-'+guide,title:'Cached title',summary:'Cached body',city:'Hong Kong',status:'draft'});assert.ok(recreated.error);
+   assert.equal((await admin.from('guides').delete().eq('id',guide)).error,null);
   assert.ok((await a.client.rpc('save_kinnso_guide_draft',{...args,p_request_id:randomUUID()})).error);
  }finally{await f.cleanup();}
 });

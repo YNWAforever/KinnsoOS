@@ -2,16 +2,19 @@ import { apiContext, boundedBody, failure, reply } from '../../../../lib/api/ser
 
 export const dynamic = 'force-dynamic';
 
-const EVENT_TYPES = ['booking.requested', 'booking.withdrawn', 'booking.accepted', 'booking.declined', 'booking.dates_blocked'] as const;
+const EVENT_TYPES = ['booking.requested', 'booking.withdrawn', 'booking.accepted', 'booking.declined', 'booking.dates_blocked', 'booking.paid', 'booking.payment_received'] as const;
 
 /** Per-event in-app notification mutes for the signed-in account. */
 export async function GET(request: Request) {
   const ctx = await apiContext(request, 'notifications');
   if (ctx.response) return ctx.response;
   try {
-    const response = await ctx.client.rpc('kinnso_get_notification_mutes');
+    const [response, preferences] = await Promise.all([
+      ctx.client.rpc('kinnso_get_notification_mutes'),
+      ctx.client.rpc('kinnso_booking_email_preferences'),
+    ]);
     if (response.error) throw new Error(response.error.message);
-    return reply({ ok: true, data: { mutes: response.data ?? [] } });
+    return reply({ ok: true, data: { mutes: response.data ?? [], email: preferences.error ? null : preferences.data } });
   } catch {
     return failure('UNAVAILABLE', 503);
   }

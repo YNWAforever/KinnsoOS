@@ -36,15 +36,20 @@ for(const item of ['day','stop'])for(const focusState of ['control','chosen-fiel
   const jsx=(type,props)=>({type,props}),module={exports:{}};
   runInContext(compiled.code,createContext({module,exports:module.exports,crypto,window:{addEventListener(){},removeEventListener(){}},document,CSS:{escape:key=>key},requestAnimationFrame:callback=>frames.push(callback),setTimeout:()=>0,clearTimeout(){},require:name=>{
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard(){return()=>false;}};if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
+   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
+    if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
+    if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
    if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:{}};
    if(name==='./WorkspaceServiceState')return{WorkspaceServiceState(){throw Error('Editor must not render the entry service state');}};
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
-   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
-    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
+   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
+    if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
+    if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
+    throw Error('Unexpected dependency '+name);
   }}));
   function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new'});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.work();}}
   function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}
@@ -69,15 +74,18 @@ for(const locale of [null,'en','zh-HK'])test(locale ? 'pilot publish preserves t
   setTimeout:fn=>{const timer={fn,active:true};timers.push(timer);return timer;},clearTimeout:timer=>timer.active=false,
   require:name=>{
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard(){return()=>false;}};if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};if(name==='./ui')return{useApp:()=>({t:(en,zh)=>locale==="zh-HK"?zh:en,href:path=>'/en/'+path})};
+   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};if(name==='./ui')return{useApp:()=>({t:(en,zh)=>locale==="zh-HK"?zh:en,href:path=>'/en/'+path})};
    if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:{get:async()=>({ok:true,data:{payload,revision:3,publishedVersion:0,sourceChanged:false}}),publish:(...args)=>new Promise(resolve=>writes.push({args,resolve})),save:(...args)=>new Promise(resolve=>writes.push({args,resolve}))}};
    if(name==='./WorkspaceServiceState')return{WorkspaceServiceState(){throw Error('Editor must not render the entry service state');}};
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
-   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
-    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
+   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
+    if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
+    if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
+    throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.CreatorEditor({path:locale?'studio/guides/example/edit':'studio/guides/new'});for(const e of effects)if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(n=>elements(n))];}
@@ -86,7 +94,13 @@ for(const locale of [null,'en','zh-HK'])test(locale ? 'pilot publish preserves t
   const find=label=>elements().find(e=>e.type==='button'&&e.props.children===label);
   const publish=()=>find(locale==='en'?'Publish structured version':'發布結構化版本');
   assert.equal(publish().props.disabled,false);
-  const attempt=publish().props.onClick();render();
+  publish().props.onClick();render();
+  const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');
+  assert.ok(review,'creator publication must require an explicit review');
+  review.props.onChange({target:{checked:true}});render();
+  const confirm=find(locale==='en'?'Confirm publication now':'確認現在發布');
+  assert.ok(confirm);
+  const attempt=confirm.props.onClick();render();
   writes[0].resolve({ok:false,code:'UNAVAILABLE',retryable:true});await attempt;render();
   const retry=elements().find(e=>e.type==='button'&&e.props.onClick&&e.props.children===(locale==='en'?'Retry same action':'重試同一操作'));
   assert.ok(retry);

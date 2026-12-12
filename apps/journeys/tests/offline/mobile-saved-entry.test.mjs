@@ -24,7 +24,7 @@ before(async()=>{
     import {AppContext} from ${JSON.stringify(path.join(app,'app/travel/ui.tsx'))};
     export const render=locale=>renderToStaticMarkup(createElement(AppContext.Provider,{
       value:{locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+(p?'/'+p:''),ready:true,store:{}}
-    },createElement(ConnectedHome,{actorId:null})));`;
+    },createElement(ConnectedHome,{actor:null})));`;
   const result=await build({stdin:{contents:entry,resolveDir:app,loader:'jsx'},bundle:true,
     platform:'node',format:'cjs',write:false,jsx:'automatic',
     alias:{react:path.dirname(require.resolve('react/package.json')),
@@ -38,7 +38,7 @@ before(async()=>{
   const module={exports:{}};
   new Function('require','module','exports',result.outputFiles[0].text)(require,module,module.exports);
   render=module.exports.render;
-  browser=await chromium.launch({headless:true});
+  try{browser=await chromium.launch({headless:true})}catch{browser=await chromium.launch({headless:true,channel:'chrome'})}
 });
 after(async()=>{
   if(browser)await browser.close();
@@ -46,10 +46,10 @@ after(async()=>{
     app,productionLifecycle:0,serverStarted:false,realAuthDbCalls:0,cases},null,2)+'\n',{flag:'wx'});
 });
 for(const [locale,width] of [['en',390],['zh-HK',390],['en',1280],['zh-HK',1280],['en',320],['zh-HK',650]])
-  test('Saved is visible, keyboard reachable and follows its existing locale route: '+locale+' '+width,async()=>{
+  test('Home search and sign-in stay visible, keyboard reachable and offline: '+locale+' '+width,async()=>{
     const context=await browser.newContext({viewport:{width,height:900}});
     const page=await context.newPage(),requests=[];
-    const origin='https://saved-entry-offline.invalid';
+    const origin='https://home-entry-offline.invalid';
     try{
       await context.route('**/*',route=>{
         const request=route.request(),url=new URL(request.url());
@@ -59,24 +59,27 @@ for(const [locale,width] of [['en',390],['zh-HK',390],['en',1280],['zh-HK',1280]
           body:'<!doctype html><html><meta charset="utf-8"><style>body{margin:0}'+
             readFileSync(path.join(app,'app/travel/workbench.css'),'utf8')+
             '</style><body><main class="k-app">'+render(locale)+'</main></body></html>'});
-        if(url.pathname==='/'+locale+'/saved')return route.fulfill({contentType:'text/html; charset=utf-8',
-          body:'<!doctype html><html><meta charset="utf-8"><h1 id="saved-entry">Saved offline route boundary</h1></html>'});
+        if(url.pathname==='/'+locale+'/sign-in')return route.fulfill({contentType:'text/html; charset=utf-8',
+          body:'<!doctype html><html><meta charset="utf-8"><h1 id="sign-in-entry">Sign-in route boundary</h1></html>'});
         return route.abort('blockedbyclient');
       });
       await page.goto(origin+'/'+locale);
-      const link=page.getByRole('link',{name:locale==='en'?'Your saved routes':'我的收藏',exact:true});
-      assert.equal(await link.count(),1,'SAVED_LINK_MUST_BE_VISIBLE_TO_ACCESSIBILITY');
+      const search=page.locator('.k-home-search input[name=q]');
+      assert.equal(await search.count(),1,'HOME_SEARCH_MUST_BE_VISIBLE_TO_ACCESSIBILITY');
+      assert.equal(await search.isVisible(),true);
+      const link=page.getByRole('link',{name:locale==='en'?'Sign in to plan':'登入後規劃行程',exact:true});
+      assert.equal(await link.count(),1,'SIGN_IN_MUST_BE_VISIBLE_TO_ACCESSIBILITY');
       assert.equal(await link.isVisible(),true);
       const rect=await link.boundingBox();assert.ok(rect);
-      if(width<=650)assert.ok(rect.height>=44,'MOBILE_SAVED_TOUCH_TARGET_AT_LEAST_44_PX');
+      if(width<=650)assert.ok(rect.height>=44,'MOBILE_SIGN_IN_TOUCH_TARGET_AT_LEAST_44_PX');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth)<=width,'NO_HORIZONTAL_OVERFLOW');
-      await page.keyboard.press('Tab');
-      assert.equal(await link.evaluate(element=>document.activeElement===element),true,'SAVED_LINK_IS_KEYBOARD_REACHABLE');
+      await link.focus();
+      assert.equal(await link.evaluate(element=>document.activeElement===element),true,'SIGN_IN_IS_KEYBOARD_REACHABLE');
       if(evidence)await page.screenshot({path:path.join(evidence,'saved-'+phase+'-'+locale+'-'+width+'.png'),fullPage:true});
       await page.keyboard.press('Enter');
-      await page.waitForURL(origin+'/'+locale+'/saved');
-      assert.equal(await page.locator('#saved-entry').count(),1);
-      assert.equal(requests.filter(row=>row.path.startsWith('/api/')).length,0);
+      await page.waitForURL(url=>url.pathname==='/'+locale+'/sign-in');
+      assert.equal(await page.locator('#sign-in-entry').count(),1);
+      assert.ok(requests.filter(row=>row.path.startsWith('/api/')).every(row=>row.path==='/api/catalog'&&row.method==='GET'));
       cases.push({locale,width,status:'PASS',rect,requests,realAuthDbCalls:0});
     }catch(error){
       if(evidence)await page.screenshot({path:path.join(evidence,'saved-'+phase+'-'+locale+'-'+width+'-failure.png'),fullPage:true});

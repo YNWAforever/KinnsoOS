@@ -36,7 +36,7 @@ test('owned source-only trip preview requires explicit confirmation, saves once,
  try{
   const owner=await actor(),other=await actor(),author=await actor(true);
   const token='SyntheticAgent'+randomUUID().replaceAll('-','');
-  const guide=await ok(author.client.from('guides').insert({creator_id:author.id,creator_handle:'synthetic-browser',creator_name:'Synthetic browser source author',slug:'synthetic-agent-'+randomUUID(),title:token,summary:'An explicitly synthetic public source excerpt for preview acceptance.',city:'Kyoto',status:'published',published_at:new Date().toISOString()}).select('id').single());guideIds.push(guide.id);
+  const guide=await ok(admin.from('guides').insert({creator_id:author.id,creator_handle:'synthetic-browser',creator_name:'Synthetic browser source author',slug:'synthetic-agent-'+randomUUID(),title:token,summary:'An explicitly synthetic public source excerpt for preview acceptance.',city:'Kyoto',status:'published',published_at:new Date().toISOString()}).select('id').single());guideIds.push(guide.id);
   let trip=await ok(owner.client.rpc('create_trip_v2',{p_request_id:randomUUID(),p_payload:{title:'Synthetic private agent trip',timezone:'UTC'}}));
   const tripId=trip.id,dayId=randomUUID(),firstId=randomUUID(),secondId=randomUUID();
   const command=async(value:object)=>{trip=await ok(owner.client.rpc('apply_trip_command',{p_trip_id:tripId,p_expected_revision:trip.revision,p_request_id:randomUUID(),p_command:value}));return trip;};

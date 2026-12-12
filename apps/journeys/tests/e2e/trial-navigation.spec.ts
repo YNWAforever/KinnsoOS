@@ -15,8 +15,9 @@ for(const locale of ['en','zh-HK','zh-hk']){
    const query='tab=drafts&filter=new&filter=active'+(path==='admin'?'&view=overview':path==='merchants/dashboard/profile'?'&section=profile':'');
    const next=`/${language}/${canonical}?${query}`;
    expect(url.searchParams.get('next')).toBe(next);
-   await expect(page.getByRole('heading',{name:language==='en'?'Sign in to Kinnso':'登入 Kinnso',exact:true})).toBeVisible();
-   await expect(page.getByRole('link',{name:language==='en'?'Create an account':'建立帳戶',exact:true})).toHaveAttribute('href',`/${language}/sign-up?${new URLSearchParams({next})}`);
+   const creator=path==='studio'||path.startsWith('studio/');
+   await expect(page.getByRole('heading',{name:language==='en'?(creator?'Sign in to your creator studio':'Sign in to Kinnso'):creator?'登入你的創作者工作室':'登入 Kinnso',exact:true})).toBeVisible();
+   await expect(page.getByRole('link',{name:language==='en'?(creator?'Create a creator account':'Create an account'):creator?'建立創作者帳戶':'建立帳戶',exact:true})).toHaveAttribute('href',`/${language}/sign-up?${new URLSearchParams({next})}`);
   }
   expect(external).toEqual([]);
  });
@@ -84,6 +85,6 @@ test.describe('creator entry without JavaScript',()=>{
   await page.locator(`main a[href="/${language}/studio"]`).click();
   await expect(page).toHaveURL(new RegExp(`/${language}/sign-in\\?`));
   expect(new URL(page.url()).searchParams.get('next')).toBe(`/${language}/studio`);
-  await expect(page.getByRole('heading',{name:language==='en'?'Sign in to Kinnso':'登入 Kinnso',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:language==='en'?'Sign in to your creator studio':'登入你的創作者工作室',exact:true})).toBeVisible();
  });
 });

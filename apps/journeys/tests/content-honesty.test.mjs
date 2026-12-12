@@ -123,6 +123,31 @@ test('the attestation parser rejects out-of-bounds values and unknown fields', (
   assert.equal(contracts.parseAttestInput({...base, extra: true}), null, 'unknown keys are rejected');
 });
 
+test('the draft attestation parser binds a saved revision and applies the same bounds', () => {
+  assert.deepEqual(contracts.parseDraftAttestInput({
+    expectedRevision: 4, rightsBasis: 'original', statement: 'x'.repeat(40),
+  }), {expectedRevision: 4, rightsBasis: 'original', statement: 'x'.repeat(40)});
+  for (const expectedRevision of [0, -1, 1.5, '4', null, undefined, NaN, 2147483648]) {
+    assert.equal(contracts.parseDraftAttestInput({expectedRevision, rightsBasis: 'original', statement: 'x'.repeat(40)}), null, String(expectedRevision));
+  }
+  assert.equal(contracts.parseDraftAttestInput({expectedRevision: 1, rightsBasis: 'licensed', statement: 'x'.repeat(39)}), null);
+  assert.equal(contracts.parseDraftAttestInput({expectedRevision: 1, rightsBasis: 'unknown', statement: 'x'.repeat(40)}), null);
+  assert.equal(contracts.parseDraftAttestInput({expectedRevision: 1, rightsBasis: 'original', statement: 'x'.repeat(40), version: 1}), null);
+});
+
+test('the C5 migration makes the draft attestation internal and gates publication on the saved revision', () => {
+  const prepublication = readFileSync(migrationUrl('20261117150000_creator_prepublication_attestation.sql', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  assert.match(prepublication, /create table kinnso_internal\.guide_draft_attestations/);
+  assert.match(prepublication, /primary key \(guide_id, draft_revision\)/);
+  assert.match(prepublication, /revoke all on kinnso_internal\.guide_draft_attestations from public, anon, authenticated, service_role/);
+  assert.match(prepublication, /create function public\.attest_kinnso_guide_draft/);
+  assert.match(prepublication, /if d\.revision <> p_expected_revision then raise exception 'revision_conflict'/);
+  assert.match(prepublication, /if p_rights_basis = 'licensed' and jsonb_array_length\(g\.source_refs\) < 1 then raise exception 'source_required'/);
+  assert.match(prepublication, /if not found or att\.attester_id <> actor then raise exception 'attestation_required'/);
+  assert.match(prepublication, /insert into kinnso_internal\.guide_version_attestations/);
+  assert.match(prepublication, /on conflict \(guide_id, version\) do nothing/);
+});
+
 // ---------------------------------------------------------------------------
 // Migration schema, RPCs and grant posture (static, never executed)
 // ---------------------------------------------------------------------------

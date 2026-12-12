@@ -45,124 +45,170 @@ for(const locale of ['en','zh-HK'])for(const name of ['CreatorWorkspace','Mercha
   }
  });
 }
-test('active creator without a published profile can author and is not told the profile is live', async () => {
- const profile = { step: 'done', profileReady: false, profilePublished: false, profile: { bio: '', niches: [], content_pillars: [], tone: [], languages: [] }, handles: [], jobStatus: null };
- const h = await workspaceHarness('CreatorWorkspace', {
-  request: async (url) => url === '/api/creator/profile' ? { ok: true, data: profile } : { ok: true, data: { items: [], nextCursor: null } },
-  creatorMissions: { list: async () => ({ ok: true, data: { items: [], nextCursor: null } }) },
- }, { path: 'studio', locale: 'en' });
- assert.match(h.text(), /No published creator profile is on file/);
- assert.doesNotMatch(h.text(), /profile is live|Your profile is live/i);
- assert.match(h.text(), /Start with your first authored route/);
- assert.equal(h.find('a', 'Create guide')?.props.href, '/en/studio/guides/new');
- assert.ok(h.find('button', 'Review and confirm creator profile'));
- assert.equal(h.find('button', 'Confirm creator profile'), undefined);
- const zh = await workspaceHarness('CreatorWorkspace', {
-  request: async (url) => url === '/api/creator/profile' ? { ok: true, data: profile } : { ok: true, data: { items: [], nextCursor: null } },
-  creatorMissions: { list: async () => ({ ok: true, data: { items: [], nextCursor: null } }) },
- }, { path: 'studio', locale: 'zh-HK' });
- assert.match(zh.text(), /尚未有已發布的創作者檔案/);
- assert.equal(zh.find('a', '建立攻略')?.props.href, '/zh-HK/studio/guides/new');
- assert.ok(zh.find('button', '核對並確認創作者檔案'));
- assert.equal(zh.find('button', '確認創作者檔案'), undefined);
-});
-
-const unpublishedProfile = { step: 'done', profileReady: false, profilePublished: false, profile: { bio: 'Draft bio', niches: ['Walking'], content_pillars: [], tone: [], languages: ['en'] }, handles: [], jobStatus: null };
+const emptySetupProfile = { bio: '', niches: [], content_pillars: [], tone: [], languages: [] };
+const unpublishedProfile = { step: 'done', profileReady: true, profilePublished: false, displayName: 'Draft Author', handle: 'draft-author', profile: { bio: 'Draft bio', niches: ['Walking'], content_pillars: [], tone: [], languages: ['en'] }, handles: [], jobStatus: null };
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function setupFixture() {
+ return { step: 'handles', profileReady: false, profilePublished: false, displayName: '', handle: '', profile: emptySetupProfile, handles: [], jobStatus: null };
+}
 function studioPorts(calls, profile = unpublishedProfile) {
  return {
   request: async (url, method, body) => {
    calls.push({ url, method: method ?? 'GET', body });
-   if (url === '/api/creator/profile' && method === 'POST') return { ok: true, data: { status: 'active' } };
+   if (url === '/api/creator/profile' && method === 'POST') {
+    if (body?.action === 'save') return { ok: true, data: { displayName: body.displayName, handle: body.handle, profile: body.profile, savedAt: '2026-11-17T02:00:00.000Z' } };
+    if (body?.action === 'complete') return { ok: true, data: { status: 'active', profilePublished: false, handle: 'draft-author' } };
+    if (body?.action === 'publish') return { ok: true, data: { status: 'active', profilePublished: true, handle: body.handle } };
+    return { ok: true, data: { status: 'active' } };
+   }
    if (url === '/api/creator/profile') return { ok: true, data: profile };
    return { ok: true, data: { items: [], nextCursor: null } };
   },
   creatorMissions: { list: async () => ({ ok: true, data: { items: [], nextCursor: null } }) },
  };
 }
-test('unpublished banner opens confirm; checkbox and request id still gate it; active status alone does not mark done', async () => {
+test('active creator without a published profile can author and is not told the profile is live', async () => {
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts([]), { path: 'studio', locale: 'en' });
+ assert.match(h.text(), /No published creator profile is on file/);
+ assert.doesNotMatch(h.text(), /profile is live|Your profile is live/i);
+ assert.match(h.text(), /Start with your first authored route/);
+ assert.equal(h.find('a', 'Create guide')?.props.href, '/en/studio/guides/new');
+ assert.ok(h.find('button', 'Review and publish creator profile'));
+ assert.equal(h.find('button', 'Publish profile'), undefined);
+ const zh = await workspaceHarness('CreatorWorkspace', studioPorts([]), { path: 'studio', locale: 'zh-HK' });
+ assert.match(zh.text(), /尚未有已發布的創作者檔案/);
+ assert.equal(zh.find('a', '建立攻略')?.props.href, '/zh-HK/studio/guides/new');
+ assert.ok(zh.find('button', '核對並發布創作者檔案'));
+});
+test('creator finishes setup with a private identity and profile, then the account is active but unpublished', async () => {
+ const calls = [];
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls, setupFixture()), { path: 'studio/guides', locale: 'en' });
+ assert.equal(h.find('button', 'Finish setup').props.disabled, true);
+ h.field('Display name').props.onChange({ target: { value: 'New Author' } });
+ h.field('Public handle').props.onChange({ target: { value: 'New-Author' } });
+ h.field('Bio').props.onChange({ target: { value: 'A new profile' } });
+ h.render();
+ assert.equal(h.find('button', 'Finish setup').props.disabled, false);
+ await h.find('button', 'Finish setup').props.onClick();
+ h.render();
+ const posts = calls.filter(call => call.method === 'POST');
+ assert.deepEqual(posts.map(post => post.body.action), ['save', 'complete']);
+ assert.equal(posts[0].body.displayName, 'New Author');
+ assert.equal(posts[0].body.handle, 'new-author');
+ assert.equal(posts[0].body.profile.bio, 'A new profile');
+ assert.match(posts[0].body.requestId, uuidPattern);
+ assert.match(posts[1].body.requestId, uuidPattern);
+ assert.match(h.text(), /No published creator profile is on file/);
+ assert.ok(h.find('button', 'Review and publish creator profile'));
+ assert.ok(h.find('a', 'Create guide'));
+});
+test('setup completion hands the saved profile to the publish step', async () => {
+ const calls = [];
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls, setupFixture()), { path: 'studio/guides', locale: 'en' });
+ h.field('Display name').props.onChange({ target: { value: 'New Author' } });
+ h.field('Public handle').props.onChange({ target: { value: 'new-author' } });
+ h.field('Bio').props.onChange({ target: { value: 'A new profile' } });
+ h.render();
+ await h.find('button', 'Finish setup').props.onClick(); h.render();
+ h.find('button', 'Review and publish creator profile').props.onClick(); h.render();
+ h.field('I have reviewed this profile and confirm publication.').props.onChange({ target: { checked: true } });
+ h.render();
+ await h.find('button', 'Publish profile').props.onClick(); h.render();
+ const publish = calls.find(call => call.method === 'POST' && call.body.action === 'publish');
+ assert.equal(publish.body.profile.bio, 'A new profile');
+ assert.equal(publish.body.displayName, 'New Author');
+ assert.equal(publish.body.handle, 'new-author');
+});
+test('reserved handles keep setup disabled with a clear message', async () => {
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts([], setupFixture()), { path: 'studio', locale: 'en' });
+ h.field('Display name').props.onChange({ target: { value: 'Reserved Check' } });
+ h.field('Public handle').props.onChange({ target: { value: 'admin' } });
+ h.render();
+ assert.equal(h.find('button', 'Finish setup').props.disabled, true);
+ assert.match(h.text(), /reserved/i);
+});
+test('publishing needs the checkbox and sends the reviewed profile as an explicit command', async () => {
  const calls = [];
  const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls), { path: 'studio/guides', locale: 'en' });
  assert.match(h.text(), /No published creator profile is on file/);
- assert.equal(calls.filter(call => call.method === 'POST').length, 0, 'step done from an active row must not confirm');
- assert.equal(h.find('button', 'Confirm creator profile'), undefined);
- h.find('button', 'Review and confirm creator profile').props.onClick();
+ h.find('button', 'Review and publish creator profile').props.onClick();
  h.render();
- assert.ok(h.find('button', 'Confirm creator profile'));
- assert.equal(h.find('a', 'Create guide'), undefined);
- const confirm = h.find('button', 'Confirm creator profile');
- assert.equal(confirm.props.disabled, true);
- await confirm.props.onClick();
- h.render();
+ assert.equal(h.find('button', 'Publish profile').props.disabled, true);
  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
- assert.match(h.text(), /No published creator profile is on file/);
  h.field('I have reviewed this profile and confirm publication.').props.onChange({ target: { checked: true } });
  h.render();
- const ready = h.find('button', 'Confirm creator profile');
- assert.equal(ready.props.disabled, false);
- await ready.props.onClick();
+ await h.find('button', 'Publish profile').props.onClick();
  h.render();
  const posts = calls.filter(call => call.method === 'POST');
  assert.equal(posts.length, 1);
  assert.equal(posts[0].url, '/api/creator/profile');
- assert.equal(posts[0].body.confirmed, true);
- assert.match(posts[0].body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+ assert.equal(posts[0].body.action, 'publish');
+ assert.equal(posts[0].body.displayName, 'Draft Author');
+ assert.equal(posts[0].body.handle, 'draft-author');
  assert.equal(posts[0].body.profile.bio, 'Draft bio');
+ assert.match(posts[0].body.requestId, uuidPattern);
  assert.doesNotMatch(h.text(), /No published creator profile is on file/);
- assert.equal(h.find('button', 'Review and confirm creator profile'), undefined);
  assert.ok(h.find('a', 'Create guide'));
 });
-test('leaving the confirm form does not treat an active account as a published profile', async () => {
+test('leaving the publish form does not treat an active account as a published profile', async () => {
  const calls = [];
  const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls), { path: 'studio/guides', locale: 'en' });
- h.find('button', 'Review and confirm creator profile').props.onClick();
- h.render();
- h.field('I have reviewed this profile and confirm publication.').props.onChange({ target: { checked: true } });
+ h.find('button', 'Review and publish creator profile').props.onClick();
  h.render();
  h.find('button', 'Back to guides').props.onClick();
  h.render();
  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
  assert.match(h.text(), /No published creator profile is on file/);
- assert.equal(h.find('button', 'Confirm creator profile'), undefined);
- assert.ok(h.find('button', 'Review and confirm creator profile'));
- assert.ok(h.find('a', 'Create guide'));
+ assert.equal(h.find('button', 'Publish profile'), undefined);
+ assert.ok(h.find('button', 'Review and publish creator profile'));
 });
-test('zh-HK unpublished banner opens the same confirm form', async () => {
+test('zh-HK unpublished banner opens the same publish form', async () => {
  const calls = [];
  const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls), { path: 'studio/guides', locale: 'zh-HK' });
- assert.match(h.text(), /尚未有已發布的創作者檔案/);
- h.find('button', '核對並確認創作者檔案').props.onClick();
+ h.find('button', '核對並發布創作者檔案').props.onClick();
  h.render();
- assert.equal(h.find('button', '確認創作者檔案').props.disabled, true);
+ assert.equal(h.find('button', '發布檔案').props.disabled, true);
  h.field('我已核對此檔案並確認發布。').props.onChange({ target: { checked: true } });
  h.render();
- await h.find('button', '確認創作者檔案').props.onClick();
+ await h.find('button', '發布檔案').props.onClick();
  h.render();
  const post = calls.find(call => call.method === 'POST');
- assert.equal(post.url, '/api/creator/profile');
- assert.equal(post.body.confirmed, true);
- assert.match(post.body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+ assert.equal(post.body.action, 'publish');
+ assert.match(post.body.requestId, uuidPattern);
  assert.doesNotMatch(h.text(), /尚未有已發布的創作者檔案/);
 });
-test('a profile that is already on file does not open confirm, and an in-progress confirm still needs the checkbox', async () => {
- const publishedCalls = [];
- const published = await workspaceHarness('CreatorWorkspace', studioPorts(publishedCalls, { ...unpublishedProfile, profilePublished: true }), { path: 'studio/guides', locale: 'en' });
- assert.equal(published.find('button', 'Review and confirm creator profile'), undefined);
- assert.doesNotMatch(published.text(), /No published creator profile is on file/);
- assert.equal(publishedCalls.filter(call => call.method === 'POST').length, 0);
+test('a handle conflict leaves setup on screen with an actionable message', async () => {
  const calls = [];
- const reviewing = await workspaceHarness('CreatorWorkspace', studioPorts(calls, { ...unpublishedProfile, step: 'review', profileReady: true }), { path: 'studio/guides', locale: 'en' });
- assert.equal(reviewing.find('button', 'Review and confirm creator profile'), undefined);
- assert.equal(reviewing.find('button', 'Confirm creator profile').props.disabled, true);
- await reviewing.find('button', 'Confirm creator profile').props.onClick();
- reviewing.render();
+ const ports = studioPorts(calls, setupFixture());
+ ports.request = async (url, method, body) => {
+  calls.push({ url, method: method ?? 'GET', body });
+  if (url === '/api/creator/profile' && method === 'POST') return { ok: false, code: 'CONFLICT', retryable: false };
+  if (url === '/api/creator/profile') return { ok: true, data: setupFixture() };
+  return { ok: true, data: { items: [], nextCursor: null } };
+ };
+ const h = await workspaceHarness('CreatorWorkspace', ports, { path: 'studio', locale: 'en' });
+ h.field('Display name').props.onChange({ target: { value: 'Conflict Check' } });
+ h.field('Public handle').props.onChange({ target: { value: 'conflict-check' } });
+ h.render();
+ h.find('button', 'Save for later').props.onClick();
+ await tick(); h.render();
+ assert.match(h.text(), /handle is unavailable|already published/i);
+ assert.equal(h.find('button', 'Finish setup').props.disabled, false);
+});
+test('a local fallback draft restores only when the server has no saved profile', async () => {
+ const values = new Map(), actorId = '11111111-1111-4111-8111-111111111111';
+ values.set('kinnso.creator.profileDraft.' + actorId, JSON.stringify({ version: 1, savedAt: '2026-11-17T01:00:00.000Z', profile: { bio: 'Recovered locally', niches: [], content_pillars: [], tone: [], languages: [] } }));
+ const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts([], setupFixture()), { path: 'studio', locale: 'en', actorId, localStorage });
+ assert.equal(h.field('Bio').props.value, 'Recovered locally');
+ assert.match(h.text(), /Saved:/);
+});
+test('a published profile does not show a publication action', async () => {
+ const calls = [];
+ const published = { ...unpublishedProfile, profilePublished: true };
+ const h = await workspaceHarness('CreatorWorkspace', studioPorts(calls, published), { path: 'studio/guides', locale: 'en' });
+ assert.equal(h.find('button', 'Review and publish creator profile'), undefined);
+ assert.doesNotMatch(h.text(), /No published creator profile is on file/);
  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
- reviewing.field('I have reviewed this profile and confirm publication.').props.onChange({ target: { checked: true } });
- reviewing.render();
- await reviewing.find('button', 'Confirm creator profile').props.onClick();
- reviewing.render();
- assert.equal(calls.filter(call => call.method === 'POST').length, 1);
- assert.equal(calls.find(call => call.method === 'POST').body.confirmed, true);
- assert.match(calls.find(call => call.method === 'POST').body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
- assert.doesNotMatch(reviewing.text(), /No published creator profile is on file/);
- assert.ok(reviewing.find('a', 'Create guide'));
+ assert.ok(h.find('a', 'Create guide'));
 });

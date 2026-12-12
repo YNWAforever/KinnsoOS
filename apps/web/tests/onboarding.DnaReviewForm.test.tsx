@@ -5,19 +5,9 @@ import type { Dna } from '@kinnso/scan'
 
 afterEach(cleanup)
 
-// Capture updates per table so we can assert both creator_dna and creators writes.
-const updates: Record<string, unknown> = {}
-function tableMock(name: string) {
-  const eq = vi.fn().mockResolvedValue({ error: null })
-  const update = vi.fn((vals: unknown) => {
-    updates[name] = vals
-    return { eq }
-  })
-  return { update }
-}
-const from = vi.fn((name: string) => tableMock(name))
+const rpc = vi.fn()
 vi.mock('@/lib/supabase/client', () => ({
-  createSupabaseBrowserClient: () => ({ from }),
+  createSupabaseBrowserClient: () => ({ rpc }),
 }))
 
 import { DnaReviewForm } from '@/components/onboarding/DnaReviewForm'
@@ -30,19 +20,22 @@ const draft: Dna = {
   content_pillars: ['guides'],
   tone: ['warm'],
   audience: { top_geos: ['HK'], top_locales: ['zh-HK'] },
-  platforms: [{ platform: 'instagram', followers: 1000, verified: false }],
+  platforms: [{ platform: 'instagram', followers: 1000, avg_engagement: 2.5, post_cadence: 'weekly', verified: false }],
   languages: ['zh-HK', 'en'],
 }
 
+const receipt = { creatorId: 'c1', creatorStatus: 'active', dnaStatus: 'published', final: draft }
+
 beforeEach(() => {
-  for (const k of Object.keys(updates)) delete updates[k]
-  from.mockClear()
+  rpc.mockReset().mockImplementation((_name, { p_final }) =>
+    Promise.resolve({ data: { ...receipt, final: p_final }, error: null }),
+  )
 })
 
 describe('DnaReviewForm', () => {
   it('renders the draft bio and read-only platform with unverified badge', () => {
     render(<DnaReviewForm creatorId="c1" draft={draft} thin={false} t={t} onPublished={vi.fn()} />)
-    expect((screen.getByLabelText(t.bio) as HTMLTextAreaElement).value).toBe('Travel creator in HK')
+    expect(screen.getByLabelText(t.bio)).toHaveValue('Travel creator in HK')
     expect(screen.getByText(/instagram/i)).toBeTruthy()
     expect(screen.getByText(t.unverified)).toBeTruthy()
   })
@@ -52,33 +45,82 @@ describe('DnaReviewForm', () => {
     expect(screen.getByText(t.thinNotice)).toBeTruthy()
   })
 
-  it('edits bio + niches, publishes final and flips both tables', async () => {
+  it('publishes the edited DNA and unchanged scan signals in one account-scoped command', async () => {
     const onPublished = vi.fn()
     render(<DnaReviewForm creatorId="c1" draft={draft} thin={false} t={t} onPublished={onPublished} />)
     fireEvent.change(screen.getByLabelText(t.bio), { target: { value: 'Updated bio' } })
     fireEvent.change(screen.getByLabelText(t.niches), { target: { value: 'travel, food' } })
+    fireEvent.change(screen.getByLabelText(t.topGeos), { target: { value: 'Japan, Hong Kong' } })
+    fireEvent.change(screen.getByLabelText(t.topLocales), { target: { value: 'en, ja' } })
     fireEvent.click(screen.getByRole('button', { name: t.publish }))
-    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
-    expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ bio: 'Updated bio', niches: ['travel', 'food'] }))
 
-    expect(from).toHaveBeenCalledWith('creator_dna')
-    expect(from).toHaveBeenCalledWith('creators')
-    const dnaUpdate = updates['creator_dna'] as { status: string; final: Dna }
-    expect(dnaUpdate.status).toBe('published')
-    expect(dnaUpdate.final.bio).toBe('Updated bio')
-    expect(dnaUpdate.final.niches).toEqual(['travel', 'food'])
-    // platforms carried verbatim, still verified:false
-    expect(dnaUpdate.final.platforms).toEqual([{ platform: 'instagram', followers: 1000, verified: false }])
-    expect((updates['creators'] as { status: string }).status).toBe('active')
+    const final = {
+      ...draft, bio: 'Updated bio', niches: ['travel', 'food'],
+      audience: { top_geos: ['Japan', 'Hong Kong'], top_locales: ['en', 'ja'] },
+    }
+    await waitFor(() => expect(onPublished).toHaveBeenCalledExactlyOnceWith(final))
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('publish_reviewed_creator_dna', {
+      p_creator_id: 'c1', p_request_id: expect.any(String), p_final: final,
+    })
   })
 
-  it('blocks publish and shows invalid when bio is cleared', async () => {
+  it.each([
+    ['missing receipt', null],
+    ['other creator', { ...receipt, creatorId: 'c2' }],
+    ['inactive account', { ...receipt, creatorStatus: 'onboarding' }],
+    ['unpublished DNA', { ...receipt, dnaStatus: 'draft' }],
+    ['invalid persisted final', { ...receipt, final: {} }],
+    ['different reviewed content', { ...receipt, final: { ...draft, bio: 'Previous bio' } }],
+  ])('keeps the review open for a %s', async (_reason, data) => {
+    rpc.mockResolvedValueOnce({ data, error: null })
     const onPublished = vi.fn()
-    render(<DnaReviewForm creatorId="c1" draft={{ ...draft, bio: '' }} thin={false} t={t} onPublished={onPublished} />)
-    // bio is empty but DnaSchema allows empty string; force an invalid niches by clearing then
-    // the schema still passes — so instead assert the happy path is the only failure mode here:
-    // clearing bio keeps a valid (empty-string) DNA, so publish succeeds.
+    render(<DnaReviewForm creatorId="c1" draft={draft} thin={false} t={t} onPublished={onPublished} />)
     fireEvent.click(screen.getByRole('button', { name: t.publish }))
-    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole('alert')).toHaveTextContent(t.publishFailed)
+    expect(onPublished).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: t.publish })).toBeEnabled()
+  })
+
+  it('retains the edits and request ID when retrying an uncertain response', async () => {
+    rpc.mockRejectedValueOnce(new Error('connection interrupted'))
+    const onPublished = vi.fn()
+    render(<DnaReviewForm creatorId="c1" draft={draft} thin={false} t={t} onPublished={onPublished} />)
+    fireEvent.change(screen.getByLabelText(t.bio), { target: { value: 'My review' } })
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(t.publishFailed)
+    expect(onPublished).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce())
+    expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
+  })
+
+  it('keeps the review open on a rejected command and sends a new request ID after an edit', async () => {
+    rpc.mockResolvedValueOnce({ error: { message: 'invalid_profile' }, data: null })
+    const onPublished = vi.fn()
+    render(<DnaReviewForm creatorId="c1" draft={draft} thin={false} t={t} onPublished={onPublished} />)
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('invalid_profile')
+    expect(onPublished).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText(t.bio), { target: { value: 'Revised' } })
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce())
+    expect(rpc.mock.calls[1][1].p_request_id).not.toBe(rpc.mock.calls[0][1].p_request_id)
+  })
+
+  it('rejects invalid platform data before making a request', () => {
+    const onPublished = vi.fn()
+    const invalid = { ...draft, platforms: [{ ...draft.platforms[0], followers: -1 }] }
+    render(<DnaReviewForm creatorId="c1" draft={invalid} thin={false} t={t} onPublished={onPublished} />)
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    expect(screen.getByText(t.invalid)).toBeVisible()
+    expect(rpc).not.toHaveBeenCalled()
+    expect(onPublished).not.toHaveBeenCalled()
+  })
+
+  it('can publish a thin scan with an empty bio', async () => {
+    const onPublished = vi.fn()
+    render(<DnaReviewForm creatorId="c1" draft={{ ...draft, bio: '' }} thin={true} t={t} onPublished={onPublished} />)
+    fireEvent.click(screen.getByRole('button', { name: t.publish }))
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce())
   })
 })

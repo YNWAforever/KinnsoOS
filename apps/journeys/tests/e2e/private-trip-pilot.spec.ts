@@ -1,3 +1,4 @@
+import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
 import {test,expect,type Page,type Browser,type BrowserContext} from '@playwright/test';
 import {createClient} from '@supabase/supabase-js';
 import {randomUUID} from 'node:crypto';
@@ -59,6 +60,9 @@ async function creatorGuide(index:number){
  await expect(editor.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
  const published=authorPage.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/publish')&&response.request().method()==='POST');
  await editor.getByRole('button',{name:'Publish structured version',exact:true}).click();
+ await attestOriginalFixtureDraft(authorPage);
+ await editor.getByLabel('I reviewed this content and have permission to use every included item.',{exact:true}).check();
+ await editor.getByRole('button',{name:'Confirm publication now',exact:true}).click();
  const response=await published;expect(response.status()).toBe(200);
  const data=(await response.json()).data,snapshot=data.snapshot;
  expect(snapshot.kind).toBe('itinerary');expect(snapshot.days[0].stops).toHaveLength(2);
@@ -79,12 +83,16 @@ test.describe.serial('isolated private-trip pilot',()=>{
   await expect(bio.or(authorPage.getByRole('link',{name:'Create guide',exact:true})).first()).toBeVisible();
   if(await bio.isVisible()){
    await bio.fill('Synthetic creator profile for isolated browser regression.');
+   await authorPage.getByLabel('Display name',{exact:true}).fill('Synthetic Pilot Author');
+   await authorPage.getByLabel('Public handle',{exact:true}).fill('synthetic-pilot-'+runId.slice(0,8));
    await authorPage.getByLabel('Interests (comma separated)',{exact:true}).fill('travel');
    await authorPage.getByLabel('Content themes (comma separated)',{exact:true}).fill('walking');
    await authorPage.getByLabel('Tone (comma separated)',{exact:true}).fill('practical');
    await authorPage.getByLabel('Languages (comma separated)',{exact:true}).fill('en');
+   await authorPage.getByRole('button',{name:'Finish setup',exact:true}).click();
+   await authorPage.getByRole('button',{name:'Review and publish creator profile',exact:true}).click();
    await authorPage.getByRole('checkbox',{name:'I have reviewed this profile and confirm publication.',exact:true}).check();
-   await authorPage.getByRole('button',{name:'Confirm creator profile',exact:true}).click();
+   await authorPage.getByRole('button',{name:'Publish profile',exact:true}).click();
   }
   await expect(authorPage.getByRole('link',{name:'Create guide',exact:true})).toBeVisible();
   for(let index=1;index<=3;index++)await creatorGuide(index);

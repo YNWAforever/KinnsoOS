@@ -7,7 +7,7 @@ import { useApp } from "../travel/ui";
 import type { CatalogResult } from "../../lib/catalog";
 import { catalogResultsPath } from "../../lib/catalog-results";
 
-export function CatalogPanel() {
+export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean }) {
   const { t, locale, href } = useApp();
   const params = useSearchParams();
   const pathname = usePathname() ?? "";
@@ -57,12 +57,14 @@ export function CatalogPanel() {
               "瀏覽創作者已發布的攻略。結構化版本可套用成你的行程。",
         )}
       </p>
-      <div className="os-tabs">
-        <Link href={`/${locale}/demo/explore`}>
-          {t("Sample itineraries", "示範行程")}
-        </Link>
-        <span aria-current="page">{t("Published guides", "已發布攻略")}</span>
-      </div>
+      {demoEnabled && (
+        <div className="os-tabs">
+          <Link href={`/${locale}/demo/explore`}>
+            {t("Sample itineraries", "示範行程")}
+          </Link>
+          <span aria-current="page">{t("Published guides", "已發布攻略")}</span>
+        </div>
+      )}
       <form
         className="os-search"
         onSubmit={(event) => {
@@ -105,14 +107,21 @@ export function CatalogPanel() {
             {t("Published content is not connected yet.", "正式內容尚未接通。")}
           </h2>
           <p>
-            {t(
-              "Explore sample itineraries while the published library connection is prepared.",
-              "已發布攻略尚在接通中，你可先探索示範行程。",
-            )}
+            {demoEnabled
+              ? t(
+                  "Explore sample itineraries while the published library connection is prepared.",
+                  "已發布攻略尚在接通中，你可先探索示範行程。",
+                )
+              : t(
+                  "The published library connection is being prepared. Check back shortly.",
+                  "已發布攻略尚在接通中，請稍後再試。",
+                )}
           </p>
-          <Link className="k-btn" href={`/${locale}/demo/explore`}>
-            {t("Explore sample routes", "探索示範路線")}
-          </Link>
+          {demoEnabled && (
+            <Link className="k-btn" href={`/${locale}/demo/explore`}>
+              {t("Explore sample routes", "探索示範路線")}
+            </Link>
+          )}
         </div>
       ) : result.status === "error" ? (
         <div className="os-state" role="alert">

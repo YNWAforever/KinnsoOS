@@ -220,7 +220,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium and required system dependencies
         timeout-minutes: 15
-        run: pnpm --filter @kinnso/e2e e2e:install
+        env:
+          KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node apps/journeys/scripts/ci-browser-mirror.mjs -- pnpm --filter @kinnso/e2e e2e:install
 
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:

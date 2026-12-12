@@ -1,5 +1,6 @@
 import { apiContext, failure, reply } from '../../../../lib/api/server';
 import { contentReadiness } from '../../../../lib/content-honesty/server';
+import { isContentLaunchReady } from '../../../../lib/content-honesty/contracts';
 import { usage } from '../../../../lib/chat/server';
 import { serverClient } from '../../../../lib/supabase/server';
 
@@ -36,9 +37,9 @@ export async function GET(request: Request) {
   });
   await run('content-gate', async () => {
     const readiness = await contentReadiness();
-    return readiness.verified > 0 && readiness.synthetic === 0
+    return isContentLaunchReady(readiness)
       ? { status: 'ok', detail: 'ready for review' }
-      : { status: 'degraded', detail: `verified ${readiness.verified}, synthetic ${readiness.synthetic}` };
+      : { status: 'degraded', detail: `published ${readiness.published}, verified ${readiness.verified}, unverified ${readiness.unverified}, synthetic ${readiness.synthetic}` };
   });
   await run('cost-guard', async () => {
     const budget = await usage();

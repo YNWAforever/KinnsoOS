@@ -23,7 +23,9 @@ function providerHistory(initial){
  runInContext(compiledGuard.code,createContext({module,exports:module.exports,crypto,URL,location,history,
   window:{history,addEventListener(){},removeEventListener(){}},require:name=>{
    if(name==='react')return react;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
-   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{usePathname:()=>location.pathname,useRouter:()=>({push(){}})};
+   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
+    if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
+    if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{usePathname:()=>location.pathname,useRouter:()=>({push(){}})};
    if(name==='./ui')return{Modal:'modal'};
    if(name==='../../lib/trips/draft-navigation')return{safeAppDestination};
    throw Error('Unexpected guard dependency '+name);
@@ -87,23 +89,26 @@ function editor(){
   window:{history:{state:{__NA:true,router:{tree:'retained'}},replaceState(...args){historyWrites.push(args);}},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}},
   setTimeout:fn=>{const id=Symbol();timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),require:name=>{
    if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};
+   if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};
    if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
    if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:Object.fromEntries(['save','publish','withdraw'].map(action=>[action,(...args)=>new Promise(resolve=>writes.push({action,args,resolve}))]))};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:state=>{guard=state;return()=>leaving;}};
    if(name==='../../lib/creators/editor-operations')return operations;
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
    if(name==='../../lib/trips/local-drafts'||name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
-   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
-    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};throw Error('Unexpected dependency '+name);
+    if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
+   if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
+    if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
+    if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
+    throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new'});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}
  function title(){return elements().find(e=>e.type==='label'&&e.props.children?.[0]==='Guide title').props.children[1];}
  render();render();
- return {render,writes,historyWrites,setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},
+ return {render,writes,historyWrites,setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},confirmPublish(){this.click('Publish structured version');this.render();const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');review.props.onChange({target:{checked:true}});this.render();return this.click('Confirm publication now');},
   ack(index=0,result){const write=writes[index];write.resolve(result??{ok:true,data:{id:write.args[0],revision:index+1,publishedVersion:0,sourceChanged:false,status:'draft',payload:structuredClone(write.args[3])}});},
   unload(){const event={prevented:false,preventDefault(){this.prevented=true;}};listeners.get('beforeunload')?.(event);return event.prevented;},
   unmount(){for(const effect of effects)effect?.cleanup?.();}
@@ -149,7 +154,7 @@ for(const action of ['publish','withdraw'])test(`save-and-leave cannot replay an
  const saving=view.guard.saveLatest(),write=view.writes[0];
  const payload=structuredClone(write.args[3]);payload.city='Kyoto';payload.summary='Authored summary';payload.content.days[0].stops[0].title='Authored stop';
  view.ack(0,{ok:true,data:{id:write.args[0],revision:1,publishedVersion:1,sourceChanged:false,status:'published',payload}});assert.equal(await saving,true);view.render();
- const command=view.click(action==='publish'?'Publish structured version':'Withdraw adoption');
+ const command=action==='publish'?view.confirmPublish():view.click('Withdraw adoption');
  view.ack(1,{ok:false,code:'UNAVAILABLE',retryable:true});await command;view.render();assert.equal(view.guard.dirty,true);
  const count=view.writes.length;
  const leaving=view.guard.saveLatest();

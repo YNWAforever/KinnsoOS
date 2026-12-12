@@ -180,6 +180,7 @@ const messages: Messages = {
     publish: '发布资料',
     saving: '发布中…',
     invalid: '请先修正高亮的字段再发布。',
+    publishFailed: '无法确认你的档案已发布，请重试。',
     readBackHeading: '你的资料已上线',
     readBackIntro: '以下是你已发布的创作者 DNA。',
     enterStudio: '前往创作者工作室',

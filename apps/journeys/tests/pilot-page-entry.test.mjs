@@ -36,6 +36,7 @@ const pageDependencies = {
   '../../../lib/auth/actor': {currentActor: async () => null},
   '../../../lib/contracts/capabilities': {capabilities},
   '../../../lib/walks/shop-notes': {shopNotesEnabled: () => false},
+  '../../../lib/demo-mode': {demoModeEnabled: () => false},
   '../../../lib/seo/public-routes': {parsePublicRoute: () => null, isPublicRouteNamespace: () => false, readLiveArticles: () => false, readLiveSessions: () => false, bareNamespaceIsPublicEntry: () => false},
 };
 const {default: Page} = load('../app/[locale]/[[...route]]/page.tsx',pageDependencies);
@@ -163,7 +164,7 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
   };
   const participant = load('../app/travel/pilot/PilotWorkspace.tsx',common);
   const control = load('../app/travel/pilot/PilotControlRoom.tsx',common);
-  const coordinator = load('../app/travel/OpsWorkspace.tsx',{...common,'./pilot/PilotControlRoom':control}, {}, {location:{search:query}});
+  const coordinator = load('../app/travel/OpsWorkspace.tsx',{...common,'./pilot/PilotControlRoom':control,'./OpsEmailWorkspace':{OpsEmailWorkspace:'booking-email'}}, {}, {location:{search:query}});
   const workbench = load('../app/travel/Workbench.tsx',{
     ...common,'./pilot/PilotWorkspace':participant,'./OpsWorkspace':coordinator,
   });

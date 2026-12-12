@@ -9,22 +9,117 @@ import {supportSubject,supportNextStep,type SupportContextView} from '../../lib/
 import {useEffect,useRef,useState} from 'react';
 import {useApp} from './ui';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
+import {request} from '../../lib/trips/repository';
 import {inbox,support,deliveryFailures,entityLink,reminderContext,type InboxPage,type InboxCursor,type SupportCase,type DeliveryFailure} from '../../lib/notifications/repository';
-function InboxMutes({busy,onChanged}:{busy:boolean;onChanged:()=>void}){
- const{t}=useApp();const[mutes,setMutes]=useState<Array<{eventType:string;muted:boolean}>|null>(null),[saving,setSaving]=useState(false),[error,setError]=useState(false);
- const load=async()=>{if(typeof fetch!=='function')return;const r=await fetch('/api/notifications/mutes',{cache:'no-store'});const p=r.ok?await r.json().catch(()=>null):null;if(Array.isArray(p?.data?.mutes))setMutes(p.data.mutes);};
- useEffect(()=>{void load();},[]);
- const setOne=(eventType:string,muted:boolean)=>setMutes(current=>current?.map(item=>item.eventType===eventType?{...item,muted}:item)??null);
- const toggle=async(eventType:string,muted:boolean)=>{setError(false);setSaving(true);setOne(eventType,muted);try{const r=await fetch('/api/notifications/mutes',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({eventType,muted})});if(!r.ok)throw new Error('failed');onChanged();}catch{setError(true);setOne(eventType,!muted);}finally{setSaving(false);}};
+type EmailPreference = { emailEnabled: boolean | null; automaticBookingEmail: boolean; participatingInPilot: boolean };
+type NotificationSettings = { mutes: { eventType: string; muted: boolean }[]; email: EmailPreference | null };
+const settingsPath = '/api/notifications/mutes';
+
+function InboxMutes({ actorId, busy, onChanged }: { actorId: string; busy: boolean; onChanged: () => void }) {
+ const { t } = useApp();
+ const [settings, setSettings] = useState<NotificationSettings | null>(null);
+ const [saving, setSaving] = useState(false);
+ const [message, setMessage] = useState('');
+ const [error, setError] = useState(false);
+ const [pending, setPending] = useState<{ enabled: boolean; requestId: string } | null>(null);
+ const controller = useRef<AbortController | null>(null);
+ const writing = useRef(false);
+
+ useEffect(() => {
+   const scope = new AbortController();
+   controller.current = scope;
+   setSettings(null); setPending(null); setError(false); setMessage(''); setSaving(false);
+   const unsubscribe = subscribeAccountInvalidation(next => {
+     if (next !== actorId) { scope.abort(); setSettings(null); setPending(null); setMessage(''); }
+   });
+   void request<NotificationSettings>(settingsPath, 'GET', undefined, scope.signal, actorId).then(result => {
+     if (scope.signal.aborted) return;
+     if (result.ok) setSettings(result.data); else setError(true);
+   });
+   return () => { scope.abort(); unsubscribe(); };
+ }, [actorId]);
+
+ async function update(command?: { enabled: boolean; requestId: string } | { eventType: string; muted: boolean }) {
+   const signal = controller.current?.signal;
+   if (!signal || signal.aborted || writing.current) return;
+   writing.current = true;
+   setSaving(true); setError(false); setMessage('');
+   try {
+     if (command) {
+       const isEmail = 'requestId' in command;
+       const saved = isEmail
+         ? await request('/api/inbox', 'POST', { requestId: command.requestId, command: { type: 'setPreference', channel: 'email', enabled: command.enabled } }, signal, actorId)
+         : await request(settingsPath, 'PUT', command, signal, actorId);
+       if (signal.aborted) return;
+       if (saved.ok && isEmail) {
+         setSettings(current => current?.email ? { ...current, email: { ...current.email, emailEnabled: command.enabled } } : current);
+         setPending(null);
+         setMessage(t('Email preference saved.', '已儲存電郵偏好。'));
+         return;
+       }
+       if (!saved.ok) {
+         setError(true);
+         if (saved.code === 'AUTH_REQUIRED' || saved.code === 'FORBIDDEN') {
+           setSettings(null); setPending(null); return;
+         }
+         if (isEmail) setPending(saved.code === 'UNAVAILABLE' ? command : null);
+         if (isEmail) return;
+       }
+       if (saved.ok) onChanged();
+     }
+     const result = await request<NotificationSettings>(settingsPath, 'GET', undefined, signal, actorId);
+     if (signal.aborted) return;
+     if (result.ok) setSettings(result.data);
+     else { setSettings(null); setError(true); }
+   } finally {
+     writing.current = false;
+     if (!signal.aborted) setSaving(false);
+   }
+ }
  const labels:Record<string,[string,string]>={
   'booking.requested':['New booking requests','新的預訂申請'],
   'booking.withdrawn':['Request withdrawals','申請被撤回'],
   'booking.accepted':['Accepted requests','申請已接受'],
   'booking.declined':['Declined requests','申請已拒絕'],
   'booking.dates_blocked':['Blocked dates affecting my requests','影響我申請的封鎖日期'],
+  'booking.paid':['Payment confirmations','付款確認'],
+  'booking.payment_received':['Traveller payments','旅客付款'],
+  'booking.payment_expired':['Expired payment windows','付款期限已過'],
+  'booking.payment_window_expired':['Traveller payment windows expired','旅客付款期限已過'],
+  'booking.payment_deadline_soon':['Payment window reminders','付款期限提醒'],
  };
- if(!mutes)return null;
- return <section className="k-card" aria-labelledby="inbox-mutes-title" data-testid="inbox-mutes"><h2 id="inbox-mutes-title" style={{marginTop:0}}>{t('Notification settings','通知設定')}</h2><p className="k-meta">{t('Muted notices are not added to this inbox.','已靜音的通知不會加入此收件匣。')}</p>{error&&<p role="alert" data-testid="inbox-mutes-error">{t('A setting could not be saved. Try again.','未能儲存設定，請重試。')}</p>}<ul style={{listStyle:'none',padding:0,display:'grid',gap:'6px'}}>{mutes.map(item=><li key={item.eventType}><label style={{display:'flex',gap:'8px',alignItems:'center'}}><input type="checkbox" checked={item.muted} disabled={busy||saving} onChange={(event)=>void toggle(item.eventType,event.target.checked)} data-testid={'mute-'+item.eventType}/>{t(labels[item.eventType][0],labels[item.eventType][1])}</label></li>)}</ul></section>;
+ const email = settings?.email;
+ const disabled = busy || saving;
+ return <section className="k-card" aria-labelledby="inbox-mutes-title" data-testid="inbox-mutes">
+   <h2 id="inbox-mutes-title">{t('Notification settings', '通知設定')}</h2>
+   <h3>{t('Booking email', '預訂電郵')}</h3>
+   {email ? <>
+     <p>{email.automaticBookingEmail ? t('Automatic booking emails are on.', '自動預訂電郵已開啟。') : email.participatingInPilot
+       ? t('This account is part of an active booking email pilot.', '此帳戶正參與預訂電郵測試。')
+       : t('Automatic booking emails are off for this account.', '此帳戶的自動預訂電郵已關閉。')}</p>
+     <fieldset disabled={disabled || Boolean(pending)} style={{ border: 0, padding: 0 }}>
+       <legend>{t('Account email preference', '帳戶電郵偏好')}</legend>
+       {email.emailEnabled === null && <p>{t('No preference saved.', '尚未儲存偏好。')}</p>}
+       <label style={{ display: 'block' }}><input type="radio" name="inbox-email-preference" checked={email.emailEnabled === true}
+         onChange={() => void update({ enabled: true, requestId: crypto.randomUUID() })} /> {t('Allow email notifications', '允許電郵通知')}</label>
+       <label style={{ display: 'block' }}><input type="radio" name="inbox-email-preference" checked={email.emailEnabled === false}
+         onChange={() => void update({ enabled: false, requestId: crypto.randomUUID() })} /> {t('Opt out of email notifications', '取消接收電郵通知')}</label>
+     </fieldset>
+   </> : <p>{settings || error ? t('Email preference unavailable.', '暫時無法取得電郵偏好。') : t('Checking email preference…', '正在核對電郵偏好…')}</p>}
+   {pending ? <button type="button" className="k-btn" disabled={disabled} onClick={() => void update(pending)}>{t('Retry saving the same preference', '重試儲存相同偏好')}</button>
+     : <button type="button" className="k-btn" disabled={disabled} onClick={() => void update()}>{t('Refresh settings', '更新設定')}</button>}
+   {message && <p role="status">{message}</p>}
+   {error && <p role="alert" data-testid="inbox-mutes-error">{t('The setting could not be confirmed. Refresh or retry.', '未能確認設定。請更新或重試。')}</p>}
+   {settings && <>
+     <h3>{t('Mute booking notices', '將預訂通知靜音')}</h3>
+     <p className="k-meta">{t('Muting a notice stops future inbox and booking email notifications for that event.', '將通知靜音後，不會再收到該事件的站內及預訂電郵通知。')}</p>
+     <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: '6px' }}>{settings.mutes.map(item => {
+       const label = labels[item.eventType];
+       return label && <li key={item.eventType}><label><input type="checkbox" checked={item.muted} disabled={disabled || Boolean(pending)}
+         onChange={event => void update({ eventType: item.eventType, muted: event.target.checked })} data-testid={'mute-'+item.eventType} /> {t(...label)}</label></li>;
+     })}</ul>
+   </>}
+ </section>;
 }
 export function InboxWorkspace({actorId,enabled}:{actorId:string|null;enabled:boolean}){
  const{t,locale}=useApp();const[data,setData]=useState<InboxPage|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[valid,setValid]=useState(true),[unknown,setUnknown]=useState(false);
@@ -35,7 +130,7 @@ export function InboxWorkspace({actorId,enabled}:{actorId:string|null;enabled:bo
  async function send(command?:Record<string,unknown>){if(!pending.current&&command)pending.current={command,id:crypto.randomUUID()};const p=pending.current;if(!p)return;const own=++generation.current;setBusy(true);const r=await inbox.command(p.command,p.id);if(own!==generation.current)return;setBusy(false);if(!r.ok){if(r.code==='FORBIDDEN'||r.code==='AUTH_REQUIRED')clear();setError(r.code);setUnknown(r.code==='UNAVAILABLE');if(r.code!=='UNAVAILABLE')pending.current=null;return;}pending.current=null;setUnknown(false);await load();}
  return <section className="k-page"><h1>{t('Your inbox','你的收件匣')}</h1>{!actorId||!valid?<Link href={`/${locale}/sign-in?next=/${locale}/inbox`}>{t('Sign in','登入')}</Link>:!enabled?<p>{t('Inbox service is not connected yet.','收件匣服務尚未接通。')}</p>:<>
  {error&&<p role="alert">{t('Inbox request was not completed. Refresh or retry.','收件匣請求未完成，請重新載入或重試。')}</p>}<button className="k-btn" disabled={busy||unknown} onClick={()=>void load()}>{t('Refresh inbox','重新載入收件匣')}</button>{unknown&&<button className="k-btn" disabled={busy} onClick={()=>void send()}>{t('Retry the same request','重試相同請求')}</button>}
- {data&&<><InboxMutes busy={busy||unknown} onChanged={()=>void load()}/><p>{data.unreadCount} {t('unread notifications','項未讀通知')}</p><p>{t('Email delivery is not configured. These are in-app notifications.','電郵外送尚未設定；這些是站內通知。')}</p><button className="k-btn" disabled={busy||unknown} onClick={()=>void send({type:'setPreference',channel:'email',enabled:false})}>{t('Opt out of future email delivery','取消未來電郵外送')}</button>{data.items.length===0&&<p>{t('No notifications yet.','暫未有通知。')}</p>}
+ {data&&<><InboxMutes key={actorId} actorId={actorId} busy={busy||unknown} onChanged={()=>void load()}/><p>{data.unreadCount} {t('unread notifications','項未讀通知')}</p>{data.items.length===0&&<p>{t('No notifications yet.','暫未有通知。')}</p>}
  {data.items.map(item=>{const context=reminderContext(item);return <article className="k-card" key={item.id}><h2>{collaborationNotice(item.type,locale)}</h2><p>{item.payload.missionTitle}</p>{context&&<><p>{context.milestoneTitle}</p><p>{t('Deadline when notified: ','通知發出時的期限：')}<time dateTime={context.dueAt}>{scheduleDate(context.dueAt,'UTC',locale)}</time></p></>}<time dateTime={item.createdAt}>{item.createdAt}</time><p>{item.readAt?t('Read','已讀'):t('Unread','未讀')}</p>{entityLink(item,locale)&&<Link href={entityLink(item,locale)!}>{t('Open related activity','開啟相關活動')}</Link>}<button className="k-btn" disabled={busy||unknown||!!item.readAt} onClick={()=>void send({type:'markRead',id:item.id})}>{t('Mark as read','標示已讀')}</button><Link href={`/${locale}/support?event=${item.id}`}>{t('Ask support about this event','向客服查詢此事件')}</Link></article>;})}{data.nextCursor&&<button className="k-btn" disabled={busy||unknown} onClick={()=>void load(data.nextCursor!)}>{t('Older notifications','較早通知')}</button>}</>}
  <Link className="k-btn" href={`/${locale}/support`}>{t('Support cases','客服案件')}</Link></>}</section>;
 }

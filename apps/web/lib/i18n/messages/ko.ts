@@ -180,6 +180,7 @@ const messages: Messages = {
     publish: '프로필 게시',
     saving: '게시 중…',
     invalid: '게시하기 전에 강조된 항목을 수정하세요.',
+    publishFailed: '프로필이 게시되었는지 확인할 수 없습니다. 다시 시도해 주세요.',
     readBackHeading: '프로필이 공개되었습니다',
     readBackIntro: '게시된 크리에이터 DNA입니다.',
     enterStudio: '크리에이터 스튜디오로 이동',

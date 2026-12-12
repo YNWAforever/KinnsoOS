@@ -21,7 +21,7 @@ test('in-app event opens an owned case with visible operator response, customer 
   await ok(admin.from('kinnso_ops_members').insert({user_id:operator.id,display_name:'Synthetic browser support operator',role:'admin'}));
   eventId=randomUUID();await ok(admin.from('notifications').insert({id:eventId,creator_id:customer.id,notification_type:'submission.revision_requested',entity_type:'mission',entity_id:randomUUID(),payload:{mission_title:'Synthetic support browser event',secret:'PRIVATE_NOT_PROJECTED'}}));
   await signIn(page,customer.email,customer.password,'/en/inbox');await expect(page.getByRole('heading',{name:'Your inbox',exact:true})).toBeVisible();
-  await expect(page.getByText('Email delivery is not configured. These are in-app notifications.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Automatic booking emails are off for this account.',{exact:true})).toBeVisible();
   await expect(page.getByText('1 unread notifications',{exact:true})).toBeVisible();await expect(page.getByText('PRIVATE_NOT_PROJECTED',{exact:false})).toHaveCount(0);
   const event=page.getByRole('article').filter({has:page.getByText('Synthetic support browser event',{exact:true})});
   await event.getByRole('button',{name:'Mark as read',exact:true}).click();await expect(page.getByText('0 unread notifications',{exact:true})).toBeVisible();
@@ -78,7 +78,7 @@ test('in-app event opens an owned case with visible operator response, customer 
   const otherContext=await browser.newContext({baseURL});contexts.push(otherContext);otherContext.setDefaultTimeout(10000);otherContext.setDefaultNavigationTimeout(15000);const otherPage=await otherContext.newPage();await signIn(otherPage,other.email,other.password,'/en/support');await expect(otherPage.getByRole('heading',{name:subject,exact:true})).toHaveCount(0);
   const denied=await browserPost(otherPage,'/api/support',{requestId:randomUUID(),command:{type:'reply',id:caseId,expectedRevision:3,message:'Cross-owner attempt'}});expect(denied.status).toBe(404);expect(denied.body.code).toBe('NOT_FOUND');
   const deniedOps=await otherPage.request.get('/api/support?ops=true');expect(deniedOps.status()).toBe(403);
-  await page.goto('/en/inbox');await expect(page.getByRole('heading',{name:'support.updated',exact:true})).toBeVisible();await expect(page.getByText('Email delivery is not configured. These are in-app notifications.',{exact:true})).toBeVisible();
+  await page.goto('/en/inbox');await expect(page.getByRole('heading',{name:'support.updated',exact:true})).toBeVisible();await expect(page.getByText('Automatic booking emails are off for this account.',{exact:true})).toBeVisible();
   // A paused role must fail immediately in the same authenticated browser and clear private queue content after refresh.
   await ok(admin.from('kinnso_ops_members').update({status:'paused'}).eq('user_id',operator.id));
   const replayAfterRevocation=await browserPost(opPage,'/api/support',reviewed.request().postDataJSON());expect(replayAfterRevocation.status).toBe(403);expect(replayAfterRevocation.body.code).toBe('FORBIDDEN');

@@ -77,6 +77,8 @@ function formatDate(value: string | null, locale: 'en' | 'zh-HK'): string | null
   try {
     return new Intl.DateTimeFormat(locale === 'zh-HK' ? 'zh-HK' : 'en-HK', {
       year: 'numeric',
+      // The API stores a calendar date, so never shift it into the reader's zone.
+      timeZone: 'UTC',
       month: 'short',
       day: 'numeric',
     }).format(date);

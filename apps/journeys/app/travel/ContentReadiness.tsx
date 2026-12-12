@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { ContentReadiness as ReadinessCounts } from '../../lib/content-honesty/contracts';
+import { isContentLaunchReady, type ContentReadiness as ReadinessCounts } from '../../lib/content-honesty/contracts';
 import { useApp } from './ui';
 
 /**
@@ -175,7 +175,7 @@ export function ContentReadiness({ className }: { className?: string } = {}) {
   }, [refreshKey]);
 
   const data = state.kind === 'ready' ? state.data : null;
-  const verdict = data && data.verified > 0 && data.synthetic === 0 ? 'ready' : 'blocked';
+  const verdict = data && isContentLaunchReady(data) ? 'ready' : 'blocked';
 
   return (
     <section
@@ -270,13 +270,17 @@ export function ContentReadiness({ className }: { className?: string } = {}) {
             {verdict === 'ready' ? (
               <p className="k-meta" style={{ margin: '8px 0 0' }}>
                 {t(
-                  'Verified guides exist and no sample content is published.',
-                  '已有已核實攻略，且未發布示範內容。',
+                  'Published, verified guides exist and no unverified or sample guides are published.',
+                  '已有已發布及已核實攻略，且未發布未核實或示範攻略。',
                 )}
               </p>
             ) : (
               <ul data-testid="readiness-blockers" style={{ margin: '8px 0 0', paddingInlineStart: 20 }}>
+                {data.published === 0 && <li>{t('No published guides yet.', '目前未有已發布攻略。')}</li>}
                 {data.verified === 0 && <li>{t('No verified guides yet.', '目前未有已核實攻略。')}</li>}
+                {data.unverified > 0 && (
+                  <li>{t(`${data.unverified} unverified guides are published.`, `${data.unverified} 篇未核實攻略已發布。`)}</li>
+                )}
                 {data.synthetic > 0 && (
                   <li>{t(`${data.synthetic} sample guides are published.`, `${data.synthetic} 篇示範內容已發布。`)}</li>
                 )}

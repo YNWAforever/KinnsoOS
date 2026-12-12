@@ -1,3 +1,4 @@
+import {signOutFromAccount} from './helpers/account-sign-out';
 import {test,expect,type Page} from '@playwright/test';
 import {loadEnvFile} from 'node:process';
 import {randomUUID} from 'node:crypto';
@@ -42,7 +43,7 @@ for(const locale of ['en','zh-HK']){
   const other=await context.newPage();
   try{
    await page.getByRole('button',{name:locale==='en'?'Upload private photo':'上載私人相片',exact:true}).click();await ready;
-   await other.goto(`/${locale}/me`);await other.getByRole('button',{name:locale==='en'?'Sign out':'登出',exact:true}).click();await other.waitForURL(`**/${locale}/sign-in`);
+   await signOutFromAccount(other,locale);
    await expect(page.getByLabel(locale==='en'?'Photo':'相片',{exact:true})).toHaveCount(0);
    await login(other,owner,locale,`/${locale}/trips`);
    expect((await owner.client.auth.signInWithPassword({email:owner.email,password:owner.password})).error).toBeNull();
@@ -51,7 +52,7 @@ for(const locale of ['en','zh-HK']){
    expect(response,'Invalidated photo task must not invoke its captured attach command').toBeNull();
    expect((await snapshot(owner)).media).toEqual([]);
    await page.reload();await expect(page.getByAltText(locale==='en'?'Private trip photo':'私人行程照片')).toHaveCount(0);
-  }finally{if(!page.isClosed())await page.goto('about:blank');release();await other.close()}
+  }finally{release();if(!page.isClosed())await page.goto('about:blank');await other.close()}
  });
  for(const phase of ['prepare','bytes']){
  test(`cancel ${locale} upload after ${phase} preserves the file and retries one owned photo`,async({page,browser})=>{

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { admin, fixture } from './local-fixtures.mjs';
+import { attestFixtureDraft, admin, fixture } from './local-fixtures.mjs';
 import { enabledPilotPlan } from '../../lib/walks/plans.ts';
 import { readPilotWalk } from '../../lib/walks/published-walk.ts';
 
@@ -27,7 +27,10 @@ for (const [locale, city] of [['zh-hk', '香港'], ['zh-tw', 'Taipei']]) {
       const stops = plan.stops.map(({name, detail}) => ({title:name, description:detail, placeId:null, startMinuteOfDay:null, durationMinutes:null}));
       const payload = { title: `Synthetic ${city} walk`, city, summary:'Local publication verification', content:{days:[{offset:0,title:'Walk',stops}]}};
       const save = revision => commands('save_kinnso_guide_draft', {p_draft_id:id, p_expected_revision:revision, p_request_id:randomUUID(), p_payload:payload});
-      const publish = revision => commands('publish_kinnso_guide_draft', {p_draft_id:id, p_expected_revision:revision, p_request_id:randomUUID()});
+      const publish = async revision => {
+        await attestFixtureDraft(client,id,revision);
+        return commands('publish_kinnso_guide_draft', {p_draft_id:id, p_expected_revision:revision, p_request_id:randomUUID()});
+      };
       const draft = await save(0);
       assert.deepEqual(await read(), {state:'missing'});
       const first = await publish(draft.revision);

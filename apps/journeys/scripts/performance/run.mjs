@@ -79,7 +79,7 @@ async function setup() {
   checked(await admin.from('creators').update({status: 'active', display_name: 'Synthetic lab author', handle: 'synthetic-lab-'+user.id, public_profile: {languages: ['en']}}).eq('id', user.id));
   actor = createClient(target.apiOrigin, process.env.SUPABASE_ANON_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
   checked(await actor.auth.signInWithPassword({email, password}));
-  const guide = checked(await actor.from('guides').insert({creator_id: user.id, creator_name: 'Synthetic lab author',
+  const guide = checked(await admin.from('guides').insert({creator_id: user.id, creator_name: 'Synthetic lab author',
     creator_handle: 'synthetic', slug: 'synthetic-lab-'+randomUUID(), title: 'Synthetic mobile lab guide',
     summary: 'One explicitly authored day for isolated performance measurements.', cover_url: '', city: 'Kyoto',
     status: 'published', published_at: new Date().toISOString()}).select('id').single());
@@ -179,7 +179,7 @@ async function interaction(page, kind) {
       else if(kind==='merchantReview'){await input(page,'Deliverable review feedback','Synthetic lab review draft');await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Approve deliverable'&&!b.disabled));await input(page,'Deliverable review feedback','');assertion='Owner private review feedback enables its action; no approval or money command sent';}
       else {const search=kind==='merchantCampaigns'?'Search promotions':'Search collaborations';await input(page,search,workFixture.title);await button(page,search);await ready(page,kind);assertion='Title filter retains owned collaboration rows';}
     } else if (kind === 'home') {
-      await input(page, 'Destination or interest', 'Kyoto');
+      await input(page, 'City, country or interest', 'Kyoto');
       await Promise.all([page.waitForNavigation(), button(page, 'Find guides')]);
       await ready(page, 'explore'); assertion = 'Search reached the published catalog';
     } else if (kind === 'explore') {

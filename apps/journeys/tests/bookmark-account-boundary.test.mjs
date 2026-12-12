@@ -78,6 +78,36 @@ test('saved removal sends one command across rapid repeated clicks and retains i
  assert.equal(commands.length,2);assert.equal(commands[1][2],commands[0][2]);
  resolve({ok:true,data:{saved:false}});await view.settle();assert.match(view.text(),/No bookmarks yet/);
 });
+test('an open saved page clears on sign-out and waits for the next server actor before loading', async () => {
+ const props = {actorId: actor}, reads = [];
+ let invalidate, refreshes = 0;
+ const view = await mount('BookmarkWorkspace', props, {
+  ...ports,
+  subscribeInvalidation: callback => { invalidate = callback; return () => {}; },
+  bookmarksList: async owner => {
+   reads.push(owner);
+   const title = owner === actor ? 'Previous account guide' : 'Current account guide';
+   return {ok:true, data:{items:[{guide_id:guide,guides:{title}}],nextCursor:{guideId:guide,createdAt:'2026-01-01T00:00:00Z'}}};
+  },
+ }, '', {refresh: () => {refreshes++;}});
+ const more = view.button('More bookmarks').props.onClick;
+ invalidate(null);
+ await view.settle();
+ assert.match(view.text(), /Sign in/);
+ assert.doesNotMatch(view.text(), /Previous account guide/);
+ assert.equal(refreshes, 0, 'a refresh while signed out would redirect the saved tab away');
+ more();
+ assert.deepEqual(reads, [actor], 'a stale More button must not send another read');
+
+ props.actorId = null; view.render();
+ invalidate(other);
+ assert.equal(refreshes, 1);
+ assert.deepEqual(reads, [actor], 'a cross-tab message alone does not authorize another account');
+ props.actorId = other; view.render(); await view.settle();
+ assert.match(view.text(), /Current account guide/);
+ assert.deepEqual(reads, [actor, other]);
+});
+
 test('invalidation blocks a stale removal handler',async()=>{
  let invalidate;const commands=[];
  const view=await mount('BookmarkWorkspace',{actorId:actor},{...ports,subscribeInvalidation:fn=>{invalidate=fn;return()=>{}},bookmarksToggle:async(...args)=>{commands.push(args);return{ok:true,data:{saved:false}}}});

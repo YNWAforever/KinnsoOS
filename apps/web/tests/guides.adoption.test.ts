@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll,beforeAll,describe,expect,it } from 'vitest'
 import { actor,anonymous,cleanup,guide,trip } from './helpers/kinnso-local'
 let creator:Awaited<ReturnType<typeof actor>>, a:Awaited<ReturnType<typeof actor>>, b:Awaited<ReturnType<typeof actor>>, id:string
-beforeAll(async()=>{creator=await actor(true);a=await actor();b=await actor();id=await guide(creator.client,creator.id)},60000)
+beforeAll(async()=>{creator=await actor(true);a=await actor();b=await actor();id=await guide(creator.id)},60000)
 afterAll(cleanup,60000)
 const content = (title:string) => ({days:[{offset:0,title:'First day',stops:[{title,description:'Public description',placeId:null,startMinuteOfDay:600,durationMinutes:60}]}]})
 describe('structured publication and owner adoption',()=>{

@@ -22,16 +22,21 @@ for(const locale of ['en','zh-HK']){
   }
   await expect(page.getByRole('link',{name:label('Download corresponding source','下載對應原始碼'),exact:true})).toHaveAttribute('href','/source/kinnsoos-source.zip');
  });
- test(`U20 ${locale}: small-screen directory keeps native and demo destinations on KinnsoOS`,async({page})=>{
+ test(`U20 ${locale}: small-screen directory keeps real workspaces account-bound`,async({page})=>{
   await page.setViewportSize({width:320,height:844});
   await page.goto(`/${locale}/workspace`);
   await page.addStyleTag({content:'html{font-size:200%} .k-app{font-size:1rem}'});
-  expect(await page.locator('.k-header-end').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.k-mode')!.getBoundingClientRect().top)).toBe(true);
+  expect(await page.locator('.k-header-end').evaluate(el=>{const main=document.querySelector('main');return !main||el.getBoundingClientRect().bottom<=main.getBoundingClientRect().top+1})).toBe(true);
   const main=page.locator('main');
   for(const path of ['studio','merchant','ops'])await expect(main.locator(`a[href="/${locale}/${path}"]`).first()).toBeVisible();
-  for(const path of ['studio','merchants/dashboard','demo-lab'])await expect(main.locator(`a[href="/${locale}/demo/${path}"]`)).toBeVisible();
+  await expect(main.locator(`a[href*="/demo/"]`)).toHaveCount(0);
+  await expect(main).not.toContainText(label('Open sample demo','開啟示範版'));
   await expect(main.locator('a[href*="remix-kinnso-web.vercel.app"]')).toHaveCount(0);
-  const demo=main.locator(`a[href="/${locale}/demo/studio"]`);
+
+  await page.goto(`/${locale}/demo/workspace`);
+  const demoMain=page.locator('main');
+  for(const path of ['studio','merchants/dashboard','demo-lab'])await expect(demoMain.locator(`a[href="/${locale}/demo/${path}"]`)).toBeVisible();
+  const demo=demoMain.locator(`a[href="/${locale}/demo/studio"]`);
   await demo.focus();await page.keyboard.press('Enter');
   await expect(page).toHaveURL(`/${locale}/demo/studio`);
   await expect(page.locator('.k-mode')).toContainText(label('Demo — sample data','示範 — 樣本資料'));
@@ -61,7 +66,7 @@ for(const locale of ['en','zh-HK'] as const)for(const path of PUBLIC_ENTRY_PATHS
   await expect(page).toHaveTitle(new RegExp(entry.title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content',/noindex/);
   await page.addStyleTag({content:'html{font-size:200%}.k-app{font-size:1rem}body:has(.k-app){overflow-x:visible}'});
-  expect(await page.locator('.k-header-end').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.k-mode')!.getBoundingClientRect().top)).toBe(true);
+  expect(await page.locator('.k-header-end').evaluate(el=>{const main=document.querySelector('main');return !main||el.getBoundingClientRect().bottom<=main.getBoundingClientRect().top+1})).toBe(true);
   expect(await heading.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);return Array.from(range.getClientRects()).every(rect=>rect.left>=0&&rect.right<=innerWidth);})).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const primary=page.locator('main .k-actions').getByRole('link',{name:entry.primary.label,exact:true}).first();

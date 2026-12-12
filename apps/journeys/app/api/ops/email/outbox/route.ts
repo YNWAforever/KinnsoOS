@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   }
 }
 
-/** Ops-only flag toggle for the outbox (provider still unconfigured, so no send). */
+/** Ops-only global flag toggle. A scoped pilot must close before global activation. */
 export async function PUT(request: Request) {
   const ctx = await apiContext(request, 'ops', true);
   if (ctx.response) return ctx.response;
@@ -52,6 +52,7 @@ export async function PUT(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (/forbidden/.test(message)) return failure('FORBIDDEN', 403);
+    if (message === 'revision_conflict') return failure('CONFLICT', 409);
     return failure('UNAVAILABLE', 503);
   }
 }

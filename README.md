@@ -1,6 +1,8 @@
 # KinnsoOS
 
-One pnpm/Turborepo workspace contains the Journeys traveller frontend, the mature Kinnso site, shared services, workers, database migrations and their tests.
+Develop new Kinnso product features on branches from this repository's `main`. The public application is Journeys in `apps/journeys`. Share [kinnso-os.vercel.app](https://kinnso-os.vercel.app/zh-HK) with users.
+
+The same pnpm/Turborepo workspace contains the editorial site in `apps/web`, the workers, shared services and database migrations. Maintain editorial article links here while their destinations move to Journeys.
 
 Start with the [architecture and risk map](ARCHITECTURE.md) and the [run, test and deploy guide](docs/DEVELOPMENT.md). The guide separates credential-free checks from guarded connected acceptance.
 
@@ -37,9 +39,11 @@ The pre-existing isolated development target is `kinnsoos-b1-20261002`, API `htt
 
 `node scripts/isolated-rehearsal.mjs` creates a fresh local database under an ignored `.local-private/rehearsals` directory. Add `--baseline <migration version>` to rehearse from a historical checkpoint present in the current source; omitting it uses `20260823090000`. It checks that ports 59420–59422 are free, uses a unique project identity, then verifies the source baseline upgrade and a clean rebuild of all current migrations. An existing synthetic identity must survive the upgrade. The runner rejects linked projects, mismatched Docker identities and other work directories before resetting. It stops only its own database and retains its volume and private evidence for inspection; the development and preview stacks continue running. Replaying source migrations does not establish equality with a live schema or satisfy live backup/rollback acceptance.
 
-## Deployment roots
+## Website and deployment roots
 
-Configure two distinct projects from this repository: `apps/journeys` and `apps/web`. Each project needs its own approved environment and auth callbacks; both use the shared workspace lockfile. The web project additionally needs generated database types supplied as a build input from a verified migration-matched local/CI build. A hosted builder without that input cannot typecheck/build it; do not bypass that check. The scan image retains `apps/scan/Dockerfile` with this repository root as its build context; `railway.json` preserves its entry point.
+The public Vercel project is `kinnso-os`. The existing `remix-kinnso-web.vercel.app` address serves a separate build from `YNWAforever/Remix-Kinnso`. Its published links and existing browser data still need a working destination. Track each route in the [legacy route inventory](docs/legacy-route-matrix.json).
+
+For editorial previews, build `apps/web` from the same KinnsoOS revision as Journeys and supply migration-matched generated database types. Use each project's approved environment and auth callbacks. The scan worker uses `apps/scan/Dockerfile` with this repository as its build context.
 
 For the Journeys Vercel project, set Root Directory to `apps/journeys` and include source files outside that directory for the workspace lockfile. Its `vercel.json` explicitly installs the pinned pnpm version with a frozen lockfile, since an older automatically selected pnpm cannot consume this lockfile. Keep capability configuration absent until the deployment has an approved Supabase environment. A preview with unavailable capabilities is a layout/build check, not persisted-flow staging acceptance. A rollback to the earlier single-app repository layout must also restore the Vercel Root Directory to the repository root.
 
@@ -47,6 +51,6 @@ No production project, DNS, database or payment capability is switched by this s
 
 ## Source boundaries
 
-The source was consolidated from the current Journeys implementation and the public `YNWAforever/Remix-Kinnso` service implementation. Their executable code, tests, configuration and migrations are here. Credentials, original implementation packs, private reports/audit evidence, generated full database type dumps, dependency folders and build output are excluded. Local evidence remains ignored.
+The source was consolidated from the current Journeys implementation and the `YNWAforever/Remix-Kinnso` service implementation. Their executable code, tests, configuration and migrations are here. Credentials, original implementation packs, private reports/audit evidence, generated full database type dumps, dependency folders and build output are excluded. Local evidence remains ignored.
 
 Journeys retains its GPL-3.0 license and AdventureLog/source attribution in `apps/journeys/LICENSE` and `apps/journeys/docs/SOURCE_PROVENANCE.md`. Keep the existing corresponding-source download and per-file notices. Repository consolidation does not resolve the outstanding third-party content-rights gate.

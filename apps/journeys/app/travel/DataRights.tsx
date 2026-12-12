@@ -65,7 +65,7 @@ export function DataRights() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setMessage(t('Export downloaded. It contains your chats, guides, drafts and attestations.', '已下載匯出檔，內含你的對話、攻略、草稿及聲明。'));
+      setMessage(t('Export downloaded for the Spaces and creator data listed below.', '已下載下列 Spaces 及創作者資料的匯出檔。'));
     } catch {
       setError(t('The export could not be generated. Retry.', '匯出未能產生，請重試。'));
     } finally {
@@ -86,7 +86,7 @@ export function DataRights() {
         setError(t('Deletion could not be completed. Retry or use the request form.', '刪除未能完成，請重試或使用申請表格。'));
         return;
       }
-      setMessage(t('AI conversations deleted: {removed}. This includes chats and message text.', '已刪除 AI 對話：{removed}。包括對話及訊息內容。').replace('{removed}', JSON.stringify(payload.data.removed)));
+      setMessage(t('Spaces chat deletion completed. Other records and copies may remain as described below.', 'Spaces 對話刪除操作已完成；其他紀錄及副本可能仍按下述安排保留。'));
       setConfirmDelete(false);
       await load();
     } catch {
@@ -122,26 +122,26 @@ export function DataRights() {
   return (
     <section className="k-page" data-testid="data-rights">
       <h1>{t('Your data', '你的資料')}</h1>
-      <p>{t('Download what we hold, delete your AI conversations, or ask us to handle anything that cannot be erased in one click.', '下載我們保存的資料、刪除你的 AI 對話，或就無法一鍵刪除的內容提出申請。')}</p>
+      <p>{t('Export the data listed below, delete your Spaces chats, or request help with other account records.', '匯出下列資料、刪除 Spaces 對話，或就其他帳戶紀錄提出申請。')}</p>
 
       <section className="k-card" data-testid="data-rights-export">
-        <h2>{t('Export', '匯出')}</h2>
-        <p>{t('A JSON file with your chats, messages, guides, drafts and attestations.', '包含對話、訊息、攻略、草稿及聲明的 JSON 檔案。')}</p>
+        <h2>{t('Export Spaces and creator data', '匯出 Spaces 及創作者資料')}</h2>
+        <p>{t('Includes Spaces chats and messages, saved guide drafts, guide metadata, author attestations and privacy requests. Studio work, published guide content and other account records require a separate request.', '包含 Spaces 對話及訊息、已儲存攻略草稿、攻略基本資料、作者聲明及私隱申請。Studio 工作、已發布攻略內容及其他帳戶紀錄須另行申請。')}</p>
         <button type="button" className="k-btn primary" onClick={() => void exportData()} disabled={busy} data-testid="data-rights-export-button">
           {busy ? t('Working…', '處理中…') : t('Download my data', '下載我的資料')}
         </button>
       </section>
 
       <section className="k-card" data-testid="data-rights-delete">
-        <h2>{t('Delete AI conversations', '刪除 AI 對話')}</h2>
-        <p>{t('Removes your spaces, chats and message text. Published guides are not deleted here.', '刪除你的空間、對話及訊息內容；已發布攻略不會在此刪除。')}</p>
+        <h2>{t('Delete Spaces chats', '刪除 Spaces 對話')}</h2>
+        <p>{t('Removes this account’s Spaces, chats and messages, including archived chats. Studio work, other AI records and published guides are excluded. Related processing records and backup or provider copies may remain; use the request form for a wider review.', '刪除此帳戶的 Spaces 空間、對話及訊息，包括已封存對話；不包括 Studio 工作、其他 AI 紀錄及已發布攻略。相關處理紀錄、備份或供應商副本可能仍會保留；如需更全面審核，請使用下方申請表。')}</p>
         {!confirmDelete ? (
           <button type="button" className="k-btn" onClick={() => setConfirmDelete(true)} disabled={busy} data-testid="data-rights-delete-start">
-            {t('Delete my AI conversations', '刪除我的 AI 對話')}
+            {t('Delete my Spaces chats', '刪除我的 Spaces 對話')}
           </button>
         ) : (
           <div data-testid="data-rights-delete-confirm">
-            <p role="alert">{t('This cannot be undone. Delete every space, chat and message?', '此操作無法復原，確定刪除所有空間、對話及訊息？')}</p>
+            <p role="alert">{t('This cannot be undone. Delete this account’s Spaces and their chats and messages?', '此操作無法復原，確定刪除此帳戶的 Spaces 空間及其對話與訊息？')}</p>
             <button type="button" className="k-btn primary" onClick={() => void deleteConversations()} disabled={busy} data-testid="data-rights-delete-confirm-button">
               {busy ? t('Deleting…', '刪除中…') : t('Yes, delete them', '確定刪除')}
             </button>
@@ -199,7 +199,7 @@ export function DataRights() {
         )}
       </section>
 
-      <p className="os-note" role="note">{t('Retention: AI conversations stay until you delete them; hourly turn counters expire hourly; exports are generated per request and never stored server-side.', '保存期限：AI 對話會保留至你刪除；每小時對話計數於下一小時失效；匯出檔按申請即時產生，不會在伺服器保存。')}</p>
+      <p className="os-note" role="note">{t('Rate limits reset each hour; usage records can remain longer. Exports are generated on request for the listed data. Broader retention and erasure, including backup and provider copies, require a separate review.', '使用配額每小時重設；用量紀錄可能保留更久。匯出檔按要求為上述資料產生。其他保留及刪除安排，包括備份及供應商副本，須另行審核。')}</p>
     </section>
   );
 }

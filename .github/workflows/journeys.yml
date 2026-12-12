@@ -23,12 +23,10 @@ jobs:
       - run: npm ci
       - name: Install the pinned optional accessibility auditor
         run: npm ci --prefix scripts/accessibility --ignore-scripts
-      - name: Select the official Ubuntu archive on the owned GitHub runner
+      - name: Install the locked Chromium runtime
         env:
           KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ci-browser-mirror.mjs
-      - name: Install the locked Chromium runtime
-        run: npm exec playwright install -- --with-deps chromium
+        run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
       - name: Native workspace contracts without a database
         run: npm exec playwright test -- --config=playwright.service-state.config.ts
       - name: Public entries on a backend-disabled Next server
@@ -55,12 +53,10 @@ jobs:
           cache: npm
           cache-dependency-path: apps/journeys/package-lock.json
       - run: npm ci
-      - name: Select the official Ubuntu archive on the owned GitHub runner
+      - name: Install the locked Chromium runtime
         env:
           KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ci-browser-mirror.mjs
-      - name: Install the locked Chromium runtime
-        run: npm exec playwright install -- --with-deps chromium
+        run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
       - name: Homepage to saved-trip flows on a backend-disabled Next server
         run: npm exec playwright test -- --config=playwright.home.config.ts
       - name: Conversation Studio creator flows with boundary fixtures
@@ -163,15 +159,15 @@ jobs:
         run: supabase start --workdir ../../.local-private/connected-ci-stack
       - name: Derive local test environment after ownership verification
         run: node scripts/prepare-connected-ci.mjs env
+      - name: Verify payment authority with rollback-only fixtures
+        run: docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/payment_checkout_authority.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build
-      - name: Select the official Ubuntu archive on the owned GitHub runner
-        env:
-          KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ci-browser-mirror.mjs
       - name: Install Chromium and required system dependencies
         timeout-minutes: 15
-        run: npm exec playwright install -- --with-deps chromium
+        env:
+          KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
       - name: New-site creator and connected UAT flows
         run: node scripts/ci-evidence.mjs browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -229,13 +225,11 @@ jobs:
       - name: Verify local SMTP ownership and required confirmation
         run: node scripts/prepare-connected-ci.mjs env-mailbox
       - run: npm run build
-      - name: Select the official Ubuntu archive on the owned GitHub runner
-        env:
-          KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ci-browser-mirror.mjs
       - name: Install Chromium and system dependencies
         timeout-minutes: 15
-        run: npm exec playwright install -- --with-deps chromium
+        env:
+          KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
       - name: Actual local signup and recovery emails in both languages
         run: node scripts/ci-evidence.mjs auth-mailbox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -295,12 +289,10 @@ jobs:
       - name: Verify local ownership before deriving lab credentials
         run: node scripts/prepare-connected-ci.mjs env
       - run: npm run build
-      - name: Select the official Ubuntu archive on the owned GitHub runner
+      - name: Install the locked Chromium runtime
         env:
           KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ci-browser-mirror.mjs
-      - name: Install the locked Chromium runtime
-        run: npm exec playwright install -- --with-deps chromium
+        run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
       - name: Collect complete operations warm-read baseline without inventing budgets
         run: node scripts/performance/run-latency.mjs --operations
       - name: Collect all traveller and private workspace cold/warm navigation evidence

@@ -1,3 +1,4 @@
+import {signOutFromAccount} from './helpers/account-sign-out';
 import {test, expect, type Page} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {loadEnvFile} from 'node:process';
@@ -6,7 +7,7 @@ import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 loadEnvFile('.env.test');
 const target = verifyTestTarget();
 const agentMarker = 'Source questions: read published sources and verification dates.';
-const roleMarkers = ['Your next actions', 'Invite a company colleague', 'Retry invitation acceptance', 'Operations queue', 'Financial reconciliation', agentMarker, 'Drafts are private. Published versions can be adopted into traveller trips.'];
+const roleMarkers = ['Your next actions', 'Invite a company colleague', 'Retry invitation acceptance', 'Operations queue', 'Financial reconciliation', agentMarker, 'Set up your creator profile.'];
 
 function downloadedScripts(page: Page) {
   const urls = new Set<string>();
@@ -30,7 +31,7 @@ test('U06 public search defers private role-workspace JavaScript', async ({page,
   const response = await page.goto('/en');
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading', {level: 1})).toBeVisible();
-  await page.getByLabel('Destination or interest', {exact: true}).fill('Kyoto');
+  await page.getByLabel('City, country or interest', {exact: true}).fill('Kyoto');
   await page.getByRole('button', {name: 'Find guides', exact: true}).click();
   await page.waitForURL('**/en/explore?q=Kyoto');
   await expect(page.getByLabel('City (exact name)', {exact: true})).toBeVisible();
@@ -45,7 +46,7 @@ test('U06 logout while an agent chunk is held cannot restore signed-in controls'
   expect(new URL(baseURL!).origin).toBe('http://127.0.0.1:3495');
   const admin = createClient(target.apiOrigin, process.env.SUPABASE_SERVICE_ROLE_KEY!, {auth: {persistSession: false, autoRefreshToken: false}});
   const email = `synthetic-lazy-account-${randomUUID()}@example.test`, password = `Synthetic!${randomUUID()}`;
-  const created = await admin.auth.admin.createUser({email, password, email_confirm: true});
+  const created = await admin.auth.admin.createUser({email, password, email_confirm: true, user_metadata: {full_name: 'Synthetic workspace traveller'}});
   expect(created.error).toBeNull();
   const actorId = created.data.user!.id;
   let release!: () => void, heldUrl: string | undefined;
@@ -57,7 +58,7 @@ test('U06 logout while an agent chunk is held cannot restore signed-in controls'
     await page.getByLabel('Password', {exact: true}).fill(password);
     await page.getByRole('button', {name: 'Sign in', exact: true}).click();
     await page.waitForURL(url => url.pathname === '/en/me');
-    await expect(page.getByRole('heading', {name: 'Your Kinnso account', exact: true})).toBeVisible();
+    await expect(page.getByRole('heading', {level: 1, name: 'Synthetic workspace traveller', exact: true})).toBeVisible();
     expect((await page.request.get('/api/trips')).status()).toBe(200);
     await page.route('**/_next/static/chunks/*.js', async route => {
       const response = await route.fetch();
@@ -79,9 +80,7 @@ test('U06 logout while an agent chunk is held cannot restore signed-in controls'
     logoutPage = await page.context().newPage();
     logoutPage.setDefaultTimeout(10000);
     logoutPage.setDefaultNavigationTimeout(15000);
-    await logoutPage.goto('/en/me', {waitUntil: 'domcontentloaded'});
-    await logoutPage.getByRole('button', {name: 'Sign out', exact: true}).click();
-    await logoutPage.waitForURL('**/en/sign-in*');
+    await signOutFromAccount(logoutPage);
     await expect.poll(() => page.evaluate(() => (window as unknown as {lazyLogoutCount: number}).lazyLogoutCount)).toBeGreaterThanOrEqual(2);
     const denied = await page.request.get('/api/trips');
     expect(denied.status()).toBe(401);
@@ -129,7 +128,8 @@ test('U06 signed-out role entries retain local sign-in headings, language and pr
     expect(response?.status()).toBe(200);
     expect(response?.headers()['cache-control']).toContain('private');
     expect(response?.headers()['cache-control']).toContain('no-store');
-    const heading=path.startsWith('/en/')?'Sign in to Kinnso':'登入 Kinnso';
+    const creator=path.includes('/studio');
+    const heading=path.startsWith('/en/')?creator?'Sign in to your creator studio':'Sign in to Kinnso':creator?'登入你的創作者工作室':'登入 Kinnso';
     expect(await response!.text()).toContain(heading);
     await expect(page.getByRole('heading',{level:1,name:heading,exact:true})).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang',path.startsWith('/en/')?'en':'zh-HK');
@@ -163,7 +163,7 @@ test('U06 deferred role panels retain server headings, language and private cach
       {path: '/en/merchant/invitation', heading: 'Company invitation'},
       {path: '/zh-HK/ops/reconciliation', heading: '財務對帳'},
       {path: '/en/agent', heading: 'Task preview'},
-      {path: '/zh-HK/studio/guides/new', heading: '向旅人介紹你的創作。', serverText: '正在載入工作室…'},
+      {path: '/zh-HK/studio/guides/new', heading: '設定你的創作者檔案。', serverText: '正在載入工作室…'},
     ];
     for (const route of routes) {
       const response = await page.goto(route.path);

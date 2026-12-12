@@ -22,7 +22,8 @@ export function PublicGuideContent({guide,locale='en',showActions=true}:{guide:P
     <dt>{labels.guides.publishedAt}</dt><dd>{source.publishedAt?<time dateTime={source.publishedAt}>{source.publishedAt}</time>:unknown}</dd>
     {source.kind==='itinerary'&&<><dt>{labels.guides.daysStops}</dt><dd>{source.dayCount} / {source.stopCount}</dd></>}
     <dt>{labels.guides.originalLanguage}</dt><dd>{unknown}</dd>
-    <dt>{labels.guides.verificationDate}</dt><dd>{unknown}</dd>
+    {/* Structured guide checks come from ContentHonestyBadge, not this source projection. */}
+    {guide.kind==='summary'&&<><dt>{labels.guides.verificationDate}</dt><dd>{unknown}</dd></>}
    </dl>
    <p>{labels.guides.notice}</p>
   </aside>

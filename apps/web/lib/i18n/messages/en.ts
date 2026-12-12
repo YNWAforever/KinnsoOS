@@ -464,6 +464,7 @@ export interface Messages {
     publish: string
     saving: string
     invalid: string
+    publishFailed: string
     readBackHeading: string
     readBackIntro: string
     enterStudio: string
@@ -1703,6 +1704,7 @@ const messages: Messages = {
     publish: 'Publish profile',
     saving: 'Publishing…',
     invalid: 'Please fix the highlighted fields before publishing.',
+    publishFailed: 'We could not confirm that your profile was published. Please try again.',
     readBackHeading: 'Your profile is live',
     readBackIntro: 'Here is your published creator DNA.',
     enterStudio: 'Go to Creator Studio',

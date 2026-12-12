@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from './ui';
 
@@ -21,8 +22,10 @@ type Performance = {
 };
 
 /** Honest creator activity: what the product actually records, with small-sample cautions. */
-export function CreatorPerformance() {
-  const { t } = useApp();
+export function CreatorPerformance({ locale = 'en' }: { locale?: string } = {}) {
+  const app = useApp();
+  const t = app?.t ?? ((english: string, chinese: string) => locale === 'zh-HK' ? chinese : english);
+  const href = app?.href ?? ((path: string) => `/${locale}/${path}`);
   const [data, setData] = useState<Performance | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'hidden' | 'error'>('loading');
 
@@ -65,7 +68,7 @@ export function CreatorPerformance() {
           .replace('{points}', String(data.totals.points))}
       </p>
       {data.guides.length === 0 ? (
-        <p className="k-muted">{t('Publish a guide to start collecting activity.', '發布攻略後就會開始累積活動。')}</p>
+        <p className="k-muted">{t('Publish a guide to start collecting activity.', '發布攻略後就會開始累積活動。')} <Link href={href('studio/guides/new')}>{t('Create your first guide', '建立第一篇攻略')}</Link></p>
       ) : (
         <div className="k-table-wrap">
           <table className="k-table" data-testid="creator-performance-table">
@@ -76,6 +79,7 @@ export function CreatorPerformance() {
                 <th scope="col">{t('Saves', '收藏')}</th>
                 <th scope="col">{t('Last 30 days', '近 30 日')}</th>
                 <th scope="col">{t('Contributions', '貢獻')}</th>
+                <th scope="col">{t('Next step', '下一步')}</th>
               </tr>
             </thead>
             <tbody>
@@ -92,6 +96,7 @@ export function CreatorPerformance() {
                   <td>{row.saves}</td>
                   <td>{row.saves30d}</td>
                   <td>{row.contributions}</td>
+                  <td>{row.status === 'draft' ? <Link href={href('studio/guides/' + row.id + '/edit')}>{t('Finish draft', '完成草稿')}</Link> : !row.verified ? <Link href={href('studio/guides/' + row.id + '/edit')}>{t('Review content', '檢查內容')}</Link> : <span className="k-meta">—</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -99,7 +104,7 @@ export function CreatorPerformance() {
         </div>
       )}
       <ul className="k-meta" style={{ margin: '8px 0 0', paddingLeft: '1.1rem' }}>
-        {data.notes.map((note) => <li key={note}>{note}</li>)}
+        {data.notes.map((note) => <li key={note}>{note.startsWith('Counts are aggregates') ? t('Counts cover your own guides only; no traveller identities are exposed.', '數字只涵蓋你自己的攻略，不會顯示旅人身份。') : note.startsWith('Saves come from') ? t('Saves come from guide bookmarks. View metrics are not reported because traveller analytics is not populated.', '收藏次數來自攻略書籤；旅人分析尚未提供，因此不報告瀏覽次數。') : note.startsWith('Small numbers') ? t('Small numbers are activity, not statistically meaningful performance.', '小數目只反映活動，並非具統計意義的成效。') : note}</li>)}
       </ul>
       <p className="k-meta" style={{ margin: 0 }}>{t('Updated', '更新時間')}: {new Date(data.generatedAt).toLocaleString()}</p>
     </section>

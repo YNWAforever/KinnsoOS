@@ -4,11 +4,6 @@
       "count": 1
     }
   },
-  "app/travel/CreatorWorkspace.tsx": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "app/travel/MerchantInsights.tsx": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
