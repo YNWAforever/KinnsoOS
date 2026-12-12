@@ -18,7 +18,7 @@ test.beforeAll(async()=>{
  import{CreatorMissionsWorkspace}from'./app/travel/CreatorMissionsWorkspace';import{CreatorEarningsWorkspace}from'./app/travel/CreatorEarningsWorkspace';
  const f=window.fixture;window.fixtureReads=0;
  createRoot(document.getElementById('fixture')).render(f.kind==='creator'?<CreatorWorkspace path="studio/guides" actorId={f.actorId} enabled={f.enabled}/>:f.kind==='collaborations'?<CreatorMissionsWorkspace path="studio/outcomes" actorId={f.actorId} enabled={f.enabled}/>:f.kind==='earnings'?<CreatorEarningsWorkspace actorId={f.actorId} enabled={f.enabled}/>:<MerchantWorkspace actorId={f.actorId} enabled={f.enabled}/>);
- `,loader:'tsx',resolveDir:resolve('.')},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',plugins:[{name:'entry-boundaries',setup(b){
+ `,loader:'tsx',resolveDir:resolve('.')},bundle:true,write:false,outdir:'fixture-output',platform:'browser',format:'iife',jsx:'automatic',plugins:[{name:'entry-boundaries',setup(b){
   b.onResolve({filter:/.*/},args=>{const key=args.path==='./UnsavedDraftGuard'?'guard':args.path==='./ui'?'ui':args.path.endsWith('/trips/local-drafts')?'session':args.path.endsWith('/trips/repository')?'repository':args.path==='next/link'?'link':args.path==='next/navigation'?'router':null;return key?{path:key,namespace:'port'}:null;});
   b.onLoad({filter:/.*/,namespace:'port'},args=>({contents:ports[args.path],loader:'js'}));
  }}]});script=result.outputFiles[0].text;

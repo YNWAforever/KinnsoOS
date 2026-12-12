@@ -117,6 +117,17 @@
   color: var(--picks-muted);
 }
 .picks-crumb a { display: inline-flex; align-items: center; min-height: 28px; }
+.picks-library-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a3400b;
+  font-size: .92rem;
+  font-weight: 650;
+  padding-block: 9px;
+}
+.picks-crumb .picks-library-link { margin-inline-start: auto; color: #a3400b; }
+.picks-library-link:hover { text-decoration: underline; }
 .picks-crumb a:hover, .picks-byline a:hover { text-decoration: underline; }
 .picks-crumb > span { font-size: 1.2em; }
 .picks-hero {

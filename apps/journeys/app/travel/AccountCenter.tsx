@@ -1,5 +1,7 @@
 'use client';
 import Link from 'next/link';
+import {useEffect, useState} from 'react';
+import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import type {Actor} from '../../lib/auth/actor';
 import {actorDisplayName, actorInitials, actorRoles, actorWorkspaces, ROLE_LABELS} from '../../lib/account/identity';
 import {AccountSignOut} from './AccountSignOut';
@@ -11,6 +13,57 @@ const SHORTCUTS: Array<{path:string;en:string;zh:string;icon:string}> = [
   {path:'inbox',en:'Inbox',zh:'通知',icon:'note'},
   {path:'saved',en:'Saved guides',zh:'已收藏攻略',icon:'bookmark'},
 ];
+
+function SmeOwnerSettingsLink({actorId}: {actorId: string}) {
+  const {t,href}=useApp();
+  const [owner,setOwner]=useState(false);
+  useEffect(()=>{
+    let pending: AbortController | null = null;
+    let invalidated = false;
+    function clear(){
+      pending?.abort();
+      pending = null;
+      setOwner(false);
+    }
+    async function refresh(){
+      if(document.hidden || invalidated) return clear();
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch('/api/merchant', {
+          mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store', signal:controller.signal,
+          headers:{'X-Kinnso-Intent-Actor':actorId},
+        });
+        const result = response.ok ? await response.json() : null;
+        if(!controller.signal.aborted && !document.hidden) setOwner(result?.ok === true &&
+          Array.isArray(result.data) && result.data.some((item: {role?: string} | null) => item?.role === 'owner'));
+      } catch {
+        if(!controller.signal.aborted) setOwner(false);
+      }
+    }
+    const unsubscribe = subscribeAccountInvalidation(next => {
+      if(next !== actorId) {
+        invalidated = true;
+        clear();
+      }
+    });
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pagehide', clear);
+    window.addEventListener('pageshow', refresh);
+    void refresh();
+    return ()=>{
+      pending?.abort();
+      unsubscribe();
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pagehide', clear);
+      window.removeEventListener('pageshow', refresh);
+    };
+  },[actorId]);
+  return owner ? <Link href={href('merchant/smeassistant')} prefetch={false} data-testid="sme-owner-settings-link">
+    <Icon name="lock"/><span>{t('SMEassistant handoff','SMEassistant 私人交接')}</span><Icon name="chevron" size={14}/>
+  </Link> : null;
+}
 
 export function AccountCenter({actor}:{actor:Actor|null}) {
   const {t,href}=useApp();
@@ -56,6 +109,7 @@ export function AccountCenter({actor}:{actor:Actor|null}) {
         <h2 id="account-data">{t('Privacy & data','私隱與資料')}</h2>
         <nav className="k-account-shortcuts">
           <Link href={href('account/data')}><Icon name="lock"/><span>{t('Export or delete your data','匯出或刪除你的資料')}</span><Icon name="chevron" size={14}/></Link>
+          {actor.roles.includes('merchant')&&<SmeOwnerSettingsLink key={actor.id} actorId={actor.id}/>}
           <Link href={href('connect-ai')+'#connections'}><Icon name="spark"/><span>{t('Connected agents','已連接的 AI 助手')}</span><Icon name="chevron" size={14}/></Link>
           <Link href={href('legal/privacy')}><Icon name="info"/><span>{t('Privacy information','私隱資訊')}</span><Icon name="chevron" size={14}/></Link>
           <Link href={href('help')}><Icon name="note"/><span>{t('Help','支援')}</span><Icon name="chevron" size={14}/></Link>

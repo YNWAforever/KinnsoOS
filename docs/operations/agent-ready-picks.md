@@ -15,7 +15,7 @@ is available at `/en/connect-ai` and `/zh-HK/connect-ai`.
   `ready`, `partial` or `unavailable`. The JSON route returns 503 for unavailable.
 - `/api/mcp` remains the separate, cookie-authenticated conversation service.
 
-Use Download on Connect your AI or open the two version 1.0.1 skill URLs on the
+Use Download on Connect your AI or open the two version 1.1.0 skill URLs on the
 Journeys origin, `/skills/kinnso-trip/SKILL.md` and `/skills/kinnso-guide/SKILL.md`.
 Check `metadata.version`. Copy the reviewed instructions or install the
 `SKILL.md` in a trusted client's skills folder under its published name. Keep

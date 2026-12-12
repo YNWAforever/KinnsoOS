@@ -10,6 +10,7 @@ import {clearProfileDraft,cleanProfile,profileByteLength,profileWithinLimits,rea
 import {checkIdentity,identityMessage,normalizeHandle} from '../../lib/creators/identity';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from './ui';
+import {WorldStopDirectory, WorldStopPicker, WorldStopSummary, suggestedPlace} from './WorldStopPicker';
 import {WalkScouting} from './WalkScouting';
 import {completeDirections} from '../../lib/walks/field-directions';
 import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DestinationOption, type DraftPayload, type GuideDraft, type Profile, type WalkSupport } from '../../lib/creators/contracts';
@@ -190,7 +191,7 @@ function WalkDraftPreview({ draft, stopKeys }: { draft: DraftPayload; stopKeys: 
         <p>{stop.description || t('Add directions to this stop.', '填寫前往這一站的步行提示。')}</p>
         {stop.startMinuteOfDay !== null && <p>{t('Start', '開始')} {formatTimeOfDay(stop.startMinuteOfDay)}</p>}
         {stop.durationMinutes !== null && <p>{t('Minutes', '分鐘')} {stop.durationMinutes}</p>}
-        {stop.placeId && <p>{stop.placeId}</p>}
+        {stop.placeId && <WorldStopSummary id={stop.placeId}/>}
       </li>)}</ol>
     </article>
   </section>;
@@ -204,12 +205,12 @@ function identifyDraftStops(payload: DraftPayload, hints: GuideDraft['walkStopId
 type EditorState={payload:DraftPayload;keys:{day:string;stops:string[]}[]};
 function editorState(payload:DraftPayload,key:(day:number,stop?:number)=>string):EditorState{return{payload,keys:payload.content.days.map((d,i)=>({day:key(i),stops:d.stops.map((_,j)=>key(i,j))}))};}
 function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: string; actorId?: string|null; profilePublished?: boolean }) {
- const { t, href } = useApp();
+ const { t, href, locale } = useApp();
  const isNew = path.endsWith('/new');
  const editorId=useId();
  const [id, setId] = useState<string | null>(isNew ? null : path.split('/')[2]);
  const [editor,setEditor]=useState(()=>editorState(emptyDraft(),(d,s)=>`${editorId}-${d}-${s??'day'}`));const payload=editor.payload;
- const currentEditor=useRef(editor),editRevision=useRef(0),[undo,setUndo]=useState<{editor:EditorState;focusKey:string}|null>(null);
+ const currentEditor=useRef(editor),editRevision=useRef(0),[undo,setUndo]=useState<{editor:EditorState;focusKey:string;placeChange?:boolean}|null>(null);
  type EditorAction = 'save' | 'publish' | 'withdraw' | 'unpublish' | 'discard';
  type EditorIntent = Omit<StudioGuideIntent, 'action'> & { action: EditorAction; editRevision: number };
  const [revision, setRevision] = useState(0), [version, setVersion] = useState(0), [guideStatus, setGuideStatus] = useState<'draft' | 'published'>('draft'), [loaded, setLoaded] = useState(isNew), [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [conflict, setConflict] = useState(false), [preview, setPreview] = useState(false), [message, setMessage] = useState(''), [discarded, setDiscarded] = useState(false);
@@ -219,6 +220,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  const [walkSupport,setWalkSupport]=useState<WalkSupport|null>(null);
  const [discardAllowed,setDiscardAllowed]=useState(false);
  const [localCopy,setLocalCopy]=useState<GuideRecovery|null>(null);
+ const [suggestion, setSuggestion] = useState<string | null>(null);
  const recoveryTarget = isNew ? 'new' : path.split('/')[2];
  function clearLocalCopy() {
   if (!actorId) return;
@@ -277,6 +279,8 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   const guideId = isNew ? copy?.guideId ?? crypto.randomUUID() : recoveryTarget;
   setId(guideId);
   if (isNew && !copy) {
+   if (actorId && path === 'studio/guides/new' && window.location?.search && !editRevision.current)
+    setSuggestion(suggestedPlace(window.location.search));
    const probe = creators.walkSupport?.(actorId ?? undefined);
    if (probe) void probe.then(r => { if (active) setWalkSupport(previous => previous ?? (r.ok ? r.data.walkSupport : 'unavailable')); });
    return () => { active = false; };
@@ -462,7 +466,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  },[dirty,busy,pending]);
  const status = busy ? intent.current?.action === 'publish' ? t('Publishing version…', '正在發布版本…') : intent.current?.action === 'unpublish' ? t('Unpublishing guide…', '正在下架攻略…') : intent.current?.action === 'discard' ? t('Discarding draft…', '正在刪除草稿…') : intent.current?.action === 'withdraw' ? t('Withdrawing adoption…', '正在撤回套用…') : t('Saving draft…', '正在保存草稿…')
   : message || (dirty ? t('Draft changes pending.', '草稿修改待保存。') : revision > 0 ? t('Draft saved.', '草稿已保存。') : t('Draft not saved yet.', '草稿尚未保存。'));
- function transform(update:(previous:EditorState)=>EditorState,removedKey?:string){if(pending||conflict)return;setConfirmation(null);setConfirmed(false);const previous=currentEditor.current;const next=update(previous);if(next===previous)return;
+ function transform(update:(previous:EditorState)=>EditorState,undoKey?:string,placeChange=false){if(pending||conflict)return;setConfirmation(null);setConfirmed(false);const previous=currentEditor.current;const next=update(previous);if(next===previous)return;
   // A structural edit would invalidate leg endpoints. Require the author to
   // remove the directions explicitly instead of silently deleting observations.
   if (previous.payload.content.days.some(day => day.fieldDirections) &&
@@ -470,7 +474,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    setMessage(t('Remove field directions before changing the stops or days.', '請先移除實地步行指引，再更改站點或日期。'));
    return;
   }
-  setUndo(removedKey?{editor:previous,focusKey:removedKey}:null);setSaveRejected(false);editRevision.current++;currentEditor.current=next;setEditor(next);setMessage('');}
+  setUndo(undoKey?{editor:previous,focusKey:undoKey,placeChange}:null);setSaveRejected(false);editRevision.current++;currentEditor.current=next;setEditor(next);setMessage('');}
  function edit(update: (previous: DraftPayload) => DraftPayload) {transform(previous=>({...previous,payload:update(previous.payload)}));}
  function focusAfterEdit(selector:string){
   const origin=document.activeElement,startedLifetime=lifetime.current;
@@ -497,7 +501,21 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  function reorderDay(from:number,to:number){const key=currentEditor.current.keys[from].day;transform(e=>({payload:{...e.payload,content:moveDay(e.payload.content,from,to)},keys:moved(e.keys,from,to)}));focusItem(key);}
  function reorderStop(day:number,from:number,to:number){const key=currentEditor.current.keys[day].stops[from];transform(e=>({payload:{...e.payload,content:moveStop(e.payload.content,day,from,to)},keys:e.keys.map((k,i)=>i===day?{...k,stops:moved(k.stops,from,to)}:k)}));focusItem(key);}
  useEffect(() => { if (studio || !loaded || !id || !dirty || busy || pending || conflict || saveRejected) return; const timer = setTimeout(() => { void run('save'); }, 900); return () => clearTimeout(timer); }, [payload, loaded, id, busy, pending, conflict, saveRejected, studio]);
- function changeStop(day: number, stop: number, patch: Partial<DraftPayload['content']['days'][number]['stops'][number]>) { edit(p => ({ ...p, content: { days: p.content.days.map((d, i) => i === day ? { ...d, stops: d.stops.map((s, j) => j === stop ? { ...s, ...patch } : s) } : d) } })); }
+ const manualGuide = actorId && id && !studio && !payload.content.days.some(d => d.stops.some(s => 'studioBlockId' in s)) &&
+  (path === 'studio/guides/new' || path === 'studio/guides/' + id + '/edit');
+ const canPick = manualGuide && !conflict && !pending && !recovering && !payload.content.days.some(d => d.fieldDirections);
+ function changeStop(day: number, stop: number, patch: Partial<DraftPayload['content']['days'][number]['stops'][number]>) {
+  const placeChange = 'placeId' in patch;
+  if (placeChange && (!canPick || busyRef.current || confirmation)) return;
+  const key = editor.keys[day].stops[stop];
+  transform(previous => {
+   if (previous.keys[day]?.stops[stop] !== key) return previous;
+   const days = previous.payload.content.days.map((d, i) => i === day ? {
+    ...d, stops: d.stops.map((s, j) => j === stop ? {...s, ...patch} : s),
+   } : d);
+   return {...previous, payload: {...previous.payload, content: {...previous.payload.content, days}}};
+  }, placeChange ? key : undefined, placeChange);
+ }
  if (localCopy) return <section className="k-page os-editor" data-testid="creator-editor">
   <h1>{t('Recover unsaved guide edits', '恢復未保存的攻略修改')}</h1>
   <p>{t('This tab has changes that were not confirmed by the server.', '此分頁有尚未獲伺服器確認的修改。')}</p>
@@ -510,7 +528,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  </section>;
  if(discarded) return <section className="k-page" data-testid="creator-editor"><h1>{t('Draft discarded', '草稿已刪除')}</h1><p>{message}</p><Link className="k-btn" href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link></section>;
  return <section className="k-page os-editor" data-testid="creator-editor"><Link href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link><h1>{t('Author your route', '創作你的路線')}</h1><p>{t('Write only itinerary content you have rights to publish. Summary text is never converted into stops.', '只填寫你有權公開的行程內容，摘要不會自動變成站點。')}</p>
-  {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <>
+  {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <WorldStopDirectory key={locale} content={manualGuide ? payload.content : undefined}>
    {!studio && walkSupport === 'legacy' && <p>{t('You can save guides and stops here. Walk destinations and field directions are unavailable.', '你可在此保存攻略及站點。暫未能指定步行目的地或加入實地指引。')}</p>}
    {!studio && walkSupport === 'unavailable' && <p role="alert">{t('The walk destination could not be checked. Retry saving before leaving.', '未能核對步行目的地，離開前請重試保存。')}</p>}
    {guideStatus === 'published' && version === 0 && <p>{t('The published summary stays visible while you edit. Save a draft before publishing a structured version or unpublishing.', '編輯時已發布的摘要仍然公開。請先保存草稿，再發布結構化版本或下架。')}</p>}
@@ -529,7 +547,12 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
     {id && (!isNew || revision > 0) && <GuidePricePanel guideId={id}/>}
    {payload.content.days.map((day, di) => <fieldset key={editor.keys[di].day} data-testid="editor-day" disabled={pending || conflict}><legend>{t(`Day ${day.offset + 1}`, `第 ${day.offset + 1} 日`)}</legend><label>{t('Day title', '日期名稱')}<input data-editor-focus={editor.keys[di].day} value={day.title} maxLength={200} onChange={e => edit(p => ({ ...p, content: { days: p.content.days.map((d, i) => i === di ? { ...d, title: e.target.value } : d) } }))}/></label>
     <div><button type="button" className="k-btn" disabled={di===0} onClick={()=>reorderDay(di,di-1)}>{t('Move day up','日期上移')}</button><button type="button" className="k-btn" disabled={di===payload.content.days.length-1} onClick={()=>reorderDay(di,di+1)}>{t('Move day down','日期下移')}</button><button type="button" className="k-btn" onClick={()=>{transform(e=>({payload:{...e.payload,content:{days:e.payload.content.days.filter((_,i)=>i!==di)}},keys:e.keys.filter((_,i)=>i!==di)}),editor.keys[di].day);focusAfterEdit("[data-editor-undo]");}}>{t('Delete day','刪除日期')}</button></div>
-    {day.stops.map((stop, si) => <div key={editor.keys[di].stops[si]} data-testid="editor-stop"><label>{t('Stop title', '站點名稱')}<input id={fieldPrefix+`-stop-${di}-${si}`} data-editor-focus={editor.keys[di].stops[si]} value={stop.title} maxLength={200} onChange={e => changeStop(di, si, { title: e.target.value })}/></label><label>{t('Public description', '公開描述')}<textarea aria-label={t('Public description', '公開描述')} placeholder={singleDay?.stops.length === 3 ? t('Which exit, entrance or turn should a traveller look for?', '旅人應留意哪個出口、入口或轉彎位置？') : undefined} value={stop.description} maxLength={4000} onChange={e => changeStop(di, si, { description: e.target.value })}/></label><label>{t('Start time (HH:mm, optional)', '開始時間（HH:mm，可選）')}<input type="time" step={60} value={formatTimeOfDay(stop.startMinuteOfDay)} onChange={e => {const parsed=parseTimeOfDay(e.target.value);if(parsed.ok)changeStop(di,si,{startMinuteOfDay:parsed.minutes});}}/></label><label>{t('Duration in minutes (optional)', '停留分鐘（可選）')}<input type="number" min={1} max={1440} value={stop.durationMinutes ?? ''} onChange={e => changeStop(di, si, { durationMinutes: e.target.value === '' ? null : Number(e.target.value) })}/></label>
+    {day.stops.map((stop, si) => <div key={editor.keys[di].stops[si]} data-testid="editor-stop">
+     {canPick ? <WorldStopPicker placeId={stop.placeId} title={stop.title} disabled={busy || !!confirmation}
+       suggestion={di === 0 && si === 0 && !dirty && !revision ? suggestion : null}
+       onChange={(placeId, title) => changeStop(di, si, title === undefined ? {placeId} : {placeId, title})}/>
+       : stop.placeId && <WorldStopSummary id={stop.placeId}/>}
+     <label>{t('Stop title', '站點名稱')}<input id={fieldPrefix+`-stop-${di}-${si}`} data-editor-focus={editor.keys[di].stops[si]} value={stop.title} maxLength={200} onChange={e => changeStop(di, si, { title: e.target.value })}/></label><label>{t('Public description', '公開描述')}<textarea aria-label={t('Public description', '公開描述')} placeholder={singleDay?.stops.length === 3 ? t('Which exit, entrance or turn should a traveller look for?', '旅人應留意哪個出口、入口或轉彎位置？') : undefined} value={stop.description} maxLength={4000} onChange={e => changeStop(di, si, { description: e.target.value })}/></label><label>{t('Start time (HH:mm, optional)', '開始時間（HH:mm，可選）')}<input type="time" step={60} value={formatTimeOfDay(stop.startMinuteOfDay)} onChange={e => {const parsed=parseTimeOfDay(e.target.value);if(parsed.ok)changeStop(di,si,{startMinuteOfDay:parsed.minutes});}}/></label><label>{t('Duration in minutes (optional)', '停留分鐘（可選）')}<input type="number" min={1} max={1440} value={stop.durationMinutes ?? ''} onChange={e => changeStop(di, si, { durationMinutes: e.target.value === '' ? null : Number(e.target.value) })}/></label>
      <button type="button" className="k-btn" disabled={si===0} onClick={()=>reorderStop(di,si,si-1)}>{t('Move stop up','站點上移')}</button><button type="button" className="k-btn" disabled={si===day.stops.length-1} onClick={()=>reorderStop(di,si,si+1)}>{t('Move stop down','站點下移')}</button><button type="button" className="k-btn" onClick={()=>{transform(e=>({payload:{...e.payload,content:removeStop(e.payload.content,di,si)},keys:e.keys.map((k,i)=>i===di?{...k,stops:k.stops.filter((_,j)=>j!==si)}:k)}),editor.keys[di].stops[si]);focusAfterEdit("[data-editor-undo]");}}>{t('Delete stop','刪除站點')}</button>
     </div>)}
     {!day.stops.length&&<p>{t('No stops. Add an authored stop before publishing.','尚未加入站點，發布前請填寫創作站點。')}</p>}
@@ -537,7 +560,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    </fieldset>)}
    {!payload.content.days.length&&<p>{t('No days. Add a day before publishing.','尚未加入日期，發布前請加入日期。')}</p>}
    <button id={fieldPrefix+'-days'} className="k-btn" disabled={pending || conflict || payload.content.days.length >= 30 || payload.content.days.some(d=>d.offset>=364)} onClick={() => transform(e=>({payload:{...e.payload,content:{days:[...e.payload.content.days,{...emptyDraft().content.days[0],offset:Math.max(-1,...e.payload.content.days.map(d=>d.offset))+1}]}},keys:[...e.keys,{day:crypto.randomUUID(),stops:[crypto.randomUUID()]}]}))}>{t('Add day', '加入一天')}</button>
-   {undo&&<><button type="button" className="k-btn" data-editor-undo disabled={pending||conflict} onClick={()=>{const restored=undo;transform(()=>restored.editor);focusItem(restored.focusKey);}}>{t('Undo last deletion','復原上次刪除')}</button><p>{t('Undo is available until the next edit.','下一次修改前可復原此刪除。')}</p></>}
+   {undo && (!undo.placeChange || canPick) && <><button type="button" className="k-btn" data-editor-undo disabled={pending||conflict||(undo.placeChange && (busy || !!confirmation))} onClick={()=>{const restored=undo;transform(()=>restored.editor);focusItem(restored.focusKey);}}>{undo.placeChange ? t('Undo place change','復原地點變更') : t('Undo last deletion','復原上次刪除')}</button><p>{t('Undo is available until the next edit.','下一次修改前可復原此操作。')}</p></>}
    <button className="k-btn" disabled={busy || pending || conflict} onClick={() => {if(studio){setConfirmation({action:'save',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}else return run('save');}}>{t('Save draft', '保存草稿')}</button><button type="button" className="k-btn" aria-expanded={preview} aria-controls={fieldPrefix+'-preview'} onClick={() => {setPreview(!preview); if(!preview) focusAfterEdit('#'+CSS.escape(fieldPrefix+'-preview'));}}>{t('Preview', '預覽')}</button>
    <button className="k-btn primary" disabled={busy || pending || conflict || dirty || revision < 1 || readiness.issues.length > 0 || (!!singleDay?.fieldDirections && !completeDirections(singleDay.fieldDirections,singleDay.stops))} onClick={() => {setConfirmation({action:'publish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}}>{t('Publish structured version', '發布結構化版本')}</button>{guideStatus === 'published' && <button className="k-btn" disabled={busy || pending || conflict || dirty || revision < 1} onClick={() => {setConfirmation({action:'unpublish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Unpublish guide', '下架攻略')}</button>}{guideStatus === 'published' && version > 0 && <button className="k-btn" disabled={busy || pending || conflict} onClick={() => run('withdraw')}>{t('Withdraw adoption', '撤回套用')}</button>}{discardAllowed && guideStatus === 'draft' && version === 0 && revision > 0 && <button className="k-btn" disabled={busy || pending || conflict || dirty} onClick={() => {setConfirmation({action:'discard',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Discard draft', '刪除草稿')}</button>}
    {profilePublished === false && <p>{t('This guide can be published, but it will not appear publicly until you publish your creator profile.','此攻略可以發布，但在你發布創作者檔案前不會公開顯示。')} <Link href={href('studio')}>{t('Publish creator profile','發布創作者檔案')}</Link></p>}
@@ -552,11 +575,11 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
     {version > 0 && guideStatus === 'published' && profilePublished !== false && <Link className="k-btn" href={href('g/' + id)}>{t('View published guide', '查看已發布攻略')}</Link>}
    <div id={fieldPrefix+'-preview'} tabIndex={-1} hidden={!preview}>
    {preview && singleDay?.stops.length === 3 && <WalkDraftPreview draft={payload} stopKeys={editor.keys[0].stops} />}
-  {preview && singleDay?.stops.length !== 3 && <section aria-label={t('Guide preview', '攻略預覽')}><h2>{payload.title}</h2><p>{payload.city}</p><p>{payload.summary}</p>{payload.content.days.map((d, i) => <article key={editor.keys[i].day}><h3>{d.title || t(`Day ${d.offset + 1}`, `第 ${d.offset + 1} 日`)}</h3>{d.stops.map((s, j) => <div key={editor.keys[i].stops[j]}><h4>{s.title}</h4><p>{s.description}</p><p>{t('Start','開始')} {formatTimeOfDay(s.startMinuteOfDay)||'—'} · {t('Minutes','分鐘')} {s.durationMinutes??'—'}{s.placeId&&<> · {s.placeId}</>}</p></div>)}</article>)}</section>}
+  {preview && singleDay?.stops.length !== 3 && <section aria-label={t('Guide preview', '攻略預覽')}><h2>{payload.title}</h2><p>{payload.city}</p><p>{payload.summary}</p>{payload.content.days.map((d, i) => <article key={editor.keys[i].day}><h3>{d.title || t(`Day ${d.offset + 1}`, `第 ${d.offset + 1} 日`)}</h3>{d.stops.map((s, j) => <div key={editor.keys[i].stops[j]}><h4>{s.title}</h4><p>{s.description}</p><p>{t('Start','開始')} {formatTimeOfDay(s.startMinuteOfDay)||'—'} · {t('Minutes','分鐘')} {s.durationMinutes??'—'}</p>{s.placeId && <WorldStopSummary id={s.placeId}/>}</div>)}</article>)}</section>}
    </div>
    {id && <CreatorContentStatus key={revision > 0 ? 'persisted-guide' : 'new-guide'} guideId={id} publishedVersion={version}/>}
    {id && <AvailabilityPanel guideId={id}/>}
-  </>}
+  </WorldStopDirectory>}
  </section>;
 }
 

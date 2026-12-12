@@ -67,7 +67,7 @@ export async function workspaceHarness(name,ports={},initial={}) {
     bookingPanel:'export const BookingRequestPanel=()=>null;',
     availabilityPanel:'export const AvailabilityPanel=()=>null;',
     missing:'export const WorkspaceServiceState=()=>null;'};
-  const compiled=await build({entryPoints:[new URL('../../app/travel/'+(name==='SupportWorkspace'?'InboxWorkspace':name)+'.tsx',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1')],bundle:true,write:false,platform:'node',format:'cjs',external:['react','react/jsx-runtime','next/link','next/navigation','next/image'],plugins:[{name:'boundary-ports',setup(b){
+  const compiled=await build({entryPoints:[new URL('../../app/travel/'+(name==='SupportWorkspace'?'InboxWorkspace':name)+'.tsx',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1')],bundle:true,write:false,outdir:'fixture-output',platform:'node',format:'cjs',external:['react','react/jsx-runtime','next/link','next/navigation','next/image'],plugins:[{name:'boundary-ports',setup(b){
     b.onResolve({filter:/.*/},args=>{
       let path;
       if(args.path==='./ui')path='ui';

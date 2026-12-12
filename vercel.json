@@ -21,7 +21,8 @@
       "codex/localized-legacy-pages": false,
       "codex/picks-and-retirement-readiness": false,
       "codex/agent-ready-picks": false,
-      "codex/agent-import-readiness": false
+      "codex/agent-import-readiness": false,
+      "codex/worldwide-places-owners": false
     }
   }
 }

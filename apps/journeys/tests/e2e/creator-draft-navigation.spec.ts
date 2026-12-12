@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Real editor, navigation provider, React and native dialog. Only Next routing
 // and HTTP transport are isolated here; these tests do not claim DB acceptance.
-let bundle:string;
+let bundle:string,pickerCss:string;
 const id='11111111-1111-4111-8111-111111111111';
 test.beforeAll(async()=>{
  const result=await build({stdin:{contents:`
@@ -17,7 +17,7 @@ test.beforeAll(async()=>{
   import{usePathname}from'next/navigation';
   function Device(){useUnsavedDraftGuard({dirty:true,busy:false,scopeKey:'device',saveLatest:async()=>true});return <a href="/en/explore">Leave device editor</a>}
   function LeaveAction(){const leave=useDraftNavigation();return <button onClick={()=>leave('/en/explore')}>Leave through action</button>}
-  function App(){const path=usePathname(),locale=path.startsWith('/zh-HK')?'zh-HK':'en';return <AppContext.Provider value={{locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p}}><UnsavedDraftNavigationProvider>{location.search==='?guest'?<GuestPlanner guide={{id:'guest-guide',version:1,title:'Owned device route',days:[{offset:0,title:'Day',stops:[{title:'Owned stop',description:'Owned source',startMinuteOfDay:null,durationMinutes:null}]}]}}/>:location.search==='?device'?<Device/>:(path.endsWith('/edit')||path.endsWith('/new'))?<><CreatorEditor key={path} path={path.split('/').slice(2).join('/')}/><LeaveAction/></>:<><h1>Guide list</h1><Link href={'/'+locale+'/studio/guides/${id}/edit'}>Open editor</Link><Link href={'/'+locale+'/studio/guides/new'}>Open new editor</Link></>}</UnsavedDraftNavigationProvider></AppContext.Provider>}
+  function App(){const path=usePathname(),locale=path.startsWith('/zh-HK')?'zh-HK':'en';return <AppContext.Provider value={{locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p}}><UnsavedDraftNavigationProvider>{location.search==='?guest'?<GuestPlanner guide={{id:'guest-guide',version:1,title:'Owned device route',days:[{offset:0,title:'Day',stops:[{title:'Owned stop',description:'Owned source',startMinuteOfDay:null,durationMinutes:null}]}]}}/>:location.search==='?device'?<Device/>:(path.endsWith('/edit')||path.endsWith('/new'))?<><CreatorEditor key={path} actorId={document.getElementById('root').dataset.actor} path={path.split('/').slice(2).join('/')}/><LeaveAction/></>:<><h1>Guide list</h1><Link href={'/'+locale+'/studio/guides/${id}/edit'}>Open editor</Link><Link href={'/'+locale+'/studio/guides/new'}>Open new editor</Link></>}</UnsavedDraftNavigationProvider></AppContext.Provider>}
   // Next installs parent history wrappers in a passive effect and restores bound
   // methods on cleanup. StrictMode must not leave an obsolete guard in that chain.
   function EarlyHistoryWrite(){useEffect(()=>{history.replaceState(null,'',location.href);window.earlyHistoryWritten=true;},[]);return null;}
@@ -36,7 +36,7 @@ test.beforeAll(async()=>{
    return()=>{history.pushState=push;history.replaceState=replace;window.removeEventListener('popstate',pop);};
   },[]);return <>{location.search==='?early-history'&&<EarlyHistoryWrite/>}{location.search==='?layout-history'&&<EarlyLayoutHistoryWrite/>}{children}</>;}
   createRoot(document.getElementById('root')).render(<React.StrictMode><FrameworkHistory><App/></FrameworkHistory></React.StrictMode>);
- `,resolveDir:fileURLToPath(new URL('../../',import.meta.url)),loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',plugins:[{name:'framework-boundaries',setup(b){
+ `,resolveDir:fileURLToPath(new URL('../../',import.meta.url)),loader:'tsx'},bundle:true,write:false,outdir:'fixture-output',format:'iife',jsx:'automatic',plugins:[{name:'framework-boundaries',setup(b){
   b.onResolve({filter:/^next\/(navigation|link)$/},args=>({path:args.path,namespace:'framework'}));
   b.onLoad({filter:/.*/,namespace:'framework'},args=>({loader:'tsx',resolveDir:fileURLToPath(new URL('../../',import.meta.url)),contents:args.path==='next/navigation'?`
    import{useSyncExternalStore}from'react';
@@ -48,6 +48,7 @@ test.beforeAll(async()=>{
   b.onLoad({filter:/CreatorWorkspace\.tsx$/},async args=>({loader:'tsx',contents:await readFile(args.path,'utf8')+'\nexport {CreatorEditor};'}));
  }}]});
  bundle=result.outputFiles[0].text;
+ pickerCss=result.outputFiles.find(file=>file.path.endsWith('.css'))?.text ?? '';
 });
 
 for(const locale of ['en','zh-HK']){
@@ -454,4 +455,166 @@ for(const locale of ['en','zh-HK'])test(`layout-phase null history replacement p
  });
  await page.goBack();await expect(page).toHaveURL(source);
  expect(await page.evaluate(()=>(window as any).layoutHistoryDocument)).toBe(documentId);
+});
+
+// Offline Places coverage uses the same real editor, history and save transport as the navigation tests.
+const towerId='22222222-2222-4222-8222-222222222222';
+const museumId='33333333-3333-4333-8333-333333333333';
+const walkStopId='44444444-4444-4444-8444-444444444444';
+const authoredStop={walkStopId,title:'My own heading',description:'Take the shaded path.',placeId:null,startMinuteOfDay:615,durationMinutes:45};
+async function placesEditor(page:import('@playwright/test').Page,locale:string,routePath:string,overrides={}) {
+ const tower={id:towerId,slug:'q243',title:locale==='en'?'Eiffel Tower':'艾菲爾鐵塔',originalName:'Tour Eiffel',city:locale==='en'?'Paris':'巴黎',country:'France',countryCode:'FR',region:'europe',category:'landmark',lat:48.86,lng:2.29,timezone:'Europe/Paris',language:'fr',sourceUrl:'https://www.wikidata.org/wiki/Q243',url:'/places/q243'};
+ const museum={...tower,id:museumId,slug:'q19675',title:'Louvre',category:'museum',sourceUrl:'https://www.wikidata.org/wiki/Q19675'};
+ const payload={title:'A weekend',city:'Paris',summary:'My route',content:{days:[{offset:2,title:'Saturday',stops:[authoredStop,{...authoredStop,walkStopId:crypto.randomUUID(),title:'Picnic'}]}]}};
+ let draft={id,revision:1,walkSupport:'available',publishedVersion:0,sourceChanged:false,status:'draft',payload,...overrides};
+ const writes:any[]=[],reads:URLSearchParams[]=[];
+ await page.route('**/*',async route=>{
+  const request=route.request(),{pathname,searchParams}=new URL(request.url());
+  if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><style>'+pickerCss+'</style><div class="k-app" id="root" data-actor="'+id+'"></div><script src="/fixture.js"></script>'});
+  if(pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
+  if(pathname==='/api/places'){
+   reads.push(searchParams);
+   const filter=searchParams.get('id')||searchParams.get('ids');
+   const items=filter?[tower,museum].filter(p=>filter.split(',').includes(p.id)):searchParams.get('q')==='Louvre'?[museum]:[tower];
+   return route.fulfill({json:{status:'ready',items,total:items.length,page:1,hasMore:false}});
+  }
+  if(pathname==='/api/creator/guides')return route.fulfill({json:{ok:true,data:{walkSupport:'available'}}});
+  if(pathname==='/api/creator/destinations')return route.fulfill({json:{ok:true,data:{destinations:[]}}});
+  if(pathname.endsWith('/publish')){
+   writes.push(request.postDataJSON());
+   draft={...draft,status:'published',publishedVersion:1,revision:draft.revision+1};
+   return route.fulfill({json:{ok:true,data:{draft}}});
+  }
+  if(pathname.startsWith('/api/creator/guides/')){
+   if(request.method()==='PUT'){
+    const body=request.postDataJSON();writes.push(body);
+    draft={...draft,id:pathname.split('/').at(-1)!,revision:draft.revision+1,payload:body.payload};
+   }
+   return route.fulfill({json:{ok:true,data:draft}});
+  }
+  return route.abort();
+ });
+ await page.goto('http://127.0.0.1:3491/'+locale+'/studio/guides/'+routePath);
+ await expect(page.getByTestId('editor-stop').first()).toBeVisible();
+ return {reads,writes,tower,stops:page.getByTestId('editor-stop'),draft:()=>draft};
+}
+
+for(const locale of ['en','zh-HK']){
+ test('Places suggestion needs a choice before autosave and resolves on reload ('+locale+')',async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  const h=await placesEditor(page,locale,'new?place='+towerId);
+  const choice=page.getByTestId('world-stop-choose');
+  await expect(choice).toContainText(h.tower.title);
+  expect(h.reads.some(q=>q.get('locale')===locale&&q.get('id')===towerId)).toBe(true);
+  await page.waitForTimeout(1050);
+  expect(h.writes).toHaveLength(0);
+  await expect(h.stops.locator('input').first()).toHaveValue('');
+  await choice.click();
+  await expect(page).toHaveURL(/\/edit$/);
+  expect(h.writes[0].payload.content.days[0].stops[0]).toMatchObject({placeId:towerId,title:h.tower.title});
+  expect(h.writes[0].payload.city).toBe('');
+  await page.reload();
+  await expect(page.getByTestId('world-stop-linked')).toContainText(h.tower.city);
+  await expect(page.getByTestId('world-stop-linked').getByRole('link')).toHaveAttribute('href',h.tower.sourceUrl);
+  expect(h.reads.some(q=>q.get('ids')===towerId)).toBe(true);
+ });
+}
+
+test('Places search, change, undo, reorder, publish and detach retain writing and identity',async({page})=>{
+ const h=await placesEditor(page,'en',id+'/edit?place='+museumId);
+ expect(h.reads).toHaveLength(0);
+ const stop=h.stops.first();
+ await stop.getByRole('button',{name:'Add from Places'}).click();
+ await stop.getByTestId('world-stop-search').fill('Paris');
+ await stop.getByTestId('world-stop-choose').click();
+ expect(h.reads.map(q=>Object.fromEntries(q))).toContainEqual({locale:'en',q:'Paris',page:'1',limit:'12'});
+ await stop.getByTestId('world-stop-toggle').click();
+ await stop.getByTestId('world-stop-search').fill('Louvre');
+ await stop.getByTestId('world-stop-choose').filter({hasText:'Louvre'}).click();
+ await stop.getByTestId('world-stop-detach').click();
+ await page.getByRole('button',{name:'Undo place change'}).click();
+ await stop.getByRole('button',{name:'Move stop down'}).click();
+ await expect.poll(()=>h.draft().payload.content.days[0].stops[1].placeId).toBe(museumId);
+ expect(h.draft().payload.content.days[0]).toMatchObject({offset:2,title:'Saturday',stops:[{title:'Picnic',placeId:null},{...authoredStop,placeId:museumId}]});
+ await page.getByRole('button',{name:'Publish structured version'}).click();
+ await expect(page.getByRole('region',{name:'Guide preview'})).toContainText('Louvre');
+ await expect(page.locator('body')).not.toContainText(museumId);
+ await page.getByLabel(/I reviewed this content/).check();
+ await page.getByRole('button',{name:'Confirm publication now'}).click();
+ await expect.poll(()=>h.draft().status).toBe('published');
+ await page.route('**/api/places?*',r=>r.fulfill({json:{status:'unavailable'}}));
+ await page.reload();
+ await expect(page.getByTestId('world-stop-linked')).toContainText(/unavailable/i);
+ await expect(page.locator('body')).not.toContainText(museumId);
+ const count=h.writes.length;
+ await page.unroute('**/api/places?*');
+ await page.getByTestId('world-stop-linked').getByRole('button',{name:'Retry'}).click();
+ await expect(page.getByTestId('world-stop-linked')).toContainText('Louvre');
+ expect(h.writes.length).toBe(count);
+ await page.getByTestId('world-stop-detach').click();
+ await expect.poll(()=>h.draft().payload.content.days[0].stops[1].placeId).toBeNull();
+ expect(h.draft().payload.content.days[0].stops[1]).toEqual(authoredStop);
+});
+
+test('Places rejects extra query parameters, unrelated suggestions and unsafe links',async({page})=>{
+ const h=await placesEditor(page,'en','new?place='+towerId+'&place='+museumId);
+ await expect(page.getByTestId('world-stop-toggle')).toHaveAttribute('aria-expanded','false');
+ expect(h.reads).toHaveLength(0);
+ await page.route('**/api/places?*',r=>r.fulfill({json:{status:'ready',items:[{...h.tower,id:museumId}],page:1,total:1,hasMore:false}}));
+ await page.goto('http://127.0.0.1:3491/en/studio/guides/new?place='+towerId);
+ await expect(page.getByTestId('world-stop-results')).toContainText(/unavailable/i);
+ await expect(page.getByTestId('world-stop-choose')).toHaveCount(0);
+ await page.route('**/api/places?*',r=>r.fulfill({json:{status:'ready',items:[{...h.tower,sourceUrl:'javascript:alert(1)'}],page:1,total:1,hasMore:false}}));
+ await page.getByTestId('world-stop-results').getByRole('button',{name:'Retry'}).click();
+ await expect(page.getByTestId('world-stop-results')).toContainText(/unavailable/i);
+ await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
+ expect(h.writes).toHaveLength(0);
+});
+
+for(const guard of [{studio:{artifactId:id,restricted:false}},{studio:{artifactId:id,restricted:true}},{sourceChanged:true}]){
+ test('Places cannot edit a guarded guide '+JSON.stringify(guard),async({page})=>{
+  const h=await placesEditor(page,'en',id+'/edit?place='+towerId,guard);
+  await expect(page.getByTestId('world-stop-toggle')).toHaveCount(0);
+  expect(h.reads).toHaveLength(0);
+ });
+}
+
+test('Places stays read-only on a bound stop without exposing its ID or waiting for the directory',async({page})=>{
+ const bound={...authoredStop,studioBlockId:id,placeId:towerId};
+ const payload={title:'Bound guide',city:'Paris',summary:'Route',content:{days:[{offset:0,title:'Day',stops:[bound]}]}};
+ const h=await placesEditor(page,'en',id+'/edit',{payload});
+ await expect(h.stops.getByTestId('world-stop-linked')).toContainText(/unavailable/i);
+ await expect(h.stops.getByTestId('world-stop-toggle')).toHaveCount(0);
+ await expect(h.stops).not.toContainText(towerId);
+ expect(h.reads).toHaveLength(0);
+});
+
+test('Places explicit title replacement survives save and leave before autosave',async({page})=>{
+ const h=await placesEditor(page,'en',id+'/edit');
+ const stop=h.stops.first();
+ await stop.getByTestId('world-stop-toggle').click();
+ await expect(stop.getByTestId('world-stop-search')).toBeFocused();
+ await stop.getByLabel('Replace my stop title with the place name').check();
+ await expect(stop.getByTestId('world-stop-choose')).toBeVisible();
+ await page.clock.install({time:new Date('2026-10-01T00:00:00Z')});
+ await page.clock.pauseAt(new Date('2026-10-01T00:00:01Z'));
+ await stop.getByTestId('world-stop-choose').click();
+ await page.getByRole('link',{name:'Back to guides'}).click();
+ await page.getByRole('dialog',{name:'Unsaved guide draft'}).getByRole('button',{name:'Save and leave'}).click();
+ await expect(page).toHaveURL(/\/studio\/guides$/);
+ expect(h.draft().payload.content.days[0].stops[0]).toEqual({...authoredStop,title:h.tower.title,placeId:towerId});
+});
+
+test('Places batches saved links, handles partial results and shares them with the preview',async({page})=>{
+ const stops=Array.from({length:41},(_,i)=>({...authoredStop,walkStopId:crypto.randomUUID(),placeId:i===0?towerId:crypto.randomUUID()}));
+ const payload={title:'Long guide',city:'Paris',summary:'Route',content:{days:[{offset:0,title:'Day',stops}]}};
+ const h=await placesEditor(page,'en',id+'/edit',{payload});
+ await expect(h.stops.first().getByTestId('world-stop-linked')).toContainText('Eiffel Tower');
+ await expect(h.stops.last().getByTestId('world-stop-linked')).toContainText(/unavailable/i);
+ await page.getByRole('button',{name:'Preview',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Guide preview'})).toContainText('Eiffel Tower');
+ const batches=h.reads.map(q=>q.get('ids')!.split(','));
+ expect(batches.every(batch=>batch.length<=40)).toBe(true);
+ expect(new Set(batches.flat())).toEqual(new Set(stops.map(stop=>stop.placeId)));
+ expect(h.writes).toHaveLength(0);
 });

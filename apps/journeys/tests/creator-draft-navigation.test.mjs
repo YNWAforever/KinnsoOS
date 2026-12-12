@@ -97,6 +97,7 @@ function editor({actorId=null,sessionStorage,get=async()=>({ok:false,code:'NOT_F
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
    if(name==='../../lib/trips/local-drafts'||name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
+    if(name==='./WorldStopPicker')return{};
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
     if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
