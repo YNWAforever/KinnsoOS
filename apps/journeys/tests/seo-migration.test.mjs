@@ -53,7 +53,7 @@ test('XML sitemap parser decodes and rejects offsite shards',()=>{
  assert.equal(parity.approvedUrl('https://remix-kinnso-web.vercel.app/en/guides/authored'),'https://remix-kinnso-web.vercel.app/en/guides/authored');
  assert.throws(()=>parity.locations('<urlset><loc>https://www.kinnso.ai/en/g/a</loc></urlset>','https://remix-kinnso-web.vercel.app'));
 });
-test('launch remains closed in every deployment', () => {
+test('legacy migration pages remain noindex in every deployment', () => {
   assert.equal(typeof policy.migrationRobots, 'function');
   assert.deepEqual(policy.migrationRobots(), {index:false,follow:false});
 });
