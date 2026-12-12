@@ -9,7 +9,7 @@ import {publicLanguages} from '../lib/seo/public-language.ts';
 const require = createRequire(import.meta.url);
 const place = {
   id: '12345678-1111-4222-8333-444444444444', slug: 'q243', title: 'Eiffel Tower',
-  originalName: 'Tour Eiffel', city: 'Paris', country: 'France', countryCode: 'FR',
+  originalName: 'Tour Eiffel', city: 'Paris', cityId: 'Q90', country: 'France', countryCode: 'FR',
   region: 'europe', category: 'landmark', lat: 48.8583, lng: 2.2945,
   timezone: 'Europe/Paris', language: 'en', sourceUrl: 'https://www.wikidata.org/wiki/Q243',
   url: '/en/places/q243',
@@ -25,6 +25,8 @@ async function load(path) {
     plugins: [{
       name: 'places-fixtures',
       setup(builder) {
+        builder.onResolve({filter: /lib\/editorial\/archive$/}, () => ({path: 'archive', external: true}));
+        builder.onResolve({filter: /lib\/seo\/discovery-index$/}, () => ({path: 'discovery', external: true}));
         builder.onResolve({filter: /lib\/places\/world$/}, () => ({path: 'world', external: true}));
         builder.onResolve({filter: /\.module\.css$/}, () => ({path: 'styles', external: true}));
         builder.onResolve({filter: /integration\/LocalizedEntryPage$/}, () => ({path: 'frame', external: true}));
@@ -34,7 +36,17 @@ async function load(path) {
   return (world = {}) => {
     const module = {exports: {}};
     new Function('require', 'module', 'exports', outputFiles[0].text)(name => {
+      const rows = world.readings ?? readings();
+      const forCity = (id, locale) => rows.filter(row => row.locale === locale && row.cityIds.includes(id));
       if (name === 'world') return world;
+      if (name === 'archive') return {
+        searchReadings: (locale, query) => rows.filter(row => row.locale === locale && row.title.includes(query)),
+        readingsForCity: forCity,
+      };
+      if (name === 'discovery') return {
+        discoveryMetadata: async options => ({...options, robots: {index: options.eligible, follow: options.eligible}}),
+        cityEligible: (id, locale, places) => places.length >= 5 && places.every(p => p.cityId === id) && forCity(id, locale).length > 0,
+      };
       if (name === 'styles') return {};
       if (name === 'frame') return {PublicEntryFrame: ({children}) => children};
       if (name === 'next/navigation') return {notFound() {throw Error('404');}, redirect(path) {throw Error(path);}};
@@ -46,8 +58,8 @@ async function load(path) {
 
 const directory = await load('page.tsx');
 const detail = await load('[slug]/page.tsx');
-function props(locale = 'en', query = {}, slug = 'q243') {
-  return {params: Promise.resolve({locale, slug}), searchParams: Promise.resolve(query)};
+function props(locale = 'en', query = {}, slug) {
+  return {params: Promise.resolve({locale, slug: slug ?? 'q243', city: slug ?? 'q90'}), searchParams: Promise.resolve(query)};
 }
 async function html(page, ...args) {
   return renderToStaticMarkup(await page.default(props(...args)));
@@ -56,9 +68,9 @@ async function html(page, ...args) {
 test('all public locales render localized search, canonical detail links, private guide handoff and noindex', async () => {
   const titles = new Set();
   for (const locale of publicLanguages) {
-    const list = directory({searchWorldPlaces: async query => {
-      assert.deepEqual(query, {locale, page: 1, limit: 12});
-      return ready;
+    const list = directory({activeWorldDirectory: async language => {
+      assert.equal(language, locale);
+      return [place];
     }});
     const item = detail({readWorldPlace: async (slug, language) => {
       assert.equal(slug, 'q243');
@@ -111,7 +123,7 @@ test('place names are escaped and external links use only trusted destinations',
   assert.match(page, /href="https:\/\/www.google.com\/maps\/search\/\?api=1&amp;query=48.8583%2C2.2945"/);
   const hostile = {...place, title: '<img onerror=bad>', sourceUrl: 'javascript:bad', url: 'https://bad.example'};
   for (const markup of [
-    await html(directory({searchWorldPlaces: async () => ({...ready, items: [hostile]})})),
+    await html(directory({activeWorldDirectory: async () => [hostile]})),
     await html(detail({readWorldPlace: async () => hostile})),
   ]) {
     assert.match(markup, /&lt;img onerror=bad&gt;/);
@@ -150,4 +162,147 @@ test('plain GET submissions remove inactive parameters and omit unrelated query 
   }}), 'en', {category: 'nature', limit: '99', ids: place.id});
   assert.match(listing, /href="\/en\/places\/q243\?category=nature"/);
   assert.doesNotMatch(listing, /rel="next"|rel="prev"/);
+});
+
+const paris = [
+  place,
+  {...place, id: '2', slug: 'q2', title: 'Garden', category: 'nature', lat: 48.8683},
+  {...place, id: '3', slug: 'q3', title: 'Museum', category: 'museum', lat: 48.8633},
+  {...place, id: '4', slug: 'q4', title: 'Garden', lat: 48.8783},
+  {...place, id: '5', slug: 'q5', title: 'Square', lat: 48.9583},
+];
+const active = [...paris, ...Array.from({length: 7}, (_, i) => ({
+  ...place, cityId: 'Q84', city: 'London', country: 'UK', title: 'Other ' + i, id: 'uk' + i, slug: 'q' + (100 + i),
+}))];
+function readings(locale = 'en') {
+  return Array.from({length: 14}, (_, i) => ({
+    id: 'dining/post-' + i, title: 'Paris & food #' + i, category: 'dining', date: i ? '' : '2025-03-19',
+    locale, cityIds: i === 13 ? ['Q84'] : ['Q90'],
+    url: 'https://www.kinnso.ai/' + locale.toLowerCase() + '/articles/dining/post-' + i,
+  }));
+}
+const routes = {activeWorldDirectory: async () => active, readWorldPlace: async () => place};
+const schema = markup => JSON.parse(markup.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);
+
+test('clean places directory exposes eligible cities anywhere in active inventory and gates metadata on 12 places', async () => {
+  const page = directory({...routes, activeWorldDirectory: async () => [...active.slice(5), ...active.slice(5).map(p =>
+    ({...p, id: p.id + 'b', slug: p.slug + '2'})), ...paris]});
+  const markup = await html(page);
+  assert.match(markup, /href="\/en\/places\/cities\/q90"/);
+  assert.match(markup, /href="\/en\/readings"/);
+  assert.equal((markup.match(/data-testid="place-link"/g) ?? []).length, 12);
+  assert.equal(schema(markup).mainEntity.itemListElement.length, 12);
+  assert.equal((await directory(routes).generateMetadata(props())).eligible, true);
+  assert.equal((await page.generateMetadata(props('en', {unused:'1'}))).eligible, false);
+  const outage = directory({activeWorldDirectory: async () => {throw Error('offline');}});
+  assert.equal((await outage.generateMetadata(props())).eligible, false);
+  assert.doesNotMatch(await html(outage), /offline|places\/cities|application\/ld/);
+});
+
+test('city collections and detail links use active city, language, source, distinct summary and straight-line distances', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  const headings = new Set();
+  for (const locale of publicLanguages) {
+    const data = {...routes, readings: [...readings(locale), ...readings(locale === 'en' ? 'ja' : 'en')]};
+    const page = city(data);
+    const markup = await html(page, locale);
+    const metadata = await page.generateMetadata(props(locale));
+    headings.add(metadata.title);
+    assert.equal(metadata.eligible, true);
+    assert.equal(metadata.path, '/places/cities/q90');
+    assert.match(metadata.description, /5/);
+    assert.match(metadata.description, /Eiffel Tower/);
+    assert.match(metadata.description, /Garden/);
+    assert.equal(metadata.description.match(/Garden/g).length, 1);
+    assert.doesNotMatch(markup, /Other |London|post-13"/);
+    assert.ok(markup.includes('href="/' + locale + '/places/q243"'));
+    assert.ok(markup.includes('href="/' + locale + '/readings?city=q90"'));
+    assert.equal(schema(markup).mainEntity.itemListElement.length, 5);
+    assert.equal(schema(markup).breadcrumb.itemListElement.length, 2);
+    const item = await html(detail(data), locale);
+    assert.ok(item.includes('href="/' + locale + '/places/cities/q90"'));
+    for (const content of [markup, item]) {
+      assert.ok(content.includes('href="' + readings(locale)[0].url + '"'));
+      assert.match(content, /<time dateTime="2025-03-19"/);
+      assert.match(content, /Paris &amp; food #0/);
+      assert.doesNotMatch(content, /<time dateTime=""/);
+    }
+    if (locale === 'en') {
+      assert.match(markup, /straight-line[\s\S]*Museum[\s\S]*556 m[\s\S]*Garden[\s\S]*1\.1 km/i);
+      assert.doesNotMatch(markup, /11\.1 km|2\.2 km/);
+    }
+  }
+  assert.ok(headings.size >= 6);
+});
+
+test('city pages fail closed, reject unknown IDs and skip indexing thin, unrelated and query views', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  for (const id of ['Q90', 'q01', 'q777', '../q90']) {
+    await assert.rejects(html(city(routes), 'en', {}, id), /404/);
+  }
+  const outage = city({activeWorldDirectory: async () => {throw Error('offline');}});
+  assert.match(await html(outage), /Try again/);
+  assert.equal((await outage.generateMetadata(props())).eligible, false);
+  assert.equal((await city(routes).generateMetadata(props('en',{x:'1'}))).eligible, false);
+  assert.equal((await city({...routes, activeWorldDirectory: async () => paris.slice(0,4)}).generateMetadata(props())).eligible, false);
+  const empty = city({...routes, readings: []});
+  assert.equal((await empty.generateMetadata(props())).eligible, false);
+  assert.doesNotMatch(await html(empty), /www\.kinnso\.ai|readings\?city/);
+});
+
+test('archive GET, page links, city filter and language switches stay localized and discard unrelated parameters', async () => {
+  const archive = await load('../readings/page.tsx');
+  const headings = new Set();
+  for (const locale of publicLanguages) {
+    const page = archive({...routes, readings: readings(locale)});
+    const markup = await html(page, locale);
+    const metadata = await page.generateMetadata(props(locale));
+    headings.add(metadata.title);
+    assert.equal(metadata.eligible, true);
+    assert.equal(metadata.path, '/readings');
+    assert.ok(markup.includes('action="/' + locale + '/readings"'));
+    assert.match(markup, /method="get"/);
+    assert.ok(markup.includes('href="/' + locale + '/places"'));
+    assert.ok(markup.includes('href="/' + locale + '/places/cities/q90"'));
+    assert.ok(markup.includes('href="/' + locale + '/places/cities/q84"'));
+    assert.equal(schema(markup).mainEntity.itemListElement.length, 12);
+    assert.ok(markup.includes('href="/' + locale + '/readings?page=2"'));
+    const query = {city:'q90', q:'Paris & food', page:'2', other:'drop-me'};
+    const second = await html(page, locale, query);
+    assert.match(second, /Paris &amp; food #12/);
+    assert.doesNotMatch(second, /#13|#11|drop-me/);
+    assert.ok(second.includes('href="/' + locale + '/places/cities/q90"'));
+    assert.match(second, /name="city" value="q90"/);
+    assert.match(second, /rel="prev" href="[^"]*q=Paris\+%26\+food/);
+    assert.match(second, /\/ja\/readings\?[^"]*city=q90/);
+    assert.equal((await page.generateMetadata(props(locale, query))).eligible, false);
+  }
+  assert.ok(headings.size >= 6);
+});
+
+test('archive escapes titles in links and structured data and rejects invalid filters and unsafe destinations', async () => {
+  const archive = await load('../readings/page.tsx');
+  const [row] = readings();
+  const title = '</script><img onerror=bad>';
+  const page = archive({...routes, readings: [{...row,title}, {...row,id:'b',url:'javascript:bad'},
+    {...row,id:'c',url:'https://www.kinnso.ai.evil.example/en/articles/bad'},
+    {...row,id:'d',url:'https://www.kinnso.ai/en/unrelated'}]});
+  const markup = await html(page);
+  assert.match(markup, /&lt;\/script&gt;/);
+  assert.doesNotMatch(markup, /<img onerror|javascript:|evil\.example|unrelated/);
+  assert.equal(schema(markup).mainEntity.itemListElement[0].name, title);
+  assert.equal((await page.generateMetadata(props())).eligible, false);
+  for (const query of [{page:'0'},{city:'bad'},{q:['a','b']},{q:'x'.repeat(121)}]) {
+    assert.match(await html(page,'en',query), /Check your search/);
+  }
+  assert.match(await html(page,'en',{q:'no such article'}), /No articles found/);
+  await assert.rejects(html(page, 'en', {q:'', city:'q90', extra:'ignore'}), {message:'/en/readings?city=q90'});
+  const fallback = archive({...routes, activeWorldDirectory: async () => {throw Error('offline');}});
+  const withoutCities = await html(fallback);
+  assert.match(withoutCities, /Paris &amp; food #0/);
+  assert.doesNotMatch(withoutCities, /places\/cities|offline/);
+  const unavailable = archive({readings: [], activeWorldDirectory: async () => {throw Error('offline');}});
+  assert.equal((await unavailable.generateMetadata(props())).eligible, false);
+  assert.doesNotMatch(await html(unavailable, 'en', {city:'q90'}), /application\/ld|places\/cities|offline/);
+  await assert.rejects(html(page,'fr'), /404/);
 });

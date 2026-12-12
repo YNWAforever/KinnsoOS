@@ -6,6 +6,8 @@ import type {WorldPlace} from '../../../../lib/places/world-types';
 import {migrationRobots} from '../../../../lib/seo/migration-policy';
 import {publicAccountLanguage, type PublicLanguage} from '../../../../lib/seo/public-language';
 import {labels} from '../labels';
+import {cityPath, Related} from '../discovery';
+import {discoveryCopy} from '../discovery-copy';
 import {browseQuery, languageOf, placesPath, type SearchParams} from '../query';
 import {Atlas, Icon, Location, PlacesFrame, Stamp, Unavailable} from '../presentation';
 import styles from '../places.module.css';
@@ -38,6 +40,9 @@ function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
       <h1><bdi>{place.title}</bdi></h1>
       {place.originalName && place.originalName !== place.title && <p><bdi>{place.originalName}</bdi></p>}
       <Location place={place}/>
+      {place.cityId && <a className={styles.link} href={'/' + locale + cityPath(place.cityId)}>
+        {discoveryCopy[locale].collection(place.city)}<Icon name="next"/>
+      </a>}
       <div className={styles.action}>
         <a className={styles.primary} data-testid="place-guide" aria-describedby="guide-account"
           href={`/${account}/studio/guides/new?place=${encodeURIComponent(place.id)}`}>
@@ -73,6 +78,7 @@ export default async function PlacePage({params, searchParams}: Props) {
     <main data-testid="place-detail">
       <a className={styles.link} href={'/' + locale + placesPath(query)}><Icon name="back"/>{labels[locale].back}</a>
       {place ? <Place place={place} locale={locale}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
+      {place?.cityId && <Related locale={locale} cityId={place.cityId} city={place.city}/>}
     </main>
   </PlacesFrame>;
 }
