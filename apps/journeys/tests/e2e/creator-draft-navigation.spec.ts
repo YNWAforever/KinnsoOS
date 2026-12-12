@@ -537,6 +537,14 @@ for(const locale of ['en','zh-HK']){
  });
 }
 
+test('manual retry still saves an unchanged draft with unverified walk support',async({page})=>{
+ const h=await placesEditor(page,'en',id+'/edit',{walkSupport:'unavailable'});
+ await expect(page.getByText(/Retry saving before leaving/)).toBeVisible();
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();
+ await expect.poll(()=>h.writes.length).toBe(1);
+ expect(h.writes[0].expectedRevision).toBe(1);
+});
+
 test('Places search, change, undo, reorder, publish and detach retain writing and identity',async({page})=>{
  const h=await placesEditor(page,'en',id+'/edit?place='+museumId);
  expect(h.reads).toHaveLength(0);

@@ -372,7 +372,9 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    // mint a new request for the identical saved version. Preserve retries,
    // first saves, conflict resolution and Studio preparation semantics.
    if (action === 'save' && !studio && !retry && !reviewedCurrentVersion && !conflict &&
-       head.current > 0 && saved.current === JSON.stringify(currentEditor.current.payload)) {
+       walkSupport !== 'unavailable' && !saveRejected && head.current > 0 &&
+       saved.current === JSON.stringify(currentEditor.current.payload)) {
+    setMessage(t('Draft saved.', '草稿已保存。'));
     canonicalizeSavedGuide();
     return true;
    }
