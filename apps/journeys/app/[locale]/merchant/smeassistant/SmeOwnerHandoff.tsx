@@ -44,11 +44,13 @@ async function api<T>(actorId: string, merchantId: string, signal: AbortSignal, 
     body: action ? JSON.stringify(action) : undefined,
   });
   const received = performance.now();
-  const data = response.ok ? await response.json() as {ok?: boolean; data?: T} : null;
+  const checkLimit = action?.action === 'issue' && response.status === 429;
+  const data = response.ok || checkLimit ? await response.json() as {ok?: boolean; data?: T; code?: string} : null;
+  const issueLimit = checkLimit && data?.ok === false && data.code === 'CONFLICT';
   const dateHeader = response.headers.get('Date');
   const date = Date.parse(dateHeader ?? '');
   const clock = Number.isFinite(date) && new Date(date).toUTCString() === dateHeader ? {date, started, received} : null;
-  return {status: response.status, data: data?.ok === true ? data.data : undefined, clock};
+  return {status: response.status, data: response.ok && data?.ok === true ? data.data : undefined, clock, issueLimit};
 }
 
 // The Date header has second precision and was generated during the request.
@@ -80,34 +82,39 @@ const handoffPath = (locale: OwnerLocale, company: string) =>
 export function SmeOwnerHandoff({locale, actorId, merchantId, companies}: Scope & {companies: OwnerCompany[]}) {
   const [selected, setSelected] = useState(merchantId);
   const [denied, setDenied] = useState(false);
-  const [companyNames, setCompanyNames] = useState<Record<string, string>>({});
+  const [companyNames, setCompanyNames] = useState<Record<string, string> | null>({});
   const deny = useCallback(() => setDenied(true), []);
+  const maskCompanies = useCallback(() => setCompanyNames(null), []);
   const updateCompanyName = useCallback((id: string, name: string) => {
-    setCompanyNames(previous => previous[id] === name ? previous : {...previous, [id]: name});
+    setCompanyNames(previous => !previous || previous[id] === name ? previous : {...previous, [id]: name});
   }, []);
   const t = translate(locale);
   if (denied) return <OwnerAccessMessage locale={locale} reason="changed" returnPath={handoffPath(locale, selected)}/>;
 
   function selectCompany(id: string) {
-    if (id === selected || !uuid(id) || !companies.some(company => company.id === id)) return;
+    if (!companyNames || id === selected || !uuid(id) || !companies.some(company => company.id === id)) return;
     window.history.replaceState(null, '', handoffPath(locale, id));
     setSelected(id);
   }
 
   return <div className={styles.handoff}>
-    {companies.length > 1 && <label className={styles.field}>
+    {companies.length > 1 && (companyNames ? <label className={styles.field}>
       {t('Your company', '你的公司')}
       <select data-testid="sme-owner-company" value={selected} onChange={event => selectCompany(event.currentTarget.value)}>
         {companies.map(company => <option key={company.id} value={company.id}>{companyNames[company.id] ?? company.name}</option>)}
       </select>
-    </label>}
+    </label> : <a href={handoffPath(locale, selected)} data-testid="sme-owner-reload-companies">
+      {t('Reload company list', '重新載入公司清單')}
+    </a>)}
     <CompanyHandoff key={selected} locale={locale} actorId={actorId} merchantId={selected} onDenied={deny}
-      onCompanyName={updateCompanyName}/>
+      onCompanyName={updateCompanyName} onCompanyUncertain={maskCompanies}/>
   </div>;
 }
 
-function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: Scope & {
-  onDenied: () => void; onCompanyName: (id: string, name: string) => void;
+function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName, onCompanyUncertain}: Scope & {
+  onDenied: () => void;
+  onCompanyName: (id: string, name: string) => void;
+  onCompanyUncertain: () => void;
 }) {
   const [data, setData] = useState<{inbox: SmeHandoffInbox; clock: Clock | null} | null>(null);
   const [frame, setFrame] = useState(0);
@@ -117,7 +124,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
   const [reading, setReading] = useState(false);
   const [writing, setWriting] = useState(false);
   const [readError, setReadError] = useState(false);
-  const [writeError, setWriteError] = useState(false);
+  const [writeError, setWriteError] = useState<'limit' | 'unconfirmed' | null>(null);
   const [status, setStatus] = useState<'copied' | 'manual' | 'issued' | 'revoked' | 'reviewed' | 'discarded' | 'hidden' | null>(null);
   const [discardId, setDiscardId] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -133,7 +140,12 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
     setData(null);
     setCredential(null);
     setDiscardId(null);
+    setConsent(null);
   }, []);
+  const clearUncertain = useCallback(() => {
+    clearPrivate();
+    onCompanyUncertain();
+  }, [clearPrivate, onCompanyUncertain]);
   const abort = useCallback(() => {
     request.current?.abort();
     request.current = null;
@@ -168,17 +180,17 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
       setDiscardId(current => inbox.receipts.some(receipt => receipt.id === current) ? current : null);
       setBranchId(previous => inbox.branches.some(branch => branch.id === previous) ? previous : '');
       setReadError(false);
-      setWriteError(false);
+      setWriteError(null);
       return {inbox, clock: result.clock};
     } catch {
       if (active(controller)) {
-        clearPrivate();
+        clearUncertain();
         setStatus(null);
         setReadError(true);
       }
       return null;
     }
-  }, [active, actorId, clearPrivate, merchantId, onCompanyName, onDenied]);
+  }, [active, actorId, clearPrivate, clearUncertain, merchantId, onCompanyName, onDenied]);
 
   const load = useCallback(async (clear = true) => {
     const controller = begin();
@@ -203,7 +215,6 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
       abort();
       clearPrivate();
       setStatus(null);
-      setConsent(null);
       setReading(false);
       setWriting(false);
     }
@@ -255,7 +266,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
   }, [clock, credential]);
 
   const visibleStatus = !liveCode && (status === 'issued' || status === 'copied' || status === 'manual') ? 'hidden' : status;
-  const locked = reading || writing || writeError;
+  const locked = reading || writing || writeError !== null;
   const activeCode = inbox?.codes.some(code => codeStatus(code, time) === 'issued');
   const branch = inbox?.branches.find(item => item.id === branchId);
   const destination = inbox ? {
@@ -286,8 +297,13 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
         return;
       }
       if (result.status === 403) {
+        clearUncertain();
+        if (await read(controller) && active(controller)) setWriteError('unconfirmed');
+        return;
+      }
+      if (result.issueLimit) {
         clearPrivate();
-        if (await read(controller) && active(controller)) setWriteError(true);
+        setWriteError('limit');
         return;
       }
       const response = result.data;
@@ -312,8 +328,8 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
       }
     } catch {
       if (active(controller)) {
-        clearPrivate();
-        setWriteError(true);
+        clearUncertain();
+        setWriteError('unconfirmed');
       }
     } finally {
       if (active(controller)) {
@@ -369,7 +385,10 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: 
       {t('Could not load the handoff. Refresh to check the latest status.', '未能載入交接紀錄。請重新載入以查看最新狀態。')}
     </p>}
     {writeError && <p role="alert" className={styles.error} data-testid="sme-owner-write-error">
-      {t('Could not confirm the action. Refresh to check its status before trying again.', '未能確認操作結果。請重新載入並查看狀態後再試。')}
+      {writeError === 'limit'
+        ? t('The code limit was reached. Refresh to use or revoke an active code, or try again later.',
+          '已達代碼數量上限。請重新載入以使用或撤銷有效代碼，或稍後再試。')
+        : t('Could not confirm the action. Refresh to check its status before trying again.', '未能確認操作結果。請重新載入並查看狀態後再試。')}
     </p>}
     <div role="status">{visibleStatus && message[visibleStatus]}</div>
     {inbox && <div className={styles.columns}>
