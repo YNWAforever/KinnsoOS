@@ -7,7 +7,7 @@ import { articleRows } from '../seo/public-article.ts';
 import { readPublicGuideSearch } from '../seo/public-guides.ts';
 import { authoredLanguage, type PublicLanguage } from '../seo/public-language.ts';
 import { draftSchema } from './draft.ts';
-import { heldArticle, isReferenceHeld, referencesFor, reviewExpiresAt, withdrawalHolds } from './references.ts';
+import { archiveHolds, heldArticle, isReferenceHeld, referencesFor, reviewExpiresAt, withdrawalHolds } from './references.ts';
 
 export type CatalogKind = 'guides' | 'articles' | 'places';
 export type CatalogQuery = { q: string; locale: PublicLanguage; limit: number };
@@ -285,15 +285,17 @@ async function searchEditorial(
   const { articles, places } = referencesFor(language);
   const now = Date.now();
   const reviewCurrent = now < Date.parse(reviewExpiresAt);
-  let holds: ReadonlySet<string>;
+  let holds: ReadonlySet<string>, archive: ReadonlySet<string>;
   try {
     holds = withdrawalHolds(env.KINNSO_AGENT_WITHDRAWALS);
+    archive = archiveHolds(env.KINNSO_ARCHIVE_WITHDRAWALS);
   } catch {
     return result([], 'unavailable');
   }
-  const active = reviewCurrent ? articles.filter(reference => !isReferenceHeld(holds, reference.id, language)) : [];
+  const active = reviewCurrent ? articles.filter(reference => !isReferenceHeld(holds, reference.id, language) &&
+    !isReferenceHeld(archive, 'destinations/' + reference.slug, language)) : [];
   const matchingArticles = active.filter(reference =>
-    matches(needle, [reference.title, reference.city, reference.summary, reference.names]));
+    matches(needle, [reference.title, reference.city, reference.summary, reference.names, reference.slug]));
   const activeIds = new Set(active.map(reference => reference.id));
   const matchingPlaces = places.filter(reference =>
     !isReferenceHeld(holds, reference.id, language) && activeIds.has(reference.articleId) &&
@@ -332,7 +334,8 @@ async function searchEditorial(
   const curatedIds = new Set<number>(articles.map(article => article.id));
   const curatedSlugs = new Set<string>(articles.map(article => article.slug));
   const additional = verified.filter(source =>
-    !isReferenceHeld(holds, source.id, language) && source.slug !== heldArticle.slug && !curatedIds.has(source.id) &&
+    !isReferenceHeld(holds, source.id, language) && !isReferenceHeld(archive, source.category + '/' + source.slug, language) &&
+    source.slug !== heldArticle.slug && !curatedIds.has(source.id) &&
     !(source.category === 'destinations' && curatedSlugs.has(source.slug)));
   const live = await readMirrorArticles([...curated, ...additional], locale, language, now, target, transport);
   const aliases = new Map(curated.map(source => ['article:' + source.id, source.reference.names]));

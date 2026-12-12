@@ -42,14 +42,14 @@ export function validateWorld(data) {
     validateReference(city);
     assert(city.names['zh-HK'] && city.names['zh-tw'] && city.names['zh-cn']);
     assert(key===city.qid && regions.includes(city.region));
-    assert(/^[A-Z]{2}$/.test(city.countryCode));
+    assert(typeof city.countryCode==='string' && /^[A-Z]{2}$/.test(city.countryCode));
     assert(typeof city.timezone==='string' && city.timezone.trim().length>0);
     new Intl.DateTimeFormat('en',{timeZone:city.timezone});
     markets.add(city.countryCode);
   }
   for (const entry of data.places) {
     validateReference(entry);
-    assert(categories.includes(entry.category)&&Object.hasOwn(data.cities,entry.cityId));
+    assert(categories.includes(entry.category)&&typeof entry.cityId==='string'&&Object.hasOwn(data.cities,entry.cityId));
     assert(entry.id===placeIdentity(entry.qid) && !ids.has(entry.id),'duplicate or mismatched identity');
     assert(Number.isFinite(entry.lat)&&Math.abs(entry.lat)<=90&&Number.isFinite(entry.lng)&&Math.abs(entry.lng)<=180);
     ids.add(entry.id);
