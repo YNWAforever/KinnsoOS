@@ -27,6 +27,8 @@ create table kinnso_internal.sme_handoffs (
   check (reviewed_at is null or snapshot is not null)
 );
 create index sme_handoffs_history on kinnso_internal.sme_handoffs(owner_id,created_at desc);
+create index sme_handoffs_snapshot_expiry on kinnso_internal.sme_handoffs(used_at,id) where snapshot is not null;
+create index sme_handoffs_code_expiry on kinnso_internal.sme_handoffs(created_at,id) where snapshot is null;
 alter table kinnso_internal.sme_handoffs enable row level security;
 revoke all on kinnso_internal.sme_handoffs from public,anon,authenticated,service_role;
 
@@ -110,12 +112,47 @@ begin
   if not found then raise exception 'sme_disabled'; end if;
 end $$;
 
--- No background job. Sweep this owner's expired rows on inbox access or issuance.
-create function kinnso_internal.sme_handoff_prune(p_actor uuid,p_merchant uuid,t timestamptz)
+-- Sweep bounded, oldest-first batches on successful bridge use. No caller
+-- chooses the scope or sees a count. Never wait for another operation's rows.
+create function kinnso_internal.sme_handoff_prune(t timestamptz)
 returns void language sql set search_path='' as $$
-  delete from kinnso_internal.sme_handoffs where owner_id=p_actor and merchant_id=p_merchant and
-    ((snapshot is null and created_at<=t-interval '24 hours') or used_at<=t-interval '30 days');
+  with expired as materialized (
+    select id from kinnso_internal.sme_handoffs
+    where snapshot is not null and used_at<=t-interval '30 days'
+    order by used_at,id limit 32 for update skip locked
+  )
+  delete from kinnso_internal.sme_handoffs h using expired where h.id=expired.id;
+  with expired as materialized (
+    select id from kinnso_internal.sme_handoffs
+    where snapshot is null and created_at<=t-interval '24 hours'
+    order by created_at,id limit 32 for update skip locked
+  )
+  delete from kinnso_internal.sme_handoffs h using expired where h.id=expired.id;
 $$;
+
+-- Called under the owner's lock before either kind of new intake. Only
+-- reclaim inaccessible references under quota pressure. As with discard,
+-- keep the digest and receipt so a retry cannot recreate erased content.
+create function kinnso_internal.sme_handoff_capacity(p_actor uuid,t timestamptz)
+returns void language plpgsql set search_path='' as $$
+declare retained int; retired int;
+begin
+  select count(*) into retained from kinnso_internal.sme_handoffs
+    where owner_id=p_actor and snapshot is not null and used_at>t-interval '30 days';
+  if retained<20 then return; end if;
+  update kinnso_internal.sme_handoffs h set snapshot=null,reviewed_at=null
+    where h.owner_id=p_actor and h.snapshot is not null and h.used_at>t-interval '30 days'
+      and not exists (
+        select from public.merchant_profiles m
+        where m.id=h.merchant_id and m.user_id=p_actor and m.status='active'
+          and (h.branch_id is null or exists (
+            select from kinnso_internal.merchant_branches b
+            where b.id=h.branch_id and b.merchant_id=m.id and b.active
+          ))
+      );
+  get diagnostics retired = row_count;
+  if retained-retired>=20 then raise exception 'sme_limit'; end if;
+end $$;
 
 create function public.kinnso_sme_issue(p_actor uuid,p_session uuid,p_merchant uuid,p_branch uuid,p_digest text)
 returns jsonb language plpgsql security definer set search_path='' set timezone='UTC' as $$
@@ -132,13 +169,13 @@ begin
     then raise exception 'invalid_destination'; end if;
 
   t:=clock_timestamp();
-  perform kinnso_internal.sme_handoff_prune(p_actor,p_merchant,t);
+  perform kinnso_internal.sme_handoff_prune(t);
   if (select count(*) from kinnso_internal.sme_handoffs where owner_id=p_actor
       and revoked_at is null and used_at is null and expires_at>t)>=3
     or (select count(*) from kinnso_internal.sme_handoffs where owner_id=p_actor
       and created_at>t-interval '24 hours')>=10
-    or (select count(*) from kinnso_internal.sme_handoffs where owner_id=p_actor and snapshot is not null and used_at>t-interval '30 days')>=20
     then raise exception 'sme_limit'; end if;
+  perform kinnso_internal.sme_handoff_capacity(p_actor,t);
   insert into kinnso_internal.sme_handoffs(owner_id,merchant_id,branch_id,company_name,profile_version,
     branch_name,branch_version,code_digest,created_at,expires_at)
     values(p_actor,p_merchant,p_branch,dest.company,dest.profile_stamp,dest.branch_label,dest.branch_stamp,
@@ -157,6 +194,7 @@ begin
     from kinnso_internal.sme_handoffs where code_digest=p_digest;
   if not found then raise exception 'forbidden'; end if;
   select * into dest from kinnso_internal.sme_handoff_destination(initial.owner_id,initial.merchant_id,initial.branch_id);
+  perform kinnso_internal.sme_handoff_prune(clock_timestamp());
   select * into h from kinnso_internal.sme_handoffs where id=initial.id and code_digest=p_digest
     and owner_id=initial.owner_id and merchant_id=initial.merchant_id
     and branch_id is not distinct from initial.branch_id for update;
@@ -191,8 +229,7 @@ begin
   t:=clock_timestamp();
   if not coalesce(kinnso_internal.sme_handoff_valid(p_snapshot,(t at time zone 'Asia/Hong_Kong')::date),false)
     then raise exception 'invalid_snapshot'; end if;
-  if (select count(*) from kinnso_internal.sme_handoffs where owner_id=h.owner_id
-    and snapshot is not null and used_at>t-interval '30 days')>=20 then raise exception 'sme_limit'; end if;
+  perform kinnso_internal.sme_handoff_capacity(h.owner_id,t);
   receipt:=gen_random_uuid();
   update kinnso_internal.sme_handoffs set used_at=t,receipt_id=receipt,snapshot=p_snapshot,snapshot_digest=fingerprint
     where id=h.id;
@@ -208,7 +245,7 @@ begin
   if kinnso_internal.actor() is distinct from p_actor then raise exception 'forbidden'; end if;
   select * into dest from kinnso_internal.sme_handoff_destination(p_actor,p_merchant,null);
   t:=clock_timestamp();
-  perform kinnso_internal.sme_handoff_prune(p_actor,p_merchant,t);
+  perform kinnso_internal.sme_handoff_prune(t);
   with branches as (
     select id,name from kinnso_internal.merchant_branches where merchant_id=p_merchant and active for share
   ), owned as (
@@ -254,6 +291,7 @@ begin
     if h.snapshot is null or h.used_at<=clock_timestamp()-interval '30 days' then raise exception 'forbidden'; end if;
     update kinnso_internal.sme_handoffs set reviewed_at=coalesce(reviewed_at,clock_timestamp()) where id=h.id;
   end if;
+  perform kinnso_internal.sme_handoff_prune(clock_timestamp());
   return jsonb_build_object('id',p_id);
 end $$;
 
@@ -263,7 +301,8 @@ revoke all on function
   kinnso_internal.sme_handoff_destination(uuid,uuid,uuid),
   kinnso_internal.sme_handoff_enabled(),
   kinnso_internal.sme_handoff_locked(text),
-  kinnso_internal.sme_handoff_prune(uuid,uuid,timestamptz),
+  kinnso_internal.sme_handoff_prune(timestamptz),
+  kinnso_internal.sme_handoff_capacity(uuid,timestamptz),
   public.kinnso_sme_issue(uuid,uuid,uuid,uuid,text),
   public.kinnso_sme_preview(text),
   public.kinnso_sme_deliver(text,jsonb),

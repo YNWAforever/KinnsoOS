@@ -10,7 +10,9 @@ function reject(status = 503, code = 'UNAVAILABLE') {
 
 function rejectedByDatabase(message: string) {
   switch (message) {
-    case 'forbidden': return reject(403, 'FORBIDDEN');
+    // Only signed preview/delivery reach this mapper. Never distinguish
+    // unknown codes from expired, revoked or changed destinations.
+    case 'forbidden': return reject(410, 'GONE');
     case 'invalid_snapshot': return reject(400, 'INVALID');
     case 'idempotency_conflict': return reject(409, 'CONFLICT');
     case 'sme_limit': return reject(429, 'LIMIT');

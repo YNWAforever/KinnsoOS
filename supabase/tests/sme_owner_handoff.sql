@@ -164,5 +164,62 @@ begin
   result:=public.kinnso_sme_inbox(successor,m);
   if result->'receipts'<>'[]'::jsonb or exists(select from kinnso_internal.sme_handoffs where receipt_id=receipt)
     then raise exception 'stale history retained'; end if;
+
+  -- Neither the former owner nor a paused company's owner can open the
+  -- original inbox. Unrelated bridge use must still age out both histories.
+  update kinnso_internal.runtime_flags set enabled=true where flag='sme_owner_handoff';
+  perform public.kinnso_sme_issue(successor,sc,m,null,repeat('1',64));
+  perform public.kinnso_sme_deliver(repeat('1',64),snap);
+  update public.merchant_profiles set status='paused' where id=m;
+  update kinnso_internal.sme_handoffs set created_at=created_at-interval '32 days',
+    expires_at=expires_at-interval '32 days',used_at=used_at-interval '32 days'
+    where code_digest in (g,repeat('1',64),repeat('e',64));
+  insert into kinnso_internal.sme_handoffs(owner_id,merchant_id,company_name,profile_version,code_digest,
+    created_at,expires_at,receipt_id,used_at,snapshot_digest,snapshot)
+    select a,m,'Tea One',now(),encode(sha256(convert_to(i::text,'UTF8')),'hex'),
+      now()-interval '31 days',now()-interval '31 days'+interval '15 minutes',
+      gen_random_uuid(),now()-interval '31 days',sha256(convert_to(snap::text,'UTF8')),snap
+    from generate_series(1,33) as series(i);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',b,'role','authenticated','session_id',sb)::text,true);
+  update kinnso_internal.runtime_flags set enabled=false where flag='sme_owner_handoff';
+  set local role authenticated;
+  result:=public.kinnso_sme_inbox(b,n);
+  reset role;
+  if result->'receipts'<>'[]'::jsonb or result->'codes'<>'[]'::jsonb
+    or exists(select from kinnso_internal.sme_handoffs where code_digest in (g,repeat('1',64),repeat('e',64)))
+    or (select count(*) from kinnso_internal.sme_handoffs where merchant_id=m and snapshot is not null)<>3
+    then raise exception 'unbounded, skipped or visible cross-company cleanup'; end if;
+  update kinnso_internal.runtime_flags set enabled=true where flag='sme_owner_handoff';
+  perform public.kinnso_sme_issue(b,sb,n,null,repeat('2',64));
+  if exists(select from kinnso_internal.sme_handoffs where merchant_id=m and snapshot is not null)
+    then raise exception 'expired backlog did not drain on issue'; end if;
+
+  -- A full active inbox blocks both operations. When the branch closes,
+  -- each operation must independently recover capacity without resurrecting data.
+  insert into kinnso_internal.sme_handoffs(owner_id,merchant_id,branch_id,branch_name,branch_version,
+    company_name,profile_version,code_digest,created_at,expires_at,receipt_id,used_at,snapshot_digest,snapshot,reviewed_at)
+    select b,n,foreign_branch,'Other','fixture','Tea Two',now(),encode(sha256(convert_to('branch'||i::text,'UTF8')),'hex'),
+      now()-interval '3 days',now()-interval '3 days'+interval '15 minutes',
+      gen_random_uuid(),now()-interval '3 days',sha256(convert_to(snap::text,'UTF8')),snap,now()
+    from generate_series(1,20) as series(i);
+  begin perform public.kinnso_sme_issue(b,sb,n,null,repeat('3',64)); raise exception 'full inbox issued';
+  exception when raise_exception then if sqlerrm<>'sme_limit' then raise; end if; end;
+  begin perform public.kinnso_sme_deliver(repeat('2',64),snap); raise exception 'full inbox delivered';
+  exception when raise_exception then if sqlerrm<>'sme_limit' then raise; end if; end;
+  update kinnso_internal.merchant_branches set active=false where id=foreign_branch;
+  begin
+    perform public.kinnso_sme_issue(b,sb,n,null,repeat('3',64));
+    if exists(select from kinnso_internal.sme_handoffs where branch_id=foreign_branch and snapshot is not null)
+      then raise exception 'issue kept inaccessible content'; end if;
+    raise exception 'rollback_issue_probe';
+  exception when raise_exception then if sqlerrm<>'rollback_issue_probe' then raise; end if; end;
+  receipt:=public.kinnso_sme_deliver(repeat('2',64),snap);
+  if exists(select from kinnso_internal.sme_handoffs where branch_id=foreign_branch
+      and (snapshot is not null or reviewed_at is not null))
+    then raise exception 'delivery kept inaccessible content'; end if;
+  update kinnso_internal.merchant_branches set active=true where id=foreign_branch;
+  result:=public.kinnso_sme_inbox(b,n);
+  if jsonb_array_length(result->'receipts')<>1 or (result#>>'{receipts,0,id}')::uuid is distinct from receipt
+    then raise exception 'branch reactivation restored retired references'; end if;
 end $$;
 rollback;

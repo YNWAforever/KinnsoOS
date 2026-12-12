@@ -207,7 +207,7 @@ test('only recipient names and expiry or a receipt leave the service boundary', 
     assert.deepEqual(await res.json(), { ok: true, data: { receiptId: id } });
     assert.deepEqual(f.calls.at(-1), { name: 'kinnso_sme_deliver', args: { p_digest: codeHash, p_snapshot: value } });
   }
-  for (const [message, status] of [['sme_disabled', 503], ['forbidden', 403], ['sme_limit', 429],
+  for (const [message, status] of [['sme_disabled', 503], ['sme_limit', 429],
     ['idempotency_conflict', 409], ['invalid_snapshot', 400], ['sensitive diagnostic', 503]]) {
     f.error = { message };
     const error = await send(deliver);
@@ -218,6 +218,24 @@ test('only recipient names and expiry or a receipt leave the service boundary', 
     assert.equal(payload.ok, false);
     assert.equal(JSON.stringify(payload).includes(message), false);
   }
+});
+
+test('only signed partner requests get a generic 410 for unusable destinations', async t => {
+  const f = setup(t);
+  f.error = { message: 'forbidden' };
+  for (const body of [preview, deliver]) {
+    const before = f.calls.length;
+    assert.equal((await send(body, { signed: 'tampered' })).status, 401);
+    assert.equal((await send({ ...body, actorId: actor })).status, 400);
+    assert.equal(f.calls.length, before);
+    const result = await send(body);
+    assert.equal(result.status, 410);
+    assert.match(result.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(await result.json(), { ok: false, code: 'GONE' });
+  }
+  assert.equal((await account()).status, 403);
+  assert.equal((await account(issue)).status, 403);
+  assert.equal((await account({ action: 'revoke', merchantId, id })).status, 403);
 });
 
 test('inbox refuses unexpected private fields, preserves expired offer history, and strips database errors', async t => {
