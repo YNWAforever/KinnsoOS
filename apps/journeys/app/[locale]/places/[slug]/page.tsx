@@ -6,6 +6,8 @@ import type {WorldPlace} from '../../../../lib/places/world-types';
 import {migrationRobots} from '../../../../lib/seo/migration-policy';
 import {publicAccountLanguage, type PublicLanguage} from '../../../../lib/seo/public-language';
 import {labels} from '../labels';
+import {cityPath, Related} from '../discovery';
+import {discoveryCopy} from '../discovery-copy';
 import {browseQuery, languageOf, placesPath, type SearchParams} from '../query';
 import {Atlas, Icon, Location, PlacesFrame, Stamp, Unavailable} from '../presentation';
 import styles from '../places.module.css';
@@ -26,6 +28,16 @@ export async function generateMetadata({params}: Props): Promise<Metadata> {
   return {title: place ? place.title + ' | ' + text.title : text.title, description: text.intro, robots: migrationRobots()};
 }
 
+const visitNote: Record<PublicLanguage, string> = {
+  en: 'Check current access and opening hours with the venue before you visit.',
+  'zh-HK': '出發前，請向場地確認最新開放時間和入場安排。',
+  'zh-tw': '出發前，請向景點確認最新開放時間和入場規定。',
+  'zh-cn': '出发前，请向景点确认最新开放时间和入场规定。',
+  ja: 'お出かけ前に、開館時間や入場条件を公式情報でご確認ください。',
+  ko: '방문 전 공식 안내에서 운영 시간과 입장 조건을 확인하세요.',
+  th: 'ก่อนเดินทาง โปรดตรวจสอบเวลาเปิดและเงื่อนไขการเข้าชมกับสถานที่โดยตรง',
+};
+
 function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
   const text = labels[locale];
   const coordinates = place.lat + ',' + place.lng;
@@ -38,6 +50,9 @@ function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
       <h1><bdi>{place.title}</bdi></h1>
       {place.originalName && place.originalName !== place.title && <p><bdi>{place.originalName}</bdi></p>}
       <Location place={place}/>
+      {place.cityId && <a className={styles.link} href={'/' + locale + cityPath(place.cityId)}>
+        {discoveryCopy[locale].collection(place.city)}<Icon name="next"/>
+      </a>}
       <div className={styles.action}>
         <a className={styles.primary} data-testid="place-guide" aria-describedby="guide-account"
           href={`/${account}/studio/guides/new?place=${encodeURIComponent(place.id)}`}>
@@ -56,6 +71,7 @@ function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
           <a data-testid="place-source" className={styles.link} href={source} rel="noreferrer">Wikidata (CC0)<Icon name="external"/></a>
         </dd></div>}
       </dl>
+      <p>{visitNote[locale]}</p>
       <a className={styles.mapLink} data-testid="place-map" href={map} rel="noreferrer">
         <Icon name="pin"/>{text.map}<Icon name="external"/>
       </a>
@@ -73,6 +89,7 @@ export default async function PlacePage({params, searchParams}: Props) {
     <main data-testid="place-detail">
       <a className={styles.link} href={'/' + locale + placesPath(query)}><Icon name="back"/>{labels[locale].back}</a>
       {place ? <Place place={place} locale={locale}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
+      {place?.cityId && <Related locale={locale} cityId={place.cityId} city={place.city}/>}
     </main>
   </PlacesFrame>;
 }

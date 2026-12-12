@@ -27,6 +27,23 @@ export function withdrawalHolds(value: string | undefined): ReadonlySet<string> 
   return holds;
 }
 
+// Shared by archive pages and both catalogue modes. Resolve locale aliases once.
+export function archiveHolds(value: string | undefined): ReadonlySet<string> {
+  if (value === undefined) return new Set();
+  if (value.length > 8192) throw new Error('invalid_archive_holds');
+  const entries: unknown = JSON.parse(value);
+  if (!Array.isArray(entries) || entries.length > 100) throw new Error('invalid_archive_holds');
+  const holds = new Set<string>();
+  for (const entry of entries) {
+    const parts = typeof entry==='string' && /^((?:destinations|shopping|dining)\/[A-Za-z0-9][A-Za-z0-9_-]{0,115})(?::([A-Za-z-]+))?$/.exec(entry);
+    if (!parts) throw new Error('invalid_archive_holds');
+    const language = parts[2] ? authoredLanguage(parts[2]) : null;
+    if (parts[2] && !language) throw new Error('invalid_archive_holds');
+    holds.add(language ? parts[1]+':'+language : parts[1]);
+  }
+  return holds;
+}
+
 export function isReferenceHeld(holds: ReadonlySet<string>, id: number | string, locale: string) {
   return holds.has(String(id)) || holds.has(id + ':' + locale);
 }

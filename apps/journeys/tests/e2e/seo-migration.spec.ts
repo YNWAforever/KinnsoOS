@@ -4,8 +4,10 @@ import {randomUUID} from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 loadEnvFile('.env.test');verifyTestTarget();
-test('migration robots and sitemap keep launch closed',async({request})=>{
- const robots=await request.get('/robots.txt');expect(robots.status()).toBe(200);expect(await robots.text()).toContain('Disallow: /');
+test('local robots and sitemap keep discovery closed and preserve root noindex',async({request})=>{
+ const robots=await request.get('/robots.txt');expect(robots.status()).toBe(200);const rules=await robots.text();
+ expect(rules).toMatch(/^Disallow: \/$/m);
+ expect(rules).not.toMatch(/^(?:Allow|Sitemap):/im);
  const sitemap=await request.get('/sitemap.xml');expect(sitemap.status()).toBe(200);expect(await sitemap.text()).not.toContain('<loc>');
  const html=await request.get('/en');expect(html.status()).toBe(200);expect(await html.text()).toMatch(/content="noindex, nofollow"/);
 });

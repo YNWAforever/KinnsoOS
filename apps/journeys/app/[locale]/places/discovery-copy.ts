@@ -1,0 +1,66 @@
+import type {PublicLanguage} from '../../../lib/seo/public-language';
+
+type Copy = {
+  cities: string; collection: (city: string) => string;
+  summary: (count: string, names: string) => string;
+  nearby: (name: string) => string; distance: string;
+  archive: string; intro: string; keyword: string; empty: string;
+  related: (city: string) => string; all: string; source: string;
+};
+
+const traditional: Copy = {
+  cities: '按城市探索', collection: city => city + '景點',
+  summary: (count, names) => `收錄 ${count} 個景點，包括${names}。選擇景點即可查看位置或建立攻略。`,
+  nearby: name => name + '附近的景點', distance: '直線距離',
+  archive: '旅遊文章庫', intro: '搜尋旅遊文章，在 Kinnso.ai 閱讀原文。',
+  keyword: '搜尋文章', empty: '找不到符合條件的文章', related: city => city + '旅遊文章',
+  all: '查看全部文章', source: '在 Kinnso.ai 閱讀原文',
+};
+
+export const discoveryCopy: Record<PublicLanguage, Copy> = {
+  en: {
+    cities: 'Browse by city', collection: city => 'Places in ' + city,
+    summary: (count, names) => `Explore ${count} ${count === '1' ? 'place' : 'places'}, including ${names}. Choose a place to see its location or start a guide.`,
+    nearby: name => 'Near ' + name, distance: 'Straight-line distance',
+    archive: 'Travel articles', intro: 'Search the travel archive and read the full articles on Kinnso.ai.',
+    keyword: 'Search articles', empty: 'No articles found', related: city => 'Articles about ' + city,
+    all: 'View all articles', source: 'Read on Kinnso.ai',
+  },
+  'zh-HK': traditional,
+  'zh-tw': {
+    ...traditional, cities: '依城市探索', archive: '旅遊文章總覽',
+    summary: (count, names) => `共 ${count} 個景點，包含${names}。選擇景點即可查看位置或建立指南。`,
+  },
+  'zh-cn': {
+    cities: '按城市探索', collection: city => city + '景点',
+    summary: (count, names) => `收录 ${count} 个景点，包括${names}。选择景点即可查看位置或创建攻略。`,
+    nearby: name => name + '附近的景点', distance: '直线距离',
+    archive: '旅行文章库', intro: '搜索旅行文章，在 Kinnso.ai 阅读原文。',
+    keyword: '搜索文章', empty: '没有找到符合条件的文章', related: city => city + '旅行文章',
+    all: '查看全部文章', source: '在 Kinnso.ai 阅读原文',
+  },
+  ja: {
+    cities: '都市から探す', collection: city => city + 'の観光スポット',
+    summary: (count, names) => `${names}など${count}件のスポットを掲載。スポットを選ぶと、位置の確認やガイドの作成ができます。`,
+    nearby: name => name + '周辺のスポット', distance: '直線距離',
+    archive: '旅行記事一覧', intro: '旅行記事を検索して、Kinnso.ai で全文を読めます。',
+    keyword: '記事を検索', empty: '該当する記事がありません', related: city => city + 'の旅行記事',
+    all: 'すべての記事を見る', source: 'Kinnso.ai で全文を読む',
+  },
+  ko: {
+    cities: '도시별로 보기', collection: city => city + ' 명소',
+    summary: (count, names) => `${names} 등 명소 ${count}곳을 둘러보세요. 명소를 선택하면 위치를 확인하거나 가이드를 만들 수 있어요.`,
+    nearby: name => name + ' 주변 명소', distance: '직선거리',
+    archive: '여행 기사 모음', intro: '여행 기사를 검색하고 Kinnso.ai에서 전문을 읽어보세요.',
+    keyword: '기사 검색', empty: '검색된 기사가 없습니다', related: city => city + ' 여행 기사',
+    all: '전체 기사 보기', source: 'Kinnso.ai에서 원문 읽기',
+  },
+  th: {
+    cities: 'สำรวจตามเมือง', collection: city => 'สถานที่ใน' + city,
+    summary: (count, names) => `สำรวจสถานที่ ${count} แห่ง เช่น ${names} เลือกสถานที่เพื่อดูตำแหน่งหรือเริ่มสร้างคู่มือ`,
+    nearby: name => 'สถานที่ใกล้' + name, distance: 'ระยะทางเป็นเส้นตรง',
+    archive: 'คลังบทความท่องเที่ยว', intro: 'ค้นหาบทความท่องเที่ยวและอ่านฉบับเต็มบน Kinnso.ai',
+    keyword: 'ค้นหาบทความ', empty: 'ไม่พบบทความ', related: city => 'บทความท่องเที่ยวเกี่ยวกับ' + city,
+    all: 'ดูบทความทั้งหมด', source: 'อ่านต้นฉบับบน Kinnso.ai',
+  },
+};

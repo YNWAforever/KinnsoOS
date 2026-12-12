@@ -1,5 +1,14 @@
-import type { MetadataRoute } from 'next';
-export default function robots(): MetadataRoute.Robots {
-  // Crawl denial complements page-level noindex; neither opens on production env.
-  return {rules:{userAgent:'*',disallow:'/'}};
+import type {MetadataRoute} from 'next';
+import {discoverySitemap} from '../lib/seo/discovery-index';
+import {CONSOLIDATED_ORIGIN} from '../lib/seo/migration-policy';
+
+export const dynamic = 'force-dynamic';
+
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  const entries = await discoverySitemap();
+  const rules = {userAgent:'*', disallow:'/'};
+  if (!entries.length) return {rules};
+  // Anchor every exception so queries, descendants and place details stay blocked.
+  const allow = entries.map(({url}) => new URL(url).pathname + '$');
+  return {rules:{...rules, allow}, sitemap:CONSOLIDATED_ORIGIN + '/sitemap.xml'};
 }

@@ -2,7 +2,9 @@ import type {Metadata} from 'next';
 import {redirect} from 'next/navigation';
 import {searchWorldPlaces} from '../../../lib/places/world';
 import {categories, regions, type WorldQuery, type WorldResult} from '../../../lib/places/world-types';
-import {migrationRobots} from '../../../lib/seo/migration-policy';
+import {discoveryMetadata} from '../../../lib/seo/discovery-index';
+import {CityList, cityLinks, CollectionData, directory, Pagination} from './discovery';
+import {discoveryCopy} from './discovery-copy';
 import {labels} from './labels';
 import {browseQuery, languageOf, placesPath, type SearchParams} from './query';
 import {Atlas, Icon, Location, PlacesFrame, Stamp, Unavailable} from './presentation';
@@ -10,18 +12,26 @@ import styles from './places.module.css';
 
 type Props = {params: Promise<{locale: string}>; searchParams: Promise<SearchParams>};
 
-export async function generateMetadata({params}: Props): Promise<Metadata> {
-  const text = labels[languageOf((await params).locale)];
-  return {title: text.title, description: text.intro, robots: migrationRobots()};
+export async function generateMetadata({params, searchParams}: Props): Promise<Metadata> {
+  const locale = languageOf((await params).locale);
+  const text = labels[locale];
+  const clean = Object.keys(await searchParams).length === 0;
+  const eligible = clean && ((await directory(locale))?.length ?? 0) >= 12;
+  return discoveryMetadata({locale, path: '/places', title: text.title, description: text.intro, eligible});
 }
 
-function Search({query}: {query: WorldQuery}) {
+function Search({query, hasCities}: {query: WorldQuery; hasCities: boolean}) {
+  const copy = discoveryCopy[query.locale];
   const text = labels[query.locale];
   return <header className={styles.hero}>
     <Atlas/>
     <div className={styles.heading}>
       <h1>{text.title}</h1>
       <p>{text.intro}</p>
+      <div className={styles.links}>
+        {hasCities && <a className={styles.link} href="#cities">{copy.cities}</a>}
+        <a className={styles.link} href={'/' + query.locale + '/readings'}>{copy.archive}<Icon name="next"/></a>
+      </div>
     </div>
     <form role="search" data-testid="places-search" action={`/${query.locale}/places`} method="get" className={styles.search}>
       <label>{text.keyword}
@@ -75,11 +85,9 @@ function Results({result, query}: {result: WorldResult; query: WorldQuery}) {
         </article>
       </li>)}
     </ul>}
-    {(page > 1 || hasMore) && <nav className={styles.pagination} aria-label={text.page}>
-      {page > 1 && <a rel="prev" href={pageHref(page - 1)}><Icon name="back"/>{text.previous}</a>}
-      <span aria-current="page">{text.page} {page.toLocaleString(locale)}</span>
-      {hasMore && <a rel="next" href={pageHref(page + 1)}>{text.next}<Icon name="next"/></a>}
-    </nav>}
+    <Pagination page={page} hasMore={hasMore} href={pageHref} locale={locale}/>
+    <CollectionData locale={locale} title={text.title} description={text.intro}
+      items={items.map(place => ({name: place.title, url: base + placesPath(query, place.slug)}))}/>
   </section>;
 }
 
@@ -91,14 +99,25 @@ export default async function PlacesPage({params, searchParams}: Props) {
   if (query && [fields.q, fields.region, fields.category].some(value => value === '')) {
     redirect('/' + locale + placesPath(query));
   }
-  const result: WorldResult = query
-    ? await searchWorldPlaces(query, process.env).catch(() => ({status: 'unavailable'} as const))
-    : {status: 'invalid'};
+  let result: WorldResult;
+  let cities: ReturnType<typeof cityLinks> = [];
+  if (!query) {
+    result = {status: 'invalid'};
+  } else if (Object.keys(fields).length === 0) {
+    const places = await directory(locale);
+    cities = cityLinks(places ?? [], locale);
+    const items = places?.slice(0, query.limit) ?? [];
+    result = places ? {status: 'ready', page: 1, total: places.length, items, hasMore: places.length > items.length}
+      : {status: 'unavailable'};
+  } else {
+    result = await searchWorldPlaces(query, process.env).catch(() => ({status: 'unavailable'} as const));
+  }
   const current = query ?? {locale};
   return <PlacesFrame locale={locale} path={placesPath(current)}>
     <main data-testid="places-library">
-      <Search query={current}/>
+      <Search query={current} hasCities={cities.length > 0}/>
       <Results query={current} result={result}/>
+      <CityList cities={cities} locale={locale}/>
     </main>
   </PlacesFrame>;
 }

@@ -368,6 +368,16 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    if (!id || localCopy || busyRef.current || (conflict && !reviewedCurrentVersion)) return false;
    if (action === 'discard' && (!discardAllowed || guideStatus !== 'draft' || version !== 0 || head.current < 1)) return false;
    const retry = intent.current !== null;
+   // A queued click can run just after autosave was acknowledged. Do not
+   // mint a new request for the identical saved version. Preserve retries,
+   // first saves, conflict resolution and Studio preparation semantics.
+   if (action === 'save' && !studio && !retry && !reviewedCurrentVersion && !conflict &&
+       walkSupport !== 'unavailable' && !saveRejected && head.current > 0 &&
+       saved.current === JSON.stringify(currentEditor.current.payload)) {
+    setMessage(t('Draft saved.', '草稿已保存。'));
+    canonicalizeSavedGuide();
+    return true;
+   }
    if(studio&&(action==='save'||action==='publish')&&(!actorId||(!intent.current&&!studioConfirmed)))return false;
    const command = intent.current ?? { action, requestId: crypto.randomUUID(), preparationId:crypto.randomUUID(), revision: head.current, payload:JSON.parse(JSON.stringify(currentEditor.current.payload)) as DraftPayload,editRevision:editRevision.current };
    const startedLifetime = lifetime.current;
