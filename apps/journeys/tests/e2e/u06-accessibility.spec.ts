@@ -20,7 +20,7 @@ test('U06 connected routes reflow across four widths and a 200% zoom-equivalent 
   const email = `synthetic-u06-${randomUUID()}@example.test`, password = `Synthetic!${randomUUID()}`;
   const measurements: object[] = [];
   try {
-    const operator = (await ok(admin.auth.admin.createUser({ email, password, email_confirm: true }))).user; users.push(operator.id);
+    const operator = (await ok(admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: {full_name: 'Synthetic accessibility operator'} }))).user; users.push(operator.id);
     const creator = (await ok(admin.auth.admin.createUser({ email: `synthetic-u06-creator-${randomUUID()}@example.test`, password, email_confirm: true }))).user; users.push(creator.id);
     await ok(admin.from('creators').update({ status: 'active' }).eq('id', creator.id));
     opsId = (await ok(admin.from('kinnso_ops_members').insert({ user_id: operator.id, display_name: 'Synthetic accessibility operator', role: 'admin' }).select('id').single())).id;
@@ -42,7 +42,7 @@ test('U06 connected routes reflow across four widths and a 200% zoom-equivalent 
       { path: '/en/trips', heading: 'Your trips', ready: () => page.getByLabel('Trip title', { exact: true }) },
       { path: '/en/merchant', heading: 'Merchant workspace', ready: () => page.getByRole('heading', { name: 'Create coupon promotion brief', exact: true }) },
       { path: '/en/ops', heading: 'Operations queue', ready: () => page.getByRole('heading', { name: 'Review submissions', exact: true }) },
-      { path: '/en/me', heading: 'Your Kinnso account', ready: () => page.getByRole('button', { name: 'Sign out', exact: true }) },
+      { path: '/en/me', heading: 'Synthetic accessibility operator', ready: () => page.getByRole('button', { name: 'Sign out', exact: true }) },
     ];
     // 640 x 450 CSS px is the content viewport equivalent of 1280 x 900 at 200% browser zoom.
     // deviceScaleFactor or pinch/pageScaleFactor would not test layout reflow and are not used.

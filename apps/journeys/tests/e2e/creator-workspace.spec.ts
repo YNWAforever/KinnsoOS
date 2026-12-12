@@ -10,41 +10,49 @@ let userId: string, email: string, password: string;
 test.beforeEach(async () => { userId = ''; email = `synthetic-new-studio-${randomUUID()}@example.test`; password = `Author!${randomUUID()}`; const result = await admin.auth.admin.createUser({ email, password, email_confirm: true }); expect(result.error).toBeNull(); userId = result.data.user!.id; });
 test.afterEach(async () => { if (userId) expect((await admin.auth.admin.deleteUser(userId)).error).toBeNull(); });
 
-async function completeManualOnboarding(page: Page) {
- const setup = page.getByRole('heading', { name: 'Set up your creator profile.', exact: true });
- if (await setup.isVisible()) {
-  await page.getByLabel('Display name', { exact: true }).fill('Synthetic Creator');
-  await page.getByLabel('Public handle', { exact: true }).fill('synthetic-' + randomUUID().slice(0, 8));
-  await page.getByLabel('Bio', { exact: true }).fill('Synthetic local save recovery author');
-  await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
- }
- const review = page.getByRole('button', { name: 'Review and publish creator profile', exact: true });
- if (await review.isVisible()) {
-  await review.click();
-  await page.getByLabel('I have reviewed this profile and confirm publication.', { exact: true }).check();
-  await page.getByRole('button', { name: 'Publish profile', exact: true }).click();
- }
- await expect(page.getByRole('link', { name: 'Create guide', exact: true })).toBeVisible();
-}
-async function confirmGuidePublication(page: Page) {
- await attestOriginalFixtureDraft(page);
- await page.getByLabel('I reviewed this content and have permission to use every included item.', { exact: true }).check();
- await page.getByRole('button', { name: 'Confirm publication now', exact: true }).click();
-}
-async function openNewDraft(page: Page) {
+async function completeManualOnboarding(page: Page, { publishProfile = false } = {}) {
  await page.goto('/en/sign-in?next=' + encodeURIComponent('/en/studio'));
  await page.getByLabel('Email', { exact: true }).fill(email);
  await page.getByLabel('Password', { exact: true }).fill(password);
  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
  await page.waitForURL('**/en/studio');
- await completeManualOnboarding(page);
- await page.goto('/en/studio/guides/new');
+ await expect(page.getByRole('heading', { name: 'Set up your creator profile.', exact: true })).toBeVisible();
+ await page.getByLabel('Display name', { exact: true }).fill('Synthetic Creator');
+ await page.getByLabel('Public handle', { exact: true }).fill('synthetic-' + randomUUID().slice(0, 8));
+ await page.getByLabel('Bio', { exact: true }).fill('Synthetic local save recovery author');
+ await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
+ const review = page.getByRole('button', { name: 'Review and publish creator profile', exact: true });
+ await expect(review).toBeVisible();
+ if (publishProfile) {
+  await review.click();
+  await page.getByLabel('I have reviewed this profile and confirm publication.', { exact: true }).check();
+  await page.getByRole('button', { name: 'Publish profile', exact: true }).click();
+  await expect(page.getByText('Your public creator profile is published. Guide drafts stay private until you publish a version.', { exact: true })).toBeVisible();
+ }
+ await expect(page.getByRole('link', { name: 'Create guide', exact: true })).toBeVisible();
+}
+
+async function confirmGuidePublication(page: Page) {
+ const review = page.getByRole('region', { name: 'Confirm complete content', exact: true });
+ await expect(review.getByRole('heading', { name: 'Confirm public publication', exact: true })).toBeVisible();
+ const confirm = review.getByRole('button', { name: 'Confirm publication now', exact: true });
+ await expect(confirm).toBeDisabled();
+ await attestOriginalFixtureDraft(page);
+ await review.getByLabel('I reviewed this content and have permission to use every included item.', { exact: true }).check();
+ await confirm.click();
+}
+
+async function openNewDraft(page: Page, options?: { publishProfile: boolean }) {
+ await completeManualOnboarding(page, options);
+ await page.getByRole('link', { name: 'Create guide', exact: true }).click();
+ await expect(page).toHaveURL('/en/studio/guides/new');
  await expect(page.getByTestId('creator-editor')).toBeVisible();
 }
 
-async function editableRoute(page:Page){
- await openNewDraft(page);const id=randomUUID();
- const payload={title:'Synthetic editable route',city:'Kyoto',summary:'Local isolated creator editor fixture',content:{days:[0,2].map(offset=>({offset,title:`Authored ${offset}`,stops:[{title:'Same stop',description:'First',placeId:null,startMinuteOfDay:0,durationMinutes:30},{title:'Same stop',description:'Second',placeId:null,startMinuteOfDay:1439,durationMinutes:20}]}))}};
+async function editableRoute(page: Page, { publishProfile = false, destinationSlug }: { publishProfile?: boolean; destinationSlug?: string } = {}) {
+ await completeManualOnboarding(page, { publishProfile });
+ const id = randomUUID();
+ const payload={title:'Synthetic editable route',city:'Kyoto',destinationSlug,summary:'Local isolated creator editor fixture',content:{days:[0,2].map(offset=>({offset,title:`Authored ${offset}`,stops:[{title:'Same stop',description:'First',placeId:null,startMinuteOfDay:0,durationMinutes:30},{title:'Same stop',description:'Second',placeId:null,startMinuteOfDay:1439,durationMinutes:20}]}))}};
  const result=await page.request.put('/api/creator/guides/'+id,{headers:{Origin:'http://127.0.0.1:3495'},data:{expectedRevision:0,requestId:randomUUID(),payload}});expect(result.ok()).toBe(true);
  await page.goto('/en/studio/guides/'+id+'/edit');await expect(page.getByLabel('Guide title',{exact:true})).toHaveValue(payload.title);return{id,payload};
 }
@@ -129,7 +137,7 @@ for (const item of ['day', 'stop'] as const) {
 }
 
 test('publication acknowledgement retains new draft edits and revision conflicts require explicit replacement',async({page})=>{
- const {id,payload}=await editableRoute(page);let release!:()=>void,committed!:()=>void;const held=new Promise<void>(r=>release=r),published=new Promise<void>(r=>committed=r);
+ const {id,payload}=await editableRoute(page, { publishProfile: true });let release!:()=>void,committed!:()=>void;const held=new Promise<void>(r=>release=r),published=new Promise<void>(r=>committed=r);
  await page.route('**/api/creator/guides/'+id+'/publish',async route=>{const response=await route.fetch();expect(response.ok()).toBe(true);committed();await held;await route.fulfill({response});});
  try{
   await page.getByRole('button',{name:'Publish structured version',exact:true}).click();await confirmGuidePublication(page);await published;
@@ -181,13 +189,13 @@ test('draft status distinguishes edited, saving and server-confirmed content', a
   const draft = (await result.json()).data;
   expect(draft.revision).toBe(2);
   expect(draft.payload.title).toBe('Edited local draft');
-  await page.getByLabel('Destination', { exact: true }).fill('Kyoto');
+  await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');
   await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft changes pending.');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
   await page.reload();
   await expect(page.getByLabel('Guide title', { exact: true })).toHaveValue('Edited local draft');
-  await expect(page.getByLabel('Destination', { exact: true })).toHaveValue('Kyoto');
+  await expect(page.getByRole('textbox', { name: 'Destination', exact: true })).toHaveValue('Kyoto');
  } finally { release(); }
 });
 
@@ -239,50 +247,77 @@ test('navigation waits for a held save acknowledgement and never reopens the edi
  } finally { release(); }
 });
 test('publication rejection remains visible through edits and autosave until publication succeeds', async ({ page }) => {
- const {id}=await editableRoute(page);let first=true;
- // Client completeness is not backend authority; preserve a server rejection through edits.
- await page.route('**/api/creator/guides/'+id+'/publish',route=>{if(!first)return route.continue();first=false;return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({ok:false,code:'INVALID',retryable:false})});});
- const publish = page.getByRole('button', { name: 'Publish structured version', exact: true });
- await expect(publish).toBeEnabled();
- const rejected = page.waitForResponse(r => r.url().endsWith('/publish') && r.request().method() === 'POST');
- await publish.click();
- await confirmGuidePublication(page);
- const response = await rejected;
- expect((await response.json()).code).toBe('INVALID');
- const error = page.getByText('Complete the authored route before publication. Your input is kept.', { exact: true });
- await expect(error).toBeVisible();
- await page.getByLabel('Summary', { exact: true }).fill('An unrelated summary edit cannot complete missing route stops.');
- await expect(error).toBeVisible();
- await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
- await expect(error).toBeVisible();
- await page.getByLabel('Destination', { exact: true }).fill('Kyoto');
- await page.getByLabel('Day title', { exact: true }).first().fill('An explicitly authored day');
- await page.getByLabel('Stop title', { exact: true }).first().fill('An explicitly authored square');
- await page.getByLabel('Public description', { exact: true }).first().fill('A description written by this local author');
- await expect(publish).toBeEnabled();
- await publish.click();
- await confirmGuidePublication(page);
- await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact: true })).toBeVisible();
- await expect(error).toHaveCount(0);
+ const destinationSlug = 'synthetic-walk-' + randomUUID();
+ const destination = await admin.from('destinations').insert({ slug: destinationSlug, name: 'Synthetic editor walk', status: 'published' });
+ expect(destination.error).toBeNull();
+ try {
+  const {id}=await editableRoute(page, { publishProfile: true, destinationSlug });
+  const walk = page.getByRole('combobox', { name: 'Destination', exact: true });
+  await expect(walk).toHaveValue(destinationSlug);
+  let first=true;
+  // Client completeness is not backend authority; preserve a server rejection through edits.
+  await page.route('**/api/creator/guides/'+id+'/publish',route=>{if(!first)return route.continue();first=false;return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({ok:false,code:'INVALID',retryable:false})});});
+  const publish = page.getByRole('button', { name: 'Publish structured version', exact: true });
+  await expect(publish).toBeEnabled();
+  const rejected = page.waitForResponse(r => r.url().endsWith('/publish') && r.request().method() === 'POST');
+  await publish.click();
+  await confirmGuidePublication(page);
+  const response = await rejected;
+  expect((await response.json()).code).toBe('INVALID');
+  const error = page.getByText('Complete the authored route before publication. Your input is kept.', { exact: true });
+  await expect(error).toBeVisible();
+  await page.getByLabel('Summary', { exact: true }).fill('An unrelated summary edit cannot complete missing route stops.');
+  await expect(error).toBeVisible();
+  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(error).toBeVisible();
+  await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');
+  await page.getByLabel('Day title', { exact: true }).first().fill('An explicitly authored day');
+  await page.getByLabel('Stop title', { exact: true }).first().fill('An explicitly authored square');
+  await page.getByLabel('Public description', { exact: true }).first().fill('A description written by this local author');
+  await expect(publish).toBeEnabled();
+  await publish.click();
+  await confirmGuidePublication(page);
+  await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact: true })).toBeVisible();
+  await expect(error).toHaveCount(0);
+  await expect(walk).toHaveValue(destinationSlug);
+  await page.reload();
+  await expect(walk).toHaveValue(destinationSlug);
+  await walk.selectOption('');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  const saved = await page.request.get('/api/creator/guides/' + id);
+  expect((await saved.json()).data.destinationSlug).toBeNull();
+ } finally {
+  expect((await admin.from('destinations').delete().eq('slug', destinationSlug)).error).toBeNull();
+ }
 });
 
 test('creator completes manual onboarding and authors, recovers, publishes and withdraws on Journeys itself', async ({ page }) => {
  test.setTimeout(120000);
- await page.goto('/en/sign-in?next=' + encodeURIComponent('/en/studio')); await page.getByLabel('Email', { exact: true }).fill(email); await page.getByLabel('Password', { exact: true }).fill(password); await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await page.waitForURL('**/en/studio');
- await completeManualOnboarding(page);
- await page.getByRole('link', { name: 'Create guide', exact: true }).click(); await expect(page.getByTestId('creator-editor')).toBeVisible();
- await page.getByLabel('Guide title', { exact: true }).fill('New site creator route'); await page.getByLabel('Destination', { exact: true }).fill('Kyoto'); await page.getByLabel('Summary', { exact: true }).fill('Structured route authored on the new site'); await page.getByLabel('Day title', { exact: true }).fill('New site authored day'); await page.getByLabel('Stop title', { exact: true }).fill('New site authored square'); await page.getByLabel('Public description', { exact: true }).fill('Public description of the authored stop');
+ await openNewDraft(page, { publishProfile: true });
+ await page.getByLabel('Guide title', { exact: true }).fill('New site creator route'); await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto'); await page.getByLabel('Summary', { exact: true }).fill('Structured route authored on the new site'); await page.getByLabel('Day title', { exact: true }).fill('New site authored day'); await page.getByLabel('Stop title', { exact: true }).fill('New site authored square'); await page.getByLabel('Public description', { exact: true }).fill('Public description of the authored stop');
  await page.waitForURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit/); await expect(page.getByRole('button', { name: 'Publish structured version', exact: true })).toBeEnabled();
  const guideId = page.url().split('/').at(-2)!; await page.reload(); await expect(page.getByLabel('Stop title', { exact: true })).toHaveValue('New site authored square');
- const endpoint = '**/api/creator/guides/' + guideId + '/publish'; let requestId: string | undefined;
- await page.route(endpoint, async route => { requestId = route.request().postDataJSON().requestId; await route.fetch(); await route.abort('failed'); });
+ const endpoint = '**/api/creator/guides/' + guideId + '/publish';
+ let originalCommand: { expectedRevision: number; requestId: string };
+ await page.route(endpoint, async route => {
+  originalCommand = route.request().postDataJSON();
+  expect((await route.fetch()).ok()).toBe(true);
+  await route.abort('failed');
+ });
  await page.getByRole('button', { name: 'Publish structured version', exact: true }).click(); await confirmGuidePublication(page); await expect(page.getByRole('button', { name: 'Retry same action', exact: true })).toBeVisible(); await expect(page.getByLabel('Stop title', { exact: true })).toHaveValue('New site authored square');
- await page.unroute(endpoint); const retry = page.waitForRequest(r => r.url().endsWith('/publish') && r.method() === 'POST'); await page.getByRole('button', { name: 'Retry same action', exact: true }).click(); expect((await retry).postDataJSON().requestId).toBe(requestId);
+ await page.unroute(endpoint); const retry = page.waitForRequest(r => r.url().endsWith('/publish') && r.method() === 'POST'); await page.getByRole('button', { name: 'Retry same action', exact: true }).click(); expect((await retry).postDataJSON()).toEqual(originalCommand!);
  await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact: true })).toBeVisible();
  const versions = await admin.from('guide_versions').select('version').eq('guide_id', guideId); expect(versions.data?.map(v => v.version)).toEqual([1]);
  await page.getByRole('link', { name: 'View published guide', exact: true }).click(); await expect(page.getByRole('heading', { name: 'New site authored square', exact: true })).toBeVisible();
  await page.goto('/en/studio/guides/' + guideId + '/edit'); await page.getByRole('button', { name: 'Withdraw adoption', exact: true }).click(); await expect(page.getByText('New adoptions withdrawn; traveller notes retained.', { exact: true })).toBeVisible();
  const withdrawn = await admin.from('guide_versions').select('withdrawn_at').eq('guide_id', guideId).single(); expect(withdrawn.data?.withdrawn_at).toBeTruthy();
+ await page.getByTestId('account-trigger').click();
+ await page.getByRole('dialog', { name: 'Your account', exact: true }).getByRole('button', { name: 'Sign out', exact: true }).click();
+ await expect(page).toHaveURL('/en');
+ await expect(page.getByRole('heading', { name: 'Travel with someone who knows the place.', exact: true })).toBeVisible();
+ await expect(page.getByRole('link', { name: 'Plan with Studio', exact: true })).toHaveAttribute('href', '/en/workroom/plan');
+ expect((await page.request.get('/api/creator/guides/' + guideId)).status()).toBe(401);
 });
 
 test('onboarding resumes actual job states and late AI suggestions never publish or replace manual edits', async ({ page }) => {
@@ -357,7 +392,7 @@ test('publication checklist guides an author to the missing field without submit
  const checklist=page.getByRole('region',{name:'Before publishing',exact:true});await expect(checklist).toBeVisible();
  await expect(page.getByRole('button',{name:'Publish structured version',exact:true})).toBeDisabled();
  await checklist.getByRole('link',{name:'Add a guide title',exact:true}).click();await expect(page.getByLabel('Guide title',{exact:true})).toBeFocused();
- await page.getByLabel('Guide title',{exact:true}).fill('Synthetic checklist route');await page.getByLabel('Destination',{exact:true}).fill('Kyoto');await page.getByLabel('Summary',{exact:true}).fill('Original synthetic isolated authoring test');await page.getByLabel('Stop title',{exact:true}).fill('Original authored stop');
+ await page.getByLabel('Guide title',{exact:true}).fill('Synthetic checklist route');await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');await page.getByLabel('Summary',{exact:true}).fill('Original synthetic isolated authoring test');await page.getByLabel('Stop title',{exact:true}).fill('Original authored stop');
  await expect(checklist.getByRole('link')).toHaveCount(0);
  await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');await expect(page.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
 });

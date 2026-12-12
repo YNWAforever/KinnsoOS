@@ -1,3 +1,4 @@
+import {signOutFromAccount} from './helpers/account-sign-out';
 import {readFileSync} from 'node:fs';
 import {test,expect,type Page} from '@playwright/test';import {loadEnvFile} from 'node:process';import {randomUUID} from 'node:crypto';import {createClient} from '@supabase/supabase-js';import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 loadEnvFile('.env.test');verifyTestTarget();const admin=createClient(process.env.SUPABASE_URL!,process.env.SUPABASE_SERVICE_ROLE_KEY!);const ids:string[]=[];
@@ -72,10 +73,10 @@ test('late trip creation acknowledgement cannot navigate an invalidated account 
  try{
   await page.getByLabel('Trip title',{exact:true}).fill('Synthetic creation before local sign out');await page.getByRole('button',{name:'Create trip',exact:true}).click();await held.persisted;
   expect((await a.client.rpc('get_trip_snapshot',{p_trip_id:held.id()})).data.id).toBe(held.id());
-  account=await page.context().newPage();await account.goto('/en/me');await account.getByRole('button',{name:'Sign out',exact:true}).click();await account.waitForURL('**/en/sign-in');
-  await expect(page.getByRole('link',{name:'Sign in',exact:true})).toBeVisible();await expect(page.getByLabel('Trip title',{exact:true})).toHaveCount(0);
+  account=await page.context().newPage();await signOutFromAccount(account);
+  await expect(page.getByRole('main').getByRole('link',{name:'Sign in',exact:true})).toBeVisible();await expect(page.getByLabel('Trip title',{exact:true})).toHaveCount(0);
   await settleReply(page,held,'/api/trips','POST');
-  await expect(page).toHaveURL(/\/en\/trips$/);await expect(page.getByRole('link',{name:'Sign in',exact:true})).toHaveAttribute('href','/en/sign-in?next=%2Fen%2Ftrips');
+  await expect(page).toHaveURL(/\/en\/trips$/);await expect(page.getByRole('main').getByRole('link',{name:'Sign in',exact:true})).toHaveAttribute('href','/en/sign-in?next=%2Fen%2Ftrips');
   expect((await page.request.get('/api/trips/'+held.id())).status()).toBe(401);
  }finally{held.release();await account?.close()}
 });
@@ -92,7 +93,7 @@ test('late trip pagination cannot append the previous account trips',async({page
  try{
   await page.getByRole('button',{name:'More trips',exact:true}).click();await held.persisted;
   expect(held.items().some(item=>item.title.startsWith(marker))).toBe(true);
-  account=await page.context().newPage();await account.goto('/en/me');await account.getByRole('button',{name:'Sign out',exact:true}).click();await account.waitForURL('**/en/sign-in');
+  account=await page.context().newPage();await signOutFromAccount(account);
   await account.goto('/en/sign-in?next='+encodeURIComponent('/en/trips'));await signIn(account,current);await account.waitForURL('**/en/trips');
   await expect(account.getByRole('link',{name:other.title,exact:true})).toBeVisible();
   await page.bringToFront();await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
@@ -174,7 +175,7 @@ test('guide picker late page cannot append the previous account options',async({
  const held=await holdTripReply(page,'**/api/trips?after=*','GET');let account:Page|null=null;
  try{
   await more.click();await held.persisted;expect(held.items()).toHaveLength(2);expect(held.items().every(item=>item.title.startsWith(marker))).toBe(true);
-  account=await page.context().newPage();await account.goto('/en/me');await account.getByRole('button',{name:'Sign out',exact:true}).click();await account.waitForURL('**/en/sign-in');await account.goto('/en/sign-in?next='+encodeURIComponent('/en/g/'+guideId));await signIn(account,current);await account.waitForURL('**/en/g/'+guideId);await expect(account.getByLabel('Apply to a trip',{exact:true}).locator('option[value="'+other.id+'"]')).toHaveCount(1);
+  account=await page.context().newPage();await signOutFromAccount(account);await account.goto('/en/sign-in?next='+encodeURIComponent('/en/g/'+guideId));await signIn(account,current);await account.waitForURL('**/en/g/'+guideId);await expect(account.getByLabel('Apply to a trip',{exact:true}).locator('option[value="'+other.id+'"]')).toHaveCount(1);
   await page.bringToFront();await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await expect(picker.locator('option[value="'+other.id+'"]')).toHaveCount(1);expect((await (await page.request.get('/api/session')).json()).data.id).toBe(current.id);
   await settleReply(page,held,'/api/trips','GET');await expect(picker.locator('option')).toHaveCount(2);await expect(picker).toHaveValue('');await expect(more).toHaveCount(0);await expect(picker).not.toContainText(marker);expect((await page.request.get('/api/trips/'+held.items()[0].id)).status()).toBe(404);
  }finally{held.release();await account?.close()}
@@ -212,7 +213,7 @@ test('bookmark pagination crosses100 tied timestamps and older guide remains sav
  const cursor=pages[0].nextCursor as {createdAt:string;guideId:string},cursorQuery='?before='+encodeURIComponent(cursor.createdAt)+'&beforeGuide='+cursor.guideId;
  for(const query of ['?before=bad&beforeGuide='+rows[0].id,'?before='+encodeURIComponent(cursor.createdAt),'?guideId=bad',cursorQuery+'&guideId='+rows[0].id,'?before='+encodeURIComponent(cursor.createdAt+',traveler_user_id.neq.null')+'&beforeGuide='+rows[0].id])expect((await page.request.get('/api/bookmarks'+query)).status()).toBe(400);
  await page.goto('/en/g/'+rows[102].id);await expect(page.getByRole('button',{name:'Remove bookmark',exact:true})).toBeVisible();await page.getByRole('button',{name:'Remove bookmark',exact:true}).click();await expect(page.getByRole('button',{name:'Bookmark guide',exact:true})).toBeVisible();expect((await owner.client.from('guide_saves').select('id').eq('guide_id',rows[102].id)).data).toHaveLength(0);expect((await owner.client.from('trips').select('id')).data).toHaveLength(0);
- await page.goto('/en/saved');await expect(page.locator('.k-page li a')).toHaveCount(100);await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await expect(page.locator('.k-page li a')).toHaveCount(102);await page.goto('/en/me');await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.waitForURL('**/en/sign-in');await openBookmarks(page,b);await expect(page.getByText('No bookmarks yet.',{exact:true})).toBeVisible();expect((await page.request.get('/api/bookmarks'+cursorQuery)).status()).toBe(200);expect((await (await page.request.get('/api/bookmarks?guideId='+rows[0].id)).json()).data).toHaveLength(0);
+ await page.goto('/en/saved');await expect(page.locator('.k-page li a')).toHaveCount(100);await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await expect(page.locator('.k-page li a')).toHaveCount(102);await signOutFromAccount(page);await openBookmarks(page,b);await expect(page.getByText('No bookmarks yet.',{exact:true})).toBeVisible();expect((await page.request.get('/api/bookmarks'+cursorQuery)).status()).toBe(200);expect((await (await page.request.get('/api/bookmarks?guideId='+rows[0].id)).json()).data).toHaveLength(0);
 });
 test('bookmark pagination and initial load retry preserve persisted rows',async({page})=>{
  const owner=await actor(),rows=await pagedBookmarks(owner);let first=true;await page.route('**/api/bookmarks',route=>{if(first){first=false;return route.abort()}return route.continue()});await openBookmarks(page,owner);await expect(page.locator('.k-page').getByRole('alert')).toContainText('Bookmarks could not be loaded');await page.getByRole('button',{name:'Retry bookmarks',exact:true}).click();await expect(page.locator('.k-page li a')).toHaveCount(100);
@@ -221,7 +222,7 @@ test('bookmark pagination and initial load retry preserve persisted rows',async(
 test('bookmark pagination late page cannot append the previous account bookmarks',async({page})=>{
  const previous=await actor(),current=await actor(),rows=await pagedBookmarks(previous),other=await pagedBookmarks(current,1);await openBookmarks(page,previous);await expect(page.locator('.k-page li a')).toHaveCount(100);
  let release!:()=>void,persisted!:()=>void,delivered!:()=>void;const held=new Promise<void>(resolve=>{release=resolve}),ready=new Promise<void>(resolve=>{persisted=resolve}),delivery=new Promise<void>(resolve=>{delivered=resolve});await page.route('**/api/bookmarks?before=*',async route=>{const response=await route.fetch();expect(response.ok()).toBe(true);expect((await response.json()).data.map((row:{guide_id:string})=>row.guide_id)).toEqual(rows.slice(100).map(row=>row.id));persisted();await held;await route.fulfill({response});delivered()});let account:Page|null=null;
- try{await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await ready;account=await page.context().newPage();await account.goto('/en/me');await account.getByRole('button',{name:'Sign out',exact:true}).click();await account.waitForURL('**/en/sign-in');await openBookmarks(account,current);await expect(account.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await expect(page.getByRole('link',{name:rows[0].title,exact:true})).toHaveCount(0);release();await delivery;await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));await expect(page.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();for(const row of rows.slice(100))await expect(page.getByRole('link',{name:row.title,exact:true})).toHaveCount(0)}finally{release();await account?.close()}
+ try{await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await ready;account=await page.context().newPage();await signOutFromAccount(account);await openBookmarks(account,current);await expect(account.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await expect(page.getByRole('link',{name:rows[0].title,exact:true})).toHaveCount(0);release();await delivery;await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));await expect(page.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();for(const row of rows.slice(100))await expect(page.getByRole('link',{name:row.title,exact:true})).toHaveCount(0)}finally{release();await account?.close()}
 });
 for(const locale of ['en','zh-HK'])test('guide original text and unknown metadata '+locale,async({page})=>{
  await page.goto('/'+locale+'/g/'+summaryId);
@@ -309,7 +310,7 @@ for(const scenario of ['unsaved','pending-save'])test(`device repair retains ${s
  }
  await notes.fill(note);let account:Page|null=null;
  try{
-  account=await page.context().newPage();await account.goto('/en/me');await account.getByRole('button',{name:'Sign out',exact:true}).click();await account.waitForURL('**/en/sign-in');
+  account=await page.context().newPage();await signOutFromAccount(account);
   await expect(page.getByLabel('Trip title',{exact:true})).toHaveCount(0);await expect(notes).toHaveCount(0);await expect(page.getByRole('button',{name:'Confirm import to this account',exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Continue editing this device draft',exact:true})).toBeVisible();await page.getByRole('button',{name:'Continue editing this device draft',exact:true}).click();await expect(notes).toHaveValue(note);
   if(scenario==='pending-save'){await page.evaluate(()=>{const state=(window as any).deviceSaveHold;state.release();state.restore()});await expect(page.getByTestId('guest-save-state')).toContainText('Account changed. Device edits are kept in this tab; review them before saving again.');await expect(notes).toHaveValue(note)}

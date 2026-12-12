@@ -20,7 +20,7 @@ for(const example of examples)test('explicit demo locale keeps route and query '
  const language=page.locator('.k-language');
  // Removing the explicit-demo segment sends these sample routes to account services.
  await expect(language).toHaveAttribute('href','/'+other+'/demo/'+path+query);
- await language.focus();await page.keyboard.press('Enter');
+ await language.press('Enter');
  await expect(page).toHaveURL('/'+other+'/demo/'+path+query);
  await expect(page.locator('.k-mode')).toContainText(other==='en'?'Demo — sample data, saved on this device':'示範 — 樣本資料，儲存於此裝置');
  await expect(page.locator('html')).toHaveAttribute('lang',other);

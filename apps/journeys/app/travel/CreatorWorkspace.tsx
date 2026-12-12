@@ -226,8 +226,38 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   }
   return () => { lifetime.current++; };
  }, []);
- function accept(d: GuideDraft,replace=true) { setStudio(d.studio??null); const p = identifyDraftStops({ ...d.payload, content: d.payload.content ?? emptyDraft().content }, d.walkStopIds); saved.current = JSON.stringify(p); head.current = d.revision; if(replace){const next=editorState(p,()=>crypto.randomUUID());currentEditor.current=next;setEditor(next);setUndo(null);} setRevision(d.revision); setVersion(d.publishedVersion); setGuideStatus(d.status); setLoaded(true); setConflict(d.sourceChanged); return p; }
- function acceptAck(d:GuideDraft,commandEdit:number){const latest=editRevision.current===commandEdit;const payload=accept(d,false);if(latest){const next={...currentEditor.current,payload};currentEditor.current=next;setEditor(next);}return latest;}
+ function accept(d: GuideDraft, replace = true, unchangedDestination?: string) {
+  setStudio(d.studio ?? null);
+  // Reads and saves return the walk intent beside the authored content. Publishing
+  // and unpublishing do not change it or include it in their draft receipts.
+  const destinationSlug = d.destinationSlug === undefined
+   ? d.payload.destinationSlug ?? unchangedDestination
+   : d.destinationSlug;
+  const payload = identifyDraftStops({
+   ...d.payload, destinationSlug: destinationSlug ?? undefined, content: d.payload.content ?? emptyDraft().content,
+  }, d.walkStopIds);
+  saved.current = JSON.stringify(payload);
+  head.current = d.revision;
+  if (replace) {
+   const next = editorState(payload, () => crypto.randomUUID());
+   currentEditor.current = next;
+   setEditor(next);
+   setUndo(null);
+  }
+  setRevision(d.revision); setVersion(d.publishedVersion); setGuideStatus(d.status);
+  setLoaded(true); setConflict(d.sourceChanged);
+  return payload;
+ }
+ function acceptAck(d: GuideDraft, commandEdit: number, unchangedDestination?: string) {
+  const latest = editRevision.current === commandEdit;
+  const payload = accept(d, false, unchangedDestination);
+  if (latest) {
+   const next = { ...currentEditor.current, payload };
+   currentEditor.current = next;
+   setEditor(next);
+  }
+  return latest;
+ }
  useEffect(() => {
   if (isNew) { setId(crypto.randomUUID()); return; }
   let active = true; creators.get(path.split('/')[2]).then(r => { if (!active) return; if (r.ok) accept(r.data); else setMessage(r.code === 'NOT_FOUND' ? t('Guide not found.', '找不到攻略。') : t('Could not load the draft. Refresh to retry.', '未能載入草稿，請重新整理。')); });
@@ -280,8 +310,8 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   intent.current = null; setPending(false);setConfirmation(null);setConfirmed(false);
   setActionError(previous => previous?.action === command.action ? null : previous);
   if (command.action === 'save') { const draft=r.data as GuideDraft; const latest=acceptAck(draft,command.editRevision); setMessage(latest?t('Draft saved.', '草稿已保存。'):t('Earlier edits saved; newer changes pending.','較早修改已保存，新修改仍待保存。')); if (latest) canonicalizeSavedGuide(); return latest&&!draft.sourceChanged; }
-  if (command.action === 'publish') { const result = r.data as { draft: GuideDraft }; const latest=acceptAck(result.draft,command.editRevision); setMessage(latest?t('Version published. Existing traveller copies stay unchanged.', '版本已發布，既有旅人行程保留原樣。'):t('Saved version published; your newer draft edits are kept.','已保存版本已發布，較新的草稿修改仍保留。')); }
-  if (command.action === 'unpublish') { const result = r.data as { draft: GuideDraft; publishedVersion: number; changed: boolean }; const latest=acceptAck(result.draft,command.editRevision); setMessage(latest ? result.changed ? t('Guide unpublished. Existing reader copies keep their private notes; versions and edit history are preserved.', '攻略已下架。既有旅人副本保留私人筆記；版本及編輯紀錄仍然保留。') : t('This guide is already private.', '此攻略已是私人狀態。') : t('Guide unpublished; newer draft edits are kept.', '攻略已下架，較新的草稿修改仍保留。')); }
+  if (command.action === 'publish') { const result = r.data as { draft: GuideDraft }; const latest=acceptAck(result.draft,command.editRevision,command.payload.destinationSlug); setMessage(latest?t('Version published. Existing traveller copies stay unchanged.', '版本已發布，既有旅人行程保留原樣。'):t('Saved version published; your newer draft edits are kept.','已保存版本已發布，較新的草稿修改仍保留。')); }
+  if (command.action === 'unpublish') { const result = r.data as { draft: GuideDraft; publishedVersion: number; changed: boolean }; const latest=acceptAck(result.draft,command.editRevision,command.payload.destinationSlug); setMessage(latest ? result.changed ? t('Guide unpublished. Existing reader copies keep their private notes; versions and edit history are preserved.', '攻略已下架。既有旅人副本保留私人筆記；版本及編輯紀錄仍然保留。') : t('This guide is already private.', '此攻略已是私人狀態。') : t('Guide unpublished; newer draft edits are kept.', '攻略已下架，較新的草稿修改仍保留。')); }
    if (command.action === 'discard') { setDiscarded(true); setMessage(t('Draft discarded.', '草稿已刪除。')); }
    if (command.action === 'withdraw') setMessage(t('New adoptions withdrawn; traveller notes retained.', '已撤回新套用，旅人筆記保留。'));
   return false;
