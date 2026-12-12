@@ -27,3 +27,12 @@ test('both file and inbox reject untrusted changes and oversized Studio text wit
   const stops = Array(10).fill({name:'🌸'.repeat(120),note:'🌸'.repeat(360)});
   assert.throws(() => previewDraft({...draft, stops}, 'en'), /preview_too_long/);
 });
+
+test('an oversized receipt remains readable in full and cannot enter Studio', () => {
+  const stops = Array.from({length:10}, (_, i) => ({name:'🌸'.repeat(120),note:'🌸'.repeat(350)+'End '+i}));
+  const draft = {...exampleDraft('en'), stops};
+  const receipt = previewDraft(draft, 'en', 'inbox');
+  assert.ok(receipt.text.length > 8000 && receipt.text.endsWith('End 9'));
+  assert.equal(receipt.tooLong, true);
+  assert.throws(() => previewDraft({...draft, extra:true}, 'en', 'inbox'));
+});

@@ -1,6 +1,6 @@
 'use client';
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Icon} from '../../travel/ui';
 import {Copy, Review, message, type ReviewProps} from './Review';
 import {previewDraft, translate, type Owner, type Preview} from './preview';
@@ -42,6 +42,16 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
   const [selected, setSelected] = useState<{id:string; preview:Preview} | null>(null);
   const [expires, setExpires] = useState('');
   const secret = useRef('');
+  const [manual, setManual] = useState<'off' | 'offer' | 'visible'>('off');
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (manual !== 'visible' || !field.current) return;
+    const input = field.current;
+    input.value = secret.current;
+    input.focus();
+    input.select();
+    return () => { input.value = ''; };
+  }, [manual]);
   const generation = useRef(0);
   const keyVersion = useRef(0);
   const endpoint = origin + '/mcp/inbox';
@@ -51,6 +61,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
   const hideKey = useCallback(() => {
     keyVersion.current++;
     secret.current = '';
+    setManual('off');
     setExpires('');
   }, []);
 
@@ -96,6 +107,8 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
 
   async function act(action: Action) {
     if (busy || (action.action === 'connect' && !canCreate)) return;
+    // Unmount the review before the delete can yield to a pending Studio check.
+    if (action.action === 'discard' && selected?.id === action.id) setSelected(null);
     const version = ++generation.current;
     setBusy(true);
     setError('');
@@ -136,15 +149,35 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
 
   async function copyKey() {
     const version = keyVersion.current;
+    if (busy || !secret.current || document.hidden) return;
+    setError('');
+    setBusy(true);
     try {
-      if (!await verify(kind === 'guide') || version !== keyVersion.current || !secret.current) return;
-      await navigator.clipboard.writeText(secret.current);
+      if (manual === 'offer') {
+        if (await verify(kind === 'guide') && version === keyVersion.current) setManual('visible');
+        return;
+      }
+      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+        setManual('offer');
+        return;
+      }
+      // WebKit needs write() in the click. Only release the data after the session check.
+      const content = verify(kind === 'guide').then(ok => {
+        if (!ok || version !== keyVersion.current || document.hidden || !secret.current) throw Error('session');
+        return new Blob([secret.current], {type:'text/plain'});
+      });
+      // A denied clipboard may reject before the browser consumes its representation.
+      void content.catch(() => {});
+      await navigator.clipboard.write([new ClipboardItem({'text/plain':content})]);
+      if (version !== keyVersion.current) return;
       hideKey();
       setNotice(t('Key copied and hidden. Paste it only in the secure Bearer token field.',
         '已複製並隱藏金鑰。請只貼在安全的 Bearer 權杖欄位。'));
     } catch {
-      setError(t('Unable to copy. Check your session and clipboard permissions.','未能複製。請檢查登入狀態及剪貼簿權限。'));
-    }
+      if (version !== keyVersion.current) return;
+      if (manual === 'offer') setError(message(Error('session'), locale));
+      else setManual('offer');
+    } finally { setBusy(false); }
   }
 
   async function review(item: Receipt) {
@@ -153,7 +186,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
     setError('');
     setBusy(true);
     try {
-      const preview = previewDraft(item.draft, locale);
+      const preview = previewDraft(item.draft, locale, 'inbox');
       if (!await verify(preview.templateId === 'C1') || version !== generation.current) return;
       setSelected({id:item.id,preview});
     } catch (reason) {
@@ -216,8 +249,15 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
           {expires ? <div className={styles.review}>
             <p role="status">{t('Key ready. Expires ','金鑰已建立，失效時間為 ')}{date(expires)}</p>
             <p>{t('Copy once before leaving this tab. The key will be hidden when you switch tabs.','請在離開分頁前複製一次。切換分頁後，金鑰會隱藏。')}</p>
+            {manual === 'offer' && <p role="status">{t('Automatic copy is unavailable. Show the key only on a private screen.',
+              '未能自動複製。請確保只有你能看到螢幕才顯示金鑰。')}</p>}
+            {manual === 'visible' && <label>{t('Delivery key · copy the selected text, then hide the key','投遞金鑰 · 請複製已選取的文字，然後隱藏金鑰')}
+              <input ref={field} readOnly autoComplete="off" spellCheck={false} data-testid="agent-manual-key"
+                onFocus={e=>e.currentTarget.select()} onClick={e=>e.currentTarget.select()}/>
+            </label>}
             <div className={styles.row}>
-              <button className={styles.primary} data-testid="agent-copy-key" disabled={busy} onClick={copyKey}>{t('Copy delivery key','複製投遞金鑰')}</button>
+              {manual !== 'visible' && <button className={styles.primary} data-testid={manual === 'offer' ? 'agent-show-key' : 'agent-copy-key'}
+                disabled={busy} onClick={copyKey}>{manual === 'offer' ? t('Show key for manual copy','顯示金鑰以手動複製') : t('Copy delivery key','複製投遞金鑰')}</button>}
               <button className={styles.link} onClick={hideKey}>{t('Hide key','隱藏金鑰')}</button>
             </div>
           </div> : <>

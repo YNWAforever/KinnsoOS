@@ -15,57 +15,63 @@ type Props = {locale: Locale; origin: string; owner: Owner | null};
 export function ConnectAI({locale, origin, owner}: Props) {
   const t = translate(locale);
   const [expired, setExpired] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [session, setSession] = useState<'ready' | 'checking' | 'retry'>('ready');
+  const revision = useRef(0);
   const active = useRef(false);
-  const expire = useCallback(() => {
+  const invalidate = useCallback(() => {
     active.current = false;
-    setExpired(true);
-    setChecking(false);
+    revision.current++;
   }, []);
+  const expire = useCallback(() => {
+    invalidate();
+    setExpired(true);
+    setSession('ready');
+  }, [invalidate]);
   const verify = useCallback(async (creator: boolean) => {
     if (!owner || !active.current || document.hidden) return false;
+    const version = revision.current;
     const response = await fetch('/api/session', {cache:'no-store', redirect:'error'}).catch(() => null);
-    if (!response) throw Error('session');
-    if (response.status === 401) expire();
-    if (!response.ok) throw Error('session');
-    const result = await response.json();
-    if (!result.ok || result.data?.id !== owner.id) {
+    const result = response?.ok ? await response.json().catch(() => null) : null;
+    if (version !== revision.current || !active.current || document.hidden) return false;
+    if (response?.status === 401 || (result?.ok && (result.data === null ||
+        (typeof result.data?.id === 'string' && result.data.id !== owner.id)))) {
       expire();
       return false;
     }
+    if (!result?.ok || result.data?.id !== owner.id) throw Error('session');
     if (creator && !result.data.roles?.includes('creator')) throw Error('creator');
-    return active.current && !document.hidden;
+    return true;
   }, [owner, expire]);
+
+  const revalidate = useCallback(async () => {
+    const version = ++revision.current;
+    setSession('checking');
+    if (document.hidden) return;
+    try {
+      if (await verify(false) && version === revision.current) setSession('ready');
+    } catch {
+      if (version === revision.current) setSession('retry');
+    }
+  }, [verify]);
 
   useEffect(() => {
     if (!owner || expired) return;
     active.current = true;
     const unsubscribe = subscribeAccountInvalidation(next => { if (next !== owner.id) expire(); });
-    let revision = 0;
-    function visibility() {
-      const version = ++revision;
-      setChecking(true);
-      if (!document.hidden) {
-        void verify(false).then(ok => {
-          if (version === revision && ok) setChecking(false);
-        }).catch(() => { if (version === revision) expire(); });
-      }
-    }
-    document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('pageshow', visibility);
+    document.addEventListener('visibilitychange', revalidate);
+    window.addEventListener('pageshow', revalidate);
     return () => {
-      active.current = false;
-      revision++;
+      invalidate();
       unsubscribe();
-      document.removeEventListener('visibilitychange', visibility);
-      window.removeEventListener('pageshow', visibility);
+      document.removeEventListener('visibilitychange', revalidate);
+      window.removeEventListener('pageshow', revalidate);
     };
-  }, [owner, expired, verify, expire]);
+  }, [owner, expired, revalidate, expire, invalidate]);
 
   const account = expired ? null : owner;
   const signIn = '/' + locale + '/sign-in?next=' + encodeURIComponent('/' + locale + '/connect-ai');
   const other = locale === 'en' ? 'zh-HK' : 'en';
-  const review = {locale, owner:account, verify};
+  const review = {locale, owner:account, verify, locked:session !== 'ready'};
   return <div className={styles.page} lang={locale}>
     <header className={styles.bar}>
       <div className={styles.wrap}>
@@ -87,13 +93,19 @@ export function ConnectAI({locale, origin, owner}: Props) {
       </div>
       {expired && <p role="alert">{t('Your session ended or your account changed. Sign in again to continue.',
         '登入已逾時或帳戶已更改。請重新登入以繼續。')}</p>}
-      {checking && <p role="status">{t('Checking your account…','正在核對帳戶…')}</p>}
-      <div key={account?.id ?? 'guest'} hidden={checking}>
+      {session === 'checking' && <p role="status">{t('Checking your account…','正在核對帳戶…')}</p>}
+      {session === 'retry' && <div className={styles.row}>
+        <p role="alert">{t('Could not verify your account. You can still preview a local draft.','未能核對帳戶。你仍可在此分頁預覽草稿。')}</p>
+        <button className={styles.secondary} data-testid="agent-retry-session" onClick={revalidate}>
+          {t('Retry verification','重新核對帳戶')}
+        </button>
+      </div>}
+      <div key={account?.id ?? 'guest'}>
         <div className={styles.columns}>
           <Setup origin={origin} locale={locale}/>
           <ImportDraft {...review} signIn={signIn}/>
         </div>
-        {account ? <Delivery {...review} owner={account} origin={origin} expire={expire}/> :
+        {account ? session === 'ready' && <Delivery {...review} owner={account} origin={origin} expire={expire}/> :
           <section className={styles.banner}>
             <div><h2><Icon name="lock"/>{t('Private draft inbox','私人草稿收件箱')}</h2>
               <p>{t('Sign in to review deliveries or give a compatible assistant a personal, write-only key for one draft type. It expires in 24 hours.',
@@ -156,6 +168,8 @@ function ImportDraft({signIn, ...review}: ReviewProps & {signIn:string}) {
       const draft = parseImport(raw);
       if (draft.kind === 'guide') {
         if (!owner?.creator) throw Error('creator');
+        setJson(raw);
+        if (review.locked) throw Error('session');
         if (!await verify(true)) return;
       }
       if (version !== revision.current) return;

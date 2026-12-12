@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
-import {chromium, expect} from '@playwright/test';
+import {chromium, webkit, expect} from '@playwright/test';
 
 const app = fileURLToPath(new URL('../../', import.meta.url));
 const actor = {id:'11111111-1111-4111-8111-111111111111', name:'Alex', creator:true};
@@ -55,7 +55,9 @@ async function fixture(t, locale, owner = actor, home = false) {
     }}],
   });
   const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-  const browser = await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
+  const browser = process.env.KINNSO_TEST_WEBKIT
+    ? await webkit.launch({headless:true, executablePath:process.env.KINNSO_TEST_WEBKIT})
+    : await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:320,height:720},reducedMotion:'reduce'});
   page.setDefaultTimeout(4000);
@@ -72,6 +74,7 @@ async function fixture(t, locale, owner = actor, home = false) {
     if(url.pathname==='/api/session') {
       const current=state.owner;
       await state.sessionPause;
+      if (state.offline) return route.abort();
       return ok(current && {id:current.id,roles:current.creator?['creator']:[]});
     }
     if(url.pathname!=='/api/agent-connections' || url.search || request.headers()['x-kinnso-intent-actor']!==actor.id) {
@@ -83,7 +86,7 @@ async function fixture(t, locale, owner = actor, home = false) {
     if(request.method()==='GET') return ok({actorId:actor.id,enabled:state.enabled,connections:state.connections,drafts:state.drafts});
     const body=request.postDataJSON();
     state.writes.push(body);
-    if(body.action==='discard') state.drafts=[];
+    if(body.action==='discard') { await state.deletePause; state.drafts=[]; }
     if(body.action==='revoke') state.connections=[{...connection,revokedAt:'2026-01-02'}];
     if(body.action==='connect') {
       await state.pause;
@@ -254,4 +257,162 @@ test('an active creator can review a guide in Chinese and open C1',async t=>{
   await id('handoff').click();
   await expect(page.getByTestId('intake')).toHaveText(preview);
   assert.equal(page.url(),'https://kinnso.test/zh-HK/workroom?template=C1');
+});
+
+test('tab return keeps local import available offline, retries privately and clears on confirmed loss',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await id('receipt').waitFor();
+  await id('json').fill(JSON.stringify(draft));
+  await id('import').click();
+  await id('confirm').check();
+  const session=Promise.withResolvers();
+  state.sessionPause=session.promise;
+  state.offline=true;
+  const pending=page.waitForRequest('**/api/session');
+  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+  await pending;
+  try {
+    await expect(id('receipt')).toBeHidden();
+    assert.ok(await id('json').isVisible());
+    await expect(page.getByRole('button',{name:'Copy URL'})).toBeVisible();
+    await expect(id('handoff')).toBeDisabled();
+  } finally { session.resolve(); }
+  await id('retry-session').waitFor();
+  await expect(id('json')).toHaveValue(JSON.stringify(draft));
+  await expect(id('receipt')).toBeHidden();
+  await id('example').click();
+  await expect(id('preview')).toContainText('Raohe');
+  await expect(id('handoff')).toBeDisabled();
+  state.offline=false;
+  await id('retry-session').click();
+  await expect(id('receipt')).toBeVisible();
+  await expect(id('preview')).toContainText('Raohe');
+  state.owner=null;
+  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+  await expect(id('json')).toHaveValue('');
+  await expect(id('preview')).toHaveCount(0);
+  await expect(page.locator('header a[href*="sign-in"]')).toBeVisible();
+  assert.deepEqual(state.writes,[]);
+});
+
+async function issueKey(id) {
+  await id('label').fill('Planner');
+  await id('consent').check();
+  await id('create').click();
+  await expect(id('copy-key')).toBeEnabled();
+}
+
+// No system clipboard access. Only a write started inside the click is accepted.
+// Resolve the real ClipboardItem representation and retain only a boolean match.
+async function activationClipboard(page) {
+  await page.evaluate(()=>{
+    let activated=false;
+    document.addEventListener('click',()=>{activated=true;},true);
+    document.addEventListener('click',()=>{activated=false;});
+    window.copyResult='idle';
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      async write([item]) {
+        if (!activated) throw Error('lost activation');
+        window.copyResult='pending';
+        try {
+          const blob=await item.getType('text/plain');
+          window.copyResult=(await blob.text())==='kp1_'+'x'.repeat(43)?'matched':'wrong';
+        } catch {
+          window.copyResult='blocked';
+          throw Error('blocked');
+        }
+      },
+      async writeText(){throw Error('expected verified deferred data');},
+    }});
+  });
+}
+
+test('key copy starts on activation and waits for verification before supplying the key',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await activationClipboard(page);
+  await issueKey(id);
+  const session=Promise.withResolvers();
+  state.sessionPause=session.promise;
+  try {
+    await id('copy-key').click();
+    assert.equal(await page.evaluate(()=>window.copyResult),'pending');
+  } finally { session.resolve(); }
+  await expect.poll(()=>page.evaluate(()=>window.copyResult)).toBe('matched');
+  await expect(id('copy-key')).toHaveCount(0);
+});
+
+test('key copy cannot resolve an outstanding write after invalidation',async t=>{
+  const {page,id,state}=await fixture(t,'zh-HK');
+  await activationClipboard(page);
+  await issueKey(id);
+  const session=Promise.withResolvers();
+  state.sessionPause=session.promise;
+  try {
+    const pending=page.waitForRequest('**/api/session');
+    await id('copy-key').click();
+    await pending;
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('kinnso:account-invalidated',{detail:{ownerId:'other'}})));
+  } finally { session.resolve(); }
+  await expect.poll(()=>page.evaluate(()=>window.copyResult),{timeout:1500}).toBe('blocked');
+  await expect(id('manual-key')).toHaveCount(0);
+});
+
+test('manual key copy verifies identity, supports selection and hides on background',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await issueKey(id);
+  await id('copy-key').click();
+  await expect(id('show-key')).toBeVisible({timeout:1500});
+  await id('show-key').click();
+  assert.ok(await id('manual-key').evaluate(el=>el.readOnly && el.value==='kp1_'+'x'.repeat(43) &&
+    el.selectionStart===0 && el.selectionEnd===el.value.length));
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await expect(id('manual-key')).toHaveCount(0);
+  await issueKey(id);
+  await id('copy-key').click();
+  state.owner={...actor,id:'other'};
+  await id('show-key').click();
+  await expect(page.locator('header a[href*="sign-in"]')).toBeVisible();
+  await expect(id('manual-key')).toHaveCount(0);
+});
+
+test('confirmed discard cancels a pending handoff before a delayed delete returns',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await id('review').click();
+  await id('confirm').check();
+  const session=Promise.withResolvers(), deletion=Promise.withResolvers();
+  state.sessionPause=session.promise;
+  state.deletePause=deletion.promise;
+  try {
+    const pending=page.waitForRequest('**/api/session');
+    await id('handoff').click();
+    await pending;
+    await id('discard').click();
+    const deleting=page.waitForRequest('**/api/agent-connections');
+    await id('discard-confirm').click();
+    await deleting;
+    const returned=page.waitForResponse('**/api/session');
+    session.resolve();
+    await returned;
+    await expect(id('preview')).toHaveCount(0,{timeout:1200});
+    await expect(id('receipt')).toBeVisible({timeout:1200});
+    assert.ok(page.url().endsWith('/en/connect-ai'));
+  } finally { session.resolve(); deletion.resolve(); }
+  await expect(id('receipt')).toHaveCount(0);
+  await expect(page.getByTestId('intake')).toHaveCount(0);
+});
+
+test('oversized receipt shows the end of the draft and replacement advice without Studio actions',async t=>{
+  const {id,state,page}=await fixture(t,'en');
+  await id('receipt').waitFor();
+  const stops=Array.from({length:10},(_,i)=>({name:'🌸'.repeat(120),note:'🌸'.repeat(350)+'End '+i}));
+  state.drafts=[{...receipt,draft:{...draft,stops}}];
+  await id('refresh').click();
+  await id('review').click();
+  await expect(id('preview')).toBeVisible({timeout:1200});
+  assert.ok((await id('preview').textContent()).endsWith('End 9'));
+  await expect(page.getByText(/ask your assistant.*shorter/i)).toBeVisible();
+  await expect(id('confirm')).toHaveCount(0);
+  await expect(id('handoff')).toHaveCount(0);
+  await expect(id('discard')).toBeEnabled();
 });

@@ -25,7 +25,7 @@ export function parseImport(input: string) {
   return parseAgentDraft(JSON.parse(input));
 }
 
-export function previewDraft(input: unknown, locale: Locale) {
+export function previewDraft(input: unknown, locale: Locale, source: 'local' | 'inbox' = 'local') {
   const draft = parseAgentDraft(input);
   const t = translate(locale);
   const templateId = draft.kind === 'trip' ? 'T1' : 'C1';
@@ -38,8 +38,13 @@ export function previewDraft(input: unknown, locale: Locale) {
       '', (index + 1) + '. ' + stop.name, stop.note, stop.sourceUrl,
     ].filter(line => line !== undefined).join('\n')),
   ].join('\n');
-  assertAgentDraftPreviewLength(text);
-  return {text, templateId} as const;
+  try {
+    assertAgentDraftPreviewLength(text);
+  } catch (error) {
+    if (source !== 'inbox') throw error;
+    return {text, templateId, tooLong:true} as const;
+  }
+  return {text, templateId, tooLong:false} as const;
 }
 
 export type Preview = ReturnType<typeof previewDraft>;
