@@ -12,7 +12,8 @@ const defaultLimit = 5;
 const maxLimit = 10;
 const maxQueryLength = 120;
 const maxUrlQueryLength = 2048;
-const queryPattern = '^[^\\p{Cc}\\p{Bidi_Control}\\p{Cs}]*$';
+const unsafeQueryChars = '\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uD800-\\uDFFF';
+const queryPattern = '^[^' + unsafeQueryChars + ']*(?![\\s\\S])';
 const validQuery = new RegExp(queryPattern, 'u');
 
 export const catalogInputSchema = {

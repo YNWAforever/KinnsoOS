@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { searchCatalog } from '../lib/agent-connect/catalog.ts';
 
 const root = new URL('../', import.meta.url);
 const catalogStub = `
@@ -312,7 +314,7 @@ test('portable skill examples validate against the shared draft contract', async
   ]) assert.throws(() => parseAgentDraft({ ...draft, ...change }), /invalid_agent_draft/);
 });
 
-test('draft link schema and parser accept the same canonical source URLs', async () => {
+test('draft link schema and parser reject malformed or unsafe source URLs', async () => {
   const { parseAgentDraft, draftSchema } = await load('lib/agent-connect/draft.ts');
   const schema = draftSchema.properties.stops.items.properties.sourceUrl;
   const pattern = new RegExp(schema.pattern, 'u');
@@ -328,7 +330,11 @@ test('draft link schema and parser accept the same canonical source URLs', async
     'https://www.kinnso.ai/en/g/%2e%2e/destinations/walk', 'https://www.kinnso.ai/en/g/%2Fwalk',
     'https://www.kinnso.ai/en/g/%252Fwalk', 'https://www.kinnso.ai/en/g/%77alk',
     'https://www.kinnso.ai/en/g/%FF', 'https://www.kinnso.ai/en/g/%E2%80%AEwalk',
-    'https://www.kinnso.ai/en/g/%E4%BA%AC%E9%83%BD', 'https://www.kinnso.ai/en/g/\u202Ewalk',
+    'https://www.kinnso.ai/en/g/\u202Ewalk', 'https://www.kinnso.ai/en/g/%D8%9Cwalk',
+    'https://www.kinnso.ai/en/g/%E2%81%A9walk', 'https://www.kinnso.ai/en/g/%C2%80walk',
+    'https://www.kinnso.ai/en/g/%E4%BA', 'https://www.kinnso.ai/en/g/%E0%80%AFwalk',
+    'https://www.kinnso.ai/en/g/%ED%A0%80walk', 'https://www.kinnso.ai/en/g/%F4%90%80%80walk',
+    'https://www.kinnso.ai/en/g/%e4%ba%ac',
     'https://www.kinnso.ai/en/g/walk\\extra', 'https://www.kinnso.ai/en/g/walk\n',
     'https://www.kinnso.ai/en/workroom/walk', 'https://www.kinnso.ai/fr/g/walk',
     'https://www.kinnso.ai/en/g/' + 'a'.repeat(180),
@@ -341,11 +347,92 @@ test('draft link schema and parser accept the same canonical source URLs', async
     ' https://kinnso-os.vercel.app/zh-HK/g/field-notes ',
     'https://kinnso-os.vercel.app/en/destinations/\u4EAC\u90FD',
     'https://www.kinnso.ai/en/attractions/\u{20BB7}\u91CE',
+    'https://www.kinnso.ai/en/g/caf%C3%A9',
+    'https://www.kinnso.ai/en/g/%F0%A0%AE%B7%E9%87%8E',
   ]) {
     assert.equal([...url].length <= schema.maxLength && pattern.test(url), true, url);
     assert.equal(parseAgentDraft(withSource(url)).stops[0].sourceUrl, url.trim());
   }
+  const symbolSlug = 'https://www.kinnso.ai/en/g/%F0%9F%93%8D';
+  assert.ok(pattern.test(symbolSlug));
+  assert.throws(() => parseAgentDraft(withSource(symbolSlug)), /invalid_agent_draft/);
   assert.equal(schema.format, undefined);
+});
+
+test('a catalogue article URL can be copied directly into a draft', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-12T12:00:00Z') });
+  const { parseAgentDraft, draftSchema } = await load('lib/agent-connect/draft.ts');
+  const slug = '\u4EAC\u90FD';
+  const sourceUrl = 'https://www.kinnso.ai/ja/articles/destinations/%E4%BA%AC%E9%83%BD';
+  const result = await searchCatalog('articles', { locale: 'ja', q: slug, limit: 1 }, {
+    KINNSO_SUPABASE_URL: 'https://approved.supabase.co',
+    KINNSO_APPROVED_SUPABASE_ORIGIN: 'https://approved.supabase.co',
+    KINNSO_LEGACY_AUTH_ORIGIN: 'https://approved.supabase.co',
+    KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+    KINNSO_AGENT_REFERENCE_MODE: 'mirror',
+    KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
+      expiresAt: '2026-12-20T00:00:00Z', sources: [{ id: 701, locale: 'ja', url: sourceUrl }],
+    }),
+  }, async input => {
+    const url = new URL(input);
+    assert.equal(url.pathname, '/rest/v1/articles');
+    assert.ok(url.searchParams.get('legacy_post_id').slice(4, -1).split(',').includes('701'));
+    return Response.json([{
+      id: '4d9605d3-15cd-4f01-8bd8-d7f40e680701',
+      legacy_post_id: 701, category: 'destination', url: slug, is_coupon: false,
+      published_at: '2024-01-01T00:00:00Z', deleted_at: null, end_at: null,
+      article_translations: [{ locale: 'ja', title: slug, summary: 'Public article' }],
+    }]);
+  });
+  assert.equal(result.status, 'ready');
+  const [article] = result.items;
+  assert.equal(article.url, 'https://kinnso-os.vercel.app/ja/articles/destinations/%E4%BA%AC%E9%83%BD');
+  assert.equal(article.sourceUrl, sourceUrl);
+  const sourceSchema = draftSchema.properties.stops.items.properties.sourceUrl;
+  const pattern = new RegExp(sourceSchema.pattern, 'u');
+  for (const copiedUrl of [article.url, article.sourceUrl]) {
+    const draft = {
+      version: 1, kind: 'trip', title: 'A walk', city: 'Kyoto', summary: 'Review this',
+      stops: [{ name: 'Park', note: 'Check hours', sourceUrl: copiedUrl }],
+    };
+    assert.deepEqual(parseAgentDraft(draft), draft);
+    assert.ok(pattern.test(copiedUrl));
+  }
+});
+
+test('published query and draft patterns compile and validate in Python re', async () => {
+  const { POST } = await load('app/mcp/route.ts');
+  const { draftSchema } = await load('lib/agent-connect/draft.ts');
+  const { result: { tools: [tool] } } = await (await POST(post(rpc('tools/list')))).json();
+  const { title, stops } = draftSchema.properties;
+  const fixtures = [
+    ['query', tool.inputSchema.properties.q.pattern, [
+      ['', true], ['Taipei', true], ['\u53F0\u5317', true], ['\u{1F4CD} Taipei', true],
+      ['Taipei\n', false], ['Taipei\u0085', false], ['Taipei\u202E', false], ['Taipei\uD800', false],
+    ]],
+    ['title', title.pattern, [[' A walk ', true], [' ', false], ['Walk\n', false], ['\u202Ewalk', false]]],
+    ['sourceUrl', stops.items.properties.sourceUrl.pattern, [
+      ['https://www.kinnso.ai/en/g/walk', true],
+      ['https://www.kinnso.ai/ja/articles/destinations/%E4%BA%AC%E9%83%BD', true],
+      ['https://www.kinnso.ai/ja/articles/destinations/\u4EAC\u90FD', true],
+      ['https://www.kinnso.ai/en/g/%FF', false],
+      ['https://www.kinnso.ai/en/g/%E2%80%AEwalk', false],
+      ['https://www.kinnso.ai/en/g/%C2%80walk', false],
+      ['https://www.kinnso.ai/en/g/walk\n', false],
+    ]],
+  ];
+  const python = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', `
+import json
+import re
+import sys
+
+for name, pattern, cases in json.load(sys.stdin.buffer):
+    compiled = re.compile(pattern)
+    for value, expected in cases:
+        assert bool(compiled.search(value)) == expected, (name, ascii(value), expected)
+`], { input: JSON.stringify(fixtures), encoding: 'utf8' });
+  assert.ifError(python.error);
+  assert.equal(python.status, 0, python.stderr);
 });
 
 test('portable skills declare an instruction version as a metadata string', async () => {
