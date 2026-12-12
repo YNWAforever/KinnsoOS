@@ -22,7 +22,7 @@ for(const [name,path] of Object.entries({route:'../app/api/privacy/data/route.ts
 // Real route and apiContext, including the same-origin, capability and actor checks.
 // Only the authenticated storage transport and telemetry sink are fixtures.
 function fixture({user=owner,roles=['traveller','creator'],finalRoles=roles,finalOwner=user,enabled='conversation,creator',
-  data=base(),rows=[row(1),row(2)],visible=[id(2)],fail='',pages}={}){
+  data=base(),rows=[row(1),row(2)],visible=[id(2)],fail='',pages,messages={}}={}){
   const calls=[],queries=[];
   let sessions=0,clients=0;
   const env={KINNSO_SUPABASE_URL:'https://offline.test',KINNSO_APPROVED_SUPABASE_ORIGIN:'https://offline.test',
@@ -41,6 +41,16 @@ function fixture({user=owner,roles=['traveller','creator'],finalRoles=roles,fina
     },
     from(table){
       const q={table};queries.push(q);
+      if(table==='agent_messages'||table==='copilot_messages'){
+        const entries=messages[table]??[];
+        q.filters=[];
+        return {
+          select(fields,options){q.fields=fields;assert.equal(options.count,'exact');return this},
+          eq(key,value){q.filters.push([key,value]);return this},
+          order(){return this},limit(n){q.limit=n;return this},
+          abortSignal(){return {data:entries.slice(0,q.limit),count:entries.length}},
+        };
+      }
       return {
         select(fields){q.fields=fields;return this},
         eq(key,value){q.owner=[key,value];return this},
@@ -69,9 +79,9 @@ function fixture({user=owner,roles=['traveller','creator'],finalRoles=roles,fina
       }}));
     return modules[name]=module.exports;
   }
-  async function invoke({actor=owner,body,origin='https://journeys.test'}={}){
+  async function invoke({actor=owner,body,origin='https://journeys.test',previous=false}={}){
     const method=body?'POST':'GET';
-    const response=await load('route')[method](new Request('https://journeys.test/api/privacy/data?creator_id='+other,
+    const response=await load('route')[method](new Request('https://journeys.test/api/privacy/data?creator_id='+other+(previous?'&scope=previous-chats':''),
       {method,headers:{'X-Kinnso-Intent-Actor':actor,origin,host:'journeys.test'},body:body&&JSON.stringify(body)}));
     assert.match(response.headers.get('cache-control'),/private, no-store/);
     assert.equal(response.headers.get('vary'),'Cookie');
@@ -79,6 +89,29 @@ function fixture({user=owner,roles=['traveller','creator'],finalRoles=roles,fina
   }
   return{invoke,calls,queries,clients:()=>clients};
 }
+
+test('previous chats require opt-in, scope each account and exclude tools and archived records',async()=>{
+  const message={role:'user',content:'My previous chat',created_at:'2026-07-01T00:00:00Z',tool_calls:'private'};
+  const messages={agent_messages:[{...message,traveler_user_id:owner}],copilot_messages:[{...message,creator_id:owner,archived:false}]};
+  const h=fixture({messages});
+  const result=await h.invoke({previous:true});
+  assert.equal(result.status,200);
+  const visible=[{role:'user',content:message.content,createdAt:message.created_at}];
+  assert.deepEqual(result.data,{version:1,travel:visible,copilot:visible});
+  assert.deepEqual(h.queries.map(q=>q.filters),[[['traveler_user_id',owner]],[['creator_id',owner],['archived',false]]]);
+  assert.ok(!h.calls.some(c=>c.name==='kinnso_export_account_data'));
+  const traveller=fixture({messages,roles:['traveller']});
+  assert.deepEqual((await traveller.invoke({previous:true})).data.copilot,[]);
+  assert.deepEqual(traveller.queries.map(q=>q.table),['agent_messages']);
+  for(const [options,status] of [[{finalOwner:other},401],[{finalRoles:['traveller']},403],
+    [{messages:{agent_messages:[{...message,traveler_user_id:other}]}},503],
+    [{messages:{copilot_messages:[{...message,creator_id:owner,archived:true}]}},503],
+    [{messages:{agent_messages:Array(501).fill(messages.agent_messages[0])}},413]]){
+    const denied=await fixture(options).invoke({previous:true});
+    assert.equal(denied.status,status);
+    assert.equal(denied.data,undefined);
+  }
+});
 
 test('legacy guide metadata joins by owner and ID, preserving existing drafts, chats and attestations',async()=>{
   const h=fixture({rows:[row(2),row(1)]});

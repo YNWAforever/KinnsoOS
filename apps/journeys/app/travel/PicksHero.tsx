@@ -54,7 +54,7 @@ export function PicksHero({locale, explore, title, intro, children}: HeroProps) 
 export function PicksSearch({locale, label, placeholder, submit, maxLength}: {
   locale: PublicLanguage; label: string; placeholder: string; submit: string; maxLength: number;
 }) {
-  return <form method="get" action={'/' + locale + '/explore'} role="search" aria-label={label} className="picks-search">
+  return <form method="get" action={'/' + locale + '/explore'} role="search" className="picks-search">
     <label>
       <span className="sr-only">{label}</span>
       <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">

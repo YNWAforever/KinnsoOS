@@ -83,6 +83,14 @@
 .public-entry-header nav a[aria-current], .public-entry-header nav a:hover, .k-app .k-text-btn:hover {
   color: var(--picks-deep);
 }
+.k-app .k-bottom-nav { background: #fff; backdrop-filter: none; flex-wrap: wrap; gap: 6px 4px; }
+.k-app .k-bottom-nav a { color: var(--picks-muted); flex: 1 0 min(100%, 5.65em); }
+.k-app .k-main :where(address, .k-actions, .public-content-link, a[href^="mailto:"]) {
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal;
+}
+.k-app .k-main .k-actions > * { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.k-app .picks-home .k-record-banner > * { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.k-app .k-bottom-nav a > span { background: #fff; line-height: 1.35; }
 .k-app .k-header nav a.active:after { background-color: var(--picks-orange); height: 2px; }
 .k-app .k-header-end { gap: 14px; }
 .k-app .k-header .k-account-signin {

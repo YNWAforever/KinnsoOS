@@ -160,16 +160,18 @@ function AccountData({actorId, creator}: {actorId: string; creator: boolean}) {
     }
   }
 
-  const exportData = () => perform(async signal => {
-    const data = await requestData('/api/privacy/data', signal);
-    if (data?.version !== 1 || !Array.isArray(data.guides) || !Array.isArray(data.spaces)) throw Error('UNAVAILABLE');
+  const exportData = (previous = false) => perform(async signal => {
+    const data = await requestData(previous ? '/api/privacy/data?scope=previous-chats' : '/api/privacy/data', signal);
+    const valid = previous ? Array.isArray(data?.travel) && Array.isArray(data?.copilot)
+      : Array.isArray(data?.guides) && Array.isArray(data?.spaces);
+    if (data?.version !== 1 || !valid) throw Error('UNAVAILABLE');
     // Cookie or role changes can race a response even without a channel event.
     if (!await verify(signal) || signal.aborted || document.visibilityState !== 'visible') return;
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
     const link = document.createElement('a');
     try {
       link.href = url;
-      link.download = `kinnso-export-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `kinnso-${previous ? 'previous-chats' : 'export'}-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(link);
       link.click();
     } finally {
@@ -212,6 +214,14 @@ function AccountData({actorId, creator}: {actorId: string; creator: boolean}) {
         <p>{t('Includes your Spaces chats, messages and privacy requests. Creators can also download accessible saved guide drafts, author attestations and guide details, including the slug, city, summary, cover URL and publication date. Request other records, Studio work or published guide content separately.', '包含你的 Spaces 對話、訊息及私隱申請。創作者亦可下載有權存取的攻略草稿、作者聲明及攻略資料，包括網址代稱、城市、摘要、封面網址及發布日期。其他紀錄、Studio 工作及已發布攻略內容須另行申請。')}</p>
         <button type="button" className="k-btn primary" onClick={() => void exportData()} disabled={busy} data-testid="data-rights-export-button">
           {busy ? t('Working…', '處理中…') : t('Download my data', '下載我的資料')}
+        </button>
+      </section>
+
+      <section className="k-card">
+        <h2>{t('Previous Kinnso conversations', '以往的 Kinnso 對話')}</h2>
+        <p>{t('Download travel assistant messages saved to this account on the previous site. Active creators can also retrieve unarchived Copilot messages. This file stays separate from Spaces.', '下載此帳戶在舊網站儲存的旅遊助理訊息。有效的創作者帳戶亦可取回未封存的 Copilot 訊息。此檔案與 Spaces 分開儲存。')}</p>
+        <button type="button" className="k-btn" onClick={() => void exportData(true)} disabled={busy} data-testid="data-rights-previous-chats">
+          {t('Download previous chats', '下載以往對話')}
         </button>
       </section>
 

@@ -89,7 +89,38 @@ async function readableDrafts(client: SupabaseClient, drafts: Row[], signal: Abo
   });
 }
 
-/** Export only the signed-in owner's Spaces, accessible guides and privacy records. */
+// Keep the old conversations separate from Spaces. They remain read-only,
+// never become planner context, and are only requested by their owner.
+async function previousMessages(client: SupabaseClient, owner: string, copilot: boolean, signal: AbortSignal) {
+  const ownerField = copilot ? 'creator_id' : 'traveler_user_id';
+  const table = copilot ? 'copilot_messages' : 'agent_messages';
+  const fields = copilot ? 'creator_id,role,content,created_at,archived' : 'traveler_user_id,role,content,created_at';
+  const query = client.from(table).select(fields, {count:'exact'}).eq(ownerField, owner);
+  if (copilot) query.eq('archived', false);
+  const result = await query.order('created_at').order('id').limit(500).abortSignal(signal);
+  if (result.error || result.count === null) throw Error('unavailable');
+  const items = rows(result.data);
+  if (items.length !== result.count || result.count > 500) throw Error('export_limit');
+  return items.map(row => {
+    const {role, content, created_at} = row;
+    if (row[ownerField] !== owner || (copilot && row.archived !== false) ||
+        (role !== 'user' && role !== 'assistant') || typeof content !== 'string' || typeof created_at !== 'string') {
+      throw Error('unavailable');
+    }
+    return {role, content, createdAt:created_at};
+  });
+}
+
+async function exportForOwner(client: SupabaseClient, owner: string, creator: boolean, signal: AbortSignal, data: unknown) {
+  if (Buffer.byteLength(JSON.stringify({ok:true, data})) > MAX_EXPORT_BYTES) return failure('INVALID', 413);
+  signal.throwIfAborted();
+  const current = await client.rpc('kinnso_actor');
+  if (current.error || current.data?.id !== owner) return failure('AUTH_REQUIRED', 401);
+  if (!Array.isArray(current.data.roles) || (creator && !current.data.roles.includes('creator'))) return failure('FORBIDDEN', 403);
+  return reply({ok:true, data});
+}
+
+/** Export only the signed-in owner's requested records. */
 export async function GET(request: Request) {
   const ctx = await apiContext(request, 'conversation');
   if (ctx.response) return ctx.response;
@@ -97,6 +128,12 @@ export async function GET(request: Request) {
     const { client, actor } = ctx;
     if (!uuid(actor.id) || !Array.isArray(actor.roles)) return failure('FORBIDDEN', 403);
     const creator = capabilities(process.env).creator.mode === 'connected' && actor.roles.includes('creator');
+    if (new URL(request.url).searchParams.get('scope') === 'previous-chats') {
+      if (request.headers.get('X-Kinnso-Intent-Actor') !== actor.id) return failure('FORBIDDEN', 403);
+      const travel = await previousMessages(client, actor.id, false, request.signal);
+      const copilot = creator ? await previousMessages(client, actor.id, true, request.signal) : [];
+      return await exportForOwner(client, actor.id, creator, request.signal, {version:1, travel, copilot});
+    }
     const response = await client.rpc('kinnso_export_account_data');
     if (response.error) throw new Error(response.error.message);
     const raw = response.data;
@@ -118,13 +155,9 @@ export async function GET(request: Request) {
       attestations:attestations.map(({guideId, version, rightsBasis, statement, attestedAt})=>({guideId, version, rightsBasis, statement, attestedAt})),
       privacyRequests:raw.privacyRequests,
     };
-    if (Buffer.byteLength(JSON.stringify({ok:true, data})) > MAX_EXPORT_BYTES) return failure('INVALID', 413);
-    request.signal.throwIfAborted();
-    const current = await client.rpc('kinnso_actor');
-    if (current.error || current.data?.id !== actor.id) return failure('AUTH_REQUIRED', 401);
-    if (!Array.isArray(current.data.roles) || (creator && !current.data.roles.includes('creator'))) return failure('FORBIDDEN', 403);
-    return reply({ok:true, data});
+    return await exportForOwner(client, actor.id, creator, request.signal, data);
   } catch (error) {
+    if (error instanceof Error && error.message === 'export_limit') return failure('INVALID', 413);
     const code = errorCode(error instanceof Error ? error.message : '');
     return failure(code, code === 'FORBIDDEN' ? 403 : code === 'INVALID' ? 400 : code === 'NOT_FOUND' ? 404 : 503);
   }
