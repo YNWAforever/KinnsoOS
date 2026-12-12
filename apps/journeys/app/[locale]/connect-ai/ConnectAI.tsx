@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {PicksWordmark} from '../../travel/PicksHero';
 import {Icon} from '../../travel/ui';
 import {subscribeAccountInvalidation} from '../../../lib/trips/local-drafts';
@@ -12,8 +12,11 @@ import styles from './connect.module.css';
 
 type Props = {locale: Locale; origin: string; owner: Owner | null};
 
+const subscribeToHydration = () => () => {};
+
 export function ConnectAI({locale, origin, owner}: Props) {
   const t = translate(locale);
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const [expired, setExpired] = useState(false);
   const [session, setSession] = useState<'ready' | 'checking' | 'checkingInbox' | 'retry'>('ready');
   const revision = useRef(0);
@@ -104,7 +107,7 @@ export function ConnectAI({locale, origin, owner}: Props) {
           {t('Retry verification','重新核對帳戶')}
         </button>
       </div>}
-      <div key={account?.id ?? 'guest'}>
+      <fieldset key={account?.id ?? 'guest'} className={styles.controls} disabled={!hydrated} aria-busy={!hydrated}>
         <div className={styles.columns}>
           <Setup origin={origin} locale={locale}/>
           <ImportDraft {...review} signIn={signIn}/>
@@ -117,7 +120,7 @@ export function ConnectAI({locale, origin, owner}: Props) {
                 '登入後可審閱收到的草稿，或為相容的助手建立個人金鑰。金鑰只可投遞一類草稿，24 小時後失效。')}</p></div>
             <Link className={styles.primary} href={signIn}>{t('Sign in','登入')}<Icon name="arrow" size={17}/></Link>
           </section>}
-      </div>
+      </fieldset>
     </main>
   </div>;
 }

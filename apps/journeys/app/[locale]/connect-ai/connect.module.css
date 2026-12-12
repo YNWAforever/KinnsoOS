@@ -27,7 +27,7 @@
 }
 .bar .brand { font: 700 19px/1.25 system-ui, sans-serif; gap: 12px; letter-spacing: normal; }
 .bar nav { gap: .25rem 1.2rem; font-size: .9rem; font-weight: 600; }
-.bar a:hover, .link:hover, .page summary:hover { text-decoration: underline; text-underline-offset: 4px; }
+.bar a:hover, .link:enabled:hover, .page summary:hover { text-decoration: underline; text-underline-offset: 4px; }
 .intro { padding-block: clamp(2rem, 5vw, 4.5rem) clamp(1.6rem, 3vw, 2.6rem); }
 .page :is(h1,h2,h3,p,pre) { margin: 0; }
 .page :is(h1,h2,h3) { line-height: 1.2; text-wrap: balance; font-weight: 740; }
@@ -38,6 +38,7 @@
 .page h2 { font-size: 1.5rem; letter-spacing: -.02em; gap: .75rem; }
 .page h2 svg { background: var(--picks-peach); color: var(--picks-deep); width: 40px; height: 40px; padding: 9px; border-radius: 50%; }
 .page h3 { font-size: 1.17rem; }
+.controls { margin: 0; border: 0; padding: 0; }
 .columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 1.35rem; }
 .panel, .banner {
   border-radius: 20px;
@@ -85,10 +86,10 @@
 .page .secondary, .page .file { background: white; border-color: #d4c7bd; }
 .page .secondary:hover, .page .file:hover { background: var(--picks-peach); }
 .page .link { color: var(--picks-deep); background: transparent; padding-inline: .25rem; }
-.page button:disabled { cursor: not-allowed; color: #69625d; background: #eeeae6; }
+.page button:disabled, .controls:disabled :is(button, .file, textarea) { cursor: not-allowed; color: #69625d; background: #eeeae6; }
 .page :focus-visible, .file:focus-within { outline: 3px solid var(--picks-deep); outline-offset: 3px; }
 .file { position: relative; }
-.file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: inherit; }
 .page label:not(.file) { width: 100%; font-size: .94rem; font-weight: 650; }
 .page :is(textarea, select, input:not([type])) {
   display: block;
