@@ -38,6 +38,17 @@ test('reads completed React boundaries without treating hidden, navigation or se
   assert.ok(!separate.fragments.join(' ').includes('Original English'));
 });
 
+test('renders a nested streamed directory only after its placeholder and outer boundary resolve', () => {
+  const html = '<html lang="en"><body><main><!--$?--><template id="B:0"></template>Loading<!--/$--></main>'+
+    '<div hidden id="S:0"><h1>Creators</h1><template id="P:1"></template></div>'+
+    '<div hidden id="S:1"><a href="/en/c/editorial">Editorial</a></div>'+
+    '<div hidden id="S:2">Unpublished private fixture marker</div>'+
+    '<script>$RS("S:1","P:1");$RC("B:0","S:0")</script></body></html>';
+  const evidence = documentEvidence(html, fixture);
+  assert.ok(evidence.blocks.some(block => block.tag === 'a' && block.path === '/en/c/editorial'));
+  assert.ok(!evidence.fragments.includes('Unpublished private fixture marker'));
+});
+
 test('public planner requires question entry, an action and a local guide explanation, with feature gates intact', () => {
   const r=rowFor('ja','agent');
   const intro='<h1>旅行エージェント</h1><p>公開されたガイドを使って旅行の行程を計画します。</p>';

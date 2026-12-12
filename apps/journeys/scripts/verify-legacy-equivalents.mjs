@@ -73,8 +73,21 @@ function resolveBoundaries(dom) {
   for (const script of scripts) {
     const instruction = DomUtils.textContent(script);
     if (instruction.startsWith('self.__next_f.push')) continue;
-    for (const match of instruction.matchAll(/\$RC\("(B:[0-9a-f]+)","(S:[0-9a-f]+)"\)/gi)) {
-      const boundary = withId.get(match[1]), segment = withId.get(match[2]);
+    for (const match of instruction.matchAll(/\$(RC|RS)\("([BSP]:[0-9a-f]+)","([BSP]:[0-9a-f]+)"\)/gi)) {
+      if (match[1] === 'RS') {
+        // React streams an async child into a placeholder before revealing its parent boundary.
+        const segment = withId.get(match[2]), placeholder = withId.get(match[3]);
+        if (!match[2].startsWith('S:') || !match[3].startsWith('P:') || !segment ||
+            !('hidden' in segment.attribs) || placeholder?.name !== 'template' || !placeholder.parent) continue;
+        const parent = placeholder.parent, position = parent.children.indexOf(placeholder);
+        if (position < 0) continue;
+        const children = segment.children.splice(0);
+        for (const child of children) child.parent = parent;
+        parent.children.splice(position, 1, ...children);
+        continue;
+      }
+      if (!match[2].startsWith('B:') || !match[3].startsWith('S:')) continue;
+      const boundary = withId.get(match[2]), segment = withId.get(match[3]);
       if (boundary?.name !== 'template' || !boundary.parent || !segment || !('hidden' in segment.attribs)) continue;
       const parent = boundary.parent, start = parent.children.indexOf(boundary);
       let depth = 1, stop = start + 1;
@@ -348,7 +361,7 @@ function language(text, locale) {
   return script[locale].test(text);
 }
 const word = {
-  guide:/guide|ガイド|가이드|ไกด์|指南|攻略/i, creator:/creator|author|クリエイター|著者|크리에이터|작가|ครีเอเตอร์|ผู้สร้าง|創作|创作|作者/i,
+  guide:/guide|ガイド|가이드|ไกด์|คู่มือ|指南|攻略/i, creator:/creator|author|クリエイター|著者|크리에이터|작가|ครีเอเตอร์|ผู้สร้าง|創作|创作|作者/i,
   trip:/travel|trip|itinerary|journey|旅|行程|여행|여정|ท่องเที่ยว|ทริป|เดินทาง/i,
   agent:/agent|assistant|エージェント|アシスタント|에이전트|도우미|助手|助理|เอเจนต์|ผู้ช่วย/i,
   contact:/contact|touch|support|連絡|お問い合わせ|연락|문의|ติดต่อ|聯絡|联系|支援/i,
