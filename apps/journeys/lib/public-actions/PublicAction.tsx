@@ -21,7 +21,7 @@ export function PublicAction(props: Props) {
   const labels = actionLabels[locale];
   if ((action !== 'waitlist' && !uuid(targetId)) || props.available !== true) {
     if (action === 'rsvp' || action === 'waitlist') return null;
-    return <p><Link className="k-btn" href={`/${locale}/contact`}>{labels.contact}</Link></p>;
+    return <div className="k-actions"><Link className="k-btn" href={`/${locale}/contact`}>{labels.contact}</Link></div>;
   }
   const form = <PublicActionForm key={[action, locale, targetId].join('/')}
     action={action} locale={locale} targetId={targetId} labels={labels} />;

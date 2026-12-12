@@ -71,11 +71,11 @@ export function PicksGallery({locale, guides}: {locale: PublicLanguage; guides: 
         onClick={() => setCity(value)}>{value || labels.all}</button>)}
     </div>}
     <div className="picks-grid" aria-live="polite">
-      {visible.map(guide => <article key={guide.id} className="picks-card">
+      {visible.map(guide => <article key={guide.id} className="picks-card" lang="">
         <Link className="picks-guide-link" href={'/' + locale + '/g/' + encodeURIComponent(guide.id)} aria-label={guide.title}>
           <div className="picks-image">
             <PickPhoto guide={guide}/>
-            <span className="picks-kind">
+            <span className="picks-kind" lang={locale}>
               <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15M15 6v15"/>
               </svg>
