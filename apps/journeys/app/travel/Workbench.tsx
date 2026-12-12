@@ -683,7 +683,7 @@ export function Workbench({
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
     else if(path.startsWith('c/')&&publicCreator)content=<PublicCreatorContent creator={publicCreator} locale={locale}/>;
     else if(path.startsWith('articles/')&&publicArticle)content=<PublicArticleContent article={publicArticle} locale={locale}/>;
-    else if(['saved','bookmarks'].includes(path))content=<BookmarkWorkspace actorId={actor?.id??null}/>;
+    else if(['saved','bookmarks'].includes(path))content=<BookmarkWorkspace key={workspaceActor?.id??'guest'} actorId={workspaceActor?.id??null}/>;
     else if(path==='spaces'||path.startsWith('spaces/'))content=<SpacesApp key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} enabled={features.conversation===true}/>;
     else if(path==='trips'||path.startsWith('trips/')||path==='record'||path==='trip-planner')content=<TripWorkspace id={path.startsWith('trips/')?path.split('/')[1]:undefined} actorId={actor?.id??null} initialHeading={tripHeading} mediaEnabled={features.media} sharingEnabled={features.sharing} shareRecoveryEnabled={features.shareRecovery}/>;
     else if(path==='studio'||path==='studio/guides'||path==='studio/adventures'||path==='studio/guides/new'||path==='studio/adventures/new'||/^studio\/(guides|adventures)\/[0-9a-f-]{36}\/edit$/.test(path))content=<CreatorWorkspace path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;

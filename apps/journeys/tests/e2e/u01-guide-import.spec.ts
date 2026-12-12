@@ -219,10 +219,38 @@ test('bookmark pagination and initial load retry preserve persisted rows',async(
  const owner=await actor(),rows=await pagedBookmarks(owner);let first=true;await page.route('**/api/bookmarks',route=>{if(first){first=false;return route.abort()}return route.continue()});await openBookmarks(page,owner);await expect(page.locator('.k-page').getByRole('alert')).toContainText('Bookmarks could not be loaded');await page.getByRole('button',{name:'Retry bookmarks',exact:true}).click();await expect(page.locator('.k-page li a')).toHaveCount(100);
  let fail=true;const queries:string[]=[];await page.route('**/api/bookmarks?before=*',route=>{queries.push(route.request().url());if(fail){fail=false;return route.abort()}return route.continue()});await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await expect(page.locator('.k-page').getByRole('alert')).toContainText('Bookmarks could not be loaded');await expect(page.locator('.k-page li a')).toHaveCount(100);await expect(page.getByRole('link',{name:rows[0].title,exact:true})).toBeVisible();await page.getByRole('button',{name:'Retry bookmarks',exact:true}).click();await expect(page.locator('.k-page li a')).toHaveCount(103);expect(queries).toHaveLength(2);expect(queries[1]).toBe(queries[0]);
 });
-test('bookmark pagination late page cannot append the previous account bookmarks',async({page})=>{
- const previous=await actor(),current=await actor(),rows=await pagedBookmarks(previous),other=await pagedBookmarks(current,1);await openBookmarks(page,previous);await expect(page.locator('.k-page li a')).toHaveCount(100);
+for (const sameAccount of [false,true]) test('bookmark pagination ignores an earlier session after '+(sameAccount?'same-account':'different-account')+' sign-in',async({page})=>{
+ const previous=await actor();
+ const current=sameAccount?previous:await actor();
+ const rows=await pagedBookmarks(previous);
+ const currentRows=sameAccount?rows:await pagedBookmarks(current,1);
+ await openBookmarks(page,previous);
+ await expect(page.locator('.k-page li a')).toHaveCount(100);
  let release!:()=>void,persisted!:()=>void,delivered!:()=>void;const held=new Promise<void>(resolve=>{release=resolve}),ready=new Promise<void>(resolve=>{persisted=resolve}),delivery=new Promise<void>(resolve=>{delivered=resolve});await page.route('**/api/bookmarks?before=*',async route=>{const response=await route.fetch();expect(response.ok()).toBe(true);expect((await response.json()).data.map((row:{guide_id:string})=>row.guide_id)).toEqual(rows.slice(100).map(row=>row.id));persisted();await held;await route.fulfill({response});delivered()});let account:Page|null=null;
- try{await page.getByRole('button',{name:'More bookmarks',exact:true}).click();await ready;account=await page.context().newPage();await signOutFromAccount(account);await openBookmarks(account,current);await expect(account.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await expect(page.getByRole('link',{name:rows[0].title,exact:true})).toHaveCount(0);release();await delivery;await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));await expect(page.getByRole('link',{name:other[0].title,exact:true})).toBeVisible();for(const row of rows.slice(100))await expect(page.getByRole('link',{name:row.title,exact:true})).toHaveCount(0)}finally{release();await account?.close()}
+ try {
+  await page.getByRole('button',{name:'More bookmarks',exact:true}).click();
+  await ready;
+  account=await page.context().newPage();
+  await signOutFromAccount(account);
+  await expect(page).toHaveURL('/en/saved');
+  await expect(page.getByRole('main').getByRole('link',{name:'Sign in',exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:rows[0].title,exact:true})).toHaveCount(0);
+
+  await openBookmarks(account,current);
+  await expect(account.getByRole('link',{name:currentRows[0].title,exact:true})).toBeVisible();
+  await page.bringToFront();
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('link',{name:currentRows[0].title,exact:true})).toBeVisible();
+  release();
+  await delivery;
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  await expect(page.getByRole('link',{name:currentRows[0].title,exact:true})).toBeVisible();
+  await expect(page.locator('.k-page li a')).toHaveCount(sameAccount?100:1);
+  for(const row of rows.slice(100))await expect(page.getByRole('link',{name:row.title,exact:true})).toHaveCount(0);
+ } finally {
+  release();
+  await account?.close();
+ }
 });
 for(const locale of ['en','zh-HK'])test('guide original text and unknown metadata '+locale,async({page})=>{
  await page.goto('/'+locale+'/g/'+summaryId);

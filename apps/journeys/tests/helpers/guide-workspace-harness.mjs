@@ -109,7 +109,7 @@ export async function mount(name, props, ports, search = '', options = {}) {
   const jsx = (type, jsxProps) => typeof type === 'function' ? type(jsxProps) : ({type, props: jsxProps});
   // Stable across renders: the component's reset effect depends on the router
   // identity, so a fresh object per render would re-run it endlessly.
-  const router = {push: noop, replace: noop, refresh: noop};
+  const router = {push: noop, replace: noop, refresh: options.refresh ?? noop};
   const searchParams = new URLSearchParams(search);
   const context = createContext({
     module: {}, exports: {}, console, Error, setTimeout, clearTimeout, URL, URLSearchParams,

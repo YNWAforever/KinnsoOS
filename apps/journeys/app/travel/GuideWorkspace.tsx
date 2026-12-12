@@ -177,14 +177,30 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
 }
 export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
  const {t,href}=useApp(),router=useRouter(),[rows,setRows]=useState<BookmarkRow[]|null>(null),[next,setNext]=useState<BookmarkCursor|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[accountValid,setAccountValid]=useState(!!actorId),epoch=useRef(0),lock=useRef(false),[removal,setRemoval]=useState<{guideId:string;requestId:string;busy:boolean}|null>(null),[removalError,setRemovalError]=useState(''),removalLock=useRef(false),validActor=useRef(!!actorId);
- useEffect(()=>{epoch.current++;validActor.current=!!actorId;removalLock.current=false;setRemoval(null);setRemovalError('');setAccountValid(!!actorId);setRows(null);setNext(null);setMessage('');setBusy(false);lock.current=false;
-  const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;epoch.current++;validActor.current=false;removalLock.current=false;setRemoval(null);setRemovalError('');setAccountValid(false);setRows(null);setNext(null);setMessage('');setBusy(false);lock.current=false;router.refresh()};
+ useEffect(()=>{
+  function reset(valid:boolean) {
+   epoch.current++;
+   validActor.current=valid;
+   lock.current=false;
+   removalLock.current=false;
+   setAccountValid(valid);
+   setRows(null); setNext(null); setRemoval(null);
+   setMessage(''); setRemovalError(''); setBusy(false);
+  }
+  reset(!!actorId);
+  const invalidate=(nextOwner:string|null)=>{
+   if(nextOwner===actorId)return;
+   reset(false);
+   // Keep the open tab available to observe the next session. Refreshing the
+   // guarded saved route during sign-out would navigate it to the sign-in page.
+   if(nextOwner!==null)router.refresh();
+  };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
   const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[actorId,router]);
- async function loadPage(cursor:BookmarkCursor|null,initial=false){
-  if(!actorId||(!initial&&!accountValid)||lock.current)return;
+ async function loadPage(cursor:BookmarkCursor|null){
+  if(!actorId||!validActor.current||lock.current)return;
   const generation=epoch.current;lock.current=true;setBusy(true);
   const result=await bookmarks.list(actorId,cursor??undefined);if(generation!==epoch.current)return;
   if(result.ok){setRows(previous=>cursor?[...(previous??[]),...result.data.items]:result.data.items);setNext(result.data.nextCursor);setMessage('')}
@@ -207,7 +223,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
   else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null);
   else {setRemoval({guideId,requestId,busy:false});setRemovalError(t('Bookmark could not be removed. Retry.','未能取消收藏，請重試。'))}
  }
- useEffect(()=>{if(actorId)void loadPage(null,true)},[actorId]);
+ useEffect(()=>{if(actorId)void loadPage(null)},[actorId]);
  return <div className="k-page"><h1>{t('Your bookmarks','我的收藏')}</h1>{!actorId||!accountValid?<Link className="k-btn primary" href={href('sign-in')+'?next='+encodeURIComponent(href('saved'))}>{t('Sign in','登入')}</Link>:<>
   {message&&<><p role="alert">{message}</p><button className="k-btn" disabled={busy} onClick={()=>void loadPage(rows===null?null:next)}>{t('Retry bookmarks','重試載入收藏')}</button></>}
   {rows?<ul>{rows.map(row=><li key={row.guide_id}>{row.guides?<Link href={href('g/'+row.guide_id)}>{row.guides.title}</Link>:t('Source unavailable','來源未能提供')} <button className="k-btn" disabled={removal?.busy} onClick={()=>void removeBookmark(row.guide_id)}>{removal?.guideId===row.guide_id&&removalError?t('Retry removal','重試取消'):t('Remove bookmark','取消收藏')}</button></li>)}{!rows.length&&<li>{t('No bookmarks yet.','暫未有收藏。')}</li>}</ul>:!message&&<p role="status">{t('Loading…','載入中…')}</p>}
