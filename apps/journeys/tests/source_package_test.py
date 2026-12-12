@@ -91,6 +91,20 @@ class SourcePackageTests(unittest.TestCase):
             path = source_root / 'tests/e2e' / name
             self.assertTrue(path.is_file(), name)
             cases[path.relative_to(source_root).as_posix()] = path
+        # Standalone agent tests need both skills and three distinct MCP entry points.
+        for name in (
+            'public/skills/kinnso-guide/SKILL.md',
+            'public/skills/kinnso-trip/SKILL.md',
+            'app/mcp/route.ts',
+            'app/mcp/inbox/route.ts',
+            'app/api/mcp/route.ts',
+            'app/api/agent-catalog/route.ts',
+            'app/api/agent-connections/route.ts',
+            'tests/offline/connect-ai.browser.mjs',
+        ):
+            cases[name] = source_root / name
+        migration = '20261212130000_agent_proposal_inbox.sql'
+        contract = f'tests/contracts/{migration}'
         for name in source_manifest['files']:
             source = source_root / name
             target = self.root / name
@@ -116,6 +130,8 @@ class SourcePackageTests(unittest.TestCase):
         with ZipFile(self.root / 'public/source/kinnsoos-source.zip') as archive:
             missing = set(cases) - set(archive.namelist())
             self.assertFalse(missing, f'Active runner cases missing from source archive: {sorted(missing)}')
+            self.assertEqual(mapped.get(contract), f'supabase/migrations/{migration}')
+            self.assertEqual(hashlib.sha256(archive.read(contract)).hexdigest(), hashes[contract])
             for name, source in cases.items():
                 self.assertEqual(archive.read(name), source.read_bytes(), name)
 
