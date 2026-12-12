@@ -154,6 +154,22 @@ test('review is version-specific, local, and crosses into Studio only on consent
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
 });
 
+test('a fast device clock cannot hide Disconnect for an unrevoked key',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await id('connection').waitFor();
+  const serverNow=Date.parse('2026-01-01T12:00:00Z');
+  state.connections=[{...connection,label:'Skew',expiresAt:new Date(serverNow+5*60_000).toISOString()}];
+  await page.clock.setFixedTime(new Date(serverNow+10*60_000));
+  await id('refresh').click();
+  await expect(id('connection')).toContainText('Skew');
+  await expect(id('disconnect')).toBeEnabled();
+  await expect(id('connection')).toContainText('Expires ');
+  await id('disconnect').click();
+  await expect(id('connection')).toContainText('Disconnected');
+  await expect(id('disconnect')).toHaveCount(0);
+  assert.deepEqual(state.writes,[{action:'revoke',id:'link'}]);
+});
+
 test('personal key disclosure, hidden key, disabled delivery still permits disconnect and discard',async t=>{
   const {page,id,state}=await fixture(t,'en');
   await fits(page);

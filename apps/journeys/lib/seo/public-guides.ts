@@ -1,3 +1,4 @@
+import { postgrestValue } from '../catalog.ts';
 import { catalogFieldReadings } from './catalogue-readings/server.ts';
 import { normalizePlannerText } from './localized-information-planner-match.ts';
 import type { PublicLanguage } from './public-language.ts';
@@ -195,6 +196,7 @@ export async function readPublicGuideSearch(
   if (term) {
     const columns = new Set(['city', 'title', 'summary']);
     const clauses = [...columns].map(column => column + '.ilike.%' + term + '%');
+    if (term !== key) clauses.push('title.eq.' + postgrestValue(query.trim().slice(0, 200)));
     for (const { column, source, reading } of await catalogFieldReadings(locale)) {
       const text = normalizePlannerText(reading);
       const localizedMatch = text.includes(key) || (!!fallback && withoutPunctuation(text).includes(fallback));

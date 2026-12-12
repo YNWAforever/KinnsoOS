@@ -111,10 +111,12 @@ function inspect(bundle, bundleIndex, { timezone, cdn, rights, now }) {
   else if (csvToArray(post.offers).length) shared.push('offer_review_required');
 
   let syncWarnings = [];
+  const emittedLocales = new Set();
   try {
     if (!transformPost) throw new Error('sync_validation_unavailable');
     const transformed = transformPost(bundle, cdn, { legacyTimezone: timezone });
     syncWarnings = transformed.warnings;
+    for (const translation of transformed.translations) emittedLocales.add(translation.locale);
     if (publishedAt && !transformed.article.published_at) {
       shared.push('sync_publication_rejected');
       shared.push(...new Set(syncWarnings.filter(warning => warning.kind === 'publication').map(warning => warning.code)));
@@ -130,6 +132,9 @@ function inspect(bundle, bundleIndex, { timezone, cdn, rights, now }) {
     const reasons = [...shared];
     if (!row) reasons.push('missing_translation');
     else if (!locale) reasons.push('unsupported_locale');
+    else if (row.deleted_at === null && (row.locale !== locale || !emittedLocales.has(locale))) {
+      reasons.push('sync_locale_mismatch');
+    }
     if (row && row.deleted_at === undefined) reasons.push('unknown_translation_withdrawal_status');
     else if (row && row.deleted_at !== null) reasons.push('translation_withdrawn');
     if (row && (typeof row.title !== 'string' || !row.title.trim() || !readyContent(row.content))) {

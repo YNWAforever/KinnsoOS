@@ -98,15 +98,29 @@ test('CLI reads approved JSON via stdin and emits only the dry-run report', () =
   assert.doesNotMatch(bad.stderr, /secretFixture/);
 });
 
-test('rights clearance cannot bypass the actual sync publication verdict', () => {
-  const bad = bundle(91, 'shallow', {}, [translation('zh-hk', { content: '[{"type":"text"}]' })]);
-  const good = bundle(92, 'eligible', { authors: 'public-editor' }, [translation('en', {
+function eligibleBundle(locale) {
+  const good = bundle(92, 'eligible', { authors: 'public-editor' }, [translation(locale, {
     content: JSON.stringify(Array.from({ length: 3 }, () => ({ type: 'text', content: 'fixture word '.repeat(26) }))),
   })]);
   good.authors.push({
-    slug: 'public-editor', language: 'en', name: 'Public Editor', image: null,
+    slug: 'public-editor', language: locale, name: 'Public Editor', image: null,
     job_title: null, description: null, show_in_author_page: 1, labels: null,
   });
+  return good;
+}
+
+test('only the canonical Hong Kong translation emitted by sync can use the cleared public path', () => {
+  for (const locale of ['zh-hk', 'zh-HK']) {
+    const [row] = assessInventory(input([eligibleBundle(locale)], [clearance(92)]), asOf).decisions;
+    assert.equal(row.publicPath, '/zh-hk/articles/destinations/eligible');
+    assert.equal(row.decision, locale === 'zh-hk' ? 'ready' : 'hold', locale);
+    assert.deepEqual(row.reasons, locale === 'zh-hk' ? [] : ['sync_locale_mismatch']);
+  }
+});
+
+test('rights clearance cannot bypass the actual sync publication verdict', () => {
+  const bad = bundle(91, 'shallow', {}, [translation('zh-hk', { content: '[{"type":"text"}]' })]);
+  const good = eligibleBundle('en');
   const unsafe = globalThis.structuredClone(good);
   Object.assign(unsafe.post, { id: 93, slug: 'bad-link', url: 'bad-link' });
   const blocks = JSON.parse(unsafe.translations[0].content);

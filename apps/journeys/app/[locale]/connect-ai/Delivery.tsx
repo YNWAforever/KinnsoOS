@@ -299,14 +299,14 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
         {!!inbox.connections.length && <p>{t('Disconnecting blocks future deliveries. Existing drafts stay until you discard them.',
           '中斷連接後，助手無法再投遞。已收到的草稿會保留，直至你將其刪除。')}</p>}
         {inbox.connections.map(c => {
-          const active = !c.revokedAt && Date.parse(c.expiresAt) > Date.now();
+          const unrevoked = c.revokedAt === null;
           return <article key={c.id} className={styles.item} data-testid="agent-connection">
             <strong><bdi>{c.label}</bdi> · {typeName(c.kind)}</strong>
             <p>{t('Created ','建立於 ')}{date(c.createdAt)}<br/>
               {c.lastUsedAt ? t('Last used ','上次使用時間 ')+date(c.lastUsedAt) : t('Never used','尚未使用')}<br/>
               {c.revokedAt ? t('Disconnected ','已中斷連接 ')+date(c.revokedAt) :
-                (active ? t('Expires ','失效時間 ') : t('Expired ','已失效 '))+date(c.expiresAt)}</p>
-            {active && <button className={styles.secondary} data-testid="agent-disconnect" disabled={busy}
+                t('Expires ','失效時間 ')+date(c.expiresAt)}</p>
+            {unrevoked && <button className={styles.secondary} data-testid="agent-disconnect" disabled={busy}
               onClick={()=>void act({action:'revoke',id:c.id})}>{t('Disconnect','中斷連接')}</button>}
           </article>;
         })}

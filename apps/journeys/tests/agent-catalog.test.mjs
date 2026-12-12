@@ -270,6 +270,23 @@ test('stable pilot IDs and registered handles exclude reworded published guides'
   assert.deepEqual(result.items.map(item => item.id), [guideRow.id]);
 });
 
+test('a copied English title round-trips with its colon and comma through the published reader', async () => {
+  const title = 'Three Ways to Read Hollywood Road: Temple, Design and Civic Heritage';
+  const row = { ...guideRow, title, id: '91675a00-7666-482a-9576-18a5f518b3fc', summary: '' };
+  let filter;
+  const transport = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
+    filter = url.searchParams.get('or');
+    return Response.json([row]);
+  };
+  const listed = await searchCatalog('guides', query('en'), env, transport);
+  assert.equal(listed.items[0].title, title);
+  const found = await searchCatalog('guides', query('en', listed.items[0].title), env, transport);
+  assert.ok(filter?.includes('title.eq."' + title + '"'), filter);
+  assert.deepEqual(found, listed);
+});
+
 test('single characters and copied Japanese guide names match reviewed text through the active published reader', async () => {
   const title = 'Three Ways to Read Hollywood Road: Temple, Design and Civic Heritage';
   const id = '91675a00-7666-482a-9576-18a5f518b3fc';
