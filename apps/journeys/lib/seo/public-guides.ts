@@ -1,4 +1,5 @@
 import { catalogFieldReadings } from './catalogue-readings/server.ts';
+import { normalizePlannerText } from './localized-information-planner-match.ts';
 import type { PublicLanguage } from './public-language.ts';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { readPublicRows } from './public-http.ts';
@@ -172,12 +173,14 @@ export async function readPublicGuideSearch(
   locale: PublicLanguage = 'en',
 ): Promise<(PublicGuideCard & { author: string | null })[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 24) throw new Error('guide_query');
-  const term = query.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const key = normalizePlannerText(query).slice(0, 120);
+  const term = key.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim();
   const now = new Date();
   const params = new URLSearchParams({
     select: cardFields + ',status,synthetic,creator_name',
     status: 'eq.published',
     synthetic: 'eq.false',
+    id: 'not.in.(' + [...pilotIds].join(',') + ')',
     published_at: 'lte.' + now.toISOString(),
     order: recentFirst,
     limit: String(limit),
@@ -188,11 +191,10 @@ export async function readPublicGuideSearch(
   }
   if (term) {
     const columns = new Set(['city', 'title', 'summary']);
-    const key = term.toLowerCase();
     const clauses = [...columns].map(column => column + '.ilike.%' + term + '%');
     for (const { column, source, reading } of await catalogFieldReadings(locale)) {
-      if (columns.has(column) && reading.normalize('NFKC').toLowerCase().includes(key) &&
-          !source.toLowerCase().includes(key)) clauses.push(column + '.eq.' + JSON.stringify(source));
+      if (columns.has(column) && normalizePlannerText(reading).includes(key) &&
+          !source.toLowerCase().includes(term)) clauses.push(column + '.eq.' + JSON.stringify(source));
     }
     params.set('or', '(' + clauses.join(',') + ')');
   }

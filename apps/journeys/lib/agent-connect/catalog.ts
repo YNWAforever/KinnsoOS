@@ -181,12 +181,30 @@ async function currentArticles(
   category: ArticleCategory, query: CatalogQuery, language: string, references: ArticleReference[],
   matches: ArticleReference[], visibility: ArticleVisibility, target: NonNullable<ReturnType<typeof backendTarget>>, env: Environment, transport: typeof fetch,
 ) {
-  const listing = await readArticleListing(query.locale, category, { page: 1, q: query.q, region: null, tag: null }, env, transport);
-  if (!listing) throw new Error('article_unavailable');
+  const verifiedUrls = new Set(visibility.sources.values());
+  if (category === 'destinations') for (const reference of references) verifiedUrls.add(reference.sourceUrl);
 
-  const paths = category === 'destinations' ? referencePaths(matches, query.locale) : new Map<string, string>();
-  for (const row of listing.items) paths.set(row.slug, row.href);
-  return readArticleCandidates(category, language, paths, references, visibility, target, transport);
+  const maxPages = 3;
+  const items = new Map<string, CatalogItem>();
+  let incomplete = false;
+  for (let page = 1; page <= maxPages; page++) {
+    const listing = await readArticleListing(query.locale, category, { page, q: query.q, region: null, tag: null }, env, transport);
+    if (!listing) throw new Error('article_unavailable');
+
+    const paths = page === 1 && category === 'destinations' ? referencePaths(matches, query.locale) : new Map<string, string>();
+    for (const row of listing.items) {
+      const original = PUBLIC_ORIGIN + '/' + language + '/articles/' + category + '/' + encodeURIComponent(row.slug);
+      if (verifiedUrls.has(original)) paths.set(row.slug, row.href);
+    }
+    for (const item of await readArticleCandidates(category, language, paths, references, visibility, target, transport)) {
+      items.set(item.id, item);
+    }
+
+    const hasMore = page * listing.perPage < listing.total;
+    incomplete = page === maxPages && hasMore;
+    if (!hasMore || items.size >= query.limit) break;
+  }
+  return { items: [...items.values()], incomplete };
 }
 
 /** Public catalogue projection for JSON and MCP transports. */
@@ -259,14 +277,15 @@ export async function searchCatalog(
   }
 
   const live = await Promise.allSettled(categories.map(category =>
-    currentArticles(category, { ...query, q }, language, articles, matchingArticles, visibility, target, env, transport)));
+    currentArticles(category, { ...query, q, limit }, language, articles, matchingArticles, visibility, target, env, transport)));
   const successful = live.flatMap(source => source.status === 'fulfilled' ? [source.value] : []);
   const items = new Map<string, CatalogItem>();
   const conflicts = new Set<string>();
-  for (const item of successful.flat()) {
+  for (const item of successful.flatMap(source => source.items)) {
     if (items.has(item.id)) conflicts.add(item.id);
     items.set(item.id, item);
   }
-  const status = successful.length === categories.length ? 'ready' : successful.length ? 'partial' : 'unavailable';
+  const complete = successful.length === categories.length && successful.every(source => !source.incomplete);
+  const status = complete ? 'ready' : successful.length ? 'partial' : 'unavailable';
   return result([...items.values()].filter(item => !conflicts.has(item.id)), status);
 }

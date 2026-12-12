@@ -106,7 +106,9 @@ test('article search verifies current source ID, language and visibility and hol
   const verified = { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
     expiresAt: '2026-12-20T00:00:00Z',
     sources: [
-      { id: 701, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/current-taipei' },
+      ...rows.filter(row => row.legacy_post_id !== 706 && row.legacy_post_id !== 707).map(row => ({
+        id: row.legacy_post_id, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/' + row.url,
+      })),
       { id: 707, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/different-original' },
     ],
   }) };
@@ -124,7 +126,7 @@ test('article search verifies current source ID, language and visibility and hol
     assert.equal(url.pathname, '/rest/v1/articles');
     assert.equal(url.searchParams.get('article_translations.locale'), 'eq.zh-tw');
     assert.equal(url.searchParams.get('is_coupon'), 'eq.false');
-    return Response.json(rows);
+    return Response.json(rows.filter(row => url.searchParams.get('url').includes(JSON.stringify(row.url))));
   });
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.items, [{
@@ -272,22 +274,76 @@ test('stable pilot IDs and registered handles exclude reworded published guides'
   assert.deepEqual(result.items.map(item => item.id), [guideRow.id]);
 });
 
-test('one Japanese character matches reviewed guide text through the active published reader', async () => {
+test('single characters and copied Japanese guide names match reviewed text through the active published reader', async () => {
   const title = 'Three Ways to Read Hollywood Road: Temple, Design and Civic Heritage';
   const id = '91675a00-7666-482a-9576-18a5f518b3fc';
-  let guideRequests = 0;
-  const result = await searchCatalog('guides', query('ja', '寺'), env, async input => {
+  for (const search of ['寺', 'ホリウッド・ロード']) {
+    let guideRequests = 0;
+    const result = await searchCatalog('guides', query('ja', search), env, async input => {
+      const url = new URL(input);
+      if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
+      guideRequests++;
+      assert.equal(url.pathname, '/rest/v1/guides');
+      assert.match(url.searchParams.get('or'), /title\.eq\."Three Ways to Read Hollywood Road/);
+      return Response.json([{ ...guideRow, title, id, summary: '' }]);
+    });
+    assert.equal(guideRequests, 1);
+    assert.equal(result.status, 'ready');
+    assert.equal(result.items.length, 1);
+    assert.match(result.items[0].title, /寺/);
+    assert.equal(result.items[0].language, 'ja');
+    assert.equal(result.items[0].url, 'https://kinnso-os.vercel.app/ja/g/' + id);
+  }
+});
+
+
+test('a registered pilot is excluded before the upstream 24-guide limit', async () => {
+  const pilotId = '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f';
+  const eligible = Array.from({ length: 24 }, (_, i) => ({
+    ...guideRow, id: guideRow.id.slice(0, -2) + i.toString(16).padStart(2, '0'),
+  }));
+  const ranked = [{ ...guideRow, id: pilotId, summary: 'A reworded waterfront walk.' }, ...eligible];
+  const result = await searchCatalog('guides', query('en', '', 24), env, async input => {
     const url = new URL(input);
     if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
-    guideRequests++;
-    assert.equal(url.pathname, '/rest/v1/guides');
-    assert.match(url.searchParams.get('or'), /title\.eq\."Three Ways to Read Hollywood Road/);
-    return Response.json([{ ...guideRow, title, id, summary: '' }]);
+    const id = url.searchParams.get('id');
+    const excluded = id?.startsWith('not.in.(') ? id.slice(8, -1).split(',') : [];
+    return Response.json(ranked.filter(row => !excluded.includes(row.id)).slice(0, Number(url.searchParams.get('limit'))));
   });
-  assert.equal(guideRequests, 1);
   assert.equal(result.status, 'ready');
-  assert.equal(result.items.length, 1);
-  assert.match(result.items[0].title, /寺/);
-  assert.equal(result.items[0].language, 'ja');
-  assert.equal(result.items[0].url, 'https://kinnso-os.vercel.app/ja/g/' + id);
+  assert.deepEqual(result.items.map(item => item.id), eligible.map(row => row.id));
+});
+
+test('mirror search reaches a verified result at rank 13 and reports partial after three pages', async () => {
+  for (const rank of [13, 37]) {
+    const ranked = Array.from({ length: rank }, (_, i) => articleRow(811 + i, 'taipei-' + (811 + i)));
+    const verified = ranked.at(-1);
+    const sourceUrl = 'https://www.kinnso.ai/zh-tw/articles/destinations/' + verified.url;
+    const config = { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
+      expiresAt: '2026-12-20T00:00:00Z',
+      sources: [{ id: verified.legacy_post_id, locale: 'zh-tw', url: sourceUrl }],
+    }) };
+    const offsets = [];
+    let detailReads = 0;
+    const result = await searchCatalog('articles', query('zh-tw', '散策', 1), config, async (input, options) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith('/search_articles')) {
+        const { p_category, p_limit, p_offset } = JSON.parse(options.body);
+        if (p_category !== 'destination') return Response.json([]);
+        offsets.push(p_offset);
+        return Response.json(ranked.slice(p_offset, p_offset + p_limit).map(row => ({
+          url: row.url, category: row.category, published_at: row.published_at,
+          title: '散策', summary: '', thumbnails: [], total_count: ranked.length,
+        })));
+      }
+      assert.equal(url.pathname, '/rest/v1/articles');
+      detailReads++;
+      const urls = url.searchParams.get('url');
+      return Response.json(ranked.filter(row => urls.includes(JSON.stringify(row.url))));
+    });
+    assert.deepEqual(result.items.map(item => item.sourceUrl), rank === 13 ? [sourceUrl] : []);
+    assert.equal(result.status, rank === 13 ? 'ready' : 'partial');
+    assert.deepEqual(offsets, rank === 13 ? [0, 12] : [0, 12, 24]);
+    assert.equal(detailReads, rank === 13 ? 1 : 0);
+  }
 });
