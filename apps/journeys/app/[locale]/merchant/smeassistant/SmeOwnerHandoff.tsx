@@ -12,10 +12,10 @@ import styles from './handoff.module.css';
 
 export type OwnerCompany = {id: string; name: string};
 type Scope = {locale: OwnerLocale; actorId: string; merchantId: string};
-type Clock = {server: number; received: number};
+type Clock = {date: number; started: number; received: number};
+type ServerTime = {earliest: number; latest: number} | null;
 type Destination = Pick<SmeHandoffInbox, 'merchantId' | 'companyName'> & {branchId: string | null; branchName: string | null};
-type Code = SmeHandoffIssued & {deadline: number; destination: Destination};
-const minute = 60_000;
+type Code = SmeHandoffIssued & {destination: Destination};
 const endpoint = '/api/merchant/smeassistant';
 
 export function OwnerAccessMessage({locale, reason, returnPath}: {
@@ -45,23 +45,33 @@ async function api<T>(actorId: string, merchantId: string, signal: AbortSignal, 
   });
   const received = performance.now();
   const data = response.ok ? await response.json() as {ok?: boolean; data?: T} : null;
-  const date = Date.parse(response.headers.get('Date') ?? '');
-  // HTTP Date is rounded to seconds. Include that precision and the full transit time
-  // in the estimate so the code is hidden before the server will reject it.
-  const clock = Number.isFinite(date) ? {server: date + 1000 + received - started, received} : null;
-  return {status: response.status, data: data?.ok === true ? data.data : undefined, clock, started};
+  const dateHeader = response.headers.get('Date');
+  const date = Date.parse(dateHeader ?? '');
+  const clock = Number.isFinite(date) && new Date(date).toUTCString() === dateHeader ? {date, started, received} : null;
+  return {status: response.status, data: data?.ok === true ? data.data : undefined, clock};
 }
 
-const nowOnServer = (clock: Clock | null, frame: number) => clock ? clock.server + Math.max(0, frame - clock.received) : null;
-const codeStatus = (code: SmeHandoffCode, now: number | null) =>
-  code.revokedAt ? 'revoked' : code.usedAt ? 'used' : now !== null && Date.parse(code.expiresAt) <= now ? 'expired' : 'issued';
+// The Date header has second precision and was generated during the request.
+const serverTimeAt = (clock: Clock | null, frame: number): ServerTime => clock ? {
+  earliest: clock.date + Math.max(0, frame - clock.received),
+  latest: clock.date + 1000 + Math.max(0, frame - clock.started),
+} : null;
 
-function matchesDestination(inbox: SmeHandoffInbox, issued: Code, now: number | null) {
+function codeStatus(code: SmeHandoffCode, time: ServerTime) {
+  if (code.revokedAt) return 'revoked';
+  if (code.usedAt) return 'used';
+  const expiry = Date.parse(code.expiresAt);
+  if (!time || !Number.isFinite(expiry)) return 'unconfirmed';
+  if (time.earliest >= expiry) return 'expired';
+  return time.latest < expiry ? 'issued' : 'unconfirmed';
+}
+
+function isUsableCode(inbox: SmeHandoffInbox, issued: Code, time: ServerTime) {
   const {merchantId, companyName, branchId, branchName} = issued.destination;
   return inbox.enabled && inbox.merchantId === merchantId && inbox.companyName === companyName &&
     (branchId === null || inbox.branches.some(branch => branch.id === branchId && branch.name === branchName)) &&
     inbox.codes.some(code => code.id === issued.id && code.branchId === branchId && code.branchName === branchName &&
-      Date.parse(code.expiresAt) === Date.parse(issued.expiresAt) && codeStatus(code, now) === 'issued');
+      Date.parse(code.expiresAt) === Date.parse(issued.expiresAt) && codeStatus(code, time) === 'issued');
 }
 
 const handoffPath = (locale: OwnerLocale, company: string) =>
@@ -70,7 +80,11 @@ const handoffPath = (locale: OwnerLocale, company: string) =>
 export function SmeOwnerHandoff({locale, actorId, merchantId, companies}: Scope & {companies: OwnerCompany[]}) {
   const [selected, setSelected] = useState(merchantId);
   const [denied, setDenied] = useState(false);
+  const [companyNames, setCompanyNames] = useState<Record<string, string>>({});
   const deny = useCallback(() => setDenied(true), []);
+  const updateCompanyName = useCallback((id: string, name: string) => {
+    setCompanyNames(previous => previous[id] === name ? previous : {...previous, [id]: name});
+  }, []);
   const t = translate(locale);
   if (denied) return <OwnerAccessMessage locale={locale} reason="changed" returnPath={handoffPath(locale, selected)}/>;
 
@@ -84,14 +98,17 @@ export function SmeOwnerHandoff({locale, actorId, merchantId, companies}: Scope 
     {companies.length > 1 && <label className={styles.field}>
       {t('Your company', '你的公司')}
       <select data-testid="sme-owner-company" value={selected} onChange={event => selectCompany(event.currentTarget.value)}>
-        {companies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+        {companies.map(company => <option key={company.id} value={company.id}>{companyNames[company.id] ?? company.name}</option>)}
       </select>
     </label>}
-    <CompanyHandoff key={selected} locale={locale} actorId={actorId} merchantId={selected} onDenied={deny}/>
+    <CompanyHandoff key={selected} locale={locale} actorId={actorId} merchantId={selected} onDenied={deny}
+      onCompanyName={updateCompanyName}/>
   </div>;
 }
 
-function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDenied: () => void}) {
+function CompanyHandoff({locale, actorId, merchantId, onDenied, onCompanyName}: Scope & {
+  onDenied: () => void; onCompanyName: (id: string, name: string) => void;
+}) {
   const [data, setData] = useState<{inbox: SmeHandoffInbox; clock: Clock | null} | null>(null);
   const [frame, setFrame] = useState(0);
   const [credential, setCredential] = useState<Code | null>(null);
@@ -145,8 +162,9 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       const now = performance.now();
       setFrame(now);
       setData({inbox, clock: result.clock});
-      const serverNow = nowOnServer(result.clock, now);
-      setCredential(current => current && matchesDestination(inbox, current, serverNow) ? current : null);
+      onCompanyName(merchantId, inbox.companyName);
+      const time = serverTimeAt(result.clock, now);
+      setCredential(current => current && isUsableCode(inbox, current, time) ? current : null);
       setDiscardId(current => inbox.receipts.some(receipt => receipt.id === current) ? current : null);
       setBranchId(previous => inbox.branches.some(branch => branch.id === previous) ? previous : '');
       setReadError(false);
@@ -160,7 +178,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       }
       return null;
     }
-  }, [active, actorId, clearPrivate, merchantId, onDenied]);
+  }, [active, actorId, clearPrivate, merchantId, onCompanyName, onDenied]);
 
   const load = useCallback(async (clear = true) => {
     const controller = begin();
@@ -207,11 +225,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
     window.addEventListener('pageshow', visibility);
     visibility();
     const refresh = window.setInterval(() => void load(false), 30_000);
-    const tick = window.setInterval(() => {
-      const now = performance.now();
-      setFrame(now);
-      setCredential(current => current && current.deadline <= now ? null : current);
-    }, 1000);
+    const tick = window.setInterval(() => setFrame(performance.now()), 1000);
     return () => {
       foreground.current = false;
       abort();
@@ -229,11 +243,20 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
   }, [credential]);
 
   const inbox = data?.inbox;
-  const serverNow = nowOnServer(data?.clock ?? null, frame);
-  const liveCode = credential && credential.deadline > frame ? credential : null;
+  const clock = data?.clock ?? null;
+  const time = serverTimeAt(clock, frame);
+  const liveCode = inbox && credential && isUsableCode(inbox, credential, time) ? credential : null;
+  useEffect(() => {
+    const current = serverTimeAt(clock, performance.now());
+    if (!credential || !current) return;
+    const delay = Math.max(0, Date.parse(credential.expiresAt) - current.latest);
+    const timeout = window.setTimeout(() => setCredential(code => code === credential ? null : code), delay);
+    return () => window.clearTimeout(timeout);
+  }, [clock, credential]);
+
   const visibleStatus = !liveCode && (status === 'issued' || status === 'copied' || status === 'manual') ? 'hidden' : status;
   const locked = reading || writing || writeError;
-  const activeCode = inbox?.codes.some(code => codeStatus(code, serverNow) === 'issued');
+  const activeCode = inbox?.codes.some(code => codeStatus(code, time) === 'issued');
   const branch = inbox?.branches.find(item => item.id === branchId);
   const destination = inbox ? {
     merchantId, companyName: inbox.companyName, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
@@ -269,19 +292,18 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       }
       const response = result.data;
       if (!response || !uuid(response.id) || (action.action !== 'issue' && response.id !== action.id)) throw Error('action');
+      let issued: Code | null = null;
+      if (action.action === 'issue') {
+        if (!destination || !('code' in response) || typeof response.code !== 'string' ||
+          !/^ks1_[A-Za-z0-9_-]{43}$/.test(response.code) || typeof response.expiresAt !== 'string' ||
+          !Number.isFinite(Date.parse(response.expiresAt))) throw Error('code');
+        issued = {...response, destination};
+      }
       const updated = await read(controller);
       if (!updated || !active(controller)) return;
-      if (action.action === 'issue') {
-        if (!destination || !('code' in response) || !/^ks1_[A-Za-z0-9_-]{43}$/.test(response.code) ||
-          !Number.isFinite(Date.parse(response.expiresAt))) throw Error('code');
-        const now = performance.now();
-        const trustedNow = nowOnServer(result.clock, now);
-        // The issuance contract is 15 minutes. Bound the fallback by request start even
-        // when an intermediary omits Date, and never use the device's wall clock.
-        const deadline = Math.min(result.started + 15 * minute,
-          trustedNow === null ? Infinity : now + Date.parse(response.expiresAt) - trustedNow);
-        const issued = {...response, deadline, destination};
-        const usable = deadline > now && matchesDestination(updated.inbox, issued, nowOnServer(updated.clock, now));
+      if (issued) {
+        const time = serverTimeAt(updated.clock, performance.now());
+        const usable = isUsableCode(updated.inbox, issued, time);
         if (usable) setCredential(issued);
         setStatus(usable ? 'issued' : 'hidden');
       } else {
@@ -290,7 +312,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       }
     } catch {
       if (active(controller)) {
-        setCredential(null);
+        clearPrivate();
         setWriteError(true);
       }
     } finally {
@@ -301,14 +323,17 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
     }
   }
 
+  function copyableCode() {
+    if (locked || request.current || !foreground.current || document.hidden || !inbox || !credential) return null;
+    return isUsableCode(inbox, credential, serverTimeAt(clock, performance.now())) ? credential : null;
+  }
+
   async function copy() {
-    if (!liveCode || !foreground.current || document.hidden || liveCode.deadline <= performance.now()) {
-      setCredential(null);
-      return;
-    }
+    const code = copyableCode();
+    if (!code) return;
     const version = ++copyVersion.current;
     try {
-      await navigator.clipboard.writeText(liveCode.code);
+      await navigator.clipboard.writeText(code.code);
       if (copyVersion.current === version && foreground.current && !document.hidden) setStatus('copied');
     } catch {
       if (copyVersion.current === version && foreground.current && !document.hidden && codeText.current) {
@@ -329,6 +354,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
   };
   const labels = {
     issued: t('Issued', '已建立'), used: t('Used', '已使用'), revoked: t('Revoked', '已撤銷'), expired: t('Expired', '已到期'),
+    unconfirmed: t('Expiry unconfirmed', '到期狀態未明'),
   };
 
   return <>
@@ -391,22 +417,23 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
           </div>
           {activeCode && <p>{t('Use or revoke the active code before creating another.', '請先使用或撤銷現有代碼，再建立新代碼。')}</p>}
         </form> : <p role="status">{t('Code creation is currently unavailable.', '目前無法建立代碼。')}</p>}
-        {liveCode && <div ref={credentialFocus} tabIndex={-1} className={styles.credential} data-testid="sme-owner-credential">
+        {liveCode && <div ref={credentialFocus} tabIndex={-1} className={styles.credential} data-testid="sme-owner-credential"
+          onCopy={event => {if (!copyableCode()) event.preventDefault();}}>
           <p>{t('Copy before leaving this tab. The code is shown once.', '請在離開此分頁前複製。代碼只會顯示一次。')}</p>
           <code dir="ltr" ref={codeText} tabIndex={0}
-            onFocus={event => window.getSelection()?.selectAllChildren(event.currentTarget)}>{liveCode.code}</code>
-          <button type="button" className={styles.primary} data-testid="sme-owner-copy" disabled={reading || writing} onClick={() => void copy()}>
+            onFocus={event => {if (copyableCode()) window.getSelection()?.selectAllChildren(event.currentTarget);}}>{liveCode.code}</code>
+          <button type="button" className={styles.primary} data-testid="sme-owner-copy" disabled={locked} onClick={() => void copy()}>
             {t('Copy code', '複製代碼')}
           </button>
         </div>}
         <h3>{t('Code activity', '代碼紀錄')}</h3>
         {inbox.codes.length ? <ul className={styles.codes}>
           {inbox.codes.map(code => {
-            const state = codeStatus(code, serverNow);
+            const state = codeStatus(code, time);
             return <li key={code.id}>
               <strong>{labels[state]} · {code.branchName ?? t('Company only', '僅限公司')}</strong>
               <p>{t('Expires', '到期時間')} · <LocalTime locale={locale} value={code.expiresAt}/></p>
-              {state === 'issued' && <button type="button" data-testid="sme-owner-revoke" disabled={locked}
+              {(state === 'issued' || state === 'unconfirmed') && <button type="button" data-testid="sme-owner-revoke" disabled={locked}
                 onClick={() => void command({action: 'revoke', merchantId, id: code.id})}>
                 {t('Revoke code', '撤銷代碼')}
               </button>}
@@ -418,7 +445,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
         <h2 id="sme-owner-inbox-title" ref={inboxTitle} tabIndex={-1}>{t('Private handoff inbox', '私人交接紀錄')}</h2>
         {inbox.receipts.length === 0 ? <p data-testid="sme-owner-empty">
           {t('No snapshots received for this company.', '此公司尚未收到快照。')}
-        </p> : inbox.receipts.map(receipt => <OwnerReceipt key={receipt.id} receipt={receipt} locale={locale} serverNow={serverNow}
+        </p> : inbox.receipts.map(receipt => <OwnerReceipt key={receipt.id} receipt={receipt} locale={locale} serverNow={time?.latest ?? null}
           locked={locked} onReview={() => {
             inboxTitle.current?.focus();
             void command({action: 'review', merchantId, id: receipt.id});

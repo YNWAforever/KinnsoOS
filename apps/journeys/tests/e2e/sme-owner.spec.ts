@@ -54,7 +54,8 @@ async function mount(page: Page, locale: 'en'|'zh-HK' = 'en') {
   const path = '/' + locale + '/merchant/smeassistant';
   let getStatus = 200;
   let serverTime = now;
-  let writeStatus = 200;
+  let readDate: string | null | undefined;
+  let writeStatus: number | 'offline' | 'malformed' = 200;
   let companyName = 'Verified recipient';
   let branchName = 'Central';
   let issued: (CodeDestination & {merchantId: string; revokedAt: string | null}) | null = null;
@@ -73,7 +74,10 @@ async function mount(page: Page, locale: 'en'|'zh-HK' = 'en') {
       return route.fulfill({contentType: 'text/html', body: '<div id="fixture"></div>'});
     }
     expect(request.headers()['x-kinnso-intent-actor']).toBe(actor);
-    const reply = (json: unknown, status = 200) => route.fulfill({json, status, headers: {Date: new Date(serverTime).toUTCString()}});
+    const reply = (json: unknown, status = 200) => {
+      const date = request.method() === 'GET' && readDate !== undefined ? readDate : serverTime;
+      return route.fulfill({json, status, headers: date !== null ? {Date: new Date(date).toUTCString()} : {}});
+    };
     if (request.method() === 'GET') {
       const merchantId = url.searchParams.get('merchantId');
       const gate = readGate;
@@ -95,6 +99,8 @@ async function mount(page: Page, locale: 'en'|'zh-HK' = 'en') {
     const body = request.postDataJSON();
     writes.push(body);
     if (body.action === 'issue') await issueWait;
+    if (writeStatus === 'offline') return route.abort('failed');
+    if (writeStatus === 'malformed') return reply({ok:true, data:{id}});
     if (writeStatus !== 200) return reply({ok:false}, writeStatus);
     if (body.action === 'issue') {
       const destination = issueDestination ?? {branchId: body.branchId, branchName: body.branchId ? branchName : null};
@@ -136,9 +142,10 @@ async function mount(page: Page, locale: 'en'|'zh-HK' = 'en') {
     reload: async () => {await page.reload(); await install(); await render();},
     failClipboard: () => {clipboardFails = true;},
     setServerTime: (value: string) => {serverTime = value;},
+    setReadDate: (value: string | null) => {readDate = value;},
     render, writes, getCopy: () => copy,
     setGetStatus: (status: number) => {getStatus = status;},
-    setWriteStatus: (status: number) => {writeStatus = status;},
+    setWriteStatus: (status: typeof writeStatus) => {writeStatus = status;},
     setCompanyName: (name: string) => {companyName = name;},
     setBranchName: (name: string) => {branchName = name;},
     setIssueDestination: (destination: CodeDestination) => {issueDestination = destination;},
@@ -422,4 +429,137 @@ test('switching company replaces the URL with its safe selector and preserves it
   await expect(ui(page, 'company')).toHaveValue(second);
   await expect(ui(page, 'recipient')).toContainText('Other company');
   expect(h.writes).toHaveLength(0);
+});
+
+for (const failure of [404, 503, 'offline'] as const) {
+  test(`a ${failure} write clears private data until a fresh owner inbox response`, async ({page}) => {
+    const h = await mount(page);
+    await expect(ui(page, 'snapshot')).toBeVisible();
+    await issue(page);
+    await expect(ui(page, 'credential')).toContainText(fixtureCode);
+    await ui(page, 'discard').click();
+    h.setWriteStatus(failure);
+    await ui(page, 'confirm-discard').click();
+    await expect(ui(page, 'write-error')).toBeVisible();
+    await expect(ui(page, 'snapshot')).toHaveCount(0);
+    await expect(ui(page, 'credential')).toHaveCount(0);
+    await expect(page.getByRole('dialog', {includeHidden:true})).toHaveCount(0);
+
+    const read = h.holdRead();
+    await ui(page, 'refresh').click();
+    await read.started;
+    try {
+      await expect(ui(page, 'snapshot')).toHaveCount(0);
+      await expect(ui(page, 'empty')).toHaveCount(0);
+    } finally {
+      read.release();
+    }
+    await expect(ui(page, 'snapshot')).toBeVisible();
+    await expect(ui(page, 'credential')).toHaveCount(0);
+    expect(h.writes.at(-1)).toEqual({action:'discard', merchantId:first, id});
+  });
+}
+
+test('an incomplete issue acknowledgement clears the inbox before reauthorization', async ({page}) => {
+  const h = await mount(page);
+  await expect(ui(page, 'snapshot')).toBeVisible();
+  h.setWriteStatus('malformed');
+  const read = h.holdRead();
+  try {
+    await issue(page);
+    await expect(ui(page, 'write-error')).toBeVisible();
+    await expect(ui(page, 'snapshot')).toHaveCount(0);
+    await expect(ui(page, 'credential')).toHaveCount(0);
+  } finally {
+    read.release();
+  }
+});
+
+test('missing inbox Date hides the raw code, keeps revoke and allows another issue request', async ({page}) => {
+  const h = await mount(page);
+  await expect(ui(page, 'recipient')).toBeVisible();
+  h.setReadDate(null);
+  await issue(page);
+  await expect(page.getByText('Expiry unconfirmed · Company only')).toBeVisible();
+  await expect(ui(page, 'credential')).toHaveCount(0);
+  await expect(ui(page, 'copy')).toHaveCount(0);
+  await expect(ui(page, 'revoke')).toBeEnabled();
+
+  h.setWriteStatus(429);
+  await issue(page);
+  await expect(ui(page, 'write-error')).toBeVisible();
+  expect(h.writes).toEqual([
+    {action:'issue', merchantId:first, branchId:null},
+    {action:'issue', merchantId:first, branchId:null},
+  ]);
+  expect(h.getCopy()).toEqual([]);
+});
+
+test('a delayed inbox response spanning expiry keeps revoke and withholds the code until expiry is certain', async ({page}) => {
+  await page.clock.install({time: new Date('2099-01-01T00:00:00Z')});
+  const h = await mount(page);
+  await expect(ui(page, 'recipient')).toBeVisible();
+  const read = h.holdRead();
+  await issue(page);
+  await read.started;
+  h.setReadDate('2026-12-13T16:15:54Z');
+  await page.clock.fastForward(7_000);
+  read.release();
+
+  await expect(page.getByText('Expiry unconfirmed · Company only')).toBeVisible();
+  await expect(ui(page, 'credential')).toHaveCount(0);
+  await expect(ui(page, 'revoke')).toBeEnabled();
+  await expect(ui(page, 'consent')).toBeEnabled();
+  await page.clock.fastForward(7_000);
+  await expect(page.getByText('Expired · Company only')).toBeVisible();
+  await expect(ui(page, 'revoke')).toHaveCount(0);
+  expect(h.getCopy()).toEqual([]);
+});
+
+test('a later Date-less inbox read clears a previously shown code permanently', async ({page}) => {
+  await page.clock.install();
+  const h = await mount(page);
+  await expect(ui(page, 'recipient')).toBeVisible();
+  await issue(page, true);
+  await expect(ui(page, 'credential')).toContainText(fixtureCode);
+  h.setReadDate(null);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText('Expiry unconfirmed · Central')).toBeVisible();
+  await expect(ui(page, 'credential')).toHaveCount(0);
+  await expect(ui(page, 'revoke')).toBeEnabled();
+  h.setReadDate(now);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText('Issued · Central')).toBeVisible();
+  await expect(ui(page, 'credential')).toHaveCount(0);
+});
+
+test('the company selector uses the current authorized name after a rename', async ({page}) => {
+  const h = await mount(page);
+  const selector = ui(page, 'company');
+  await expect(ui(page, 'recipient')).toContainText('Verified recipient');
+  await expect(selector.locator('option:checked')).toHaveText('Verified recipient');
+  h.setCompanyName('Renamed recipient');
+  await ui(page, 'refresh').click();
+  await expect(ui(page, 'recipient')).toContainText('Renamed recipient');
+  await expect(selector.locator('option:checked')).toHaveText('Renamed recipient');
+  await expect(selector).toHaveValue(first);
+});
+
+test('copy rechecks expiry even before the next display update', async ({page}) => {
+  await mount(page);
+  await issue(page);
+  await expect(ui(page, 'credential')).toContainText(fixtureCode);
+  const result = await page.evaluate(() => {
+    const button = document.querySelector<HTMLButtonElement>('[data-testid="sme-owner-copy"]');
+    const raw = document.querySelector('[data-testid="sme-owner-credential"] code');
+    if (!button || !raw) throw Error('Missing displayed credential');
+    const elapsed = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', {value: () => elapsed() + 15 * 60_000 - 500});
+    let writes = 0;
+    navigator.clipboard.writeText = async () => {writes++;};
+    button.click();
+    const manualCopy = new Event('copy', {bubbles:true, cancelable:true});
+    return {writes, manualAllowed:raw.dispatchEvent(manualCopy)};
+  });
+  expect(result).toEqual({writes:0, manualAllowed:false});
 });
