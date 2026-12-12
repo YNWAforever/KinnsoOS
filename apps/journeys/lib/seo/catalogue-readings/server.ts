@@ -16,6 +16,24 @@ const dictionaries = {
   th: () => import('./th.json', {with: {type: 'json'}}),
 } satisfies Record<PublicLanguage, () => Promise<{default: Record<CatalogueKey, string>}>>;
 
+const catalogColumns = new Map([
+  ['guide.title', 'title'], ['guide.summary', 'summary'],
+  ['destination.title', 'city'], ['creator.title', 'creator_name'],
+]);
+
+// These exact source values may narrow a public guide query. Only its returned
+// rows can become catalog cards or supply text to readingsFor.
+export async function catalogFieldReadings(locale: PublicLanguage) {
+  const {default: dictionary} = await dictionaries[locale]();
+  const readings = [];
+  for (const [source, key] of index) {
+    const [entity, , field] = key.split('.');
+    const column = catalogColumns.get(entity + '.' + field);
+    if (column && dictionary[key] !== source) readings.push({column, source, reading: dictionary[key]});
+  }
+  return readings;
+}
+
 // The published query is authoritative. Select only exact texts that still
 // appear in its result, so edits, withdrawals and other authors need no override.
 export async function readingsFor(locale: string, publishedData: unknown): Promise<PublishedReadings> {

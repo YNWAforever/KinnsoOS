@@ -4,7 +4,7 @@ import {createContext, useContext, useState, type ReactNode} from 'react';
 import {contentLanguage, type PublicLanguage} from '../public-language';
 import {readingOf, type PublishedReadings} from './shared';
 
-type ReadingState = {locale: PublicLanguage; readings: PublishedReadings; original: boolean; toggle: () => void};
+type ReadingState = {locale: PublicLanguage; readings: PublishedReadings; translatedContent: boolean; original: boolean; toggle: () => void};
 const ReadingContext = createContext<ReadingState | null>(null);
 const labels: Record<PublicLanguage, [string, string]> = {
   en: ['Reading translation', 'Show original text'],
@@ -12,11 +12,11 @@ const labels: Record<PublicLanguage, [string, string]> = {
   ja: ['翻訳を表示', '原文を表示'], ko: ['번역문 보기', '원문 보기'], th: ['ดูคำแปล', 'ดูข้อความต้นฉบับ'],
 };
 
-export function PublishedReadingProvider({locale, readings, children}: {
-  locale: PublicLanguage; readings: PublishedReadings; children: ReactNode;
+export function PublishedReadingProvider({locale, readings, translatedContent = true, children}: {
+  locale: PublicLanguage; readings: PublishedReadings; translatedContent?: boolean; children: ReactNode;
 }) {
   const [original, setOriginal] = useState(false);
-  return <ReadingContext.Provider value={{locale, readings, original, toggle: () => setOriginal(value => !value)}}>
+  return <ReadingContext.Provider value={{locale, readings, translatedContent, original, toggle: () => setOriginal(value => !value)}}>
     {children}
   </ReadingContext.Provider>;
 }
@@ -38,5 +38,5 @@ export function PublishedReadingSwitch() {
 
 export function usePublishedReadingState() {
   const state = useContext(ReadingContext);
-  return {translated: !!state && !state.original && Object.keys(state.readings).length > 0};
+  return {translated: !!state && !state.original && state.translatedContent && Object.keys(state.readings).length > 0};
 }

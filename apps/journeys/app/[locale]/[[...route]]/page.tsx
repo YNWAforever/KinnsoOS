@@ -16,7 +16,7 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage} from '../../../lib/seo/public-language';
-import {withPublishedReadings} from '../../../lib/seo/catalogue-readings/boundary';
+import {withGuideReadings, withPublishedReadings} from '../../../lib/seo/catalogue-readings/boundary';
 import {localizedMetadataFields} from '../../../lib/seo/catalogue-readings/server';
 import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
 import {readDistrictDay} from '../../../lib/walks/district-day';
@@ -221,9 +221,9 @@ export default async function Page({ params,searchParams }: Props) {
     if(isGuideSlug(publicRoute.reference))redirect(`/${locale}/g/${guide.id}`);
     if(guide.kind==='itinerary'&&['en','zh-HK'].includes(locale)){
       const actor=await currentActor();
-      return withPublishedReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
+      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
     }
-    return withPublishedReadings(locale, guide, <div><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></div>);
+    return withGuideReadings(locale, guide, <div><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></div>);
   }
   const demo=route[0]==='demo';
   const path = (demo?route.slice(1):route).join("/");
