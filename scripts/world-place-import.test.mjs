@@ -20,5 +20,7 @@ test('broken IDs, missing location data and unsafe source labels fail before gen
     const value=globalThis.structuredClone(data);change(value.places[0]);
     assert.throws(()=>importSql(value));
   }
+  const missing=globalThis.structuredClone(data);delete Object.values(missing.cities)[0].timezone;
+  assert.throws(()=>importSql(missing));
   const input=globalThis.structuredClone(data);input.places.push(input.places[0]);assert.throws(()=>importSql(input));
 });

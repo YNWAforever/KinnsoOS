@@ -19,7 +19,11 @@ function reader(rows=active){
     assert.equal(url.searchParams.get('select'),'id,provider_place_id,status');
     assert.equal(init.cache,'no-store');
     assert.equal(init.headers.apikey,env.KINNSO_SUPABASE_PUBLISHABLE_KEY);
-    return Response.json(rows);
+    const filter=url.searchParams.get('id');
+    assert.match(filter,/^in\.\([0-9a-f,-]+\)$/);
+    const ids=new Set(filter.slice(4,-1).split(','));
+    assert(ids.size<=100 && Array.from(ids).every(id=>active.some(p=>p.id===id)));
+    return Response.json(rows.filter(row=>ids.has(row.id)));
   };
 }
 const search=(q={},rows)=>searchWorldPlaces({locale:'en',...q},env,reader(rows));
@@ -71,6 +75,22 @@ test('inactive, mismatched or unrecognized records never resolve and outages are
   assert.equal((await searchWorldPlaces({locale:'en'},{},reader())).status,'unavailable');
   assert.equal(await readWorldPlace('../wrong','en',env,reader()),null);
   assert.deepEqual((await search({ids:[active[2].id,active[1].id]})).items.map(p=>p.id),[active[2].id,active[1].id]);
+});
+
+test('country search honors full names, short names and exact country aliases',async()=>{
+  for(const [locale,q,code] of [['en','USA','US'],['en','United States','US'],['en','United Kingdom','GB'],
+    ['ja','イギリス','GB'],['ko','대한민국','KR'],['th','สหรัฐอเมริกา','US'],['zh-HK','美國','US']]){
+    const r=await search({locale,q});
+    assert(r.items.length>0 && r.items.every(p=>p.countryCode===code),q);
+    const agent=await publicCatalogSearch('places',{locale,q,limit:5},env,reader());
+    assert(agent.items.some(i=>i.sourceUrl===r.items[0].sourceUrl),q);
+  }
+});
+
+test('visibility reads are limited to reviewed IDs even alongside unrelated rows',async()=>{
+  const extra=Array.from({length:1000},(_,n)=>({id:'public-'+n,provider_place_id:'wikidata:Q'+n,status:'active'}));
+  const r=await search({},[...extra,...active]);
+  assert.equal(r.total,180);
 });
 
 test('invalid filters, excessive requests and mixed selection modes are rejected',()=>{

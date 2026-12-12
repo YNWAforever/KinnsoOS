@@ -55,11 +55,12 @@ export function parseWorldQuery(params:URLSearchParams):WorldQuery|null {
 }
 
 const names = new Map<string,Intl.DisplayNames>();
-function country(code:string,locale:PublicLanguage) {
-  let display=names.get(locale);
+function country(code:string,locale:PublicLanguage,style:'short'|'long'='short') {
+  const id=locale+':'+style;
+  let display=names.get(id);
   if (!display) {
-    display=new Intl.DisplayNames([locale],{type:'region',style:'short'});
-    names.set(locale,display);
+    display=new Intl.DisplayNames([locale],{type:'region',style});
+    names.set(id,display);
   }
   return display.of(code) ?? code;
 }
@@ -75,6 +76,15 @@ function labelFields(place:Entry|City) {
   return [...Object.values(place.names),...(place.aliases??[])].map(normalize);
 }
 
+const aliases: Record<string,string[]> = {
+  US:['USA','U.S.A.','U.S.','United States of America','America','美國','สหรัฐอเมริกา'],
+  GB:['UK','U.K.','Britain','Great Britain','England','イギリス'],
+  KR:['Republic of Korea','대한민국','Korea'], AE:['UAE','U.A.E.'],
+};
+function countryTerms(code:string,locale:PublicLanguage) {
+  return [code,country(code,'en'),country(code,'en','long'),country(code,locale),
+    country(code,locale,'long'),...(aliases[code]??[])].map(normalize);
+}
 const index = new Map(places.map(place=>{
   const city=cities[place.cityId];
   return [place.id,{
@@ -99,16 +109,20 @@ function projection(record:Entry,locale:PublicLanguage):WorldPlace {
 // The checked-in list is an allowlist of reviewed identities and translated
 // labels. Supabase controls visibility. A hidden or superseded ID must disappear
 // immediately even if the build still includes provenance for that source.
-async function activePlaces(env:Environment,transport:typeof fetch) {
+async function activePlaces(env:Environment,transport:typeof fetch,selection?:string[]) {
   const target=backendTarget(env);
   if (!target) throw Error('places_unavailable');
-  const url=new URL('/rest/v1/places',target.origin);
-  url.search=new URLSearchParams({
-    select:'id,provider_place_id,status',provider:'eq.manual',status:'eq.active',
-    provider_place_id:'like.wikidata:Q*',order:'id.asc',limit:'1000',
-  }).toString();
-  const rows=await readPublicRows(url,target.key,transport,undefined,{maxBytes:260000});
-  if (rows.length>=1000) throw Error('places_limit');
+  const ids=selection ? selection.map(id=>id.toLowerCase()).filter(id=>byId.has(id)) : [...byId.keys()];
+  const requests=[];
+  for(let i=0;i<ids.length;i+=100){
+    const url=new URL('/rest/v1/places',target.origin);
+    url.search=new URLSearchParams({
+      select:'id,provider_place_id,status',provider:'eq.manual',status:'eq.active',
+      id:'in.('+ids.slice(i,i+100).join(',')+')',order:'id.asc',limit:'100',
+    }).toString();
+    requests.push(readPublicRows(url,target.key,transport,undefined,{maxBytes:40000}));
+  }
+  const rows=(await Promise.all(requests)).flat();
   const active=new Set<string>();
   for (const row of rows) {
     if (!row || typeof row!=='object') continue;
@@ -127,7 +141,7 @@ export async function searchWorldPlaces(
   const key=normalize(q), terms=key.split(' ').filter(Boolean);
   if (q.trim() && !key) return {status:'ready',items:[],total:0,hasMore:false,page};
   try {
-    const active=await activePlaces(env,transport);
+    const active=await activePlaces(env,transport,ids);
     if (ids) {
       const items=ids.flatMap(id=>{
         const record=byId.get(id.toLowerCase());
@@ -135,13 +149,19 @@ export async function searchWorldPlaces(
       });
       return {status:'ready',items,page:1,total:items.length,hasMore:false};
     }
+    const countries=new Map<string,string[]>();
+    if(key) for(const {countryCode:code} of Object.values(cities)){
+      if(!countries.has(code)) countries.set(code,countryTerms(code,locale));
+    }
+    const exactCountry=Array.from(countries).find(([,labels])=>labels.includes(key))?.[0];
     const matches=places.flatMap(record=>{
       const city=cities[record.cityId];
       if (!active.has(record.id) || (query.region && city.region!==query.region) ||
           (query.category && record.category!==query.category)) return [];
       if (!key) return [{record,score:0}];
       const names=index.get(record.id)!;
-      const haystack=[...names.title,...names.city,...names.other,normalize(country(city.countryCode,locale))];
+      if (exactCountry && city.countryCode!==exactCountry) return [];
+      const haystack=[...names.title,...names.city,...names.other,...countries.get(city.countryCode)!];
       if (!terms.every(term=>haystack.some(value=>value.includes(term)))) return [];
       const score=names.title.includes(key)?4:names.city.includes(key)?3:
         names.title.some(value=>value.startsWith(key))?2:1;
@@ -160,6 +180,6 @@ export async function readWorldPlace(
 ):Promise<WorldPlace|null>{
   const entry=bySlug.get(slug);
   if (!entry || publicLanguage(locale)!==locale) return null;
-  const active=await activePlaces(env,transport);
+  const active=await activePlaces(env,transport,[entry.id]);
   return active.has(entry.id) ? projection(entry,locale) : null;
 }

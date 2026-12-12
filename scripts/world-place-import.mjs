@@ -35,6 +35,7 @@ export function validateWorld(data) {
     validateReference(city);
     assert(key===city.qid && regions.includes(city.region));
     assert(/^[A-Z]{2}$/.test(city.countryCode));
+    assert(typeof city.timezone==='string' && city.timezone.trim().length>0);
     new Intl.DateTimeFormat('en',{timeZone:city.timezone});
     markets.add(city.countryCode);
   }

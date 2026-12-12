@@ -546,6 +546,11 @@ test('Places search, change, undo, reorder, publish and detach retain writing an
  await page.reload();
  await expect(page.getByTestId('world-stop-linked')).toContainText(/unavailable/i);
  await expect(page.locator('body')).not.toContainText(museumId);
+ const count=h.writes.length;
+ await page.unroute('**/api/places?*');
+ await page.getByTestId('world-stop-linked').getByRole('button',{name:'Retry'}).click();
+ await expect(page.getByTestId('world-stop-linked')).toContainText('Louvre');
+ expect(h.writes.length).toBe(count);
  await page.getByTestId('world-stop-detach').click();
  await expect.poll(()=>h.draft().payload.content.days[0].stops[1].placeId).toBeNull();
  expect(h.draft().payload.content.days[0].stops[1]).toEqual(authoredStop);

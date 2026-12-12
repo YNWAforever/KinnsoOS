@@ -37,14 +37,15 @@ async function readPlaces(query: string, signal: AbortSignal): Promise<Page | nu
 }
 
 const Directory = createContext<{
-  places: Map<string, Place | null>;
+  places: Map<string, Place | null | 'failed'>;
+  retry: (id: string) => void;
   remember: (place: Place) => void;
 } | null>(null);
 
 // Keep labels outside the authored payload. Resolve once per editor, including both previews.
 export function WorldStopDirectory({content, children}: {content?: DraftContent; children: ReactNode}) {
   const {locale} = useApp();
-  const [places, setPlaces] = useState(() => new Map<string, Place | null>());
+  const [places, setPlaces] = useState(() => new Map<string, Place | null | 'failed'>());
   const ids = content?.days.flatMap(day => day.stops.map(s => s.placeId).filter(uuid)) ?? [];
   const missing = [...new Set(ids.map(id => id.toLowerCase()).filter(id => !places.has(id)))].sort().join(',');
   useEffect(() => {
@@ -61,9 +62,9 @@ export function WorldStopDirectory({content, children}: {content?: DraftContent;
       if (controller.signal.aborted) return;
       setPlaces(current => {
         const next = new Map(current);
-        ids.forEach(id => next.set(id, null));
         results.forEach((page, index) => {
           const batch = ids.slice(index * 40, index * 40 + 40);
+          batch.forEach(id => next.set(id, page ? null : 'failed'));
           page?.items.forEach(item => { if (batch.includes(item.id)) next.set(item.id, item); });
         });
         return next;
@@ -71,10 +72,19 @@ export function WorldStopDirectory({content, children}: {content?: DraftContent;
     });
     return () => controller.abort();
   }, [locale, missing]);
+  function retry(id: string) {
+    setPlaces(current => {
+      const key = id.toLowerCase();
+      if (current.get(key) !== 'failed') return current;
+      const next = new Map(current);
+      next.delete(key);
+      return next;
+    });
+  }
   function remember(place: Place) {
     setPlaces(current => new Map(current).set(place.id, place));
   }
-  return <Directory.Provider value={content ? {places, remember} : null}>{children}</Directory.Provider>;
+  return <Directory.Provider value={content ? {places, remember, retry} : null}>{children}</Directory.Provider>;
 }
 
 function PlaceName({place}: {place: Place}) {
@@ -93,7 +103,9 @@ export function WorldStopSummary({id}: {id: string}) {
   const directory = useContext(Directory);
   const place = directory && uuid(id) ? directory.places.get(id.toLowerCase()) : null;
   return <span className={styles.summary} data-testid="world-stop-linked" aria-live="polite">
-    {place ? <><PlaceName place={place}/><Source place={place}/></> :
+    {place === 'failed' ? <>{t('Linked place · details unavailable', '已連結地點 · 暫無資料')}
+      <button type="button" onClick={() => directory?.retry(id)}>{t('Retry', '重試')}</button></> :
+      place ? <><PlaceName place={place}/><Source place={place}/></> :
       place === null ? t('Linked place · details unavailable', '已連結地點 · 暫無資料') :
         t('Loading linked place…', '正在載入已連結地點…')}
   </span>;
