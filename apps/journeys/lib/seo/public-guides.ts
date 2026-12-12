@@ -1,3 +1,5 @@
+import { catalogFieldReadings } from './catalogue-readings/server.ts';
+import type { PublicLanguage } from './public-language.ts';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { readPublicRows } from './public-http.ts';
 import { sanitizePublicTerms } from './public-terms.ts';
@@ -154,14 +156,23 @@ export async function readPublicGuidesForTerms(
   return (await readGuideCards(params, limit, env, transport)).map(({ guide }) => guide);
 }
 
+const pilotIds = new Set([
+  '9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a',
+  'b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e',
+  '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e',
+  '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f',
+  '4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7f80',
+]);
+const pilotHandles = new Set(['pilot-centralmidlevels', 'pilot-dadaocheng', 'pilot-marinabay', 'pilot-zhhk', 'pilot-zhtw']);
 const sampleGuide = /\bsynthetic (?:network demo|pilot) route\b|合成示範|合成示范/iu;
 
 /** The agent catalogue offers only current, non-synthetic cards from the anonymous guide reader. */
 export async function readPublicGuideSearch(
   query: string, limit: number, env: Environment, transport: typeof fetch = fetch,
+  locale: PublicLanguage = 'en',
 ): Promise<(PublicGuideCard & { author: string | null })[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 24) throw new Error('guide_query');
-  const [term] = sanitizePublicTerms([query]);
+  const term = query.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const now = new Date();
   const params = new URLSearchParams({
     select: cardFields + ',status,synthetic,creator_name',
@@ -175,9 +186,20 @@ export async function readPublicGuideSearch(
     if (!backendTarget(env)) throw new Error('guide_unconfigured');
     return [];
   }
-  if (term) params.set('or', '(' + ['city', 'title', 'summary'].map(column => column + '.ilike.%' + term + '%').join(',') + ')');
+  if (term) {
+    const columns = new Set(['city', 'title', 'summary']);
+    const key = term.toLowerCase();
+    const clauses = [...columns].map(column => column + '.ilike.%' + term + '%');
+    for (const { column, source, reading } of await catalogFieldReadings(locale)) {
+      if (columns.has(column) && reading.normalize('NFKC').toLowerCase().includes(key) &&
+          !source.toLowerCase().includes(key)) clauses.push(column + '.eq.' + JSON.stringify(source));
+    }
+    params.set('or', '(' + clauses.join(',') + ')');
+  }
   const cards = await readGuideCards(params, limit, env, transport, row =>
-    row.status === 'published' && row.synthetic === false && typeof row.published_at === 'string' &&
+    row.status === 'published' && row.synthetic === false &&
+    !pilotIds.has(String(row.id).toLowerCase()) && !pilotHandles.has(String(row.creator_handle).toLowerCase()) &&
+    typeof row.published_at === 'string' &&
     Date.parse(row.published_at) <= now.getTime() && !sampleGuide.test([row.city, row.title, row.summary].join(' ')));
   return cards.map(({ guide, author }) => ({ ...guide, author }));
 }

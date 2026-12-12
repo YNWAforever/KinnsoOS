@@ -31,7 +31,7 @@ test('inventory records locale-specific source paths separately from internal id
   assert.equal(hk.internalSlug, 'internal-1429');
   assert.equal(hk.publicPath, '/zh-hk/articles/destinations/public-west-kowloon');
   assert.equal(hk.publishedAt, '2026-12-11T23:00:00.000Z');
-  assert.equal(hk.decision, 'ready');
+  assert.equal(hk.decision, 'hold');
   assert.equal(en.locale, 'en');
   assert.equal(en.publicPath, '/en/articles/destinations/public-west-kowloon');
   assert.equal(en.decision, 'hold');
@@ -96,4 +96,30 @@ test('CLI reads approved JSON via stdin and emits only the dry-run report', () =
   const bad = spawnSync(process.execPath, args, { input: '{"secretFixture":', encoding: 'utf8' });
   assert.notEqual(bad.status, 0);
   assert.doesNotMatch(bad.stderr, /secretFixture/);
+});
+
+test('rights clearance cannot bypass the actual sync publication verdict', () => {
+  const bad = bundle(91, 'shallow', {}, [translation('zh-hk', { content: '[{"type":"text"}]' })]);
+  const good = bundle(92, 'eligible', { authors: 'public-editor' }, [translation('en', {
+    content: JSON.stringify(Array.from({ length: 3 }, () => ({ type: 'text', content: 'fixture word '.repeat(26) }))),
+  })]);
+  good.authors.push({
+    slug: 'public-editor', language: 'en', name: 'Public Editor', image: null,
+    job_title: null, description: null, show_in_author_page: 1, labels: null,
+  });
+  const unsafe = structuredClone(good);
+  Object.assign(unsafe.post, { id: 93, slug: 'bad-link', url: 'bad-link' });
+  const blocks = JSON.parse(unsafe.translations[0].content);
+  blocks[0].content += '<a href="http://localhost/PRIVATE_MARKER">link</a>';
+  unsafe.translations[0].content = JSON.stringify(blocks);
+  const report = assessInventory(input([bad, good, unsafe], [clearance(91), clearance(92, 'en'), clearance(93, 'en')]), asOf);
+  const [held, ready, link] = report.decisions;
+  assert.equal(held.decision, 'hold');
+  for (const reason of ['invalid_author', 'translation_too_shallow', 'translation_too_short']) {
+    assert.ok(held.reasons.includes(reason), reason);
+  }
+  assert.equal(ready.decision, 'ready');
+  assert.equal(link.decision, 'hold');
+  assert.ok(link.reasons.includes('invalid_external_link'));
+  assert.ok(!JSON.stringify(report).includes('PRIVATE_MARKER'));
 });

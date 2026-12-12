@@ -1,11 +1,12 @@
 import sanitizeHtml from 'sanitize-html';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { articleCategories, readArticleListing, type ArticleCategory } from '../seo/article-listing.ts';
-import { CONSOLIDATED_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
+import { readingOf, readingsFor } from '../seo/catalogue-readings/server.ts';
+import { CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
 import { articleRows } from '../seo/public-article.ts';
 import { readPublicGuideSearch } from '../seo/public-guides.ts';
 import { authoredLanguage, type PublicLanguage } from '../seo/public-language.ts';
-import { heldArticle, isReferenceCurrent, referencesFor } from './references.ts';
+import { heldArticle, isReferenceHeld, referencesFor, reviewExpiresAt, withdrawalHolds } from './references.ts';
 
 export type CatalogKind = 'guides' | 'articles' | 'places';
 export type CatalogQuery = { q: string; locale: PublicLanguage; limit: number };
@@ -46,16 +47,20 @@ function matches(query: string, values: string[]) {
 }
 
 async function guides(query: CatalogQuery, env: Environment, transport: typeof fetch): Promise<CatalogItem[]> {
-  const cards = await readPublicGuideSearch(query.q, 24, env, transport);
+  const cards = await readPublicGuideSearch(query.q, 24, env, transport, query.locale);
+  const readings = await readingsFor(query.locale, cards.map(({ title, city, summary }) => [title, city, summary]));
   return cards.flatMap(guide => {
-    const title = plain(guide.title, 200);
-    const city = plain(guide.city, 100);
+    const localizedTitle = readingOf(guide.title, readings);
+    const localizedSummary = readingOf(guide.summary, readings);
+    const title = plain(localizedTitle, 200);
+    const city = plain(readingOf(guide.city, readings), 100);
     if (!title || !city) return [];
-    // The guide source has no authored-language field. The link uses the original guide reader's English shell.
-    const url = publicUrl(CONSOLIDATED_ORIGIN + '/en/g/' + guide.id);
+    const sourceUrl = publicUrl(CONSOLIDATED_ORIGIN + '/en/g/' + guide.id);
+    const url = publicUrl(CONSOLIDATED_ORIGIN + '/' + query.locale + '/g/' + guide.id);
+    const translated = localizedTitle !== guide.title && (!guide.summary || localizedSummary !== guide.summary);
     return [{
-      id: guide.id, title, city, url, sourceUrl: url, language: 'und',
-      summary: plain(guide.summary, 500), attribution: plain(guide.author, 120) || 'Kinnso Picks',
+      id: guide.id, title, city, url, sourceUrl, language: translated ? authoredLanguage(query.locale)! : 'und',
+      summary: plain(localizedSummary, 500), attribution: plain(guide.author, 120) || 'Kinnso Picks',
     }];
   });
 }
@@ -64,8 +69,41 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+type ArticleVisibility = {
+  holds: ReadonlySet<string>;
+  sources: ReadonlyMap<string, string>;
+};
+
+function verifiedArticleSources(value: string | undefined, now: number): Map<string, string> {
+  const sources = new Map<string, string>();
+  if (value === undefined) return sources;
+  if (value.length > 100_000) throw new Error('invalid_verified_sources');
+  const snapshot = asRecord(JSON.parse(value));
+  const expires = typeof snapshot?.expiresAt === 'string' ? Date.parse(snapshot.expiresAt) : NaN;
+  if (!snapshot || !Number.isFinite(expires) ||
+      new Date(expires).toISOString().replace('.000Z', 'Z') !== snapshot.expiresAt ||
+      expires - now > 31 * 24 * 60 * 60 * 1000 ||
+      !Array.isArray(snapshot.sources) || snapshot.sources.length > 500) throw new Error('invalid_verified_sources');
+  if (expires <= now) return sources;
+
+  for (const entry of snapshot.sources) {
+    const source = asRecord(entry);
+    if (!source || typeof source.id !== 'number' || !Number.isSafeInteger(source.id) || source.id < 1 ||
+        typeof source.locale !== 'string' || authoredLanguage(source.locale) !== source.locale ||
+        typeof source.url !== 'string') throw new Error('invalid_verified_sources');
+    const url = new URL(publicUrl(source.url));
+    const [, locale, section, category, slug, extra] = url.pathname.split('/');
+    const key = source.id + ':' + source.locale;
+    if (url.origin !== PUBLIC_ORIGIN || url.href !== source.url || locale !== source.locale ||
+        section !== 'articles' || !Object.hasOwn(articleCategories, category) ||
+        !slug || extra !== undefined || sources.has(key)) throw new Error('invalid_verified_sources');
+    sources.set(key, url.href);
+  }
+  return sources;
+}
+
 function currentArticle(
-  value: unknown, paths: ReadonlyMap<string, string>, category: ArticleCategory, language: string, now: string, references: ArticleReference[],
+  value: unknown, paths: ReadonlyMap<string, string>, category: ArticleCategory, language: string, now: string, references: ArticleReference[], visibility: ArticleVisibility,
 ): { slug: string; item: CatalogItem } | null {
   const row = asRecord(value);
   if (!row || typeof row.url !== 'string' || typeof row.id !== 'string' || !uuid.test(row.id) ||
@@ -73,7 +111,7 @@ function currentArticle(
   const href = paths.get(row.url);
   const id = typeof row.legacy_post_id === 'number' ? row.legacy_post_id
     : typeof row.legacy_post_id === 'string' && /^[1-9]\d*$/.test(row.legacy_post_id) ? Number(row.legacy_post_id) : NaN;
-  if (!href || !Number.isSafeInteger(id) || id < 1 || id === heldArticle.id || row.url === heldArticle.slug ||
+  if (!href || !Number.isSafeInteger(id) || id < 1 || id === heldArticle.id || row.url === heldArticle.slug || isReferenceHeld(visibility.holds, id, language) ||
       row.is_coupon !== false || row.deleted_at !== null || typeof row.published_at !== 'string' ||
       !(Date.parse(row.published_at) <= Date.parse(now)) ||
       !(row.end_at === null || (typeof row.end_at === 'string' && Date.parse(row.end_at) >= Date.parse(now)))) return null;
@@ -88,20 +126,22 @@ function currentArticle(
     (article.id === id || (category === 'destinations' && article.slug === row.url)));
   if (reference) {
     if (category !== 'destinations' || reference.id !== id || reference.slug !== row.url ||
-        !isReferenceCurrent(id, language, Date.parse(now))) return null;
+        Date.parse(now) >= Date.parse(reviewExpiresAt)) return null;
     return { slug: row.url, item: referenceItem(reference, 'article') };
   }
 
+  const sourceUrl = visibility.sources.get(id + ':' + language);
+  if (sourceUrl !== PUBLIC_ORIGIN + '/' + language + '/articles/' + category + '/' + encodeURIComponent(row.url)) return null;
   const url = publicUrl(CONSOLIDATED_ORIGIN + href);
   return { slug: row.url, item: {
-    id: 'article:' + id, title, city: '', language, url, sourceUrl: url,
+    id: 'article:' + id, title, city: '', language, url, sourceUrl,
     summary: plain(translation.summary, 500), attribution: 'Kinnso',
   } };
 }
 
 async function readArticleCandidates(
   category: ArticleCategory, language: string, paths: Map<string, string>, references: ArticleReference[],
-  target: NonNullable<ReturnType<typeof backendTarget>>, transport: typeof fetch,
+  visibility: ArticleVisibility, target: NonNullable<ReturnType<typeof backendTarget>>, transport: typeof fetch,
 ): Promise<CatalogItem[]> {
   if (!paths.size) return [];
   // Resolve listing candidates in one anonymous read per category. The listing's href uses
@@ -124,7 +164,7 @@ async function readArticleCandidates(
   const items = new Map<string, CatalogItem>();
   const ids = new Set<string>();
   for (const row of rows) {
-    const article = currentArticle(row, paths, category, language, now, references);
+    const article = currentArticle(row, paths, category, language, now, references, visibility);
     if (!article) continue;
     if (items.has(article.slug) || ids.has(article.item.id)) throw new Error('article_identity');
     items.set(article.slug, article.item);
@@ -139,14 +179,14 @@ function referencePaths(references: ArticleReference[], locale: PublicLanguage):
 
 async function currentArticles(
   category: ArticleCategory, query: CatalogQuery, language: string, references: ArticleReference[],
-  matches: ArticleReference[], target: NonNullable<ReturnType<typeof backendTarget>>, env: Environment, transport: typeof fetch,
+  matches: ArticleReference[], visibility: ArticleVisibility, target: NonNullable<ReturnType<typeof backendTarget>>, env: Environment, transport: typeof fetch,
 ) {
   const listing = await readArticleListing(query.locale, category, { page: 1, q: query.q, region: null, tag: null }, env, transport);
   if (!listing) throw new Error('article_unavailable');
 
   const paths = category === 'destinations' ? referencePaths(matches, query.locale) : new Map<string, string>();
   for (const row of listing.items) paths.set(row.slug, row.href);
-  return readArticleCandidates(category, language, paths, references, target, transport);
+  return readArticleCandidates(category, language, paths, references, visibility, target, transport);
 }
 
 /** Public catalogue projection for JSON and MCP transports. */
@@ -173,29 +213,43 @@ export async function searchCatalog(
   const needle = normal(q);
   const { articles, places } = referencesFor(language);
   const now = Date.now();
-  const active = articles.filter(reference => isReferenceCurrent(reference.id, language, now));
+  const reviewCurrent = now < Date.parse(reviewExpiresAt);
+  let holds: ReadonlySet<string>;
+  try {
+    holds = withdrawalHolds(env.KINNSO_AGENT_WITHDRAWALS);
+  } catch {
+    return result([], 'unavailable');
+  }
+  const active = reviewCurrent ? articles.filter(reference => !isReferenceHeld(holds, reference.id, language)) : [];
   const matchingArticles = active.filter(reference =>
     matches(needle, [reference.title, reference.city, reference.summary, reference.names]));
   const activeIds = new Set(active.map(reference => reference.id));
   const matchingPlaces = places.filter(reference =>
-    isReferenceCurrent(reference.id, language, now) && activeIds.has(reference.articleId) &&
+    !isReferenceHeld(holds, reference.id, language) && activeIds.has(reference.articleId) &&
     matches(needle, [reference.title, reference.city, reference.names]));
 
   // Editorial references are authoritative at release. Switch to mirror only
   // after the reviewed translations are imported. Mirror reads never fall back.
   const mode = env.KINNSO_AGENT_REFERENCE_MODE ?? 'editorial';
   if (mode === 'editorial') {
+    if (!reviewCurrent) return result([], 'unavailable');
     if (kind === 'places') return result(matchingPlaces.map(reference => referenceItem(reference, 'place')), 'ready');
     return result(matchingArticles.map(reference => referenceItem(reference, 'article')), 'ready');
   }
   if (mode !== 'mirror') return result([], 'unavailable');
   const target = backendTarget(env);
   if (!target) return result([], 'unavailable');
+  let visibility: ArticleVisibility;
+  try {
+    visibility = { holds, sources: verifiedArticleSources(env.KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES, now) };
+  } catch {
+    return result([], 'unavailable');
+  }
   if (kind === 'places') {
     const sourceIds = new Set(matchingPlaces.map(reference => reference.articleId));
     const paths = referencePaths(active.filter(reference => sourceIds.has(reference.id)), locale);
     try {
-      const visible = await readArticleCandidates('destinations', language, paths, articles, target, transport);
+      const visible = await readArticleCandidates('destinations', language, paths, articles, visibility, target, transport);
       const visibleIds = new Set(visible.map(article => article.id));
       return result(matchingPlaces.filter(reference => visibleIds.has('article:' + reference.articleId))
         .map(reference => referenceItem(reference, 'place')), 'ready');
@@ -205,7 +259,7 @@ export async function searchCatalog(
   }
 
   const live = await Promise.allSettled(categories.map(category =>
-    currentArticles(category, { ...query, q }, language, articles, matchingArticles, target, env, transport)));
+    currentArticles(category, { ...query, q }, language, articles, matchingArticles, visibility, target, env, transport)));
   const successful = live.flatMap(source => source.status === 'fulfilled' ? [source.value] : []);
   const items = new Map<string, CatalogItem>();
   const conflicts = new Set<string>();

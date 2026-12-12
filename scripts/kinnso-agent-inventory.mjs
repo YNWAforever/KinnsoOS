@@ -1,6 +1,7 @@
 // Usage: node --experimental-strip-types scripts/kinnso-agent-inventory.mjs [--as-of <ISO instant>] <export.json|->
 // Optional export rights: [{ legacyPostId, locale, status: 'cleared' | 'unresolved' }].
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -21,6 +22,26 @@ const validId = id => Number.isSafeInteger(id) && id > 0;
 const validSlug = value => typeof value === 'string' && slugPattern.test(value);
 const key = (id, locale) => id + ':' + locale;
 
+// Use the installed workspace esbuild to load the same TypeScript transform as sync.
+// The bundle contains only checked-in code. The export is passed in after it loads.
+async function loadSyncTransform() {
+  try {
+    const require = createRequire(new URL('../apps/journeys/package.json', import.meta.url));
+    const { build } = require('esbuild');
+    const bundle = await build({
+      entryPoints: [fileURLToPath(new URL('../packages/sync/src/transform/index.ts', import.meta.url))],
+      alias: { '@kinnso/honesty': fileURLToPath(new URL('../packages/honesty/src/index.ts', import.meta.url)) },
+      bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
+    });
+    const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64');
+    return (await import(moduleUrl)).transformPost;
+  } catch {
+    return null;
+  }
+}
+
+const transformPost = await loadSyncTransform();
+
 function readExport(input) {
   if (!object(input) || typeof input.legacyTimezone !== 'string' ||
       typeof input.cdnBase !== 'string' || !Array.isArray(input.bundles) ||
@@ -38,7 +59,7 @@ function readExport(input) {
     const id = key(approval.legacyPostId, locale);
     rights.set(id, rights.has(id) ? 'conflict' : approval.status);
   }
-  return { timezone, rights, bundles: input.bundles };
+  return { timezone, cdn: cdn.href.replace(/\/$/, ''), rights, bundles: input.bundles };
 }
 
 function timestamp(raw, timezone) {
@@ -60,7 +81,7 @@ function readyContent(value) {
 }
 
 /** @param {LegacyPostBundle} bundle */
-function inspect(bundle, bundleIndex, { timezone, rights, now }) {
+function inspect(bundle, bundleIndex, { timezone, cdn, rights, now }) {
   if (!object(bundle) || !object(bundle.post) || !Array.isArray(bundle.translations) ||
       !Array.isArray(bundle.categoryWeights) || !bundle.categoryWeights.every(weight =>
         object(weight) && typeof weight.category_slug === 'string' &&
@@ -89,6 +110,19 @@ function inspect(bundle, bundleIndex, { timezone, rights, now }) {
   if (post.offers !== null && typeof post.offers !== 'string') shared.push('unknown_offer_status');
   else if (csvToArray(post.offers).length) shared.push('offer_review_required');
 
+  let syncWarnings = [];
+  try {
+    if (!transformPost) throw new Error('sync_validation_unavailable');
+    const transformed = transformPost(bundle, cdn, { legacyTimezone: timezone });
+    syncWarnings = transformed.warnings;
+    if (publishedAt && !transformed.article.published_at) {
+      shared.push('sync_publication_rejected');
+      shared.push(...new Set(syncWarnings.filter(warning => warning.kind === 'publication').map(warning => warning.code)));
+    }
+  } catch {
+    shared.push('sync_verdict_required');
+  }
+
   const translations = bundle.translations.length ? bundle.translations : [null];
   return translations.map(row => {
     if (bundle.translations.length && !object(row)) throw new Error('invalid_translation');
@@ -100,6 +134,9 @@ function inspect(bundle, bundleIndex, { timezone, rights, now }) {
     else if (row && row.deleted_at !== null) reasons.push('translation_withdrawn');
     if (row && (typeof row.title !== 'string' || !row.title.trim() || !readyContent(row.content))) {
       reasons.push('incomplete_translation');
+    }
+    if (syncWarnings.some(warning => warning.code === 'content_parse_failed' && warning.locale === row?.locale)) {
+      reasons.push('content_parse_failed');
     }
     const clearance = rights.get(key(legacyPostId, locale));
     if (clearance !== 'cleared') reasons.push(clearance === 'conflict' ? 'rights_conflict' : 'rights_unresolved');
@@ -133,8 +170,8 @@ export function assessInventory(input, asOf = new Date().toISOString()) {
   if (typeof asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(asOf) ||
       !Number.isFinite(now) || !timestamp(asOf.slice(0, 19).replace('T', ' '), 'UTC')) throw new Error('invalid_as_of');
 
-  const { timezone, rights, bundles } = readExport(input);
-  const rows = bundles.flatMap((bundle, index) => inspect(bundle, index, { timezone, rights, now }));
+  const { timezone, cdn, rights, bundles } = readExport(input);
+  const rows = bundles.flatMap((bundle, index) => inspect(bundle, index, { timezone, cdn, rights, now }));
   flagCollisions(rows, row => row.legacyPostId, 'legacy_id_collision');
   flagCollisions(rows, row => row.internalSlug, 'internal_slug_collision');
   flagCollisions(rows, row => row.mirrorUrl, 'mirror_url_collision');

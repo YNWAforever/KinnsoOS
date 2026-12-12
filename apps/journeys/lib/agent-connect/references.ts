@@ -1,15 +1,34 @@
 import { PUBLIC_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
+import { authoredLanguage } from '../seo/public-language.ts';
 
 export const heldArticle = { id: 387, slug: 'tips-travel-taiwan-taipei-101-info' };
 
-// Manually reviewed against the owner's 2026-12-12 public URL, source ID and locale checks.
-// Renew only after rechecking the sources and descriptions. To withdraw a reference or one
-// translation, add its article ID, place ID, or "ID:locale" here. Places inherit article holds.
+// Initial editorial snapshot verified against the owner's 2026-12-12 public URL,
+// source ID and locale checks. Recheck each source before renewing the snapshot.
 export const reviewExpiresAt = '2027-01-12T00:00:00Z';
-const withdrawnReferences = new Set<string>(['387']);
-export function isReferenceCurrent(id: number | string, language: string, now: number) {
-  return now < Date.parse(reviewExpiresAt) &&
-    !withdrawnReferences.has(String(id)) && !withdrawnReferences.has(id + ':' + language);
+const reviewedHolds = ['387'];
+
+export function withdrawalHolds(value: string | undefined): ReadonlySet<string> {
+  if (value === undefined) return new Set(reviewedHolds);
+  if (value.length > 8192) throw new Error('invalid_withdrawal_holds');
+  const entries: unknown = JSON.parse(value);
+  if (!Array.isArray(entries) || entries.length > 100) throw new Error('invalid_withdrawal_holds');
+  const holds = new Set(reviewedHolds);
+  for (const entry of entries) {
+    if (typeof entry !== 'string') throw new Error('invalid_withdrawal_holds');
+    const match = /^([a-z0-9][a-z0-9-]{0,99})(?::([a-zA-Z-]+))?$/.exec(entry);
+    const locale = match?.[2] ? authoredLanguage(match[2]) : null;
+    if (!match || (match[2] && !locale) ||
+        (!/^[1-9]\d*$/.test(match[1]) && !Object.values(places).some(([id]) => id === match[1]))) {
+      throw new Error('invalid_withdrawal_holds');
+    }
+    holds.add(locale ? match[1] + ':' + locale : match[1]);
+  }
+  return holds;
+}
+
+export function isReferenceHeld(holds: ReadonlySet<string>, id: number | string, locale: string) {
+  return holds.has(String(id)) || holds.has(id + ':' + locale);
 }
 
 const articles = {

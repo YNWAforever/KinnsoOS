@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { searchCatalog } from '../lib/agent-connect/catalog.ts';
+
+beforeEach(t => t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-12T12:00:00Z') }));
 
 const env = {
   KINNSO_SUPABASE_URL: 'https://approved.supabase.co',
@@ -74,8 +76,8 @@ test('guide search reuses public creator visibility and excludes draft, future a
   assert.equal(result.status, 'ready');
   assert.equal(result.items.length, 1);
   assert.deepEqual(result.items[0], {
-    id: guideRow.id, title: guideRow.title, city: guideRow.city, language: 'und',
-    url: 'https://kinnso-os.vercel.app/en/g/' + guideRow.id,
+    id: guideRow.id, title: guideRow.title, city: '香港', language: 'und',
+    url: 'https://kinnso-os.vercel.app/ja/g/' + guideRow.id,
     sourceUrl: 'https://kinnso-os.vercel.app/en/g/' + guideRow.id,
     summary: 'A waterfront walk.', attribution: 'Public Byline',
   });
@@ -98,8 +100,17 @@ test('article search verifies current source ID, language and visibility and hol
     articleRow(704, 'wrong-language', { article_translations: [{ locale: 'en', title: 'Taipei', summary: '' }] }),
     articleRow(387, 'tips-travel-taiwan-taipei-101-info'),
     articleRow(705, 'offers-taipei', { is_coupon: true }),
+    articleRow(706, 'no-original'),
+    articleRow(707, 'mirror-only-slug'),
   ];
-  const result = await searchCatalog('articles', query('zh-tw', '目前'), mirror, async (input, options) => {
+  const verified = { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
+    expiresAt: '2026-12-20T00:00:00Z',
+    sources: [
+      { id: 701, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/current-taipei' },
+      { id: 707, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/different-original' },
+    ],
+  }) };
+  const result = await searchCatalog('articles', query('zh-tw', '目前'), verified, async (input, options) => {
     const url = new URL(input);
     assert.equal(url.origin, env.KINNSO_SUPABASE_URL);
     if (url.pathname.endsWith('/search_articles')) {
@@ -119,7 +130,7 @@ test('article search verifies current source ID, language and visibility and hol
   assert.deepEqual(result.items, [{
     id: 'article:701', title: '台北旅遊', city: '', language: 'zh-tw', summary: '台北短篇。',
     url: 'https://kinnso-os.vercel.app/zh-tw/articles/destinations/current-taipei',
-    sourceUrl: 'https://kinnso-os.vercel.app/zh-tw/articles/destinations/current-taipei', attribution: 'Kinnso',
+    sourceUrl: 'https://www.kinnso.ai/zh-tw/articles/destinations/current-taipei', attribution: 'Kinnso',
   }]);
 });
 
@@ -193,9 +204,11 @@ test('withdrawn and mismatched mirror sources cannot fall back to the editorial 
 });
 
 test('expired manual review withdraws both the article and dependent places', async t => {
+  t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-12T00:00:00Z') });
   for (const kind of ['articles', 'places']) {
-    assert.deepEqual((await searchCatalog(kind, query('en', 'Taipei'), editorial, noNetwork)).items, []);
+    assert.deepEqual(await searchCatalog(kind, query('en', 'Taipei'), editorial, noNetwork),
+      { kind, locale: 'en', status: 'unavailable', items: [] });
   }
 });
 
@@ -222,4 +235,59 @@ test('the default serves reviewed references with a valid backend and an empty a
     assert.deepEqual(await searchCatalog(kind, query('en', 'Taipei'), invalid, noNetwork),
       { kind, locale: 'en', status: 'unavailable', items: [] });
   }
+});
+
+test('editorial withdrawal control applies immediately across an empty mirror and leaves other locales visible', async () => {
+  const held = { ...env, KINNSO_AGENT_WITHDRAWALS: '["1429:zh-hk","584","maokong-gondola:en"]' };
+  for (const kind of ['articles', 'places']) {
+    const hk = await searchCatalog(kind, query('zh-HK', '西九'), held, noNetwork);
+    assert.deepEqual(hk, { kind, locale: 'zh-HK', status: 'ready', items: [] });
+    assert.ok((await searchCatalog(kind, query('en', 'West Kowloon'), held, noNetwork)).items.length > 0);
+    const taipei = await searchCatalog(kind, query('en', 'Taipei'), held, noNetwork);
+    assert.ok(taipei.items.length > 0);
+    assert.ok(taipei.items.every(item => !item.sourceUrl.includes('kj-tips-info-taiwan-taipei-maokong-gondola')));
+    assert.deepEqual(await searchCatalog(kind, query('en'), { ...env, KINNSO_AGENT_WITHDRAWALS: '["1429:xx"]' }, noNetwork),
+      { kind, locale: 'en', status: 'unavailable', items: [] });
+  }
+  const placeOnly = { ...env, KINNSO_AGENT_WITHDRAWALS: '["maokong-gondola:en"]' };
+  const items = (await searchCatalog('places', query('en'), placeOnly, noNetwork)).items;
+  assert.equal(items.length, 8);
+  assert.ok(items.every(item => item.id !== 'place:maokong-gondola'));
+});
+
+test('stable pilot IDs and registered handles exclude reworded published guides', async () => {
+  const pilotIds = [
+    '9d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a', 'b2c3d4e5-6f7a-4b8c-9d0e-1f2a3b4c5d6e',
+    '7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e', '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f',
+    '4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7f80',
+  ];
+  const handles = ['pilot-zhhk', 'pilot-zhtw', 'pilot-dadaocheng', 'pilot-marinabay', 'pilot-centralmidlevels'];
+  const rows = [guideRow, ...pilotIds.map(id => ({ ...guideRow, id, summary: 'A route along the waterfront.' })),
+    ...handles.map((creator_handle, index) => ({
+      ...guideRow, id: guideRow.id.slice(0, -2) + 'a' + index, creator_handle,
+    }))];
+  const result = await searchCatalog('guides', query('en'), env, async input =>
+    new URL(input).pathname.endsWith('/creators') ? Response.json([{ id: creator }]) : Response.json(rows));
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(item => item.id), [guideRow.id]);
+});
+
+test('one Japanese character matches reviewed guide text through the active published reader', async () => {
+  const title = 'Three Ways to Read Hollywood Road: Temple, Design and Civic Heritage';
+  const id = '91675a00-7666-482a-9576-18a5f518b3fc';
+  let guideRequests = 0;
+  const result = await searchCatalog('guides', query('ja', '寺'), env, async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
+    guideRequests++;
+    assert.equal(url.pathname, '/rest/v1/guides');
+    assert.match(url.searchParams.get('or'), /title\.eq\."Three Ways to Read Hollywood Road/);
+    return Response.json([{ ...guideRow, title, id, summary: '' }]);
+  });
+  assert.equal(guideRequests, 1);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.items.length, 1);
+  assert.match(result.items[0].title, /寺/);
+  assert.equal(result.items[0].language, 'ja');
+  assert.equal(result.items[0].url, 'https://kinnso-os.vercel.app/ja/g/' + id);
 });
