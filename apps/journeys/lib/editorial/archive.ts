@@ -72,7 +72,14 @@ export function searchReadings(locale:PublicLanguage,query:string,env:Env=proces
   const q=normalize(query);
   if(query.trim()&&!q)return [];
   const terms=q.split(' ').filter(Boolean);
-  return published(locale,env).filter(row=>terms.every(t=>row.terms.includes(t))).map(row=>row.reading);
+  const rows=published(locale,env).filter(row=>terms.every(t=>row.terms.includes(t))).map(row=>row.reading);
+  // Keep newest-first browsing, but a copied slug must resolve before pagination.
+  if(query.trim()){
+    const slug=query.trim().toLowerCase();
+    const exact=rows.findIndex(row=>row.id.slice(row.category.length+1).toLowerCase()===slug);
+    if(exact>0)rows.unshift(...rows.splice(exact,1));
+  }
+  return rows;
 }
 
 export function readingsForCity(cityId:string,locale:PublicLanguage,env:Env=process.env):Reading[]{

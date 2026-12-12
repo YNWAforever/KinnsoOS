@@ -56,16 +56,15 @@ test('multilingual city associations and queries are stable, with no fallback to
 
 test('pilot source holds apply consistently before the result limit, including references used for places', async t=>{
   t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-13T01:00:00Z')});
-  const pilot=referencesFor('en').articles[0];
-  const id='destinations/'+pilot.slug;
-  for(const locale of ['en','zh-HK','ja']){
+  for(const pilot of referencesFor('en').articles) for(const locale of publicLanguages){
+    const id='destinations/'+pilot.slug;
     const q={locale,q:pilot.slug,limit:1};
     const link='https://www.kinnso.ai/'+locale.toLowerCase()+'/articles/'+id;
     assert.equal((await searchCatalog('articles',q,withArchive,noNetwork)).items[0]?.url,link);
     for(const [config,hidden] of [
       [{KINNSO_ARCHIVE_WITHDRAWALS:JSON.stringify([id])},true],
       [{KINNSO_ARCHIVE_WITHDRAWALS:JSON.stringify([id+':zh-hk'])},locale==='zh-HK'],
-      [{KINNSO_AGENT_WITHDRAWALS:'["1429:en"]'},locale==='en'],
+      [{KINNSO_AGENT_WITHDRAWALS:JSON.stringify([pilot.id+':en'])},locale==='en'],
     ]){
       const env={...withArchive,...config};
       assert.equal(searchReadings(locale,'',env).some(row=>row.url===link),!hidden);
@@ -76,6 +75,20 @@ test('pilot source holds apply consistently before the result limit, including r
         assert.equal(r.items.some(row=>row.sourceUrl===link),!hidden);
       }
     }
+  }
+});
+
+test('exact slugs outrank newer partial matches before UI and tool limits, but respect withdrawals',async()=>{
+  for(const slug of ['vietnam-travel-guide','seoul-must-visit-guide']){
+    const locale='en', id='destinations/'+slug;
+    const result=searchReadings(locale,slug,{});
+    assert.equal(result[0].id,id);
+    const args={locale,q:slug,limit:1};
+    const article=(await searchCatalog('articles',args,withArchive,noNetwork)).items[0];
+    assert.equal(article.url,result[0].url);
+    const env={...withArchive,KINNSO_ARCHIVE_WITHDRAWALS:JSON.stringify([id])};
+    assert(!searchReadings(locale,slug,env).some(x=>x.id===id));
+    assert(!(await searchCatalog('articles',args,env,noNetwork)).items.some(x=>x.url===article.url));
   }
 });
 

@@ -199,7 +199,9 @@ async function editorialArticles(
   query: CatalogQuery, env: Environment, language: string, pilot: ArticleReference[], matched: ArticleReference[],
 ): Promise<CatalogItem[]> {
   const items = matched.map(reference => referenceItem(reference, 'article'));
-  if (env.KINNSO_PUBLIC_DISCOVERY_ENABLED !== 'true' || items.length >= query.limit) return items;
+  const exactSlug = query.q.trim().toLowerCase();
+  let exactMatches = 0;
+  if (env.KINNSO_PUBLIC_DISCOVERY_ENABLED !== 'true' || (!exactSlug && items.length >= query.limit)) return items;
 
   // Only the server's enabled article search needs the archive and its city labels.
   const [{ searchReadings }, { default: world }] = await Promise.all([
@@ -223,7 +225,9 @@ async function editorialArticles(
     const labels = cityIds.map(cityId => cities[cityId]?.names[query.locale] ?? cities[cityId]?.names.en);
     const city = [...new Set(labels.filter(Boolean))].join(', ');
     const summary = [date, category, city].filter(Boolean).join(' · ');
-    items.push({ id: 'article:' + id, title, city, language, url, sourceUrl: url, summary, attribution: 'Kinnso' });
+    const item = { id: 'article:' + id, title, city, language, url, sourceUrl: url, summary, attribution: 'Kinnso' };
+    if (slug.toLowerCase() === exactSlug) items.splice(exactMatches++, 0, item);
+    else items.push(item);
     seen.add(url);
     if (items.length >= query.limit) break;
   }
