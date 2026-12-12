@@ -9,7 +9,7 @@ declare
   req uuid := gen_random_uuid(); receipt uuid; connection uuid; expired uuid;
   v_draft jsonb := '{"version":1,"kind":"trip","title":"Walk","city":"Kyoto","summary":"Private","stops":[{"name":"Station","note":"Start","sourceUrl":"https://www.kinnso.ai/en/g/walk"}]}';
   guide jsonb := v_draft || '{"kind":"guide"}';
-  bad jsonb; item jsonb; r text; rel text; fn record;
+  bad jsonb; item jsonb; bad_label text; r text; rel text; fn record;
 begin
   if exists(select from kinnso_internal.agent_connections)
     or exists(select from kinnso_internal.runtime_flags where flag='agent_delivery' and enabled)
@@ -40,6 +40,19 @@ begin
     or kinnso_internal.agent_inbox_source('"https://www.kinnso.ai/en/g/%E2%80%AEwalk"')
     then raise exception 'canonical source URL checks failed'; end if;
 
+  -- Same literal and escaped source URLs as the HTTP delivery test.
+  v_draft := jsonb_set(v_draft,'{stops}',(v_draft->'stops') || '[
+    {"name":"Delhi","note":"Hindi","sourceUrl":"https://www.kinnso.ai/en/g/दिल्ली"},
+    {"name":"Delhi","note":"Encoded","sourceUrl":"https://www.kinnso.ai/en/g/%E0%A4%A6%E0%A4%BF%E0%A4%B2%E0%A5%8D%E0%A4%B2%E0%A5%80"},
+    {"name":"Bangkok","note":"Thai","sourceUrl":"https://www.kinnso.ai/th/g/กรุงเทพฯ"},
+    {"name":"Tokyo","note":"Japanese","sourceUrl":"https://kinnso-os.vercel.app/ja/g/か\u3099く"}
+  ]'::jsonb);
+  if not kinnso_internal.agent_inbox_valid(v_draft,'trip') then raise exception 'localized proposal rejected'; end if;
+  if kinnso_internal.agent_inbox_source('"https://www.kinnso.ai/en/g/\u093fDelhi"')
+    or kinnso_internal.agent_inbox_source('"https://www.kinnso.ai/en/g/a%E2%80%8Bb"')
+    or kinnso_internal.agent_inbox_source('"https://www.kinnso.ai/en/g/a%2Fb"')
+    then raise exception 'unsafe localized slug accepted'; end if;
+
   insert into auth.users(id,email,email_confirmed_at) values
     (a,'a@agent.example.test',now()),(b,'b@agent.example.test',now());
   insert into auth.sessions(id,user_id) values(sa,a),(sb,b);
@@ -64,6 +77,11 @@ begin
   begin perform public.kinnso_agent_issue(a,sa,E'bad\nlabel','trip',d);
     raise exception 'accepted control in label';
   exception when raise_exception then if sqlerrm <> 'invalid_grant' then raise; end if; end;
+  foreach bad_label in array array[U&'Plan\200Bner',U&'\200B',U&'a\00ADb',U&'a\2028b',U&'a\2029b',U&'a\+0E0001b'] loop
+    begin perform public.kinnso_agent_issue(a,sa,bad_label,'trip',d);
+      raise exception 'accepted invisible grant label';
+    exception when raise_exception then if sqlerrm <> 'invalid_grant' then raise; end if; end;
+  end loop;
   item := public.kinnso_agent_issue(a,sa,'Planner','trip',d);
   connection := (item->>'id')::uuid;
   if (item->>'expiresAt')::timestamptz not between now()+interval '24 hours' and clock_timestamp()+interval '24 hours'

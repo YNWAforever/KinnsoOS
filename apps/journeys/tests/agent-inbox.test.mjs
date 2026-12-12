@@ -183,3 +183,27 @@ test('rejects a malformed or wrong-project service key before creating a client'
   assert.equal((await (await account(owner)).json()).data.enabled, true);
   assert.equal((await mcp(inbox, 'kp1_' + 'A'.repeat(43))).status, 200);
 });
+
+test('private delivery accepts localized marks only within slugs and rejects invisible grant labels', async t => {
+  const inbox = await route('mcp/inbox'), owner = await route('api/agent-connections'), f = setup(t);
+  for (const label of ['Plan\u200Bner', '\u200B', 'a\u00ADb', 'a\u2028b', 'a\u2029b', 'a\u{E0001}b'])
+    assert.equal((await account(owner, { ...connect, label })).status, 400);
+  assert.deepEqual(f.calls, []);
+  const token = 'kp1_' + 'A'.repeat(43);
+  async function send(sourceUrl) {
+    const stops = [{ ...draft.stops[0], sourceUrl }];
+    const response = await mcp(inbox, token, 'tools/call', { requestId: randomUUID(), draft: { ...draft, stops } });
+    return response.json();
+  }
+  for (const sourceUrl of [
+    'https://www.kinnso.ai/en/g/दिल्ली',
+    'https://www.kinnso.ai/en/g/' + encodeURIComponent('दिल्ली'),
+    'https://www.kinnso.ai/th/g/กรุงเทพฯ',
+    'https://kinnso-os.vercel.app/ja/g/か\u3099く',
+  ]) {
+    assert.equal((await send(sourceUrl)).result.structuredContent.receiptId, id);
+    assert.equal(f.calls.at(-1).args.p_draft.stops[0].sourceUrl, sourceUrl);
+  }
+  for (const slug of ['\u093fDelhi', 'a%E2%80%8Bb', 'a%2Fb'])
+    assert.equal((await send('https://www.kinnso.ai/en/g/' + slug)).error.code, -32602);
+});
