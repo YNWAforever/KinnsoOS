@@ -8,6 +8,9 @@ import {publicLanguage} from './lib/seo/public-language';
 export async function proxy(request: NextRequest) {
   // Compose locale normalization with safe page aliases after refreshing cookies.
   const path=request.nextUrl.pathname;
+  if (/^\/(?:mcp(?:\/inbox)?|api\/agent-catalog)\/?$/.test(path)) {
+    return NextResponse.next();
+  }
   const locale = publicLanguage(path.split('/')[1]);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-kinnso-locale', locale ?? 'zh-HK');
