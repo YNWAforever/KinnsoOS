@@ -1,5 +1,4 @@
 import { apiContext, failure, reply } from '../../../../lib/api/server';
-import { serverClient } from '../../../../lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,9 +9,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const { id } = await context.params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return failure('INVALID', 400);
   try {
-    const client = await serverClient();
-    if (!client) throw new Error('unavailable');
-    const response = await client.rpc('kinnso_withdraw_booking_request', { p_id: id });
+    const response = await ctx.client.rpc('kinnso_withdraw_booking_request', { p_id: id });
     if (response.error) throw new Error(response.error.message);
     return reply({ ok: true, data: response.data });
   } catch (error) {

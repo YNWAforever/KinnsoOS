@@ -1,10 +1,52 @@
 import type {TripSnapshot,TripCommand} from '../contracts/trips';
 const database='kinnso_account_cache_v1';
 type Draft={ownerId:string;tripId:string;baseRevision:number;requestId:string;command:TripCommand};
-function open():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const r=indexedDB.open(database,5);r.onupgradeneeded=()=>{for(const name of ['snapshots','drafts','recoveries','adoptions','creations','identity'])if(!r.result.objectStoreNames.contains(name))r.result.createObjectStore(name,{keyPath:'key'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(new Error('LOCAL_STORAGE_UNAVAILABLE'))})}
+function open():Promise<IDBDatabase>{
+ return new Promise((resolve,reject)=>{
+  const r=indexedDB.open(database,5);
+  let blocked=false;
+  r.onupgradeneeded=()=>{for(const name of ['snapshots','drafts','recoveries','adoptions','creations','identity'])if(!r.result.objectStoreNames.contains(name))r.result.createObjectStore(name,{keyPath:'key'})};
+  r.onblocked=()=>{blocked=true;reject(Error('LOCAL_STORAGE_UNAVAILABLE'))};
+  r.onsuccess=()=>{
+   if(blocked){r.result.close();return}
+   r.result.onversionchange=()=>r.result.close();
+   resolve(r.result);
+  };
+  r.onerror=()=>reject(Error('LOCAL_STORAGE_UNAVAILABLE'));
+ });
+}
 const accountEvent='kinnso:account-invalidated',channelName='kinnso-account-lifecycle';
-export function invalidateAccountViews(ownerId:string|null){window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId}}));if(typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel(channelName);channel.postMessage({ownerId});channel.close()}}
-export function subscribeAccountInvalidation(callback:(ownerId:string|null)=>void){const handler=(event:Event)=>callback((event as CustomEvent<{ownerId:string|null}>).detail.ownerId);window.addEventListener(accountEvent,handler);const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(channelName):null;if(channel)channel.onmessage=event=>{if(event.data?.ownerId===null||typeof event.data?.ownerId==='string')callback(event.data.ownerId)};return()=>{window.removeEventListener(accountEvent,handler);channel?.close()}}
+function accountChannel(){
+ try{return typeof BroadcastChannel!=='undefined'?new BroadcastChannel(channelName):null}
+ catch{return null}
+}
+
+export function invalidateAccountViews(ownerId:string|null){
+ window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId}}));
+ const channel=accountChannel();
+ if(channel){
+  try{channel.postMessage({ownerId});return}
+  catch{/* Some WebViews expose BroadcastChannel but disallow sending. */}
+  finally{channel.close()}
+ }
+ // The storage fallback is only a signal. Never persist identifiers or draft data.
+ try{window.localStorage.setItem(channelName,'1');window.localStorage.removeItem(channelName)}
+ catch{/* The current tab must still finish clearing its account cache. */}
+}
+
+export function subscribeAccountInvalidation(callback:(ownerId:string|null)=>void){
+ const handler=(event:Event)=>callback((event as CustomEvent<{ownerId:string|null}>).detail.ownerId);
+ const onStorage=(event:StorageEvent)=>{if(event.key===channelName&&event.newValue==='1')callback(null)};
+ window.addEventListener(accountEvent,handler);
+ window.addEventListener('storage',onStorage);
+ const channel=accountChannel();
+ if(channel)channel.onmessage=event=>{if(event.data?.ownerId===null||typeof event.data?.ownerId==='string')callback(event.data.ownerId)};
+ return()=>{
+  window.removeEventListener(accountEvent,handler);
+  window.removeEventListener('storage',onStorage);
+  channel?.close();
+ };
+}
 export async function synchronizeAccountCache(ownerId:string){const db=await open();let changed=false;try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['identity','snapshots','drafts','recoveries'],'readwrite'),identity=tx.objectStore('identity'),r=identity.get('actor');r.onsuccess=()=>{if(r.result?.ownerId!==ownerId){changed=!!r.result?.ownerId;tx.objectStore('snapshots').clear();tx.objectStore('drafts').clear();tx.objectStore('recoveries').clear();identity.put({key:'actor',ownerId})}};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}if(changed)invalidateAccountViews(ownerId)}
 async function write(store:string,value:{key:string;ownerId:string;requestId?:string;[name:string]:unknown},allowReplace=false){const db=await open();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction([store,'identity'],'readwrite');let reason='LOCAL_STORAGE_UNAVAILABLE';const identity=tx.objectStore('identity').get('actor');identity.onsuccess=()=>{if(identity.result?.ownerId!==value.ownerId){reason='CACHE_ACCOUNT_CHANGED';tx.abort();return}const target=tx.objectStore(store);if(store==='drafts'||store==='recoveries'||store==='adoptions'){const old=target.get(value.key);old.onsuccess=()=>{if(old.result&&(store==='drafts'||old.result.requestId)&&old.result.requestId!==value.requestId&&!allowReplace){reason='PENDING_DRAFT';tx.abort();return}if(store==='recoveries'&&old.result?.requestId&&JSON.stringify(old.result.value.pending)!==JSON.stringify((value.value as WorkspaceRecovery).pending)||store==='adoptions'&&old.result&&JSON.stringify(old.result.value)!==JSON.stringify(value.value)){reason='PENDING_DRAFT';tx.abort();return}target.put(value)}}else target.put(value)};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(new Error(reason));tx.onabort=()=>reject(new Error(reason))})}finally{db.close()}}
 async function read<T>(store:string,key:string,ownerId:string):Promise<T|null>{const db=await open();try{return await new Promise((resolve,reject)=>{const tx=db.transaction([store,'identity']),identity=tx.objectStore('identity').get('actor');identity.onsuccess=()=>{if(identity.result?.ownerId!==ownerId){resolve(null);return}const r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result??null);r.onerror=()=>reject(r.error)};identity.onerror=()=>reject(identity.error)})}finally{db.close()}}
@@ -13,7 +55,35 @@ export async function readLocalSnapshot(ownerId:string,tripId:string){const valu
 export async function saveLocalDraft(ownerId:string,tripId:string,baseRevision:number,command:TripCommand,requestId:string,allowReplace=false){await write('drafts',{key:ownerId+':'+tripId,ownerId,tripId,baseRevision,command,requestId},allowReplace)}
 export async function readLocalDraft(ownerId:string,tripId:string){const value=await read<Draft>('drafts',ownerId+':'+tripId,ownerId);return value?.ownerId===ownerId?value:null}
 export async function clearLocalDraft(ownerId:string,tripId:string,requestId:string){const db=await open();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts'),key=ownerId+':'+tripId,r=store.get(key);r.onsuccess=()=>{if(r.result?.requestId===requestId)store.delete(key)};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error)})}finally{db.close()}}
-export async function clearAccountCaches(){const db=await open();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['snapshots','drafts','recoveries','identity'],'readwrite');for(const name of ['snapshots','drafts','recoveries','identity'])tx.objectStore(name).clear();tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error)})}finally{db.close()}}
+export type AccountCacheStatus={ownerId:string|null;hasUnsynced:boolean};
+
+// Identity, drafts and recoveries change together on account switch. Check only
+// counts here. Snapshots are downloaded copies, and opaque receipts survive logout.
+export async function accountCacheForSignOut():Promise<AccountCacheStatus>{
+ const db=await open();
+ try{return await new Promise<AccountCacheStatus>((resolve,reject)=>{
+  const tx=db.transaction(['identity','drafts','recoveries'],'readonly');
+  const identity=tx.objectStore('identity').get('actor');
+  const drafts=tx.objectStore('drafts').count(),recoveries=tx.objectStore('recoveries').count();
+  tx.oncomplete=()=>resolve({ownerId:identity.result?.ownerId??null,hasUnsynced:drafts.result>0||recoveries.result>0});
+  tx.onerror=tx.onabort=()=>reject(Error('LOCAL_STORAGE_UNAVAILABLE'));
+ })}finally{db.close()}
+}
+
+export async function clearAccountCaches(expectedOwnerId?:string|null){
+ const db=await open();
+ try{await new Promise<void>((resolve,reject)=>{
+  const stores=['snapshots','drafts','recoveries','identity'];
+  const tx=db.transaction(stores,'readwrite'),identity=tx.objectStore('identity').get('actor');
+  identity.onsuccess=()=>{
+   // A different account may have opened a workspace while sign-out was pending.
+   if(expectedOwnerId!==undefined&&(identity.result?.ownerId??null)!==expectedOwnerId)return;
+   for(const name of stores)tx.objectStore(name).clear();
+  };
+  tx.oncomplete=()=>resolve();
+  tx.onerror=tx.onabort=()=>reject(Error('LOCAL_STORAGE_UNAVAILABLE'));
+ })}finally{db.close()}
+}
 
 export type CreationInput={title:string;timezone:string;startDate:string|null};
 export type PendingCreation={requestId:string;guideId:string|null;version:number|null;flowId:string|null;tripId:string|null;inputHash?:string};
@@ -155,7 +225,7 @@ export async function clearPendingAdoption(ownerId:string,guideId:string,request
 }
 
 export type WorkspaceRecovery={version:1;draft:unknown;pending:{command:unknown;requestId?:string;id?:string}|null};
-// eslint-disable-next-line no-control-regex -- Reject control characters in recovery keys.
+// Reject control characters in recovery keys.
 function recoveryScope(scope:string){if(typeof scope!=='string'||scope.length>200||!scope.length||/[\u0000-\u001f]/.test(scope))throw Error('INVALID_RECOVERY_SCOPE');return scope;}
 function validatedRecovery(value:WorkspaceRecovery){
  const copy=JSON.parse(JSON.stringify(value)) as WorkspaceRecovery;

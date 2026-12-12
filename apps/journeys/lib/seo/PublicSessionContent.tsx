@@ -1,3 +1,5 @@
+import { actionAvailable, registrationOpen } from '../public-actions/policy';
+import { PublicAction } from '../public-actions/PublicAction';
 import Link from 'next/link';
 import { publicLabels } from './public-labels.ts';
 import type { PublicSession, SessionDiscovery } from './public-sessions.ts';
@@ -48,6 +50,7 @@ export function PublicSessionsContent({
       <main className="k-page">
         <h1>{labels.sessions.title}</h1>
         <p>{labels.sessions.emptyUpcoming}</p>
+        <PublicAction action="waitlist" locale={locale} available={actionAvailable('waitlist', process.env)} />
       </main>
     );
   }
@@ -108,6 +111,9 @@ export function PublicSessionContent({
               {session.host.displayName}
             </Link>
           </p>
+        )}
+        {registrationOpen(session.status, session.startsAt, session.durationMinutes) && (
+          <PublicAction action="rsvp" locale={locale} targetId={session.id} available={actionAvailable('rsvp', process.env)} />
         )}
         {session.replayUrl && (
           <a className="public-content-link" href={session.replayUrl} target="_blank" rel="noopener noreferrer">

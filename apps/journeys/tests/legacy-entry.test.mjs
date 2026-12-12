@@ -6,7 +6,7 @@ const id='b36941a1-57b2-4f8b-bd92-f4f2e5df12c5';
 test('legacy entry preserves native paths and normalizes only supported locale aliases',()=>{
  assert.deepEqual(legacyEntry('/zh-hk/trips','GET'),{pathname:'/zh-HK/trips'});
  assert.equal(legacyEntry('/en/trips','GET'),null);
- for(const locale of ['ja','ko','th','zh-tw','zh-cn'])assert.equal(legacyEntry(`/${locale}/creator`,'GET'),null);
+ for(const locale of ['ja','ko','th','zh-tw','zh-cn'])assert.deepEqual(legacyEntry(`/${locale}/creator`,'GET'),{pathname:'/en/studio',search:{fromLocale:locale}});
 });
 test('each public merchant alias retains the requested language and the native workspace boundary', () => {
  for (const locale of ['en','zh-HK','zh-hk','zh-cn','zh-tw','ja','ko','th']) {
@@ -15,7 +15,7 @@ test('each public merchant alias retains the requested language and the native w
   assert.equal(legacyEntry('/'+locale+'/for-merchants','POST'), null);
  }
  assert.equal(legacyEntry('/fr/for-merchants','GET'),null);
- assert.equal(legacyEntry('/ja/merchants/dashboard','GET'),null);
+ assert.deepEqual(legacyEntry('/ja/merchants/dashboard','GET'),{pathname:'/en/merchant',search:{fromLocale:'ja'}});
 });
 test('legacy creator entry maps to the native workspace',()=>{
  assert.deepEqual(legacyEntry('/en/creator','GET'),{pathname:'/en/studio'});
@@ -46,13 +46,13 @@ test('legacy operations routes map to the native operations workspaces',()=>{
   ['admin/analytics',{pathname:'/en/ops',search:{view:'analytics'}}],
   ['admin/creators',{pathname:'/en/ops',search:{view:'creators'}}],
   ['admin/creators/directory',{pathname:'/en/ops',search:{view:'creators'}}],
-  ['admin/creators/11111111-1111-4111-8111-111111111111',{pathname:'/en/ops',search:{view:'creators',creator:'11111111-1111-4111-8111-111111111111'}}],
+  ['admin/creators/11111111-1111-4111-8111-111111111111',{pathname:'/en/ops',search:{view:'creators',id:'11111111-1111-4111-8111-111111111111'}}],
   ['admin/creators/payouts',{pathname:'/en/ops',search:{view:'payouts'}}],
   ['admin/enquiries',{pathname:'/en/ops',search:{view:'enquiries'}}],
   ['admin/merchants',{pathname:'/en/ops',search:{view:'merchants'}}],
   ['admin/merchants/directory',{pathname:'/en/ops',search:{view:'merchants'}}],
   ['admin/merchants/applications',{pathname:'/en/ops/merchants'}],
-  ['admin/merchants/11111111-1111-4111-8111-111111111111',{pathname:'/en/ops',search:{view:'merchants',merchant:'11111111-1111-4111-8111-111111111111'}}],
+  ['admin/merchants/11111111-1111-4111-8111-111111111111',{pathname:'/en/ops',search:{view:'merchants',id:'11111111-1111-4111-8111-111111111111'}}],
   ['admin/missions',{pathname:'/en/ops',search:{view:'missions'}}],
   ['admin/missions/review',{pathname:'/en/ops',search:{view:'reviews'}}],
   ['admin/missions/11111111-1111-4111-8111-111111111111',{pathname:'/en/ops',search:{missionId:'11111111-1111-4111-8111-111111111111'}}],
@@ -90,4 +90,32 @@ test('legacy creator and merchant entry routes map to native workspaces without 
  ]);
  for(const [path,expected] of cases)assert.deepEqual(legacyEntry('/en/'+path,'GET'),expected,path);
  assert.equal(legacyEntry('/en/merchants/dashboard/experiences/not-a-uuid/edit','GET'),null);
+});
+
+test('language fallback is limited to supported routes, including old and native deep links',()=>{
+ for(const locale of ['ja','ko','th','zh-tw','zh-cn']){
+  for(const path of ['trips/'+id,'bookmarks','requests','inbox','account/data','ops/accept-invite','merchant/invitation',
+      'studio/guides/'+id+'/edit','studio/missions/'+id,'studio/sessions/'+id+'/edit','studio/inbox','studio/insights',
+      'merchant/campaigns/'+id,'workroom/plan','workroom/t/'+id]){
+   assert.deepEqual(legacyEntry('/'+locale+'/'+path,'GET'),{pathname:'/en/'+path,search:{fromLocale:locale}},path);
+   for(const native of ['en','zh-HK'])assert.equal(legacyEntry('/'+native+'/'+path,'GET'),null,path);
+  }
+  for(const path of ['g/'+id,'c/jane.doe','m/cafe','experiences/walk','articles/city/tokyo','agent','creators','merchants',
+      'demo/studio','auth/callback','callback','auth/sign-out','studio/unknown','admin/unknown','studio/guides/bad/edit',
+      'merchants/missions/bad','ops/unlisted','api/health','__proto__','constructor','toString']){
+   assert.equal(legacyEntry('/'+locale+'/'+path,'GET'),null,path);
+  }
+ }
+});
+
+test('the two exact retired article endpoints request a fresh query on discovery',()=>{
+ for(const path of ['/post/old-ramen','/articles/dining/ramen-guide']){
+  for(const [prefix,locale] of [['','en'],['/zh-hk','zh-HK'],['/ko','ko']]){
+   const entry=legacyEntry(prefix+path,'HEAD');
+   assert.equal(entry.pathname,'/'+locale+'/explore');
+   assert.deepEqual(entry.search,{legacy:'old-ramen'});
+   assert.equal(entry.dropQuery,true);
+   assert.equal(legacyEntry(prefix+path,'POST'),null);
+  }
+ }
 });

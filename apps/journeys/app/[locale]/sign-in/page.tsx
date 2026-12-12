@@ -1,39 +1,43 @@
 import Link from 'next/link';
+import {PicksWordmark} from '../../travel/PicksHero';
 import { notFound } from 'next/navigation';
 import { signIn } from './actions';
-import { safeReturnPath } from '../../../lib/auth/return-path';
+import { AccountLanguageHint } from '../../auth/AccountLanguageHint';
 import { backendTarget } from '../../../lib/contracts/capabilities';
-import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
+import {pageAuthIntent,authPath,type EntryQuery} from '../../../lib/auth/auth-intent';
 import {authFailureMessage} from '../../../lib/auth/failure';
 import {AuthSubmit,AuthError} from '../../auth/AuthSubmit';
 export const metadata = { title: 'Sign in', robots: { index: false, follow: false } };
 export default async function SignInPage({ params, searchParams }: {
-  params: Promise<{ locale: string }>; searchParams: Promise<{ next?: string; error?: string;notice?:string }>;
+  params: Promise<{ locale: string }>; searchParams: Promise<EntryQuery>;
 }) {
   const { locale } = await params;
   if (!['en', 'zh-HK'].includes(locale)) notFound();
-  const { next, error,notice } = await searchParams;
+  const query = await searchParams;
+  const {error,notice} = query;
   const target = backendTarget(process.env);
   const t = (en: string, zh: string) => locale === 'en' ? en : zh;
-  const intent=parseAuthIntent(new URLSearchParams({next:next??''}),locale);
-  const safeNext=safeReturnPath(next,locale);
-  const studioContext=safeNext.includes('/studio');
+  const intent=pageAuthIntent(query,locale,'sign-in');
+  const safeNext=intent.next;
+  const task=safeNext.split(/[?#]/,1)[0].split('/')[2];
+  const studioContext=task==='studio';
   const context=safeNext&&safeNext!==`/${locale}`
-    ? safeNext.includes('/requests')
-      ? t('Sign in to see your requests and payments.','登入後查看你的預訂與付款。')
-      : safeNext.includes('/trips')
+    ? task==='requests'
+      ? t('Sign in to check your booking requests.','登入後查看你的預訂申請。')
+      : task==='trips'
         ? t('Sign in to keep your trips in one place.','登入後在同一個地方整理行程。')
-        : safeNext.includes('/studio')
+        : studioContext
           ? t('Sign in to open your creator studio.','登入後開啟創作者工作室。')
           : t('Sign in to continue.','登入後繼續。')
     : t('Use your Kinnso account to keep plans, requests and guides together.','使用 Kinnso 帳戶，把行程、預訂與攻略集中管理。');
   return <main className="k-auth-page">
     <section className="k-auth-card" aria-labelledby="sign-in-title">
-      <Link className="k-logo k-auth-logo" href={`/${locale}`}>kinnso<span>✳</span></Link>
+      <Link className="k-logo k-auth-logo" href={`/${locale}`}><PicksWordmark/></Link>
       <div className="k-auth-copy">
         <p className="k-eyebrow">KINNSO</p>
         <h1 id="sign-in-title">{studioContext?t('Sign in to your creator studio','登入你的創作者工作室'):t('Sign in to Kinnso', '登入 Kinnso')}</h1>
         <p>{context}</p>
+        <AccountLanguageHint locale={locale} fromLocale={query.fromLocale} next={safeNext}/>
       </div>
       {notice==='cleanup-failed'&&<p role="alert" className="k-alert error">{t('Signed out, but device copies could not be cleared. Clear this site’s data on a shared device.','已登出，但未能清除裝置副本。如使用共用裝置，請清除此網站資料。')}</p>}
       {!target ? <p role="alert">{t('Account service is unavailable.', '帳戶服務暫未接通。')}</p> :

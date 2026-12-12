@@ -8,6 +8,7 @@ import * as m from "./model";
 import { AppContext, Chip, Empty, Icon, Modal, useApp } from "./ui";
 import { HomePage, ExplorePage, AdventurePage, TripsPage } from "./explore";
 import { ConnectedHome } from './ConnectedHome';
+import { PicksWordmark } from './PicksHero';
 import { AccountMenu } from './AccountMenu';
 import { AccountCenter } from './AccountCenter';
 import {isStudioRoute} from '../../lib/studio/navigation';
@@ -33,6 +34,7 @@ import {ContentReadiness} from './ContentReadiness';
 import {OpsContentHygiene} from './OpsContentHygiene';
 import {OpsSystemHealth} from './OpsSystemHealth';
 import {LaunchDecision} from './LaunchDecision';
+import {AccountLanguageHint} from '../auth/AccountLanguageHint';
 import {DataRights} from './DataRights';
 import {MyBookingRequests} from './MyBookingRequests';
 import {AssistantWorkspace} from './AssistantWorkspace';
@@ -280,6 +282,7 @@ export function Workbench({
   publicCreator = null,
   publicArticle = null,
   publicEntryContent,
+  initialCatalog,
   publicEntryLanguages,
   tripHeading = null,
   merchantEntry = null,
@@ -294,6 +297,7 @@ export function Workbench({
   publicCreator?:PublicCreator|null;
   publicArticle?:PublicArticle|null;
   publicEntryContent?:ReactNode;
+  initialCatalog?:import('../../lib/catalog').CatalogResult;
   publicEntryLanguages?:ReactNode;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
@@ -683,7 +687,7 @@ export function Workbench({
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
     else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
-    else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel/>;
+    else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
     else if(path.startsWith('c/')&&publicCreator)content=<PublicCreatorContent creator={publicCreator} locale={locale}/>;
     else if(path.startsWith('articles/')&&publicArticle)content=<PublicArticleContent article={publicArticle} locale={locale}/>;
@@ -702,8 +706,8 @@ export function Workbench({
     else if(path==='reports'||path==='ops/reports')content=<ReportWorkspace actorId={actor?.id??null} enabled={path==='reports'?features.notifications===true:features.ops===true} opsMode={path==='ops/reports'}/>;
     else if(path==='support'||path==='ops/support')content=<SupportWorkspace actorId={actor?.id??null} enabled={features.notifications===true} opsMode={path==='ops/support'}/>;
     else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor}/>;
-    else if(path==='account/data')content=<DataRights/>;
-    else if(path==='requests')content=<MyBookingRequests/>;
+    else if(path==='account/data')content=<DataRights actor={workspaceActor}/>;
+    else if(path==='requests')content=<MyBookingRequests key={workspaceActor?.id??'guest'} actorId={workspaceActor?.id??null}/>;
     else if(path==='assistant')content=<AssistantWorkspace actorId={actor?.id??null}/>;
     else if(path==='ops/readiness')content=<><LaunchDecision/><OpsSystemHealth/><ContentReadiness/><OpsContentHygiene/><DeviceAcceptance/><PrivacyQueue/></>;
     else if(path==='ops/monitoring')content=<MonitoringWorkspace actorId={actor?.id??null} enabled={features.ops===true}/>;
@@ -743,16 +747,19 @@ export function Workbench({
         </a>
         <header className="k-header">
           <Link href={href("")} className="k-logo" aria-label="Kinnso home">
-            kinnso<span>✳</span>
+            <PicksWordmark/>
           </Link>
           <nav aria-label={t("Main navigation", "主導航")}>
             <Link
-              className={path === "explore" ? "active" : ""}
+              className={path === "explore" || path === "" ? "active" : ""}
               href={href("explore")}
             >
               <Icon name="compass" />
               {t("Explore", "探索路線")}
             </Link>
+            {mode !== 'demo' && <Link href={href("creators")} className={path === "creators" ? "active" : ""}>
+              <Icon name="user" />{t("Creators", "創作者")}
+            </Link>}
             <Link
               className={path.startsWith("trips") ? "active" : ""}
               href={href("trips")}
@@ -778,7 +785,7 @@ export function Workbench({
           <div className="k-header-end">
             <Link
               className="k-language"
-              href={`/${locale === "en" ? "zh-HK" : "en"}${mode === "demo" ? "/demo" : ""}${path ? "/" + path : ""}${query.toString() ? "?" + query.toString() : ""}`}
+              href={`/${locale === "en" ? "zh-HK" : "en"}${mode === "demo" ? "/demo" : ""}${path ? "/" + path : ""}${!['merchant/invitation', 'ops/accept-invite'].includes(path) && query.toString() ? "?" + query.toString() : ""}`}
             >
               <Icon name="globe" size={18} />
               {locale === "en" ? "繁中" : "EN"}
@@ -831,6 +838,12 @@ export function Workbench({
           </div>
         )}
         <main id="k-main" className="k-main" tabIndex={-1}>
+          {mode !== 'demo' && <AccountLanguageHint locale={locale} fromLocale={query.get('fromLocale')}/>}
+          {mode !== 'demo' && workspaceActor && path === 'trips' && <nav className="k-actions picks-library" aria-label={t('Trip library','行程收藏')}>
+            <Link className="k-btn" href={href('bookmarks')}>{t('Saved guides','已收藏攻略')}</Link>
+            <Link className="k-btn" href={href('requests')}>{t('Booking requests','預訂申請')}</Link>
+            <Link className="k-btn" href={href('requests') + '#experiences'}>{t('Bookings and saved experiences','預訂及已收藏體驗')}</Link>
+          </nav>}
           {storageError ? (
             <Empty
               title={t("Saved data needs recovery", "已儲存資料需要復原")}

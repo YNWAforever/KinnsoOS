@@ -28,7 +28,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const lock=useRef(false),editRevision=useRef(0),readEpoch=useRef(0);
  const saveController=useRef<AbortController|null>(null),currentActor=useRef(actorId);
  const editorRoot=useRef<HTMLElement|null>(null),transferFocus=useRef<{stopKey:string;actorId:string|null;generation:number}|null>(null);
- const currentDraft=useRef(draft);currentDraft.current=draft;
+ const currentDraft=useRef(draft);
  useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
@@ -38,24 +38,29 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
 
  const accountNotice=t('Account changed. Device edits are kept in this tab; review them before saving again.','帳戶已改變，裝置修改仍在此頁，請核對後再保存。');
  useEffect(()=>{
+  const cancelPending=()=>{
+   readEpoch.current++;
+   saveController.current?.abort();saveController.current=null;transferFocus.current=null;
+  };
   readEpoch.current++;setScheduleGeneration(readEpoch.current);lock.current=false;setBusy(false);
   const invalidate=()=>{
-   readEpoch.current++;setScheduleGeneration(readEpoch.current);saveController.current?.abort();saveController.current=null;
-   lock.current=false;setBusy(false);setCopies([]);setDeleteTarget(null);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
+   cancelPending();setScheduleGeneration(readEpoch.current);
+   lock.current=false;setBusy(false);setCopies([]);setDeleteTarget(null);setStructureRemoval(null);setStopDestinations({});
    if(currentDraft.current)setDirty(true);
    setMessage(accountNotice);
   };
   if(currentActor.current!==actorId){currentActor.current=actorId;invalidate();}
   const off=subscribeAccountInvalidation(next=>{if(next!==actorId)invalidate();});
-  return()=>{readEpoch.current++;saveController.current?.abort();saveController.current=null;transferFocus.current=null;off();};
+  return()=>{cancelPending();off();};
  },[actorId,accountNotice]);
 
+ const hasDraft=!!draft;
  useEffect(()=>{
-  if(!draft||(!dirty&&!busy))return;
+  if(!hasDraft||(!dirty&&!busy))return;
   const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
   window.addEventListener('beforeunload',warn);
   return()=>window.removeEventListener('beforeunload',warn);
- },[dirty,busy,draft===null]);
+ },[dirty,busy,hasDraft]);
 
  async function restore(){
   if(lock.current||!guide)return;
@@ -172,11 +177,14 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
   finally{if(generation===readEpoch.current){lock.current=false;setBusy(false);}}
  }
  const deletion=deleteTarget&&<Modal title={t('Delete device copy?','刪除此裝置副本？')} onClose={()=>{if(!busy)setDeleteTarget(null)}}><div className="k-modal-body"><p>{t('Delete only this selected copy from this browser. Unsaved edits to this copy will also be discarded. Other device copies and account trips are kept.','只刪除此瀏覽器中選定的副本，亦會放棄此副本未保存的修改。其他裝置副本及帳戶行程保留。')}</p><p>{deleteTarget.title}</p><button className="k-btn" disabled={busy} onClick={()=>setDeleteTarget(null)}>{t('Keep device draft','保留裝置草稿')}</button><button className="k-btn" disabled={busy} onClick={()=>void remove(deleteTarget)}>{t('Delete device copy','刪除裝置副本')}</button></div></Modal>;
+ // The server preview has no handlers. Wait for the first account subscription
+ // before accepting work so its setup cannot invalidate an early save.
+ const ready=scheduleGeneration!==0;
  if(!draft)return <section>
-  {!actorId&&guide&&<button className="k-btn primary" disabled={busy} onClick={()=>{
+  {!actorId&&guide&&<button className="k-btn primary" disabled={!ready||busy} onClick={()=>{
    const copy=guideDraft(guide,crypto.randomUUID(),'guest-'+crypto.randomUUID(),Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');void save(beginGuestTripEdit(copy));
   }}>{t('Plan as a device-only draft','以裝置草稿規劃')}</button>}
-  {guide&&<button className="k-btn" disabled={busy} onClick={()=>void restore()}>{t('Find saved device drafts','尋找已保存的裝置草稿')}</button>}
+  {guide&&<button className="k-btn" disabled={!ready||busy} onClick={()=>void restore()}>{t('Find saved device drafts','尋找已保存的裝置草稿')}</button>}
   <p>{t('Device drafts can be read by anyone using this browser. Only open your own copy on a shared device.','此瀏覽器的使用者均可讀取裝置草稿。共用裝置上請只開啟自己的副本。')}</p>
   <ul>{copies.map(copy=><li key={copy.id}><button className="k-btn" data-draft-id={copy.id} onClick={()=>resume(copy)}>{t('Resume device draft','繼續編輯裝置草稿')} · {copy.title} · v{copy.source?.version} · {copy.days.length} {t('days','日')}</button><button className="k-btn" disabled={busy} onClick={()=>setDeleteTarget(copy)}>{t('Delete this device draft','刪除此裝置草稿')}</button></li>)}</ul>{deletion}
   <p role="status" aria-label={t('Device draft status','裝置草稿狀態')} data-testid="guest-save-state">{message}</p>
@@ -193,7 +201,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    <label>{t('Draft time zone','草稿時區')}<input value={draft.timezone} maxLength={80} onChange={event=>editDetails({timezone:event.target.value})}/></label>
   </div>:<><p>{t('Planning time zone','規劃時區')}: {draft.timezone}</p>{draft.startDate&&<p>{t('Start date','開始日期')}: {draft.startDate}</p>}</>}
   {initialDraft&&<p>{draft.origin!=='manual'&&<>{draft.title} · </>}{t('Local identity','本機身份')}: {draft.ownerId}{draft.source&&` · v${draft.source.version}`}</p>}
-  <p>{t('This device copy is separate from your account. Review and confirm its import to save an account copy. Original local data is kept.','此裝置副本與帳戶分開。須核對及確認匯入，才會保存至帳戶，原本機資料會保留。')}</p>
+  <p>{t('Return to this site in the same browser to resume a saved draft. Before switching devices, review and confirm import to your account. The local copy stays here.','請用同一瀏覽器回到此網站，繼續編輯已保存的草稿。更換裝置前，請核對並確認匯入帳戶。本機副本會保留。')}</p>
   {draft.origin==='manual'&&<p>{t('Changing days renumbers them from the start date. The saved copy changes only after Save.','更改日程會由開始日期重新編排天數。修改只會在保存後寫入。')}</p>}
   {draft.days.map((day,index)=><section key={day.editorKey} role="group" aria-label={t(`Saved day ${index+1}`,`已保存日程 ${index+1}`)}>
    <h3 style={{overflowWrap:'anywhere'}}>{day.title}</h3>
@@ -234,7 +242,10 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    {draft.origin==='manual'&&<button className="k-btn" disabled={busy||day.stops.length>=50||stopCount>=200} onClick={()=>structure({type:'addStop',dayKey:day.editorKey})}>{t('Add stop','加入站點')}</button>}
   </section>)}
   {draft.origin==='manual'&&<button className="k-btn" disabled={busy||draft.days.length>=30} onClick={()=>structure({type:'addDay',title:t('New day','新一天')})}>{t('Add day','加入一天')}</button>}
-  <button className="k-btn" disabled={busy} onClick={()=>void save(draft)}>{t('Save device draft','保存裝置草稿')}</button>
+  <button className="k-btn" disabled={busy} onClick={()=>{
+   // An input event can precede React's next render. Save the same edit the guard sees.
+   if(currentDraft.current&&currentActor.current===actorId&&scheduleGeneration===readEpoch.current)void save(currentDraft.current);
+  }}>{t('Save device draft','保存裝置草稿')}</button>
   <button className="k-btn" disabled={busy} onClick={()=>setDeleteTarget(draft)}>{t('Delete this device draft','刪除此裝置草稿')}</button>{deletion}
   <p>{t('Only confirmed saved copies can be restored after this tab or app closes. If your browser shows a leave-page warning, cancel it and save here first.','此頁或應用程式關閉後，只能恢復已確認保存的副本。如瀏覽器顯示離頁警告，請取消離開並先在此保存。')}</p>
   {busy||dirty?<>

@@ -19,7 +19,7 @@ type BookingStatus =
 type Item = {
   id: string;
   guideId: string;
-  guideTitle: string;
+  guideTitle: string | null;
   startsOn: string;
   endsOn: string | null;
   partySize: number;
@@ -68,10 +68,10 @@ const PAYMENT_LABEL: Record<string, [string, string]> = {
 
 const tripFinished = (item: Item) => {
   const lastDay = item.endsOn ?? item.startsOn;
-  return new Date(`${lastDay}T23:59:59`).getTime() < Date.now();
+  return lastDay < new Date().toISOString().slice(0, 10);
 };
 
-/** Creator inbox for request-to-book inquiries. Request only; no payment, no traveller contact details. */
+/** Creator decisions and the status of existing bookings. */
 export function CreatorBookingInbox() {
   const { t } = useApp();
   const [items, setItems] = useState<Item[] | null>(null);
@@ -92,7 +92,7 @@ export function CreatorBookingInbox() {
     version.current++;
     actor.current = null;
     setState('hidden'); setItems(null); setUpcoming([]); setNotes({}); setNotice(null);
-    setBusy(null); setUncertain(null); setHasMore(false); setCursor(null); setLoadingMore(false);
+    setBusy(null); setUncertain(null); setHasMore(false); setCursor(null); setLoadingMore(false); setFilter('all');
   }, []);
   const counts = {
     all: items?.length ?? 0,
@@ -115,6 +115,9 @@ export function CreatorBookingInbox() {
     ['withdrawn', 'Withdrawn', '已撤回'],
     ['completed', 'Completed', '已完成'],
   ];
+  for (const key of ['awaiting_payment', 'paid', 'payment_expired', 'refunded'] as const) {
+    if (counts[key] || filter === key) FILTERS.push([key, ...LABEL[key]]);
+  }
 
   const load = useCallback(async () => {
     const epoch = version.current;
@@ -126,12 +129,16 @@ export function CreatorBookingInbox() {
       const payload = await response.json().catch(() => null);
       if (epoch !== version.current) return;
       if (!payload?.ok || !uuid(payload.data?.actorId) || !Array.isArray(payload.data?.items)) { setState('error'); return; }
+      if (actor.current && actor.current !== payload.data.actorId) { clear(); return; }
       actor.current = payload.data.actorId;
       setItems(payload.data.items);
       setHasMore(payload.data.hasMore === true);
       setCursor(typeof payload.data.nextCursor === 'string' ? payload.data.nextCursor : null);
       setState('ready');
-      const ahead = await fetch('/api/creator/booking-requests/upcoming', { cache: 'no-store', headers: { 'X-Kinnso-Intent-Actor': payload.data.actorId } });
+      setUpcoming([]);
+      const ahead = await fetch('/api/creator/booking-requests/upcoming', { cache: 'no-store', headers: { 'X-Kinnso-Intent-Actor': payload.data.actorId } }).catch(() => null);
+      if (epoch !== version.current || !ahead) return;
+      if (ahead.status === 401 || ahead.status === 403) { clear(); return; }
       if (ahead.ok) {
         const aheadPayload = await ahead.json().catch(() => null);
         if (epoch === version.current && Array.isArray(aheadPayload?.data?.items)) setUpcoming(aheadPayload.data.items);
@@ -155,18 +162,25 @@ export function CreatorBookingInbox() {
   const loadMore = async () => {
     const owner = actor.current;
     const epoch = version.current;
-    if (!owner) return;
+    if (!owner || !cursor || loadingMore || writing.current) return;
     setLoadingMore(true);
     try {
       const response = await fetch(`/api/creator/booking-requests?cursor=${encodeURIComponent(cursor ?? '')}`, { cache: 'no-store', headers: { 'X-Kinnso-Intent-Actor': owner } });
       if (epoch !== version.current) return;
       if (response.status === 401 || response.status === 403) { clear(); return; }
       const payload = response.ok ? await response.json().catch(() => null) : null;
-      if (epoch === version.current && payload?.data?.actorId === owner && Array.isArray(payload.data.items)) {
-        setItems((current) => [...(current ?? []), ...payload.data.items]);
-        setHasMore(payload.data.hasMore === true);
-        setCursor(typeof payload.data.nextCursor === 'string' ? payload.data.nextCursor : null);
-      }
+      if (epoch !== version.current) return;
+      if (!payload?.ok || !Array.isArray(payload.data?.items)) throw Error('unavailable');
+      if (payload.data.actorId !== owner) { clear(); return; }
+      // A pending request may move into history between page reads.
+      setItems(current => {
+        const rows = new Map((current ?? []).map(item => [item.id, item]));
+        for (const item of payload.data.items) rows.set(item.id, item);
+        return [...rows.values()];
+      });
+      setHasMore(payload.data.hasMore === true);
+      setCursor(typeof payload.data.nextCursor === 'string' ? payload.data.nextCursor : null);
+      setNotice(null);
     } catch {
       if (epoch === version.current) setNotice(t('Older requests could not be loaded.', '未能載入較早的申請。'));
     } finally {
@@ -177,7 +191,7 @@ export function CreatorBookingInbox() {
   const respond = async (id: string, action: 'accepted' | 'declined') => {
     const owner = actor.current;
     const epoch = version.current;
-    if (!owner || writing.current || (uncertain && uncertain.id !== id)) return;
+    if (!owner || loadingMore || writing.current || (uncertain && uncertain.id !== id)) return;
     const retry = uncertain?.id === id ? uncertain : null;
     const command = retry ?? { id, action, note: notes[id] ?? '' };
     if (command.action !== action) return;
@@ -244,7 +258,7 @@ export function CreatorBookingInbox() {
   const complete = async (id: string) => {
     const owner = actor.current;
     const epoch = version.current;
-    if (!owner || writing.current || uncertain) return;
+    if (!owner || loadingMore || writing.current || uncertain) return;
     writing.current = true;
     setBusy(id); setNotice(null);
     try {
@@ -255,7 +269,9 @@ export function CreatorBookingInbox() {
       });
       if (epoch !== version.current) return;
       if (response.status === 401 || response.status === 403) { clear(); return; }
-      if (response.ok) {
+      const result = response.ok ? await response.json().catch(() => null) : null;
+      if (epoch !== version.current) return;
+      if (result?.ok && result.data?.id === id && result.data.status === 'completed') {
         setNotice(t('Trip marked completed.', '已標記旅程完成。'));
       } else if (response.status === 409) {
         setNotice(t('That trip cannot be completed yet.', '此旅程尚未可標記完成。'));
@@ -264,7 +280,10 @@ export function CreatorBookingInbox() {
       }
       await load();
     } catch {
-      if (epoch === version.current) setNotice(t('The completion could not be saved.', '完成狀態未能儲存。'));
+      if (epoch === version.current) {
+        setNotice(t('Check the latest trip status before retrying.', '請先查看最新旅程狀態，再決定是否重試。'));
+        await load();
+      }
     } finally {
       writing.current = false;
       if (epoch === version.current) setBusy(null);
@@ -300,7 +319,7 @@ export function CreatorBookingInbox() {
           </ul>
         </section>
       )}
-      <p className="k-meta">{t('Travelers request a date with you. Contact details are never collected here; when a guide is priced, payment is handled by Kinnso after you accept.', '旅客可向你提出日期申請。此處不會收集聯絡資料；若攻略已定價，支付由 Kinnso 在你接受後處理。')}</p>
+      <p className="k-meta">{t('Review the dates and group size before replying to a traveller.', '回覆旅客前，請先核對日期及人數。')}</p>
       {notice && <p role="status" data-testid="creator-booking-notice">{notice}</p>}
       {items.length > 0 && (
         <div role="group" aria-label={t('Filter requests', '篩選申請')} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '8px 0' }}>
@@ -319,7 +338,7 @@ export function CreatorBookingInbox() {
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: '10px' }}>
           {filtered.map((item) => (
             <li key={item.id} data-testid="creator-booking-row" data-status={item.status} style={{ borderTop: '1px solid var(--k-border, #e2e8f0)', paddingTop: '10px' }}>
-              <strong>{item.guideTitle}</strong> · {item.startsOn}{item.endsOn ? ` – ${item.endsOn}` : ''} · {item.partySize} {t('people', '人')} · {t(LABEL[item.status][0], LABEL[item.status][1])}
+              <strong>{item.guideTitle || t('Guide unavailable', '攻略暫未能查看')}</strong> · {item.startsOn}{item.endsOn ? ` – ${item.endsOn}` : ''} · {item.partySize} {t('people', '人')} · {t(LABEL[item.status][0], LABEL[item.status][1])}
               {item.amountMinor != null && (
                 <span className="k-meta" data-testid="creator-booking-payment" style={{ marginLeft: '6px' }}>
                   {formatMoneyMinor(item.amountMinor, item.currency ?? 'HKD')}
@@ -343,20 +362,20 @@ export function CreatorBookingInbox() {
                   <label style={{ display: 'grid', gap: '4px' }}>{t('Optional note to the traveller', '給旅客的備註（可選）')}
                     <textarea maxLength={500} rows={2} value={notes[item.id] ?? ''} disabled={Boolean(busy) || uncertain?.id === item.id} onChange={(event) => setNotes((current) => ({ ...current, [item.id]: event.target.value }))} data-testid="creator-booking-note" />
                   </label>
-                  {uncertain?.id === item.id && <button type="button" className="k-btn" disabled={Boolean(busy)} onClick={() => void respond(item.id, uncertain.action)}>{t('Check and retry response', '核對並重試回覆')}</button>}
-                  <button type="button" className="k-btn primary" disabled={Boolean(busy || uncertain)} onClick={() => void respond(item.id, 'accepted')} data-testid="creator-booking-accept">
+                  {uncertain?.id === item.id && <button type="button" className="k-btn" disabled={loadingMore || Boolean(busy)} onClick={() => void respond(item.id, uncertain.action)}>{t('Check and retry response', '核對並重試回覆')}</button>}
+                  <button type="button" className="k-btn primary" disabled={loadingMore || Boolean(busy || uncertain)} onClick={() => void respond(item.id, 'accepted')} data-testid="creator-booking-accept">
                     {busy === item.id ? t('Saving…', '儲存中…') : t('Accept', '接受')}
                   </button>
                   <div style={{ display: 'flex', gap: '8px' }}>
-                  <button type="button" className="k-btn" disabled={Boolean(busy || uncertain)} onClick={() => void respond(item.id, 'declined')} data-testid="creator-booking-decline">
+                  <button type="button" className="k-btn" disabled={loadingMore || Boolean(busy || uncertain)} onClick={() => void respond(item.id, 'declined')} data-testid="creator-booking-decline">
                     {t('Decline', '婉拒')}
                   </button>
                   </div>
                 </div>
               )}
-              {item.status === 'accepted' && tripFinished(item) && (
+              {(item.status === 'accepted' || item.status === 'paid') && tripFinished(item) && (
                 <div style={{ marginTop: '6px' }}>
-                  <button type="button" className="k-btn" disabled={Boolean(busy || uncertain)} onClick={() => void complete(item.id)} data-testid="creator-booking-complete">
+                  <button type="button" className="k-btn" disabled={loadingMore || Boolean(busy || uncertain)} onClick={() => void complete(item.id)} data-testid="creator-booking-complete">
                     {busy === item.id ? t('Saving…', '儲存中…') : t('Mark trip completed', '標記旅程完成')}
                   </button>
                 </div>
@@ -366,7 +385,7 @@ export function CreatorBookingInbox() {
         </ul>
       )}
       {hasMore && (
-        <button type="button" className="k-btn" disabled={loadingMore} onClick={() => void loadMore()} data-testid="creator-booking-load-more" style={{ marginTop: '10px' }}>
+        <button type="button" className="k-btn" disabled={loadingMore || Boolean(busy)} onClick={() => void loadMore()} data-testid="creator-booking-load-more" style={{ marginTop: '10px' }}>
           {loadingMore ? t('Loading…', '載入中…') : t('Load older requests', '載入更早的申請')}
         </button>
       )}

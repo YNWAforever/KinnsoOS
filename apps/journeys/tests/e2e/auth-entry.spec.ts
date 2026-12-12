@@ -167,6 +167,9 @@ test('a late booking acknowledgement cannot restore another account’s draft or
 
     await page.goto('/en/me');
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const warning = page.getByRole('dialog', { name: 'Sign out and remove local edits?' });
+    await expect(warning).not.toContainText('Owned by the first fixture account');
+    await warning.getByRole('button', { name: 'Discard local edits and sign out', exact: true }).click();
     await page.waitForURL('**/en');
     await expect(note).toHaveCount(0);
     await expect(guideTab.getByRole('link', { name: 'Sign in to request a date' })).toBeVisible();

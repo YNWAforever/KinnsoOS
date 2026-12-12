@@ -253,7 +253,7 @@ export async function readDiscoveryGuides(locale: PublicLanguage, path: '' | 'ex
     // A saved link may refer to a destination that has since left the index. v1 then shows all destinations.
     const selected = query.destination && !destinations.some(item => item.slug === query.destination)
       ? { ...query, destination: '' } : query;
-    const page = await collectPage(guideCards(locale, selected, destinations, target, limited), selected.page, path === '' ? 6 : pageSize);
+    const page = await collectPage(guideCards(locale, selected, destinations, target, limited), selected.page, pageSize);
     return { ...page, destinations, moreDestinations: more, query: selected };
   });
 }

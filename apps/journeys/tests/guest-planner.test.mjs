@@ -48,7 +48,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
  const settleRead=async(index,rows,error)=>{if(error)reads[index].reject(error);else reads[index].resolve(rows);await new Promise(resolve=>setImmediate(resolve));render();};
  const fields=name=>elements().filter(el=>el.type==='label'&&[el.props.children].flat().includes(name)).map(el=>el.props.children.find(child=>child?.type==='input'));
  const field=name=>fields(name)[0],buttons=name=>elements().filter(el=>el.type==='button'&&el.props.children===name);
- render();return{render,elements,button,buttons,status,importLink,edit,field,fields,settle,settleRead,writes,reads,deletes,listeners,guard:()=>guard,changeActor:next=>{actorId=next;render();},unmount:()=>effects.forEach(effect=>effect?.cleanup?.())};
+ render();render();return{render,elements,button,buttons,status,importLink,edit,field,fields,settle,settleRead,writes,reads,deletes,listeners,guard:()=>guard,changeActor:next=>{actorId=next;render();},unmount:()=>effects.forEach(effect=>effect?.cleanup?.())};
 }
 
 const manualCopy=()=>({id:'manual-details',ownerId:'guest-manual',origin:'manual',purpose:'personal',title:'Original trip',timezone:'UTC',startDate:'2026-11-07',pendingPhotos:[],days:[{offset:0,title:'First day',stops:[{title:'Harbour',travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]});
@@ -321,6 +321,16 @@ for(const [field,value] of [['input','A later stop title'],['textarea','Keep thi
   assert.equal(p.importLink().props.href,'/en/sign-in?next=%2Fen%2Ftrips');
  });
 }
+test('Save in the same turn as the first note change must not acknowledge an older render',async()=>{
+ const p=planner();p.button('Plan as a device-only draft').props.onClick();p.render();await p.settle(0);
+ const save=p.button('Save device draft');
+ p.elements().find(el=>el.type==='textarea').props.onChange({target:{value:'First note'}});
+ save.props.onClick();p.render();await p.settle(1);
+ assert.equal(p.writes[1].trip.days[0].stops[0].travellerNote,'First note');
+ assert.equal(p.elements().find(el=>el.type==='textarea').props.value,'First note');
+ assert.match(p.status(),/draft saved/i);
+});
+
 test('sign-in is unavailable until the first IndexedDB transaction completes',async()=>{
  const p=planner();p.button('Plan as a device-only draft').props.onClick();p.render();
  assert.equal(p.importLink(),undefined);assert.equal(p.button('Save device draft').props.disabled,true);

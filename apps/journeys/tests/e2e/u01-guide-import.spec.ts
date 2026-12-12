@@ -73,7 +73,7 @@ test('late trip creation acknowledgement cannot navigate an invalidated account 
  try{
   await page.getByLabel('Trip title',{exact:true}).fill('Synthetic creation before local sign out');await page.getByRole('button',{name:'Create trip',exact:true}).click();await held.persisted;
   expect((await a.client.rpc('get_trip_snapshot',{p_trip_id:held.id()})).data.id).toBe(held.id());
-  account=await page.context().newPage();await signOutFromAccount(account);
+  account=await page.context().newPage();await signOutFromAccount(account,'en',{discardLocalEdits:true});
   await expect(page.getByRole('main').getByRole('link',{name:'Sign in',exact:true})).toBeVisible();await expect(page.getByLabel('Trip title',{exact:true})).toHaveCount(0);
   await settleReply(page,held,'/api/trips','POST');
   await expect(page).toHaveURL(/\/en\/trips$/);await expect(page.getByRole('main').getByRole('link',{name:'Sign in',exact:true})).toHaveAttribute('href','/en/sign-in?next=%2Fen%2Ftrips');

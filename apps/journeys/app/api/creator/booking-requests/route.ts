@@ -1,24 +1,8 @@
+import { bookingPage } from '../../../../lib/bookings/request-page';
 import { apiContext, boundedBody, failure, reply } from '../../../../lib/api/server';
 import { uuid } from '../../../../lib/api/validation';
 
 export const dynamic = 'force-dynamic';
-
-type CursorToken = { p?: number; c?: string; i?: string };
-function decodeCursor(raw: string | null): CursorToken | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as CursorToken;
-    if (!parsed || typeof parsed.c !== 'string' || typeof parsed.i !== 'string') return null;
-    if (!/^[0-9a-f-]{36}$/i.test(parsed.i) || Number.isNaN(new Date(parsed.c).getTime())) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function encodeCursor(value: CursorToken): string {
-  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-}
-
 
 function mapError(message: string) {
   if (/creator_required|actor_required|forbidden/.test(message)) return failure('FORBIDDEN', 403);
@@ -32,6 +16,7 @@ function mapError(message: string) {
 export async function GET(request: Request) {
   const ctx = await apiContext(request, 'creator');
   if (ctx.response) return ctx.response;
+  if (!Array.isArray(ctx.actor.roles) || !ctx.actor.roles.includes('creator')) return failure('FORBIDDEN', 403);
   try {
     const search = new URL(request.url).searchParams;
     const id = search.get('id');
@@ -41,19 +26,8 @@ export async function GET(request: Request) {
       if (error) throw new Error(error.message);
       return reply({ ok: true, data });
     }
-    const cursor = decodeCursor(search.get('cursor'));
-    const response = await ctx.client.rpc('kinnso_creator_booking_requests', {
-      p_limit: 50,
-      p_cursor_pending: cursor?.p ?? null,
-      p_cursor_created_at: cursor?.c ?? null,
-      p_cursor_id: cursor?.i ?? null,
-    });
-    if (response.error) throw new Error(response.error.message);
-    const data = (response.data ?? {}) as { items?: Array<{ id: string; status: string; createdAt: string }>; hasMore?: boolean };
-    const items = Array.isArray(data.items) ? data.items : [];
-    const last = items[items.length - 1];
-    const nextCursor = data.hasMore === true && last ? encodeCursor({ p: last.status === 'requested' ? 0 : 1, c: last.createdAt, i: last.id }) : null;
-    return reply({ ok: true, data: { actorId: ctx.actor.id, items, hasMore: data.hasMore === true, nextCursor } });
+    const data = await bookingPage(ctx.client, ctx.actor.id, 'creator', search.get('cursor'));
+    return reply({ ok: true, data });
   } catch (error) {
     return mapError(error instanceof Error ? error.message : '');
   }
@@ -62,6 +36,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const ctx = await apiContext(request, 'creator', true);
   if (ctx.response) return ctx.response;
+  if (!Array.isArray(ctx.actor.roles) || !ctx.actor.roles.includes('creator')) return failure('FORBIDDEN', 403);
   let input: unknown;
   try {
     input = await boundedBody(request, 4096);

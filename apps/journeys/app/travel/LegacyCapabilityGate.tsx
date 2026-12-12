@@ -10,7 +10,7 @@ export function LegacyCapabilityGate({kind,locale}:{kind:GatedLegacyRoute;locale
  }:{
   eyebrow:chinese?'服務未在此版本提供':'SERVICE NOT AVAILABLE IN THIS RELEASE',
   title:chinese?'訂位確認暫停':'Booking confirmations are disabled',
-  body:chinese?'訂位、付款、門票及服務提供者確認紀錄不在此版本內。本頁不構成訂位或付款完成證明。':'Booking, payments, tickets and provider confirmation records remain outside this release. This page is not proof of a reservation or a completed payment.',
+  body:chinese?'你可登入查閱以往的預訂紀錄和申請進度。目前暫停付款及發出新確認。':'Sign in to review existing bookings and track requests. Payments and new confirmations are paused.',
  };
- return <section className="k-page"><p className="k-eyebrow">{content.eyebrow}</p><h1>{content.title}</h1><div className="k-card" role="status"><p>{content.body}</p><div className="k-actions"><Link className="k-btn primary" href={`/${chinese?'zh-HK':'en'}/explore`}>{chinese?'探索攻略':'Explore guides'}</Link><Link className="k-btn" href={`/${chinese?'zh-HK':'en'}/support`}>{chinese?'開啟支援要求':'Open support requests'}</Link></div></div></section>;
+ return <section className="k-page"><p className="k-eyebrow">{content.eyebrow}</p><h1>{content.title}</h1><div className="k-card" role="status"><p>{content.body}</p><div className="k-actions">{kind!=='offer-claim'&&<Link className="k-btn" href={`/${chinese?'zh-HK':'en'}/requests#experiences`}>{chinese?'查看預訂紀錄':'View booking history'}</Link>}<Link className="k-btn primary" href={`/${chinese?'zh-HK':'en'}/explore`}>{chinese?'探索攻略':'Explore guides'}</Link><Link className="k-btn" href={`/${chinese?'zh-HK':'en'}/support`}>{chinese?'開啟支援要求':'Open support requests'}</Link></div></div></section>;
 }

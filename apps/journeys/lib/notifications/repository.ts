@@ -23,8 +23,13 @@ export function reminderContext(item:InboxItem){
 export function entityLink(item:InboxItem,locale:'en'|'zh-HK'){
  if(!uuid.test(item.entityId))return null;
  if(item.entityType==='support_case')return `/${locale}/support`;
- if(item.entityType==='booking_request')return `/${locale}/requests`;
- if(item.entityType==='booking_request_creator')return `/${locale}/studio`;
+ if(item.entityType==='booking_request'||item.entityType==='booking_request_creator'){
+  // Both generations of booking events are still in the inbox. The newer
+  // request/withdrawal rows share the traveller entity type.
+  if(['booking.requested','booking.withdrawn','booking.payment_received','booking.payment_window_expired'].includes(item.type))return `/${locale}/studio`;
+  if(['booking.accepted','booking.declined','booking.dates_blocked','booking.paid','booking.payment_expired','booking.payment_deadline_soon'].includes(item.type))return `/${locale}/requests`;
+  return item.entityType==='booking_request_creator'?`/${locale}/studio`:`/${locale}/requests`;
+ }
  if(item.entityType==='place_report')return `/${locale}/reports`;
  const path=item.entityType==='mission'?`studio/missions/${item.entityId}`:item.entityType==='mission_settlement'||item.entityType==='payout_batch'?'studio/earnings':null;
  const context=reminderContext(item);

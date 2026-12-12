@@ -4,13 +4,33 @@ loadEnvFile('.env.test');verifyTestTarget();const admin=createClient(process.env
 test.use({actionTimeout:15000});
 test.afterEach(async()=>{for(const id of ids.splice(0))expect((await admin.auth.admin.deleteUser(id)).error).toBeNull()});
 for(const locale of ['en','zh-HK'])test('home retry, approved cover, original text and anonymous status '+locale,async({page})=>{
- const covered={id:randomUUID(),slug:'synthetic-covered',title:'Synthetic original English author text',city:'Kyoto',summary:'Original authored summary',creator:'Synthetic local author',creatorHandle:'synthetic',publishedAt:null,cover:'https://cdn.kinnso.ai/synthetic-local-test-cover.svg'},bare={...covered,id:randomUUID(),slug:'synthetic-no-cover',title:'Synthetic readable route without a cover',cover:null};let requests=0;
- await page.route('**/api/catalog',route=>{requests++;return route.fulfill({status:requests===1?503:200,contentType:'application/json',body:JSON.stringify(requests===1?{status:'error',code:'UNAVAILABLE'}:{status:'ready',items:[covered,bare],hasMore:false,query:{page:1,pageSize:12,q:'',city:''}})});});
+ const covered={id:randomUUID(),slug:'synthetic-covered',title:'Synthetic original English author text',city:'Kyoto',summary:'Original authored summary',creator:'Synthetic local author',creatorHandle:'synthetic',publishedAt:null,cover:'https://cdn.kinnso.ai/synthetic-local-test-cover.svg'},bare={...covered,id:randomUUID(),slug:'synthetic-no-cover',title:'Synthetic readable route without a cover',cover:null};
+ const unknown={...bare,id:randomUUID(),slug:'synthetic-unknown-city',city:'Local district',title:'Another original text-only route'};
+ let requests=0;
+ await page.route('**/api/catalog',route=>{requests++;return route.fulfill({status:requests===1?503:200,contentType:'application/json',body:JSON.stringify(requests===1?{status:'error',code:'UNAVAILABLE'}:{status:'ready',items:[covered,bare,unknown],hasMore:false,query:{page:1,pageSize:12,q:'',city:''}})});});
  await page.route('https://cdn.kinnso.ai/synthetic-local-test-cover.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><rect width="400" height="240" fill="#e7eadf"/></svg>'}));
  await page.goto('/'+locale);await expect(page.getByRole('heading',{level:1})).toContainText(locale==='en'?'Travel with someone who knows the place.':'跟著熟悉當地的人旅行。');
  await expect(page.locator('.k-mode')).toHaveCount(0);
  const retry=page.getByRole('button',{name:locale==='en'?'Retry':'重試',exact:true});await expect(retry).toBeVisible();await retry.click();await expect(page.getByRole('link',{name:covered.title,exact:true})).toBeVisible();expect(requests).toBe(2);
- const cards=page.locator('.k-card-grid.home article');await expect(cards).toHaveCount(2);for(const card of await cards.all())await expect(card).toHaveAttribute('lang','');await expect(page.locator('html')).toHaveAttribute('lang',locale);await expect(cards.first().locator('img')).toHaveAttribute('src',covered.cover);await expect(cards.nth(1).locator('img')).toHaveCount(0);await expect(cards.nth(1)).toContainText(bare.creator);await expect(cards.nth(1)).toContainText('Kyoto');
+ const cards=page.locator('.picks-grid article');
+ await expect(cards).toHaveCount(3);
+ for(const card of await cards.all()){
+  await expect(card).toHaveAttribute('lang','');
+  await expect(card.locator('.picks-kind')).toHaveAttribute('lang',locale);
+ }
+ await expect(page.locator('html')).toHaveAttribute('lang',locale);
+ await expect(cards.first().locator('img')).toHaveAttribute('src',covered.cover);
+ await expect(cards.nth(1).locator('img')).toHaveAttribute('src','/photos/kyoto.jpg');
+ await expect(cards.nth(1)).toContainText(bare.creator);
+ await expect(cards.nth(1)).toContainText('Kyoto');
+ await expect(cards.nth(2).locator('img')).toHaveCount(0);
+ await expect(cards.nth(2)).toContainText(unknown.city);
+ await expect(cards.nth(2)).toContainText(unknown.creator);
+ const filters=page.locator('.picks-filters');
+ await filters.getByRole('button',{name:'Kyoto',exact:true}).click();
+ await expect(cards).toHaveCount(2);
+ await filters.getByRole('button',{name:locale==='en'?'All':'全部',exact:true}).click();
+ await expect(cards).toHaveCount(3);
  await expect(page.locator('.k-record-banner .k-eyebrow')).toHaveText(locale==='en'?'KEEP THE LITTLE THINGS.':'記住旅途的小事。');
  await page.setViewportSize({width:320,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);await page.screenshot({path:test.info().outputPath('home-320.png'),fullPage:true});
 });

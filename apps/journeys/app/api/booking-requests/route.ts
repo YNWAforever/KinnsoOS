@@ -1,3 +1,4 @@
+import { bookingPage } from '../../../lib/bookings/request-page';
 import { apiContext, boundedBody, failure, reply } from '../../../lib/api/server';
 import { uuid } from '../../../lib/api/validation';
 
@@ -8,23 +9,6 @@ function bookingDate(value: unknown): value is string {
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
-
-type CursorToken = { p?: number; c?: string; i?: string };
-function decodeCursor(raw: string | null): CursorToken | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as CursorToken;
-    if (!parsed || typeof parsed.c !== 'string' || typeof parsed.i !== 'string') return null;
-    if (!/^[0-9a-f-]{36}$/i.test(parsed.i) || Number.isNaN(new Date(parsed.c).getTime())) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function encodeCursor(value: CursorToken): string {
-  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-}
-
 
 function mapError(message: string) {
   if (message === 'idempotency_conflict') return failure('CONFLICT', 409);
@@ -79,18 +63,8 @@ export async function GET(request: Request) {
   const ctx = await apiContext(request, 'trips');
   if (ctx.response) return ctx.response;
   try {
-    const cursor = decodeCursor(new URL(request.url).searchParams.get('cursor'));
-    const response = await ctx.client.rpc('kinnso_my_booking_requests', {
-      p_limit: 50,
-      p_cursor_created_at: cursor?.c ?? null,
-      p_cursor_id: cursor?.i ?? null,
-    });
-    if (response.error) throw new Error(response.error.message);
-    const data = (response.data ?? {}) as { items?: Array<{ id: string; createdAt: string }>; hasMore?: boolean };
-    const items = Array.isArray(data.items) ? data.items : [];
-    const last = items[items.length - 1];
-    const nextCursor = data.hasMore === true && last ? encodeCursor({ c: last.createdAt, i: last.id }) : null;
-    return reply({ ok: true, data: { actorId: ctx.actor.id, items, hasMore: data.hasMore === true, nextCursor } });
+    const data = await bookingPage(ctx.client, ctx.actor.id, 'traveller', new URL(request.url).searchParams.get('cursor'));
+    return reply({ ok: true, data });
   } catch (error) {
     return mapError(error instanceof Error ? error.message : '');
   }

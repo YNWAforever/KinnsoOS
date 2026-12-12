@@ -80,18 +80,18 @@ for(const method of ['pushState','replaceState'])test(`provider ${method} accept
 
 // Match the existing editor tests: run the actual component and command handler,
 // holding only transport acknowledgements and React's rendering scheduler.
-function editor(){
+function editor({actorId=null,sessionStorage,get=async()=>({ok:false,code:'NOT_FOUND'})}={}){
  const states=[],refs=[],effects=[],writes=[],historyWrites=[],timers=new Map(),listeners=new Map();let cursor=0,tree,guard,leaving=false;
  const blank=()=>({title:'',city:'',summary:'',content:{days:[{offset:0,title:'',stops:[{title:'',description:'',placeId:null,startMinuteOfDay:null,durationMinutes:null}]}]}});
  const hooks={useId:()=>':editor:',useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useRef(initial){const i=cursor++;return refs[i]??(refs[i]={current:initial});},useEffect(work,deps){const i=cursor++,old=effects[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))effects[i]={work,deps,cleanup:old?.cleanup,pending:true};}};
  const jsx=(type,props)=>({type,props}),module={exports:{}};
  runInContext(compiled.code,createContext({module,exports:module.exports,crypto,
-  window:{history:{state:{__NA:true,router:{tree:'retained'}},replaceState(...args){historyWrites.push(args);}},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}},
+  window:{sessionStorage,history:{state:{__NA:true,router:{tree:'retained'}},replaceState(...args){historyWrites.push(args);}},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}},
   setTimeout:fn=>{const id=Symbol();timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),require:name=>{
    if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
    if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};
    if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
-   if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:Object.fromEntries(['save','publish','withdraw'].map(action=>[action,(...args)=>new Promise(resolve=>writes.push({action,args,resolve}))]))};
+   if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:{get,...Object.fromEntries(['save','publish','withdraw'].map(action=>[action,(...args)=>new Promise(resolve=>writes.push({action,args,resolve}))]))}};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:state=>{guard=state;return()=>leaving;}};
    if(name==='../../lib/creators/editor-operations')return operations;
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
@@ -104,16 +104,79 @@ function editor(){
     if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
     throw Error('Unexpected dependency '+name);
   }}));
- function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new'});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
+ function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new',actorId});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}
  function title(){return elements().find(e=>e.type==='label'&&e.props.children?.[0]==='Guide title').props.children[1];}
  render();render();
- return {render,writes,historyWrites,setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},confirmPublish(){this.click('Publish structured version');this.render();const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');review.props.onChange({target:{checked:true}});this.render();return this.click('Confirm publication now');},
+ return {render,writes,historyWrites,pagehide(){listeners.get('pagehide')?.();},setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},confirmPublish(){this.click('Publish structured version');this.render();const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');review.props.onChange({target:{checked:true}});this.render();return this.click('Confirm publication now');},
   ack(index=0,result){const write=writes[index];write.resolve(result??{ok:true,data:{id:write.args[0],revision:index+1,publishedVersion:0,sourceChanged:false,status:'draft',payload:structuredClone(write.args[3])}});},
   unload(){const event={prevented:false,preventDefault(){this.prevented=true;}};listeners.get('beforeunload')?.(event);return event.prevented;},
   unmount(){for(const effect of effects)effect?.cleanup?.();}
  };
 }
+
+
+function tabStorage(){
+ const rows=new Map();
+ return {getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key),rows};
+}
+const creator='11111111-1111-4111-8111-111111111111';
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('an interrupted first save is recovered only for its actor with the same ID and newer edits intact',async()=>{
+ const sessionStorage=tabStorage();
+ const first=editor({actorId:creator,sessionStorage});
+ first.edit('Earlier edit');first.autosave();first.edit('Keep this newer title');
+ first.pagehide();first.unmount();
+ assert.equal(sessionStorage.rows.size,1);
+ const other=editor({actorId:crypto.randomUUID(),sessionStorage});
+ assert.equal(other.title,'');other.unmount();
+ const resumed=editor({actorId:creator,sessionStorage});
+ await settle();resumed.render();
+ assert.equal(resumed.writes.length,0);
+ resumed.click('Review local edits');resumed.render();
+ assert.equal(resumed.title,'Keep this newer title');assert.equal(resumed.writes.length,0);
+ const retry=resumed.click('Retry same action');
+ assert.deepEqual(JSON.parse(JSON.stringify(resumed.writes[0].args)),JSON.parse(JSON.stringify(first.writes[0].args)));
+ assert.equal(resumed.writes[0].args[4],creator);
+ resumed.ack();await retry;resumed.render();
+ assert.equal(resumed.title,'Keep this newer title');assert.equal(resumed.guard.dirty,true);
+ resumed.autosave();assert.equal(resumed.writes[1].args[1],1);
+ resumed.ack(1);await settle();resumed.render();
+ assert.equal(resumed.guard.dirty,false);assert.equal(sessionStorage.rows.size,0);
+ resumed.unmount();
+});
+test('a lost first acknowledgement is reconciled from the same guide before any retry or remount',async()=>{
+ const sessionStorage=tabStorage();
+ const first=editor({actorId:creator,sessionStorage});
+ first.edit('Already stored');first.autosave();first.pagehide();first.unmount();
+ const [id,,,payload]=first.writes[0].args;
+ const resumed=editor({actorId:creator,sessionStorage,get:async(value,actorId)=>{
+  assert.equal(value,id);assert.equal(actorId,creator);
+  return {ok:true,data:{id,status:'draft',revision:1,publishedVersion:0,payload,walkSupport:'legacy'}};
+ }});
+ await settle();resumed.render();
+ assert.equal(resumed.writes.length,0);
+ assert.equal(resumed.title,'Already stored');
+ assert.equal(resumed.historyWrites[0][2],'/en/studio/guides/'+id+'/edit');
+ assert.equal(sessionStorage.rows.size,0);resumed.unmount();
+});
+test('manual recovery refuses foreign, malformed, expired and Studio-bound forms',()=>{
+ const storage=tabStorage(),guideId=crypto.randomUUID();
+ const draft={guideId,revision:1,payload:{title:'Local',summary:'',city:'HK',content:{days:[]}}};
+ operations.rememberGuide(storage,creator,guideId,draft);
+ assert.deepEqual(operations.readGuideRecovery(storage,creator,guideId),draft);
+ const [key,raw]=[...storage.rows][0];
+ for(const altered of [
+  {...JSON.parse(raw),actor:crypto.randomUUID()},
+  {...JSON.parse(raw),savedAt:Date.now()-86_400_001},
+  {...JSON.parse(raw),draft:{...draft,guideId:crypto.randomUUID()}},
+  {...JSON.parse(raw),draft:{...draft,payload:{...draft.payload,content:{days:[null]}}}},
+  {...JSON.parse(raw),draft:{...draft,payload:{...draft.payload,content:{days:[{offset:0,title:'',stops:[{title:'',description:'',studioBlockId:'locked',placeId:null,durationMinutes:null,startMinuteOfDay:null}]}]}}}},
+ ]){
+  storage.setItem(key,JSON.stringify(altered));assert.equal(operations.readGuideRecovery(storage,creator,guideId),null);
+ }
+});
 
 test('creator navigation waits for the current server acknowledgement and then becomes clean',async()=>{
  const view=editor();assert.ok(view.guard,'creator editor must register its navigation boundary');

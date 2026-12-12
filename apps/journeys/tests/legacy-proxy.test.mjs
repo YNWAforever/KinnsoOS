@@ -27,5 +27,100 @@ test('workspace aliases add canonical view and record parameters without droppin
  assert.equal(location.pathname,'/en/ops');
  assert.equal(location.searchParams.get('status'),'active');
  assert.equal(location.searchParams.get('view'),'creators');
- assert.equal(location.searchParams.get('creator'),id);
+ assert.equal(location.searchParams.get('id'),id);
+ assert.equal(location.searchParams.has('creator'),false);
+});
+
+const origin='https://app.test';
+const request=(path,method='GET')=>mod.exports.proxy(new NextRequest(origin+path,{method}));
+const locales=['ja','ko','th','zh-cn','zh-tw'];
+const audit=[
+ ['sign-in'],['sign-up'],['forgot-password'],['auth/reset-password','reset-password'],['trips'],
+ ['studio'],['studio/guides'],['studio/guides/new'],['creator','studio'],['studio/scan'],
+ ['merchants/dashboard/bookings','merchant','section'],['admin/bookings','ops','view'],
+ ['ops/settlements'],['feed','explore'],['creators/apply','studio'],['merchants/apply','merchant'],
+ ['studio/copilot'],['studio/offers'],['studio/earnings'],
+];
+for(const locale of locales)test(locale+' maps the 19 failed audit paths on GET and HEAD only',async()=>{
+ for(const [path,native=path,selector] of audit){
+  const source='/'+locale+'/'+path+'?filter=open&filter=past';
+  for(const method of ['GET','HEAD']){
+   const response=await request(source,method);
+   assert.equal(response.status,307,source);
+   const url=new URL(response.headers.get('location'));
+   assert.equal(url.origin,origin);
+   assert.equal(url.pathname,'/'+(path==='feed'?locale:'en')+'/'+native,source);
+   assert.deepEqual(url.searchParams.getAll('filter'),['open','past']);
+   assert.equal(url.searchParams.get('fromLocale'),path==='feed'?null:locale);
+   if(selector)assert.equal(url.searchParams.get(selector),'bookings');
+   assert.equal((await request(url.pathname+url.search,method)).headers.get('location'),null);
+  }
+  for(const method of ['POST','PUT','PATCH','DELETE','OPTIONS']){
+   const response=await request(source,method);
+   assert.equal(response.headers.get('location'),null);
+   assert.equal(response.headers.get('x-middleware-rewrite'),null);
+  }
+ }
+});
+
+test('the proxy never redirects a callback, even when the legacy locale uses lowercase',async()=>{
+ for(const locale of ['en','zh-HK','zh-hk',...locales]){
+  for(const route of ['auth/callback','auth/sign-out','callback']){
+   const response=await request('/'+locale+'/'+route+'?code=proof');
+   assert.equal(response.headers.get('location'),null);
+   assert.equal(response.headers.get('x-middleware-rewrite'),null);
+  }
+ }
+});
+
+test('private proofs never enter a new Location, including nested queries',async()=>{
+ for(const path of ['/zh-hk/sign-in','/ko/forgot-password','/th/auth/reset-password','/ja/creator','/zh-cn/admin/bookings']){
+  const next='/ja/studio?tab=mine&access_token=private#token=private';
+  const response=await request(path+'?code=private&TOKEN_HASH=private&access_token=private&refresh_token=private&session_id=private&invite=private&next='+encodeURIComponent(next)+'#access_token=private&next=%2Frequests');
+  const location=response.headers.get('location');
+  assert.ok(location && !location.includes('private'),path);
+  assert.equal(new URL(location).searchParams.get('next'),'/en/studio?tab=mine&fromLocale=ja');
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+  if(path.includes('reset-'))assert.equal(new NextRequest(location).nextUrl.hash,'#recovery');
+ }
+ for(const locale of ['en','zh-hk',...locales]){
+  const response=await request('/'+locale+'/ops/accept-invite?token='+'a'.repeat(64));
+  assert.equal(response.headers.get('location'),null);
+  const internal=new URL(response.headers.get('x-middleware-rewrite'));
+  assert.equal(internal.pathname,locale==='zh-hk'?'/zh-HK/ops/accept-invite':'/en/ops/accept-invite');
+  assert.equal(internal.searchParams.has('token'),false);
+  assert.equal(response.headers.get('referrer-policy'),'strict-origin');
+ }
+});
+
+test('previously issued directory query keys map to id while a native id wins',async()=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ for(const key of ['creator','merchant']){
+  const url='/en/ops?view='+key+'s&'+key+'='+id;
+  const response=await request(url);
+  assert.equal(response.headers.get('location'),origin+'/en/ops?view='+key+'s&id='+id);
+  assert.equal((await request(url+'&id=native')).headers.get('location'),origin+'/en/ops?view='+key+'s&id=native');
+  assert.equal((await request('/en/ops?view='+key+'s&id='+id)).headers.get('location'),null);
+ }
+});
+
+test('only the two retired article paths open unfiltered discovery in the original public language',async()=>{
+ for(const prefix of ['', '/en','/zh-hk','/zh-HK',...locales.map(locale=>'/'+locale)]){
+  const language=prefix==='/zh-hk'?'/zh-HK':prefix||'/en';
+  for(const path of ['/post/old-ramen','/articles/dining/ramen-guide']){
+   const source=prefix+path+'?q=other&city=Tokyo&filter=mine&legacy=spoofed&next=/requests&token=private';
+   for(const method of ['GET','HEAD']){
+    const response=await request(source,method);
+    assert.equal(response.status,307);
+    assert.equal(response.headers.get('location'),origin+language+'/explore?legacy=old-ramen');
+   }
+   for(const method of ['POST','PUT','PATCH','DELETE','OPTIONS']){
+    assert.equal((await request(source,method)).headers.get('location'),null);
+   }
+  }
+ }
+ for(const source of ['/fr/post/old-ramen','/post/other','/ja/post/old-ramen-extra','/en/articles/food/ramen-guide',
+    '/articles/dining/other','/articles/dining/ramen-guide/details','/ja/articles/dining/ramen-guide/','/ko/post/old%2Dramen']){
+   assert.equal((await request(source)).headers.get('location'),null,source);
+ }
 });

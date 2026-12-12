@@ -14,6 +14,8 @@ const config: NextConfig = {
   devIndicators: process.env.KINNSO_SYNTHETIC_RUN === "true" ? false : undefined,
   poweredByHeader: false,
   images: {
+    deviceSizes: [480, 640, 750, 828, 1080, 1200, 1920, 2048, 3840],
+    qualities: [50, 75],
     remotePatterns: [
       { protocol: "https", hostname: "cdn.kinnso.ai", pathname: "/**" },
     ],

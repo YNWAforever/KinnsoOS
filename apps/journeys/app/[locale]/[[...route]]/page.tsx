@@ -6,8 +6,9 @@ import { fixtures } from "../../travel/model";
 import type { Metadata } from "next";
 import {publicEntryMetadata} from "../../../lib/seo/public-entry";
 import {additionalPublicLanguage, localizedEntryPath, publicFilterSuffix} from '../../../lib/routing/localized-entries';
-import {entryAlternates, LocalizedEntryContent, LocalizedEntryPage, localizedEntryMetadata} from '../../integration/LocalizedEntryPage';
+import {entryAlternates, LocalizedEntryContent, LocalizedEntryPage, PublicEntryFrame, localizedEntryMetadata} from '../../integration/LocalizedEntryPage';
 import {PublicEntryLanguages} from '../../integration/PublicEntryLanguages';
+import {actionAvailable} from '../../../lib/public-actions/policy';
 import {currentActor} from '../../../lib/auth/actor';
 import {capabilities} from '../../../lib/contracts/capabilities';
 import {readPublicGuidePage,guidePageMetadata} from '../../../lib/seo/guide-publication';
@@ -129,18 +130,23 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 export default async function Page({ params,searchParams }: Props) {
   const { locale, route = [] } = await params;
+  function reading(content: React.ReactNode) {
+    const language = publicLanguage(locale);
+    if (!language) notFound();
+    return <PublicEntryFrame locale={language}>{content}</PublicEntryFrame>;
+  }
   if(readLiveArticles(route,process.env)){
     const language=publicLanguage(locale);if(!language)notFound();
     if(route.length===1){
       const sections=await Promise.all((Object.keys(articleCategories) as ArticleCategory[]).map(async category=>{
         const listing=await readArticleListing(language,category,articleListQuery(new URLSearchParams()),process.env,fetch,6);if(!listing)notFound();return{category,listing};
-      }));return <PublicArticlesHub locale={language} sections={sections}/>;
+      }));return reading(<PublicArticlesHub locale={language} sections={sections}/>);
     }
     if(!Object.hasOwn(articleCategories,route[1]))notFound();
     const params=new URLSearchParams();for(const[key,value]of Object.entries(await searchParams??{})){if(Array.isArray(value))value.forEach(item=>params.append(key,item));else if(value!==undefined)params.append(key,value);}
     let query;try{query=articleListQuery(params);}catch{notFound();}
     const listing=await readArticleListing(language,route[1],query,process.env);if(!listing||(listing.page>1&&!listing.items.length))notFound();
-    return <PublicArticleListing locale={language} category={route[1] as ArticleCategory} listing={listing}/>;
+    return reading(<PublicArticleListing locale={language} category={route[1] as ArticleCategory} listing={listing}/>);
   }
   if(route[0]==='articles'&&route.length===3){
     const language=publicLanguage(locale);if(!language)notFound();
@@ -148,10 +154,10 @@ export default async function Page({ params,searchParams }: Props) {
     const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
     const district=article.locale==='zh-hk'?'west-kowloon':article.locale==='zh-tw'?'xinyi':null;
     const [result,day]=await Promise.all([plan ? resolvedWalk(plan) : null, district && route[1]==='destinations' ? readDistrictDay(district,process.env).catch(()=>null):null]);
-    return <main><PublicArticleContent article={article} locale={language}/>
+    return reading(<main><PublicArticleContent article={article} locale={language}/>
       {day && [day.first,day.second].some(w=>w.article===article.slug) && <div className="k-page"><DistrictDayLink day={day}/></div>}
       {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
-    </main>;
+    </main>);
   }
   const entryQuery=await searchParams??{};
   const publicQuery=new URLSearchParams();
@@ -162,27 +168,27 @@ export default async function Page({ params,searchParams }: Props) {
   if(publicRoute?.kind==='experience') {
     const experience=await readPublicExperience(publicRoute.slug,process.env);
     if(!experience)notFound();
-    return <PublicExperienceContent experience={experience} locale={locale}/>;
+    return reading(<PublicExperienceContent experience={experience} locale={locale}/>);
   }
   if(publicRoute?.kind==='merchant') {
     const merchant=await readPublicMerchant(publicRoute.slug,process.env);
     if(!merchant)notFound();
     const experiences=await readMerchantExperiences(merchant.id,process.env);
-    return withPublishedReadings(locale, [merchant, experiences], <PublicMerchantContent locale={locale} merchant={merchant} experiences={experiences}/>);
+    return reading(await withPublishedReadings(locale, [merchant, experiences], <PublicMerchantContent canEnquire={actionAvailable('merchant_contact', process.env)} locale={locale} merchant={merchant} experiences={experiences}/>));
   }
   if(readLiveSessions(route,process.env)) {
     const discovery=await readPublicSessionDiscovery(process.env);
-    return <PublicSessionsContent locale={locale} discovery={discovery}/>;
+    return reading(<PublicSessionsContent locale={locale} discovery={discovery}/>);
   }
   if(publicRoute?.kind==='session') {
     let session;
     try {
       session=await readPublicSession(publicRoute.slug,process.env);
     } catch {
-      return <PublicSessionUnavailable locale={locale}/>;
+      return reading(<PublicSessionUnavailable locale={locale}/>);
     }
     if(!session)notFound();
-    return <PublicSessionContent locale={locale} session={session}/>;
+    return reading(<PublicSessionContent locale={locale} session={session}/>);
   }
   if(publicRoute?.kind==='destinations-index') {
     const plan=null;
@@ -192,28 +198,28 @@ export default async function Page({ params,searchParams }: Props) {
       listing=await readDestinationListing(publicRoute.page,process.env);
     } catch {
       const result=await walkRead;
-      return <PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1} walk={result?.state==='ready'?result.walk:undefined}/>;
+      return reading(<PublicDestinationUnavailable locale={locale} index={publicRoute.page === 1} walk={result?.state==='ready'?result.walk:undefined}/>);
     }
     if(publicRoute.page>1&&!listing.items.length)notFound();
     const result=await walkRead;
-    return withPublishedReadings(locale, listing.items, <PublicDestinationIndex walk={result?.state==='ready'?result.walk:undefined} locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>);
+    return reading(await withPublishedReadings(locale, listing.items, <PublicDestinationIndex walk={result?.state==='ready'?result.walk:undefined} locale={locale} page={listing.page} hasNext={listing.hasNext} destinations={listing.items}/>));
   }
   if(publicRoute?.kind==='destination') {
     let destination;
     try {
       destination=await readPublicDestination(publicRoute.slug,process.env);
     } catch {
-      return <PublicDestinationUnavailable locale={locale}/>;
+      return reading(<PublicDestinationUnavailable locale={locale}/>);
     }
     if(!destination)notFound();
     const [related,day]=await Promise.all([readDestinationRelated(destination,locale,process.env),readDistrictDay(publicRoute.slug,process.env).catch(()=>null)]);
-    return withPublishedReadings(locale, [destination, related], <><PublicDestinationDetail locale={locale} destination={destination} related={related}/>{day&&day.locale===locale.toLowerCase()&&<div className="k-page"><DistrictDayLink day={day}/></div>}</>);
+    return reading(await withPublishedReadings(locale, [destination, related], <><PublicDestinationDetail locale={locale} destination={destination} related={related}/>{day&&day.locale===locale.toLowerCase()&&<div className="k-page"><DistrictDayLink day={day}/></div>}</>));
   }
   if(publicRoute?.kind==='creator') {
     const creator=await publishedCreator(publicRoute.handle,publicRoute.page);
     if(!creator)notFound();
     if(publicRoute.page>1&&!creator.guides.length)notFound();
-    return withPublishedReadings(locale, creator, <PublicCreatorContent creator={creator} locale={locale}/>);
+    return reading(await withPublishedReadings(locale, creator, <main><PublicCreatorContent canEnquire={actionAvailable('creator_collab', process.env)} creator={creator} locale={locale}/></main>));
   }
   if(publicRoute?.kind==='guide') {
     const guide=await publishedGuide(publicRoute.reference);
@@ -223,7 +229,7 @@ export default async function Page({ params,searchParams }: Props) {
       const actor=await currentActor();
       return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
     }
-    return withGuideReadings(locale, guide, <div><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></div>);
+    return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></main>));
   }
   const demo=route[0]==='demo';
   const path = (demo?route.slice(1):route).join("/");
@@ -242,7 +248,14 @@ export default async function Page({ params,searchParams }: Props) {
   if (!demoModeEnabled(process.env) && (path === "demo-lab" || path === "offers/demo-offer-hk")) notFound();
   const catalogTarget = connectedCatalogRedirect(locale, path, demo, entryQuery);
   if (catalogTarget) redirect(catalogTarget);
-  const actor=demo?null:await currentActor();
+  // Render the first public listing with the document. Filtered searches and
+  // pagination stay client-driven so an in-progress search remains responsive.
+  const [actor, initialCatalog] = await Promise.all([
+    demo ? null : currentActor(),
+    !demo && path === 'explore' && !publicQuery.size
+      ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
+      : undefined,
+  ]);
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
   if (!demo && !actor && !['merchant/invitation','ops/accept-invite'].includes(path) && /^(?:(?:studio|merchant|ops)(?:\/|$)|merchants\/dashboard(?:\/|$)|admin$)/.test(path)) {
@@ -271,6 +284,7 @@ export default async function Page({ params,searchParams }: Props) {
         path={path}
         mode={demo?'demo':capabilities(process.env).trips.mode}
         actor={actor}
+        initialCatalog={initialCatalog}
         publicEntryLanguages={entry === null ? undefined : <PublicEntryLanguages
           locale={locale as 'en'|'zh-HK'} path={entry} suffix={publicFilterSuffix(entry, entryQuery)}/>}
         publicEntryContent={entry !== null && entry !== '' && entry !== 'explore' &&
