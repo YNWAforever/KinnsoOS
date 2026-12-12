@@ -22,7 +22,8 @@ function reader(rows=active){
     const filter=url.searchParams.get('id');
     assert.match(filter,/^in\.\([0-9a-f,-]+\)$/);
     const ids=new Set(filter.slice(4,-1).split(','));
-    assert(ids.size<=100 && Array.from(ids).every(id=>active.some(p=>p.id===id)));
+    assert(url.href.length<=2048);
+    assert(ids.size<=45 && Array.from(ids).every(id=>active.some(p=>p.id===id)));
     return Response.json(rows.filter(row=>ids.has(row.id)));
   };
 }

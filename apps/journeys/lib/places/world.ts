@@ -114,11 +114,13 @@ async function activePlaces(env:Environment,transport:typeof fetch,selection?:st
   if (!target) throw Error('places_unavailable');
   const ids=selection ? selection.map(id=>id.toLowerCase()).filter(id=>byId.has(id)) : [...byId.keys()];
   const requests=[];
-  for(let i=0;i<ids.length;i+=100){
+  // Keep the encoded request target under 2 KiB, including PostgREST filters.
+  const batchSize=45;
+  for(let i=0;i<ids.length;i+=batchSize){
     const url=new URL('/rest/v1/places',target.origin);
     url.search=new URLSearchParams({
       select:'id,provider_place_id,status',provider:'eq.manual',status:'eq.active',
-      id:'in.('+ids.slice(i,i+100).join(',')+')',order:'id.asc',limit:'100',
+      id:'in.('+ids.slice(i,i+batchSize).join(',')+')',order:'id.asc',limit:String(batchSize),
     }).toString();
     requests.push(readPublicRows(url,target.key,transport,undefined,{maxBytes:40000}));
   }
