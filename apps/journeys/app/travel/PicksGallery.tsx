@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import {getImageProps} from 'next/image';
 import {useState} from 'react';
 import type {PublicLanguage} from '../../lib/seo/public-language';
 
@@ -49,10 +50,14 @@ function destinationRank(city: string) {
 function PickPhoto({guide}: {guide: Pick}) {
   const [failedCover, setFailedCover] = useState<string | null>(null);
   const fallback = cityPhoto(guide.city);
-  const src = guide.cover && failedCover !== guide.cover ? guide.cover : fallback;
-  return src
-    ? <img alt="" src={src} width="600" height="364" loading="lazy" onError={() => setFailedCover(src)}/>
-    : <span className="picks-place">{guide.city}</span>;
+  const src = guide.cover && !failedCover ? guide.cover : fallback;
+  if (!src) return <span className="picks-place">{guide.city}</span>;
+  const localPhoto = src === fallback && failedCover !== fallback
+    ? getImageProps({src, alt:'', width:600, height:364, quality:50,
+        sizes:'(max-width: 530px) 100vw, (max-width: 760px) 50vw, (max-width: 1312px) 33vw, 400px'}).props
+    : undefined;
+  return <img alt="" sizes={localPhoto?.sizes} srcSet={localPhoto?.srcSet} src={src}
+    width="600" height="364" loading="lazy" onError={() => setFailedCover(src)}/>;
 }
 
 export function PicksGallery({locale, guides}: {locale: PublicLanguage; guides: Pick[]}) {

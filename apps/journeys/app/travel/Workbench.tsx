@@ -282,6 +282,7 @@ export function Workbench({
   publicCreator = null,
   publicArticle = null,
   publicEntryContent,
+  initialCatalog,
   publicEntryLanguages,
   tripHeading = null,
   merchantEntry = null,
@@ -296,6 +297,7 @@ export function Workbench({
   publicCreator?:PublicCreator|null;
   publicArticle?:PublicArticle|null;
   publicEntryContent?:ReactNode;
+  initialCatalog?:import('../../lib/catalog').CatalogResult;
   publicEntryLanguages?:ReactNode;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
@@ -685,7 +687,7 @@ export function Workbench({
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
     else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
-    else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel/>;
+    else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
     else if(path.startsWith('c/')&&publicCreator)content=<PublicCreatorContent creator={publicCreator} locale={locale}/>;
     else if(path.startsWith('articles/')&&publicArticle)content=<PublicArticleContent article={publicArticle} locale={locale}/>;

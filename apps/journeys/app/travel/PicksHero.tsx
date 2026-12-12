@@ -1,3 +1,4 @@
+import {getImageProps} from 'next/image';
 import Link from 'next/link';
 import type {ReactNode} from 'react';
 import type {PublicLanguage} from '../../lib/seo/public-language';
@@ -26,6 +27,10 @@ type HeroProps = {
 
 export function PicksHero({locale, explore, title, intro, children}: HeroProps) {
   const caption = captions[locale];
+  const {props: photo} = getImageProps({
+    src:'/photos/hongKong.jpg', alt:'', width:1200, height:800, quality:50,
+    sizes:'(max-width: 1312px) 100vw, 1240px', loading:'eager', fetchPriority:'high',
+  });
   return <>
     <div className="picks-crumb">
       <Link href={'/' + locale + '/explore'}>{explore}</Link>
@@ -33,7 +38,7 @@ export function PicksHero({locale, explore, title, intro, children}: HeroProps) 
     </div>
     <section className="picks-hero">
       <div className="picks-photograph" aria-hidden="true">
-        <img src="/photos/hongKong.jpg" width={1200} height={800} fetchPriority="high" alt=""/>
+        <img {...photo} alt=""/>
       </div>
       <div className="picks-hero-text">
         <div className="picks-eyeline">

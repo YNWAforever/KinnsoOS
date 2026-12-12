@@ -9,7 +9,9 @@ import { useApp } from "../travel/ui";
 import type { CatalogResult } from "../../lib/catalog";
 import { catalogResultsPath } from "../../lib/catalog-results";
 
-export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean }) {
+export function CatalogPanel({ demoEnabled = false, initialCatalog }: {
+  demoEnabled?: boolean; initialCatalog?: CatalogResult;
+}) {
   const { t, locale, href } = useApp();
   const params = useSearchParams();
   const pathname = usePathname() ?? "";
@@ -17,13 +19,16 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
   const query = params.toString();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [city, setCity] = useState(params.get("city") ?? "");
-  const [result, setResult] = useState<CatalogResult | null>(null);
+  const [loaded, setResult] = useState<CatalogResult | null>(null);
   const [retry, setRetry] = useState(0);
+  const initial = !query && !retry ? initialCatalog : undefined;
+  const result = initial ?? loaded;
   useEffect(() => {
     setQ(params.get("q") ?? "");
     setCity(params.get("city") ?? "");
   }, [query]);
   useEffect(() => {
+    if (initial) return;
     const controller = new AbortController();
     setResult(null);
     fetch("/api/catalog?" + query, {
@@ -42,7 +47,7 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
           setResult({ status: "error", code: "connection_failed" });
       });
     return () => controller.abort();
-  }, [locale, query, retry]);
+  }, [initial, locale, query, retry]);
   function navigate(page: number) {
     const next = new URLSearchParams();
     if (q.trim()) next.set("q", q.trim());
@@ -148,7 +153,7 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
           </p>
           {result.items.length ? (
             <div className="os-guide-grid">
-              {result.items.map((item) => {
+              {result.items.map((item, index) => {
                 const cover = item.cover || cityPhoto(item.city);
                 return (
                 <article className="os-guide" key={item.id} lang="">
@@ -156,6 +161,9 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
                     {cover ? (
                       <Image
                         src={cover}
+                        loading={index === 0 ? 'eager' : 'lazy'}
+                        fetchPriority={index === 0 ? 'high' : 'auto'}
+                        quality={item.cover ? 75 : 50}
                         alt=""
                         fill
                         sizes="(max-width: 600px) 100vw, (max-width: 1000px) 50vw, 33vw"

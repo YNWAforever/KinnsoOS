@@ -248,7 +248,14 @@ export default async function Page({ params,searchParams }: Props) {
   if (!demoModeEnabled(process.env) && (path === "demo-lab" || path === "offers/demo-offer-hk")) notFound();
   const catalogTarget = connectedCatalogRedirect(locale, path, demo, entryQuery);
   if (catalogTarget) redirect(catalogTarget);
-  const actor=demo?null:await currentActor();
+  // Render the first public listing with the document. Filtered searches and
+  // pagination stay client-driven so an in-progress search remains responsive.
+  const [actor, initialCatalog] = await Promise.all([
+    demo ? null : currentActor(),
+    !demo && path === 'explore' && !publicQuery.size
+      ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
+      : undefined,
+  ]);
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
   if (!demo && !actor && !['merchant/invitation','ops/accept-invite'].includes(path) && /^(?:(?:studio|merchant|ops)(?:\/|$)|merchants\/dashboard(?:\/|$)|admin$)/.test(path)) {
@@ -277,6 +284,7 @@ export default async function Page({ params,searchParams }: Props) {
         path={path}
         mode={demo?'demo':capabilities(process.env).trips.mode}
         actor={actor}
+        initialCatalog={initialCatalog}
         publicEntryLanguages={entry === null ? undefined : <PublicEntryLanguages
           locale={locale as 'en'|'zh-HK'} path={entry} suffix={publicFilterSuffix(entry, entryQuery)}/>}
         publicEntryContent={entry !== null && entry !== '' && entry !== 'explore' &&
