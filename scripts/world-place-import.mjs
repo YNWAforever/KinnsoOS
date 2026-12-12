@@ -1,12 +1,15 @@
 // Offline, explicit source package. With no arguments this only validates the reviewed data.
-// --sql prints an idempotent, additive import. Review and run in a transaction in the selected database.
-import {readFileSync} from 'node:fs';
+// --sql prints the full additive DO statement. --sql --batch N prints one
+// transaction, numbered from 1 in inventory order, with at most 150 places.
+import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
-import {regions,categories} from '../apps/journeys/lib/places/world-types.ts';
+import {publicLanguages} from '../apps/journeys/lib/seo/public-language.ts';
+import {regions,categories,maxWorldPlaces} from '../apps/journeys/lib/places/world-types.ts';
 
+const batchSize=150;
 const urlNamespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8','hex');
 const source = qid=>'https://www.wikidata.org/wiki/'+qid;
 function placeIdentity(qid) {
@@ -17,22 +20,27 @@ function placeIdentity(qid) {
 }
 
 function validateReference(entry){
+  assert(typeof entry.qid==='string');
   assert(/^Q[1-9]\d{0,10}$/.test(entry.qid));
   assert(Number.isSafeInteger(entry.revision)&&entry.revision>0);
   const names=entry.names;
-  assert(names.en&&names['zh-HK']&&names['zh-tw']&&names['zh-cn']);
+  assert(names.en && Object.keys(names).every(locale=>publicLanguages.includes(locale)));
+  assert(entry.aliases===undefined || (Array.isArray(entry.aliases) && entry.aliases.length<=64));
   for (const label of [...Object.values(names),...(entry.aliases??[])]){
     assert(typeof label==='string' && label.trim()===label && label.length>0 && label.length<=160);
+    assert(!label.includes('$import$') && !label.includes('$places$'));
     assert(!/[<>\p{Cc}\p{Cf}\p{Cs}]/u.test(label));
   }
 }
 
 export function validateWorld(data) {
   assert(data.version===1 && data.license==='CC0-1.0');
-  assert(Array.isArray(data.places)&&data.places.length>0&&data.places.length<1000);
+  assert(Array.isArray(data.places)&&data.places.length>0&&data.places.length<=maxWorldPlaces,'invalid world inventory size');
+  assert(Object.keys(data.cities).length<=data.places.length);
   const ids=new Set(),cities=new Set(),markets=new Set();
   for(const [key,city] of Object.entries(data.cities)){
     validateReference(city);
+    assert(city.names['zh-HK'] && city.names['zh-tw'] && city.names['zh-cn']);
     assert(key===city.qid && regions.includes(city.region));
     assert(/^[A-Z]{2}$/.test(city.countryCode));
     assert(typeof city.timezone==='string' && city.timezone.trim().length>0);
@@ -51,16 +59,22 @@ export function validateWorld(data) {
   return {places:ids.size,cities:cities.size,countriesAndTerritories:markets.size};
 }
 
-export function importSql(data){
+export function importSql(data,batch=undefined){
   validateWorld(data);
-  const records=data.places.map(({id,qid,names,cityId,lat,lng})=>{
+  const batched=batch!==undefined;
+  if (batched) {
+    assert(Number.isSafeInteger(batch) && batch>=1 && batch<=Math.ceil(data.places.length/batchSize),
+      'invalid world place batch');
+  }
+  const selected=batched ? data.places.slice((batch-1)*batchSize,batch*batchSize) : data.places;
+  const records=selected.map(({id,qid,names,cityId,lat,lng})=>{
     const {countryCode,timezone}=data.cities[cityId];
     return {id,name:names.en,lat,lng,timezone,country:countryCode,external:'wikidata:'+qid,source:source(qid)};
   });
   // SQL input is a static, reviewed local file. Dollar-quote the JSON with a checked delimiter.
   const body=JSON.stringify(records);
   assert(!body.includes('$places$') && !body.includes('$import$'));
-  return `do $import$
+  const statement=`do $import$
 declare expected constant int := ${records.length}; verified int;
 begin
   perform pg_advisory_xact_lock(hashtextextended('kinnso:curated-places:v1',0));
@@ -83,10 +97,18 @@ begin
     where f.timezone is distinct from s.timezone or f.source_url is distinct from s.source)
     then raise exception 'world_place_evidence_conflict'; end if;
 end $import$;`;
+  return batched ? `begin;\n${statement}\ncommit;` : statement;
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  if (process.argv.length>3 || (process.argv[2] && process.argv[2]!=='--sql')) throw Error('expected --sql or no arguments');
-  const inventory=JSON.parse(readFileSync(new URL('../apps/journeys/lib/places/world-data.json',import.meta.url),'utf8'));
-  process.stdout.write((process.argv[2]==='--sql'?importSql(inventory):JSON.stringify(validateWorld(inventory)))+'\n');
+  const args=process.argv.slice(2);
+  const batched=args.length===3 && args[1]==='--batch' && /^[1-9]\d?$/.test(args[2]);
+  if (args.length && (args[0]!=='--sql' || (args.length!==1 && !batched))) {
+    throw Error('expected no arguments, --sql or --sql --batch N');
+  }
+  const path=new URL('../apps/journeys/lib/places/world-data.json',import.meta.url);
+  assert(statSync(path).size<=16*1024*1024,'world inventory file too large');
+  const inventory=JSON.parse(readFileSync(path,'utf8'));
+  const output=args.length ? importSql(inventory,batched?Number(args[2]):undefined) : JSON.stringify(validateWorld(inventory));
+  process.stdout.write(output+'\n');
 }
