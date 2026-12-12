@@ -6,6 +6,7 @@ const format = await import('../lib/payments/format.ts').catch(() => ({}));
 
 const site = 'https://journeys.example';
 const baseInput = { paymentId: '11111111-1111-4111-8111-111111111111', amountMinor: 75050, currency: 'HKD', guideTitle: 'Harbour walk', locale: 'zh-HK' };
+const stripeInput = { ...baseInput, stripeAttempt: { id: '22222222-2222-4222-8222-222222222222', returnOrigin: site, expiresAt: 1800000000 } };
 
 test('no provider configuration refuses to create a checkout', async () => {
   const adapter = provider.paymentsProvider({ KINNSO_SITE_URL: site });
@@ -47,12 +48,14 @@ test('the stripe adapter creates a hosted checkout session with a server-side am
       seen.method = request.method;
       seen.path = request.url;
       seen.auth = request.headers.authorization;
+      seen.key = request.headers['idempotency-key'];
       seen.body = body;
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({
         id: 'cs_test_123', object: 'checkout.session', livemode: false, amount_subtotal: 75050,
         amount_total: 75050, client_reference_id: baseInput.paymentId, currency: 'hkd', mode: 'payment',
         payment_status: 'unpaid', status: 'open', url: 'https://checkout.stripe.test/pay/cs_test_123',
+        expires_at: stripeInput.stripeAttempt.expiresAt, metadata: { checkout_attempt_id: stripeInput.stripeAttempt.id },
       }));
     });
   });
@@ -61,10 +64,11 @@ test('the stripe adapter creates a hosted checkout session with a server-side am
   const base = `http://127.0.0.1:${server.address().port}`;
   const adapter = provider.paymentsProvider({ KINNSO_PAYMENTS_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_123', KINNSO_SITE_URL: site, KINNSO_PAYMENTS_API_BASE: base });
   assert.equal(adapter.configured, true);
-  const session = await adapter.createCheckout({ ...baseInput, guideTitle: 'Harbour walk <Kowloon>' });
+  const session = await adapter.createCheckout({ ...stripeInput, guideTitle: 'Harbour walk <Kowloon>' });
   assert.deepEqual(session, { url: 'https://checkout.stripe.test/pay/cs_test_123', sessionId: 'cs_test_123', mode: 'hosted' });
   assert.equal(seen.method, 'POST');
   assert.equal(seen.path, '/v1/checkout/sessions');
+  assert.equal(seen.key, `checkout_${stripeInput.stripeAttempt.id}`);
   assert.match(seen.auth, /^Bearer sk_test_123$/);
   const params = new URLSearchParams(seen.body);
   assert.equal(params.get('mode'), 'payment');
@@ -72,10 +76,22 @@ test('the stripe adapter creates a hosted checkout session with a server-side am
   assert.equal(params.get('line_items[0][price_data][currency]'), 'hkd');
   assert.equal(params.get('line_items[0][quantity]'), '1');
   assert.equal(params.get('client_reference_id'), baseInput.paymentId);
+  assert.equal(params.get('metadata[checkout_attempt_id]'), stripeInput.stripeAttempt.id);
+  assert.equal(params.get('expires_at'), String(stripeInput.stripeAttempt.expiresAt));
   assert.equal(params.get('metadata[payment_id]'), baseInput.paymentId);
   assert.equal(params.get('success_url'), `${site}/zh-HK/requests?paid=1`);
   assert.equal(params.get('cancel_url'), `${site}/zh-HK/requests?pay_cancelled=1`);
   assert.equal(params.get('line_items[0][price_data][product_data][name]'), 'Harbour walk <Kowloon>');
+  const current = await adapter.retrieveCheckout(session.sessionId);
+  assert.equal(seen.method, 'GET');
+  assert.equal(seen.path, '/v1/checkout/sessions/cs_test_123');
+  assert.equal(seen.key, undefined);
+  assert.deepEqual(current, {
+    id: session.sessionId, url: session.url, status: 'open', paymentStatus: 'unpaid',
+    paymentId: baseInput.paymentId, attemptId: stripeInput.stripeAttempt.id,
+    amountMinor: baseInput.amountMinor, currency: 'hkd', expiresAt: stripeInput.stripeAttempt.expiresAt,
+  });
+  await assert.rejects(() => adapter.createCheckout(baseInput), /checkout-attempt-required/);
 });
 
 test('stripe failures surface the status without echoing the key', async (t) => {
@@ -86,7 +102,7 @@ test('stripe failures surface the status without echoing the key', async (t) => 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const adapter = provider.paymentsProvider({ KINNSO_PAYMENTS_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_secret_value', KINNSO_SITE_URL: site, KINNSO_PAYMENTS_API_BASE: `http://127.0.0.1:${server.address().port}` });
-  await assert.rejects(() => adapter.createCheckout(baseInput), (error) => {
+  await assert.rejects(() => adapter.createCheckout(stripeInput), (error) => {
     assert.match(error.message, /^stripe 500:/);
     assert.doesNotMatch(error.message, /sk_test_secret_value/);
     return true;
@@ -101,7 +117,7 @@ test('stripe responses without a checkout url are refused', async (t) => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const adapter = provider.paymentsProvider({ KINNSO_PAYMENTS_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_123', KINNSO_SITE_URL: site, KINNSO_PAYMENTS_API_BASE: `http://127.0.0.1:${server.address().port}` });
-  await assert.rejects(() => adapter.createCheckout(baseInput), /missing id\/url/);
+  await assert.rejects(() => adapter.createCheckout(stripeInput), /missing id\/url/);
 });
 
 test('the fake adapter refunds locally with a stable provider refund id', async () => {

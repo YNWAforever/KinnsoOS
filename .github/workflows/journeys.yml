@@ -159,6 +159,8 @@ jobs:
         run: supabase start --workdir ../../.local-private/connected-ci-stack
       - name: Derive local test environment after ownership verification
         run: node scripts/prepare-connected-ci.mjs env
+      - name: Verify payment authority with rollback-only fixtures
+        run: docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/payment_checkout_authority.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build
       - name: Install Chromium and required system dependencies

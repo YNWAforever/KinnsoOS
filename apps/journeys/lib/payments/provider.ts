@@ -13,6 +13,19 @@ export type CheckoutInput = {
   currency: string;
   guideTitle: string;
   locale: string;
+  stripeAttempt?: { id: string; returnOrigin: string; expiresAt: number };
+};
+
+export type StripeCheckout = {
+  id: string;
+  url: string | null;
+  status: 'open' | 'expired' | 'complete';
+  paymentStatus: unknown;
+  paymentId: unknown;
+  attemptId: unknown;
+  amountMinor: unknown;
+  currency: unknown;
+  expiresAt: number;
 };
 
 export type CheckoutSession = { url: string; sessionId: string; mode: 'hosted' | 'test' };
@@ -30,6 +43,7 @@ export type PaymentAdapter = {
   name: 'fake' | 'stripe' | 'none';
   configured: boolean;
   createCheckout(input: CheckoutInput): Promise<CheckoutSession>;
+  retrieveCheckout?(sessionId: string): Promise<StripeCheckout>;
   refund(input: RefundInput): Promise<RefundResult>;
 };
 
@@ -43,6 +57,23 @@ const STRIPE_DEFAULT_BASE = 'https://api.stripe.com';
 
 function cleanSite(siteUrl: string): string {
   return siteUrl.replace(/\/+$/, '');
+}
+
+function stripeCheckout(value: unknown): StripeCheckout {
+  const record = value as Record<string, unknown> | null;
+  if (!record || record.object !== 'checkout.session' || record.mode !== 'payment' ||
+    typeof record.id !== 'string' || !/^cs_[A-Za-z0-9_]{1,197}$/.test(record.id) ||
+    typeof record.expires_at !== 'number' || !Number.isSafeInteger(record.expires_at) ||
+    (record.status !== 'open' && record.status !== 'expired' && record.status !== 'complete')) {
+    throw new Error('invalid-checkout-session');
+  }
+  const metadata = record.metadata as Record<string, unknown> | undefined;
+  return {
+    id: record.id, url: typeof record.url === 'string' ? record.url : null, status: record.status,
+    paymentStatus: record.payment_status, paymentId: record.client_reference_id,
+    attemptId: metadata?.checkout_attempt_id, amountMinor: record.amount_total, currency: record.currency,
+    expiresAt: record.expires_at,
+  };
 }
 
 export function paymentsProvider(env: Record<string, string | undefined> = process.env): PaymentAdapter {
@@ -76,7 +107,9 @@ export function paymentsProvider(env: Record<string, string | undefined> = proce
       async createCheckout(input) {
         if (!secretKey || !siteUrl) throw new Error('payments-provider-not-configured');
         const locale = input.locale === 'zh-HK' ? 'zh-HK' : 'en';
-        const returnUrl = `${siteUrl}/${locale}/requests`;
+        const attempt = input.stripeAttempt;
+        if (!attempt) throw new Error('checkout-attempt-required');
+        const returnUrl = `${attempt.returnOrigin}/${locale}/requests`;
         const form = new URLSearchParams();
         form.set('mode', 'payment');
         form.set('success_url', `${returnUrl}?paid=1`);
@@ -86,12 +119,18 @@ export function paymentsProvider(env: Record<string, string | undefined> = proce
         form.set('line_items[0][quantity]', '1');
         form.set('line_items[0][price_data][currency]', input.currency.toLowerCase());
         form.set('line_items[0][price_data][unit_amount]', String(input.amountMinor));
-        form.set('line_items[0][price_data][product_data][name]', input.guideTitle.slice(0, 120));
+        form.set('line_items[0][price_data][product_data][name]', Array.from(input.guideTitle).slice(0, 120).join(''));
+        form.set('metadata[checkout_attempt_id]', attempt.id);
+        form.set('expires_at', String(attempt.expiresAt));
+        form.set('locale', locale);
+        form.set('payment_method_types[0]', 'card');
+        form.set('adaptive_pricing[enabled]', 'false');
         const response = await fetch(`${base}/v1/checkout/sessions`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${secretKey}`,
             'Content-Type': 'application/x-www-form-urlencoded',
+            'Idempotency-Key': `checkout_${attempt.id}`,
           },
           body: form.toString(),
           signal: AbortSignal.timeout(10_000),
@@ -105,6 +144,17 @@ export function paymentsProvider(env: Record<string, string | undefined> = proce
           throw new Error('stripe checkout response missing id/url');
         }
         return { url: parsed.url, sessionId: parsed.id, mode: 'hosted' };
+      },
+      async retrieveCheckout(sessionId) {
+        if (!secretKey || !/^cs_[A-Za-z0-9_]{1,197}$/.test(sessionId)) throw new Error('invalid-checkout-session');
+        const response = await fetch(`${base}/v1/checkout/sessions/${sessionId}`, {
+          headers: { Authorization: `Bearer ${secretKey}` }, signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error(`stripe ${response.status}: checkout-lookup-failed`);
+        }
+        return stripeCheckout(await response.json().catch(() => null));
       },
       async refund(input) {
         if (!secretKey) throw new Error('payments-provider-not-configured');

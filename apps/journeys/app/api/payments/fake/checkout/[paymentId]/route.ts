@@ -51,7 +51,8 @@ export async function GET(request: Request, context: { params: Promise<{ payment
   if (ctx.response) return ctx.response;
   const { paymentId } = await context.params;
   if (!uuid(paymentId)) return failure('INVALID', 400);
-  if (paymentsProvider().name !== 'fake') return failure('NOT_FOUND', 404);
+  const provider = paymentsProvider();
+  if (provider.name !== 'fake' || !provider.configured) return failure('NOT_FOUND', 404);
   const siteUrl = (process.env.KINNSO_SITE_URL ?? new URL(request.url).origin).replace(/\/+$/, '');
   const locale = new URL(request.url).searchParams.get('locale') === 'zh-HK' ? 'zh-HK' : 'en';
   try {
@@ -60,6 +61,10 @@ export async function GET(request: Request, context: { params: Promise<{ payment
     const response = await client.rpc('kinnso_traveller_payment', { p_booking_request_id: null, p_payment_id: paymentId });
     if (response.error) throw new Error(response.error.message);
     const data = response.data as {
+      enabled: boolean;
+      fakeCheckoutEnabled: boolean;
+      provider: string;
+      checkoutSessionId: string | null;
       paymentStatus: string;
       bookingStatus: string;
       amountMinor: number;
@@ -67,7 +72,9 @@ export async function GET(request: Request, context: { params: Promise<{ payment
       deadlineAt: string | null;
       guideTitle: string;
     };
-    if (data.paymentStatus === 'paid' || data.bookingStatus === 'paid') {
+    if (data?.enabled !== true || data.fakeCheckoutEnabled !== true) return failure('FORBIDDEN', 403);
+    if (data.provider !== 'fake') return failure('NOT_FOUND', 404);
+    if (data.paymentStatus === 'paid') {
       return Response.redirect(`${siteUrl}/${locale}/requests?paid=1`, 303);
     }
     if (data.paymentStatus === 'expired' || data.bookingStatus === 'payment_expired') {
@@ -75,6 +82,8 @@ export async function GET(request: Request, context: { params: Promise<{ payment
 <p class="meta">This test checkout has expired. Nothing was charged.</p>
 <a href="${siteUrl}/${locale}/requests">Back to my requests</a>`);
     }
+    if (data.bookingStatus !== 'awaiting_payment' || data.paymentStatus !== 'processing' ||
+      data.checkoutSessionId !== `fake_${paymentId.toLowerCase()}`) return failure('CONFLICT', 409);
     return page(`<span class="badge">Test mode — no money is charged</span>
 <h1>${escapeHtml(data.guideTitle)}</h1>
 <p class="meta">Amount due</p>

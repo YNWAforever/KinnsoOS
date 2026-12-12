@@ -132,6 +132,33 @@ test('a valid paid event is forwarded to the service-only ingestion RPC', async 
   });
 });
 
+test('signed checkout completion and expiry deliver the reserved attempt, session state and event time', async (t) => {
+  const calls = setup(t, { provider: 'stripe' });
+  const attempt = '00000000-0000-4000-8000-00000000003d';
+  const created = Math.floor(Date.now() / 1000);
+  for (const [type, status, paymentStatus] of [
+    ['checkout.session.completed', 'complete', 'paid'], ['checkout.session.expired', 'expired', 'unpaid'],
+  ]) {
+    const body = JSON.parse(event({ mode: 'payment', status, payment_status: paymentStatus, metadata: { checkout_attempt_id: attempt } }));
+    body.type = type;
+    body.id = 'evt_fixture_' + status;
+    body.created = created;
+    assert.equal((await webhook.POST(post(JSON.stringify(body)))).status, 200);
+    assert.deepEqual(calls.at(-1), { name: 'kinnso_payment_webhook_ingest', args: {
+      p_provider: 'stripe', p_event_id: body.id, p_event_type: type, p_payment_id: payment,
+      p_payload: { sessionId: 'cs_test_1', paymentIntentId: 'pi_test_1', amountTotal: 75050, currency: 'hkd',
+        mode: 'payment', paymentStatus, sessionStatus: status, eventCreated: created, checkoutAttemptId: attempt },
+    } });
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('event reduction preserves the distinction between legacy and invalid attempt metadata', () => {
+  assert.equal(parseWebhookEvent(event()).payload.checkoutAttemptId, undefined);
+  const payload = parseWebhookEvent(event({ metadata: { checkout_attempt_id: 'invalid fixture reference' } })).payload;
+  assert.equal(payload.checkoutAttemptId, '');
+});
+
 test('a replayed event returns the recorded state without a second transition', async (t) => {
   const calls = setup(t, { rpc: async () => ({ data: { received: true, replayed: true }, error: null }) });
   const response = await webhook.POST(post(event()));

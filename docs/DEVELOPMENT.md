@@ -64,6 +64,8 @@ pnpm test:e2e
 
 Use only the verified synthetic target accepted by the runner. Inspect [test-integration.mjs](../apps/journeys/scripts/test-integration.mjs), [target guards](../apps/journeys/scripts/verify-test-target.mjs) and [the Journeys workflow](../.github/workflows/journeys.yml) before provisioning it. The workflow creates a disposable owned stack, verifies its identity and derives test credentials before fixtures. Never load all browser specs against an arbitrary deployed URL.
 
+Connected CI verifies payment-recording privileges and provider confirmations inside a rollback-only transaction on its fresh database. Simulated checkout requires the server's `fake` adapter and the database's `payments_fake_checkout` flag alongside the ordinary payments flag. The simulated-checkout flag defaults to off. [Database fixture](../supabase/tests/payment_checkout_authority.sql)
+
 For the mature-site local browser suite, use `pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts` only after its guarded local setup. The deployed read-only subset uses `playwright.prod.config.ts`, selected by [verify.yml](../.github/workflows/verify.yml); it is a different acceptance scope.
 
 `node scripts/isolated-rehearsal.mjs` is an explicit database-creating operation, not a prerequisite for offline tests. It uses a unique owned local identity, checks ports 59420–59422 and rehearses historical upgrade plus clean rebuild. Read [README's rehearsal contract](../README.md#verify) before running it. Historical migration replay does not prove equality with a live schema.

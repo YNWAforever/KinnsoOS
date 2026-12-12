@@ -88,7 +88,7 @@ export function parseWebhookEvent(rawBody: string): WebhookEvent | null {
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  const event = parsed as { id?: unknown; type?: unknown; data?: { object?: unknown } };
+  const event = parsed as { id?: unknown; type?: unknown; created?: unknown; data?: { object?: unknown } };
   const id = identifier(event.id, 200);
   const type = identifier(event.type, 100);
   const object = event.data?.object;
@@ -106,6 +106,15 @@ export function parseWebhookEvent(rawBody: string): WebhookEvent | null {
     mode: identifier(record.mode, 20) || null,
     paymentStatus: identifier(record.payment_status ?? record.status, 30) || null,
   };
+  if (type === 'checkout.session.completed' || type === 'checkout.session.expired') {
+    if (typeof record.status === 'string') payload.sessionStatus = identifier(record.status, 30) || null;
+    if (typeof event.created === 'number' && Number.isSafeInteger(event.created) && event.created > 0) payload.eventCreated = event.created;
+    if (metadata.checkout_attempt_id !== undefined) {
+      const attemptId = identifier(metadata.checkout_attempt_id, 64);
+      // An invalid reference must remain distinguishable from a pre-reservation event.
+      payload.checkoutAttemptId = UUID.test(attemptId) ? attemptId.toLowerCase() : '';
+    }
+  }
   if (type === 'charge.refunded') {
     // A Charge has no client_reference_id; the payment is resolved later from the
     // stored payment intent. `refund` is the single full-refund id on the charge.
