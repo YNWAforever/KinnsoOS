@@ -115,6 +115,23 @@ test('stateless MCP round-trips negotiate supported versions and expose only thr
   assert.equal(get.headers.get('allow'), 'POST');
 });
 
+test('MCP discovery and invocation agree on permitted query characters', async () => {
+  const { POST } = await load('app/mcp/route.ts');
+  const { result: { tools } } = await (await POST(post(rpc('tools/list')))).json();
+  for (const tool of tools) {
+    const pattern = new RegExp(tool.inputSchema.properties.q.pattern, 'u');
+    for (const [q, accepted] of [
+      ['', true], ['\u53F0\u5317', true], ['\u{1F4CD} Taipei', true],
+      ['Taipei\nTaiwan', false], ['Taipei\n', false], ['Taipei\u0085', false],
+      ['Taipei\u202E', false], ['Taipei\uD800', false],
+    ]) {
+      const result = await (await POST(post(call({ q }, tool.name)))).json();
+      assert.equal(result.error?.code, accepted ? undefined : -32602, JSON.stringify(q));
+      assert.equal(pattern.test(q), accepted, JSON.stringify(q));
+    }
+  }
+});
+
 test('MCP rejects invalid envelopes, write attempts, duplicate keys and oversized bodies', async () => {
   const { POST } = await load('app/mcp/route.ts');
   const malformed = [
@@ -271,7 +288,7 @@ test('portable skill examples validate against the shared draft contract', async
   const sourceUrls = referencesFor('en').articles.map(article => article.sourceUrl);
   for (const kind of ['trip', 'guide']) {
     const text = await readFile(new URL('public/skills/kinnso-' + kind + '/SKILL.md', root), 'utf8');
-    assert.match(text, new RegExp('^---\\nname: kinnso-' + kind + '\\ndescription: [^\\n]+\\n---'));
+    assert.match(text, new RegExp('^---\\nname: kinnso-' + kind + '\\ndescription: [^\\n]+\\n'));
     const example = JSON.parse(text.match(/^\x60{3}json\n([\s\S]*?)^\x60{3}/m)[1]);
     assert.deepEqual(parseAgentDraft(example), example);
     assert.equal(example.kind, kind);
@@ -293,22 +310,48 @@ test('portable skill examples validate against the shared draft contract', async
     { stops: [{ name: 'a'.repeat(121), note: 'ok' }] }, { stops: [{ name: 'Park', note: 'a'.repeat(361) }] },
     { stops: [{ ...draft.stops[0], extra: true }] }, { stops: [{ ...draft.stops[0], sourceUrl: undefined }] },
   ]) assert.throws(() => parseAgentDraft({ ...draft, ...change }), /invalid_agent_draft/);
+});
 
-  const withSource = sourceUrl => ({ ...draft, stops: [{ ...draft.stops[0], sourceUrl }] });
-  for (const url of [
-    'https://www.kinnso.ai/zh-hk/articles/destinations/kyoto',
-    'https://kinnso-os.vercel.app/zh-HK/g/field-notes',
-    'https://kinnso-os.vercel.app/en/destinations/%E4%BA%AC%E9%83%BD',
-    'https://www.kinnso.ai/en/attractions/kyoto',
-  ]) assert.equal(parseAgentDraft(withSource(url)).stops[0].sourceUrl, url);
+test('draft link schema and parser accept the same canonical source URLs', async () => {
+  const { parseAgentDraft, draftSchema } = await load('lib/agent-connect/draft.ts');
+  const schema = draftSchema.properties.stops.items.properties.sourceUrl;
+  const pattern = new RegExp(schema.pattern, 'u');
+  const withSource = sourceUrl => ({
+    version: 1, kind: 'trip', title: 'A walk', city: 'Kyoto', summary: 'Review this',
+    stops: [{ name: 'Park', note: 'Check hours', sourceUrl }],
+  });
+
   for (const url of [
     'http://www.kinnso.ai/en/g/walk', 'https://www.kinnso.ai:443/en/g/walk', 'https://www.kinnso.ai./en/g/walk',
     'https://www.kinnso.ai.evil.test/en/g/walk', 'https://user@www.kinnso.ai/en/g/walk',
     'https://www.kinnso.ai/en/g/walk?', 'https://www.kinnso.ai/en/g/walk#',
     'https://www.kinnso.ai/en/g/%2e%2e/destinations/walk', 'https://www.kinnso.ai/en/g/%2Fwalk',
     'https://www.kinnso.ai/en/g/%252Fwalk', 'https://www.kinnso.ai/en/g/%77alk',
-    'https://www.kinnso.ai/en/g/%E2%80%AEwalk', 'https://www.kinnso.ai/en/g/%ff',
-    'https://www.kinnso.ai/en/g/walk\\extra', 'https://www.kinnso.ai/en/workroom/walk',
-    'https://www.kinnso.ai/fr/g/walk', 'https://www.kinnso.ai/en/g/' + 'a'.repeat(180),
-  ]) assert.throws(() => parseAgentDraft(withSource(url)), /invalid_agent_draft/, url);
+    'https://www.kinnso.ai/en/g/%FF', 'https://www.kinnso.ai/en/g/%E2%80%AEwalk',
+    'https://www.kinnso.ai/en/g/%E4%BA%AC%E9%83%BD', 'https://www.kinnso.ai/en/g/\u202Ewalk',
+    'https://www.kinnso.ai/en/g/walk\\extra', 'https://www.kinnso.ai/en/g/walk\n',
+    'https://www.kinnso.ai/en/workroom/walk', 'https://www.kinnso.ai/fr/g/walk',
+    'https://www.kinnso.ai/en/g/' + 'a'.repeat(180),
+  ]) {
+    assert.throws(() => parseAgentDraft(withSource(url)), /invalid_agent_draft/, url);
+    assert.equal([...url].length <= schema.maxLength && pattern.test(url), false, url);
+  }
+  for (const url of [
+    'https://www.kinnso.ai/zh-hk/articles/destinations/kyoto',
+    ' https://kinnso-os.vercel.app/zh-HK/g/field-notes ',
+    'https://kinnso-os.vercel.app/en/destinations/\u4EAC\u90FD',
+    'https://www.kinnso.ai/en/attractions/\u{20BB7}\u91CE',
+  ]) {
+    assert.equal([...url].length <= schema.maxLength && pattern.test(url), true, url);
+    assert.equal(parseAgentDraft(withSource(url)).stops[0].sourceUrl, url.trim());
+  }
+  assert.equal(schema.format, undefined);
+});
+
+test('portable skills declare an instruction version as a metadata string', async () => {
+  for (const kind of ['trip', 'guide']) {
+    const text = await readFile(new URL('public/skills/kinnso-' + kind + '/SKILL.md', root), 'utf8');
+    const frontmatter = text.match(/^---\n([\s\S]+?)\n---/)[1];
+    assert.match(frontmatter, /^metadata:\n {2}version: ["']\d+\.\d+\.\d+["']$/m, kind);
+  }
 });

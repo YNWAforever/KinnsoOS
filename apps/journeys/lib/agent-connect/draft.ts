@@ -18,11 +18,11 @@ const validText = new RegExp(textPattern, 'u');
 const locales = [...publicLanguages, 'zh-hk'].join('|');
 const hosts = [PUBLIC_ORIGIN, CONSOLIDATED_ORIGIN].map(origin => new URL(origin).hostname.replaceAll('.', '\\.')).join('|');
 const publicSection = '(?:articles/(?:destinations|dining|shopping)|g|guides|places?|attractions?|destinations)';
-const encodedByte = '%[89A-F][0-9A-F]';
-const slug = '(?:[A-Za-z0-9]|' + encodedByte + ')(?:[A-Za-z0-9_.-]|' + encodedByte + ')*';
-const sourcePattern = '^https://(?:' + hosts + ')/(?:' + locales + ')/' + publicSection + '/(' + slug + ')$';
+// Use literal Unicode for source slugs so the schema and parser reject every percent escape.
+const slug = '[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_.-]*';
+const sourcePattern = '^(?=[^' + unsafeChars + ']*$)\\s*https://(?:' + hosts + ')/(?:' + locales +
+  ')/' + publicSection + '/' + slug + '\\s*$';
 const publicSource = new RegExp(sourcePattern, 'u');
-const publicSlug = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]*$/u;
 const draftFields = ['version', 'kind', 'title', 'city', 'summary', 'stops'];
 const stopFields = ['name', 'note'];
 
@@ -52,7 +52,7 @@ export const draftSchema = {
           name: textSchema(limits.name),
           note: textSchema(limits.note),
           sourceUrl: {
-            type: 'string', format: 'uri', maxLength: limits.sourceUrl, pattern: sourcePattern,
+            type: 'string', maxLength: limits.sourceUrl, pattern: sourcePattern,
           },
         },
       },
@@ -71,24 +71,10 @@ function fields(value: unknown, required: readonly string[], optional: readonly 
   return value as Record<string, unknown>;
 }
 
-function text(value: unknown, maxLength: number): string {
+function text(value: unknown, maxLength: number, pattern = validText): string {
   if (typeof value !== 'string' || value.length > maxLength * 2 ||
-      Array.from(value).length > maxLength || !validText.test(value)) invalidDraft();
+      Array.from(value).length > maxLength || !pattern.test(value)) invalidDraft();
   return value.trim();
-}
-
-function sourceLink(value: unknown): string {
-  const url = text(value, limits.sourceUrl);
-  const encoded = publicSource.exec(url)?.[1];
-  if (!encoded) invalidDraft();
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(encoded);
-  } catch {
-    invalidDraft();
-  }
-  if (!publicSlug.test(decoded) || encodeURIComponent(decoded) !== encoded) invalidDraft();
-  return url;
 }
 
 export function parseAgentDraft(input: unknown): AgentDraft {
@@ -104,7 +90,9 @@ export function parseAgentDraft(input: unknown): AgentDraft {
     stops: Array.from(draft.stops, (value: unknown) => {
       const stop = fields(value, stopFields, ['sourceUrl']);
       const parsed = { name: text(stop.name, limits.name), note: text(stop.note, limits.note) };
-      return Object.hasOwn(stop, 'sourceUrl') ? { ...parsed, sourceUrl: sourceLink(stop.sourceUrl) } : parsed;
+      return Object.hasOwn(stop, 'sourceUrl')
+        ? { ...parsed, sourceUrl: text(stop.sourceUrl, limits.sourceUrl, publicSource) }
+        : parsed;
     }),
   };
 }

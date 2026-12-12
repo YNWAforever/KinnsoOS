@@ -12,13 +12,14 @@ const defaultLimit = 5;
 const maxLimit = 10;
 const maxQueryLength = 120;
 const maxUrlQueryLength = 2048;
-const unsafeText = /[\p{Cc}\p{Bidi_Control}\p{Cs}]/u;
+const queryPattern = '^[^\\p{Cc}\\p{Bidi_Control}\\p{Cs}]*$';
+const validQuery = new RegExp(queryPattern, 'u');
 
 export const catalogInputSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    q: { type: 'string', maxLength: maxQueryLength, default: '' },
+    q: { type: 'string', maxLength: maxQueryLength, pattern: queryPattern, default: '' },
     locale: { type: 'string', enum: publicLanguages, default: defaultLocale },
     limit: { type: 'integer', minimum: 1, maximum: maxLimit, default: defaultLimit },
   },
@@ -66,7 +67,7 @@ type PublicCatalogResult = CatalogResult & {
 export function parseCatalogArgs(args: Record<string, unknown>): CatalogQuery {
   const { q = '', locale = defaultLocale, limit = defaultLimit } = args;
   if (!hasOnlyKeys(args, Object.keys(catalogInputSchema.properties)) ||
-      typeof q !== 'string' || [...q].length > maxQueryLength || unsafeText.test(q) ||
+      typeof q !== 'string' || [...q].length > maxQueryLength || !validQuery.test(q) ||
       typeof locale !== 'string' || !publicLanguages.some(language => language === locale) ||
       typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
     throw new InvalidToolArguments();
