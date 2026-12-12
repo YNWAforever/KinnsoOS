@@ -91,6 +91,7 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
         submit={t('Find guides','尋找攻略')} maxLength={120}/>
       <div className="picks-hero-actions">
         <Link className="picks-studio" href={href('workroom/plan')}>{t('Plan with Studio','用 Studio 規劃行程')}<Icon name="arrow" size={16}/></Link>
+        <Link className="picks-connect-ai" href={href('connect-ai')}><Icon name="spark" size={17}/>{t('Connect your AI','連接你的 AI 助手')}</Link>
       </div>
     </PicksHero>
     {latest && <Link className="k-home-continue" href={href('trips/'+latest.id)}>
