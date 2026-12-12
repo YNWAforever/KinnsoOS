@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { searchCatalog } from '../lib/agent-connect/catalog.ts';
+
+const env = {
+  KINNSO_SUPABASE_URL: 'https://approved.supabase.co',
+  KINNSO_APPROVED_SUPABASE_ORIGIN: 'https://approved.supabase.co',
+  KINNSO_LEGACY_AUTH_ORIGIN: 'https://approved.supabase.co',
+  KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+};
+const query = (locale, q = '', limit = 20) => ({ q, locale, limit });
+const westKowloon = 'https://www.kinnso.ai/zh-hk/articles/destinations/kj-tips-must-go-hong-kong-west-kowloon-cultural-district';
+const gondola = 'https://www.kinnso.ai/zh-tw/articles/destinations/kj-tips-info-taiwan-taipei-maokong-gondola';
+const unavailable = async () => Response.json([], { status: 503 });
+const noNetwork = async () => assert.fail('unexpected fetch');
+const editorial = { KINNSO_AGENT_REFERENCE_MODE: 'editorial' };
+const mirror = { ...env, KINNSO_AGENT_REFERENCE_MODE: 'mirror' };
+
+test('reviewed article references preserve original URL, attribution and authored locale', async () => {
+  const hk = await searchCatalog('articles', query('zh-HK', 'M+'), editorial, noNetwork);
+  assert.equal(hk.status, 'ready');
+  assert.deepEqual(hk.items.map(({ id, language, url, sourceUrl, attribution }) => ({
+    id, language, url, sourceUrl, attribution,
+  })), [{
+    id: 'article:1429', language: 'zh-hk', url: westKowloon, sourceUrl: westKowloon, attribution: 'Kinnso',
+  }]);
+  const english = await searchCatalog('articles', query('en', 'M+'), editorial, noNetwork);
+  assert.deepEqual(english.items.map(item => [item.id, item.language, item.sourceUrl]),
+    [['article:1429', 'en', westKowloon.replace('/zh-hk/', '/en/')]]);
+  const tw = await searchCatalog('articles', query('zh-tw', '貓空纜車'), editorial, noNetwork);
+  assert.ok(tw.items.some(item => item.id === 'article:584' && item.sourceUrl === gondola));
+  assert.ok(tw.items.every(item => item.language === 'zh-tw'));
+});
+
+test('places have stable references and supporting articles with no invented translation', async () => {
+  const result = await searchCatalog('places', query('zh-tw', '貓空', 1), editorial, noNetwork);
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(({ id, language, url, sourceUrl }) => ({ id, language, url, sourceUrl })),
+    [{ id: 'place:maokong-gondola', language: 'zh-tw', url: gondola, sourceUrl: gondola }]);
+  assert.deepEqual(await searchCatalog('places', query('en', 'Taipei 101'), editorial, noNetwork),
+    { kind: 'places', locale: 'en', items: [], status: 'ready' });
+});
+
+const creator = '4d9605d3-15cd-4f01-8bd8-d7f40e686100';
+const guideRow = {
+  id: '4d9605d3-15cd-4f01-8bd8-d7f40e686191', creator_id: creator, creator_name: 'Public Byline',
+  title: 'Kowloon harbour', city: 'Hong Kong', summary: 'A waterfront <b>walk</b>.', status: 'published',
+  synthetic: false, published_at: '2024-01-01T00:00:00Z', cover_url: null, creator_handle: null, saves_count: 0,
+  private: 'PRIVATE_PAYLOAD',
+};
+
+test('guide search reuses public creator visibility and excludes draft, future and demo rows', async () => {
+  const result = await searchCatalog('guides', query('ja', 'Kowloon'), env, async (input, options) => {
+    const url = new URL(input);
+    assert.equal(url.origin, env.KINNSO_SUPABASE_URL);
+    assert.equal(options.headers.Authorization, undefined);
+    assert.equal(options.headers.Cookie, undefined);
+    if (url.pathname.endsWith('/creators')) {
+      assert.equal(url.searchParams.get('status'), 'eq.active');
+      return Response.json([{ id: creator }]);
+    }
+    assert.equal(url.pathname, '/rest/v1/guides');
+    assert.equal(url.searchParams.get('status'), 'eq.published');
+    assert.equal(url.searchParams.get('synthetic'), 'eq.false');
+    return Response.json([
+      { ...guideRow, status: 'draft', id: guideRow.id.replace(/1$/, '2') },
+      { ...guideRow, published_at: '2099-01-01T00:00:00Z', id: guideRow.id.replace(/1$/, '3') },
+      { ...guideRow, synthetic: true, id: guideRow.id.replace(/1$/, '4') },
+      { ...guideRow, summary: 'Synthetic pilot route.', id: guideRow.id.replace(/1$/, '5') },
+      { ...guideRow, id: guideRow.id.replace(/1$/, '6'), creator_id: creator.replace(/0$/, '1') },
+      guideRow,
+    ]);
+  });
+  assert.equal(result.status, 'ready');
+  assert.equal(result.items.length, 1);
+  assert.deepEqual(result.items[0], {
+    id: guideRow.id, title: guideRow.title, city: guideRow.city, language: 'und',
+    url: 'https://kinnso-os.vercel.app/en/g/' + guideRow.id,
+    sourceUrl: 'https://kinnso-os.vercel.app/en/g/' + guideRow.id,
+    summary: 'A waterfront walk.', attribution: 'Public Byline',
+  });
+});
+
+const articleRow = (id, slug, extra = {}) => ({
+  id: '4d9605d3-15cd-4f01-8bd8-d7f40e68' + String(id).padStart(4, '0'),
+  legacy_post_id: id, url: slug, category: 'destination', published_at: '2024-01-01T00:00:00Z',
+  end_at: null, deleted_at: null, is_coupon: false,
+  article_translations: [{ locale: 'zh-tw', title: '台北旅遊', summary: '台北短篇。' }],
+  ...extra,
+});
+
+test('article search verifies current source ID, language and visibility and holds Taipei 101', async () => {
+  const good = articleRow(701, 'current-taipei');
+  const rows = [
+    good,
+    articleRow(702, 'expired-taipei', { end_at: '2025-01-01T00:00:00Z' }),
+    articleRow(703, 'withdrawn-taipei', { deleted_at: '2025-01-01T00:00:00Z' }),
+    articleRow(704, 'wrong-language', { article_translations: [{ locale: 'en', title: 'Taipei', summary: '' }] }),
+    articleRow(387, 'tips-travel-taiwan-taipei-101-info'),
+    articleRow(705, 'offers-taipei', { is_coupon: true }),
+  ];
+  const result = await searchCatalog('articles', query('zh-tw', '目前'), mirror, async (input, options) => {
+    const url = new URL(input);
+    assert.equal(url.origin, env.KINNSO_SUPABASE_URL);
+    if (url.pathname.endsWith('/search_articles')) {
+      const body = JSON.parse(options.body);
+      assert.equal(body.p_locale, 'zh-tw');
+      return Response.json(body.p_category === 'destination' ? rows.map(row => ({
+        url: row.url, category: row.category, published_at: row.published_at,
+        title: '候選', summary: '', thumbnails: [], total_count: rows.length,
+      })) : []);
+    }
+    assert.equal(url.pathname, '/rest/v1/articles');
+    assert.equal(url.searchParams.get('article_translations.locale'), 'eq.zh-tw');
+    assert.equal(url.searchParams.get('is_coupon'), 'eq.false');
+    return Response.json(rows);
+  });
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items, [{
+    id: 'article:701', title: '台北旅遊', city: '', language: 'zh-tw', summary: '台北短篇。',
+    url: 'https://kinnso-os.vercel.app/zh-tw/articles/destinations/current-taipei',
+    sourceUrl: 'https://kinnso-os.vercel.app/zh-tw/articles/destinations/current-taipei', attribution: 'Kinnso',
+  }]);
+});
+
+test('successful empty sources differ from missing config and failing upstream', async () => {
+  const empty = async () => Response.json([]);
+  assert.equal((await searchCatalog('guides', query('en'), env, empty)).status, 'ready');
+  assert.equal((await searchCatalog('guides', query('en'), {}, noNetwork)).status, 'unavailable');
+  assert.equal((await searchCatalog('guides', query('en'), env, unavailable)).status, 'unavailable');
+  assert.equal((await searchCatalog('articles', query('en'), mirror, unavailable)).status, 'unavailable');
+  assert.equal((await searchCatalog('articles', query('zh-HK'), mirror, unavailable)).status, 'unavailable');
+  const mixed = async (_url, options) => JSON.parse(options.body).p_category === 'dining'
+    ? unavailable() : Response.json([]);
+  assert.equal((await searchCatalog('articles', query('en'), mirror, mixed)).status, 'partial');
+  assert.equal((await searchCatalog('articles', query('en'), mirror, empty)).status, 'ready');
+});
+
+test('all seven localized sources preserve source identity and replace no content with another language', async () => {
+  for (const locale of ['en', 'zh-HK', 'zh-tw', 'zh-cn', 'ja', 'ko', 'th']) {
+    const language = locale === 'zh-HK' ? 'zh-hk' : locale;
+    const articles = await searchCatalog('articles', query(locale), editorial, noNetwork);
+    const places = await searchCatalog('places', query(locale), editorial, noNetwork);
+    assert.deepEqual(articles.items.map(item => item.id), ['article:1429', 'article:2585', 'article:584', 'article:1571']);
+    assert.equal(places.items.length, 9);
+    for (const item of [...articles.items, ...places.items]) {
+      assert.equal(item.language, language);
+      assert.ok(item.url.startsWith('https://www.kinnso.ai/' + language + '/articles/destinations/'));
+      assert.equal(item.sourceUrl, item.url);
+      assert.ok(item.title.trim() && item.summary.trim());
+      assert.ok(!item.url.includes('taipei-101'));
+    }
+  }
+
+  for (const [locale, taipei, west] of [['en', 'Taipei', 'West Kowloon'], ['zh-HK', '台北', '西九'], ['zh-tw', '台北', '西九']]) {
+    assert.equal((await searchCatalog('articles', query(locale, taipei), editorial, noNetwork)).items.length, 3);
+    assert.equal((await searchCatalog('places', query(locale, taipei), editorial, noNetwork)).items.length, 6);
+    assert.equal((await searchCatalog('articles', query(locale, west), editorial, noNetwork)).items.length, 1);
+    assert.equal((await searchCatalog('places', query(locale, west), editorial, noNetwork)).items.length, 3);
+  }
+});
+
+test('withdrawn and mismatched mirror sources cannot fall back to the editorial article or its places', async () => {
+  const slug = new URL(westKowloon).pathname.split('/').at(-1);
+  const row = articleRow(1429, slug, { article_translations: [{ locale: 'zh-hk', title: '西九', summary: '' }] });
+  let current = [row];
+  const configured = mirror;
+  const transport = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/search_articles')) return Response.json([]);
+    assert.equal(url.pathname, '/rest/v1/articles');
+    assert.equal(url.searchParams.get('article_translations.locale'), 'eq.zh-hk');
+    assert.ok(url.searchParams.get('url').includes(slug));
+    return Response.json(current);
+  };
+  for (const kind of ['articles', 'places']) {
+    const visible = await searchCatalog(kind, query('zh-HK', '西九'), configured, transport);
+    assert.ok(visible.items.length >= 1);
+    assert.ok(visible.items.every(item => item.sourceUrl === westKowloon));
+  }
+
+  for (const invalid of [[], [{ ...row, legacy_post_id: 100 }], [{ ...row, deleted_at: '2026-01-01' }]]) {
+    current = invalid;
+    for (const kind of ['articles', 'places']) {
+      const missing = await searchCatalog(kind, query('zh-HK', '西九'), configured, transport);
+      assert.deepEqual(missing, { kind, locale: 'zh-HK', status: 'ready', items: [] });
+      assert.deepEqual(await searchCatalog(kind, query('zh-HK', '西九'), configured, unavailable),
+        { kind, locale: 'zh-HK', status: 'unavailable', items: [] });
+    }
+  }
+  const partialConfig = { KINNSO_AGENT_REFERENCE_MODE: 'mirror', KINNSO_SUPABASE_URL: env.KINNSO_SUPABASE_URL };
+  assert.equal((await searchCatalog('places', query('zh-HK', '西九'), partialConfig, noNetwork)).status, 'unavailable');
+});
+
+test('expired manual review withdraws both the article and dependent places', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-12T00:00:00Z') });
+  for (const kind of ['articles', 'places']) {
+    assert.deepEqual((await searchCatalog(kind, query('en', 'Taipei'), editorial, noNetwork)).items, []);
+  }
+});
+
+test('the default serves reviewed references with a valid backend and an empty article mirror', async () => {
+  let requests = 0;
+  const emptyMirror = async () => {
+    requests++;
+    return Response.json([]);
+  };
+  for (const [locale, q] of [['en', 'Taipei'], ['zh-HK', '台北'], ['zh-tw', '台北'], ['zh-cn', '台北'],
+    ['ja', '台北'], ['ko', '타이베이'], ['th', 'ไทเป']]) {
+    const articles = await searchCatalog('articles', query(locale, q), env, emptyMirror);
+    const places = await searchCatalog('places', query(locale, q), env, emptyMirror);
+    assert.equal(articles.status, 'ready');
+    assert.equal(places.status, 'ready');
+    assert.deepEqual(articles.items.map(item => item.id), ['article:2585', 'article:584', 'article:1571']);
+    assert.equal(places.items.length, 6);
+  }
+  assert.equal(requests, 0);
+  assert.equal((await searchCatalog('guides', query('en'), env, emptyMirror)).status, 'ready');
+  assert.equal(requests, 1);
+  for (const kind of ['articles', 'places']) {
+    const invalid = { ...env, KINNSO_AGENT_REFERENCE_MODE: 'typo' };
+    assert.deepEqual(await searchCatalog(kind, query('en', 'Taipei'), invalid, noNetwork),
+      { kind, locale: 'en', status: 'unavailable', items: [] });
+  }
+});

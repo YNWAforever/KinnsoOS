@@ -96,6 +96,46 @@ export async function readActiveCreatorIds(ids: readonly string[],target:{origin
  return active;
 }
 
+async function readGuideCards(
+  params: URLSearchParams,
+  limit: number,
+  env: Environment,
+  transport: typeof fetch,
+  includeInCatalogue?: (row: Record<string, unknown>) => boolean,
+): Promise<{ guide: PublicGuideCard; author: string | null }[]> {
+  const target = backendTarget(env);
+  if (!target) throw new Error('guide_unconfigured');
+  const url = new URL('/rest/v1/guides', target.origin);
+  url.search = params.toString();
+  const rows = await readPublicRows(url, target.key, transport, undefined, {
+    unavailableCode: 'guide_unavailable',
+    schemaCode: 'guide_schema',
+  });
+  if (rows.length > limit) throw new Error('guide_schema');
+  const seen = new Set<string>();
+  const cards = [];
+  for (const value of rows) {
+    try {
+      const row = record(value);
+      if (includeInCatalogue && !includeInCatalogue(row)) continue;
+      const creatorId = text(row.creator_id, 64);
+      if (!uuid.test(creatorId)) continue;
+      const guide = projectPublicGuideCard(value);
+      if (seen.has(guide.id)) continue;
+      seen.add(guide.id);
+      const author = includeInCatalogue ? nullableText(row.creator_name, 500) : null;
+      cards.push({ guide, creatorId, author });
+    } catch {
+      continue;
+    }
+  }
+  const active = await readActiveCreatorIds(cards.map(value => value.creatorId), target, transport);
+  return cards.filter(value => active.has(value.creatorId));
+}
+
+const cardFields = 'id,title,summary,city,cover_url,creator_handle,saves_count,published_at,creator_id';
+const recentFirst = 'published_at.desc.nullslast,id.asc';
+
 export async function readPublicGuidesForTerms(
   terms: readonly string[],
   limit: number,
@@ -104,34 +144,40 @@ export async function readPublicGuidesForTerms(
 ): Promise<PublicGuideCard[]> {
   const clean = sanitizePublicTerms(terms);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 6 || !clean.length) return [];
-  const target = backendTarget(env);
-  if (!target) throw new Error('guide_unconfigured');
-  const url = new URL('/rest/v1/guides', target.origin);
-  url.search = new URLSearchParams({
-    select: 'id,title,summary,city,cover_url,creator_handle,saves_count,published_at,creator_id',
+  const params = new URLSearchParams({
+    select: cardFields,
     status: 'eq.published',
-    or: `(${clean.map(term => `city.ilike.%${term}%`).join(',')})`,
-    order: 'published_at.desc.nullslast,id.asc',
+    or: '(' + clean.map(term => 'city.ilike.%' + term + '%').join(',') + ')',
+    order: recentFirst,
     limit: String(limit),
-  }).toString();
-  const rows = await readPublicRows(url, target.key, transport, undefined, {
-    unavailableCode: 'guide_unavailable',
-    schemaCode: 'guide_schema',
   });
-  if (rows.length > limit) throw new Error('guide_schema');
-  const seen = new Set<string>(),cards=[];
-  for(const value of rows){
-    try {
-      const creatorId=text(record(value).creator_id,64);
-      if(!uuid.test(creatorId))continue;
-      const guide = projectPublicGuideCard(value);
-      if (seen.has(guide.id)) continue;
-      seen.add(guide.id);
-      cards.push({guide,creatorId});
-    } catch {
-      continue;
-    }
+  return (await readGuideCards(params, limit, env, transport)).map(({ guide }) => guide);
+}
+
+const sampleGuide = /\bsynthetic (?:network demo|pilot) route\b|合成示範|合成示范/iu;
+
+/** The agent catalogue offers only current, non-synthetic cards from the anonymous guide reader. */
+export async function readPublicGuideSearch(
+  query: string, limit: number, env: Environment, transport: typeof fetch = fetch,
+): Promise<(PublicGuideCard & { author: string | null })[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 24) throw new Error('guide_query');
+  const [term] = sanitizePublicTerms([query]);
+  const now = new Date();
+  const params = new URLSearchParams({
+    select: cardFields + ',status,synthetic,creator_name',
+    status: 'eq.published',
+    synthetic: 'eq.false',
+    published_at: 'lte.' + now.toISOString(),
+    order: recentFirst,
+    limit: String(limit),
+  });
+  if (query && !term) {
+    if (!backendTarget(env)) throw new Error('guide_unconfigured');
+    return [];
   }
-  const active=await readActiveCreatorIds(cards.map(value=>value.creatorId),target,transport);
-  return cards.filter(value=>active.has(value.creatorId)).map(value=>value.guide);
+  if (term) params.set('or', '(' + ['city', 'title', 'summary'].map(column => column + '.ilike.%' + term + '%').join(',') + ')');
+  const cards = await readGuideCards(params, limit, env, transport, row =>
+    row.status === 'published' && row.synthetic === false && typeof row.published_at === 'string' &&
+    Date.parse(row.published_at) <= now.getTime() && !sampleGuide.test([row.city, row.title, row.summary].join(' ')));
+  return cards.map(({ guide, author }) => ({ ...guide, author }));
 }
