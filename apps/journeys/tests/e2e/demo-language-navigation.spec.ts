@@ -14,10 +14,12 @@ for(const example of examples)test('explicit demo locale keeps route and query '
   accountRequests.push(new URL(route.request().url()).pathname);
   return route.abort('blockedbyclient');
  });
- await page.goto('/'+initial+'/demo/'+path+query);
+ await page.goto('/'+initial+'/demo/'+path+query,{waitUntil:'commit'});
  await expect(page.locator('.k-mode')).toContainText(initial==='en'?'Demo — sample data, saved on this device':'示範 — 樣本資料，儲存於此裝置');
  await expect(page.locator('html')).toHaveAttribute('lang',initial);
- const language=page.locator('.k-language');
+ // The streamed header contains the href before the browser can focus its link.
+ const language=page.getByRole('banner').getByRole('link',{name:initial==='en'?'繁中':'EN',exact:true});
+ await expect(language).toBeVisible();
  // Removing the explicit-demo segment sends these sample routes to account services.
  await expect(language).toHaveAttribute('href','/'+other+'/demo/'+path+query);
  await language.press('Enter');
