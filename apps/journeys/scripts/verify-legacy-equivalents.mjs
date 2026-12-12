@@ -472,7 +472,7 @@ export function verifyFamily(row,page,role,source) {
         page.blocks.some(b => b.path?.toLowerCase() === '/'+locale+'/articles/'+c && language(b.text,locale))));
       if (native) check('published articles or localized empty results',prose.length > 0 ||
         page.blocks.some(b => b.path && /^\/[^/]+\/articles\/[^/]+\/[^/]+$/.test(b.path)) ||
-        blocksOf(page,'p').some(b => language(b.text,locale) && /no |見つかりません|없|ไม่พบ|沒有|尚無|未找到|暂无|沒有找到/iu.test(b.text)));
+        blocksOf(page,'p').some(b => language(b.text,locale) && /no |見つかりません|없|ไม่พบ|找不到|沒有|尚無|未找到|暂无/iu.test(b.text)));
       break;
     case 'contact':
       check('contact heading',realHeading(word.contact));
