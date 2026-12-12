@@ -1,4 +1,3 @@
-import { searchWorldPlaces } from '../places/world.ts';
 import sanitizeHtml from 'sanitize-html';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { articleCategories, type ArticleCategory } from '../seo/article-listing.ts';
@@ -7,6 +6,7 @@ import { CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN, publicUrl } from '../seo/migration-
 import { articleRows } from '../seo/public-article.ts';
 import { readPublicGuideSearch } from '../seo/public-guides.ts';
 import { authoredLanguage, type PublicLanguage } from '../seo/public-language.ts';
+import { draftSchema } from './draft.ts';
 import { heldArticle, isReferenceHeld, referencesFor, reviewExpiresAt, withdrawalHolds } from './references.ts';
 
 export type CatalogKind = 'guides' | 'articles' | 'places';
@@ -195,8 +195,43 @@ async function readMirrorArticles(
   return { items, status };
 }
 
-/** Public catalogue projection for JSON and MCP transports. */
+async function editorialArticles(
+  query: CatalogQuery, env: Environment, language: string, pilot: ArticleReference[], matched: ArticleReference[],
+): Promise<CatalogItem[]> {
+  const items = matched.map(reference => referenceItem(reference, 'article'));
+  if (env.KINNSO_PUBLIC_DISCOVERY_ENABLED !== 'true' || items.length >= query.limit) return items;
+
+  // Only the server's enabled article search needs the archive and its city labels.
+  const [{ searchReadings }, { default: world }] = await Promise.all([
+    import('../editorial/archive.ts'),
+    import('../places/world-data.json', { with: { type: 'json' } }),
+  ]);
+  const cities = world.cities as Record<string, { names: Partial<Record<PublicLanguage, string>> }>;
+  // Reserve every pilot slug, including held, expired and non-matching references.
+  const reserved = new Set<string>([heldArticle.slug, ...pilot.map(article => article.slug)]);
+  const seen = new Set(items.map(item => item.sourceUrl));
+  const maxLength = draftSchema.properties.stops.items.properties.sourceUrl.maxLength;
+  for (const reading of searchReadings(query.locale, query.q, env)) {
+    const { id, category, url, date, cityIds } = reading;
+    const slug = id.split('/')[1];
+    if (reading.locale !== query.locale || !Object.hasOwn(articleCategories, category) ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(slug) || id !== category + '/' + slug ||
+        url !== PUBLIC_ORIGIN + '/' + language + '/articles/' + id || url.length > maxLength ||
+        reserved.has(slug) || seen.has(url)) continue;
+    const title = plain(reading.title, 200);
+    if (!title) continue;
+    const labels = cityIds.map(cityId => cities[cityId]?.names[query.locale] ?? cities[cityId]?.names.en);
+    const city = [...new Set(labels.filter(Boolean))].join(', ');
+    const summary = [date, category, city].filter(Boolean).join(' · ');
+    items.push({ id: 'article:' + id, title, city, language, url, sourceUrl: url, summary, attribution: 'Kinnso' });
+    seen.add(url);
+    if (items.length >= query.limit) break;
+  }
+  return items;
+}
+
 async function combinedPlaces(query:CatalogQuery, env:Record<string,string|undefined>, transport:typeof fetch):Promise<CatalogResult> {
+  const { searchWorldPlaces } = await import('../places/world.ts');
   const [editorial, world] = await Promise.all([
     searchEditorial('places',query,env,transport),
     searchWorldPlaces({locale:query.locale,q:query.q,limit:query.limit}, env, transport),
@@ -220,6 +255,7 @@ async function combinedPlaces(query:CatalogQuery, env:Record<string,string|undef
     status:editorial.status==='ready'?'ready':'partial'};
 }
 
+/** Public catalogue projection for JSON and MCP transports. */
 export async function searchCatalog(kind:CatalogKind, query:CatalogQuery, env:Record<string,string|undefined>, transport:typeof fetch=fetch):Promise<CatalogResult> {
   if (kind==='places' && env.KINNSO_WORLD_PLACES_ENABLED==='true') return combinedPlaces(query,env,transport);
   return searchEditorial(kind,query,env,transport);
@@ -267,9 +303,11 @@ async function searchEditorial(
   // after the reviewed translations are imported. Mirror reads never fall back.
   const mode = env.KINNSO_AGENT_REFERENCE_MODE ?? 'editorial';
   if (mode === 'editorial') {
-    if (!reviewCurrent) return result([], 'unavailable');
+    if (!reviewCurrent && (kind === 'places' || env.KINNSO_PUBLIC_DISCOVERY_ENABLED !== 'true')) {
+      return result([], 'unavailable');
+    }
     if (kind === 'places') return result(matchingPlaces.map(reference => referenceItem(reference, 'place')), 'ready');
-    return result(matchingArticles.map(reference => referenceItem(reference, 'article')), 'ready');
+    return result(await editorialArticles({ locale, q, limit }, env, language, articles, matchingArticles), 'ready');
   }
   if (mode !== 'mirror') return result([], 'unavailable');
   const target = backendTarget(env);
