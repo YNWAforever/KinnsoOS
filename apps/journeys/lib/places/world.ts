@@ -22,7 +22,7 @@ const fields = new Set(['locale','q','region','category','page','limit','id','id
 function validQuery(query: WorldQuery) {
   const {locale,q='',region,category,page=1,limit=12,ids} = query;
   if (publicLanguage(locale)!==locale || typeof q!=='string' || q.length>240 ||
-      Array.from(q).length>120 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(q)) return false;
+      Array.from(q).length>120 || /[\uFFFD\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(q)) return false;
   if (region!==undefined && !regions.includes(region)) return false;
   if (category!==undefined && !categories.includes(category)) return false;
   if (!Number.isSafeInteger(page) || page<1 || page>10000 ||

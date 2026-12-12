@@ -95,7 +95,7 @@ test('visibility reads are limited to reviewed IDs even alongside unrelated rows
 });
 
 test('invalid filters, excessive requests and mixed selection modes are rejected',()=>{
-  for (const q of ['limit=25','page=0','region=unknown','category=nope','q=a&q=b','locale=fr','id=abc','ids='+active[0].id+'&q=hello',
+  for (const q of ['q=%FF','q=%C3%28','limit=25','page=0','region=unknown','category=nope','q=a&q=b','locale=fr','id=abc','ids='+active[0].id+'&q=hello',
     'q='+ 'x'.repeat(121),'ids='+active.slice(0,41).map(i=>i.id).join(','),'sort=private']){
     assert.equal(parseWorldQuery(new URLSearchParams(q)),null,q);
   }
