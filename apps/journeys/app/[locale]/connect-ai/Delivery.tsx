@@ -145,7 +145,7 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
         setSelected(null);
         setDiscard('');
         await checkInbox();
-        return;
+        if (version !== generation.current) return;
       }
       setError(code === '429' ? t('Key limit reached. Check active keys or try later.','已達金鑰上限，請檢查有效金鑰或稍後再試。') :
         code === 'creator' ? message(reason, locale) :

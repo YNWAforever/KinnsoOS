@@ -511,10 +511,14 @@ test('inbox 401 verifies the owner before clearing a local preview on refresh or
   await expect(id('refresh')).toBeEnabled();
   await expect(id('receipt')).toHaveCount(0);
   await expect(id('preview')).toHaveText(text);
+  await expect(page.getByRole('alert')).toHaveText('Could not confirm the change. Refresh to check your connections.');
   assert.equal(state.reads,reads+1);
   state.status=200;
   await id('refresh').click();
   await id('receipt').waitFor();
+  await expect(id('connection')).toContainText('Weekend');
+  await expect(id('disconnect')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   assert.deepEqual(state.writes,[]);
 
   state.status=401;
