@@ -107,7 +107,7 @@ test('rights clearance cannot bypass the actual sync publication verdict', () =>
     slug: 'public-editor', language: 'en', name: 'Public Editor', image: null,
     job_title: null, description: null, show_in_author_page: 1, labels: null,
   });
-  const unsafe = structuredClone(good);
+  const unsafe = globalThis.structuredClone(good);
   Object.assign(unsafe.post, { id: 93, slug: 'bad-link', url: 'bad-link' });
   const blocks = JSON.parse(unsafe.translations[0].content);
   blocks[0].content += '<a href="http://localhost/PRIVATE_MARKER">link</a>';
