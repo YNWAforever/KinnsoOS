@@ -49,7 +49,11 @@ test('the stripe adapter creates a hosted checkout session with a server-side am
       seen.auth = request.headers.authorization;
       seen.body = body;
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ id: 'cs_test_123', url: 'https://checkout.stripe.test/pay/cs_test_123' }));
+      response.end(JSON.stringify({
+        id: 'cs_test_123', object: 'checkout.session', livemode: false, amount_subtotal: 75050,
+        amount_total: 75050, client_reference_id: baseInput.paymentId, currency: 'hkd', mode: 'payment',
+        payment_status: 'unpaid', status: 'open', url: 'https://checkout.stripe.test/pay/cs_test_123',
+      }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -77,7 +81,7 @@ test('the stripe adapter creates a hosted checkout session with a server-side am
 test('stripe failures surface the status without echoing the key', async (t) => {
   const server = createServer((request, response) => {
     response.writeHead(500, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ error: { message: 'provider exploded' } }));
+    response.end(JSON.stringify({ error: { message: 'Unexpected provider response', request_echo: request.headers.authorization } }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -118,7 +122,10 @@ test('the stripe adapter refunds the payment intent with an idempotency key', as
     request.on('end', () => {
       Object.assign(seen, { method: request.method, path: request.url, auth: request.headers.authorization, key: request.headers['idempotency-key'], body });
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ id: 're_test_123', status: 'succeeded' }));
+      response.end(JSON.stringify({
+        id: 're_test_123', object: 'refund', amount: 75050, currency: 'hkd', payment_intent: 'pi_test_1',
+        balance_transaction: 'txn_test_1', charge: 'ch_test_1', metadata: { payment_id: baseInput.paymentId }, status: 'succeeded',
+      }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

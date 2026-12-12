@@ -4,8 +4,8 @@
  * test-checkout page (no card data, no charge), and the Stripe adapter creates a
  * hosted Checkout Session server-side with a bounded line item. The browser never
  * supplies the amount, and a missing configuration makes the caller refuse instead
- * of charging anything. Errors are reduced to status + a short provider message so
- * no secret can reach a response or a log.
+ * of charging anything. HTTP errors report the operation and status code.
+ * Provider error bodies are discarded.
  */
 export type CheckoutInput = {
   paymentId: string;
@@ -96,15 +96,12 @@ export function paymentsProvider(env: Record<string, string | undefined> = proce
           body: form.toString(),
           signal: AbortSignal.timeout(10_000),
         });
-        const detail = (await response.text().catch(() => '')).slice(0, 160);
-        if (!response.ok) throw new Error(`stripe ${response.status}: ${detail || 'checkout-failed'}`);
-        let parsed: { id?: unknown; url?: unknown } = {};
-        try {
-          parsed = JSON.parse(detail) as { id?: unknown; url?: unknown };
-        } catch {
-          parsed = {};
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error(`stripe ${response.status}: checkout-failed`);
         }
-        if (typeof parsed.id !== 'string' || !parsed.id || typeof parsed.url !== 'string' || !parsed.url) {
+        const parsed = await response.json().catch(() => null) as { id?: unknown; url?: unknown } | null;
+        if (typeof parsed?.id !== 'string' || !parsed.id || typeof parsed.url !== 'string' || !parsed.url) {
           throw new Error('stripe checkout response missing id/url');
         }
         return { url: parsed.url, sessionId: parsed.id, mode: 'hosted' };
@@ -125,15 +122,12 @@ export function paymentsProvider(env: Record<string, string | undefined> = proce
           body: form.toString(),
           signal: AbortSignal.timeout(10_000),
         });
-        const detail = (await response.text().catch(() => '')).slice(0, 160);
-        if (!response.ok) throw new Error(`stripe ${response.status}: ${detail || 'refund-failed'}`);
-        let parsed: { id?: unknown; status?: unknown } = {};
-        try {
-          parsed = JSON.parse(detail) as { id?: unknown; status?: unknown };
-        } catch {
-          parsed = {};
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error(`stripe ${response.status}: refund-failed`);
         }
-        if (typeof parsed.id !== 'string' || !parsed.id) throw new Error('stripe refund response missing id');
+        const parsed = await response.json().catch(() => null) as { id?: unknown; status?: unknown } | null;
+        if (typeof parsed?.id !== 'string' || !parsed.id) throw new Error('stripe refund response missing id');
         if (parsed.status === 'succeeded') return { id: parsed.id, status: 'succeeded' };
         if (parsed.status === 'pending') return { id: parsed.id, status: 'pending' };
         throw new Error(`stripe refund status ${typeof parsed.status === 'string' ? parsed.status : 'unknown'}`);
