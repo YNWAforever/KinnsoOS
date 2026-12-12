@@ -41,6 +41,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
   const [discard, setDiscard] = useState('');
   const [selected, setSelected] = useState<{id:string; preview:Preview} | null>(null);
   const [expires, setExpires] = useState('');
+  const [copying, setCopying] = useState(false);
   const secret = useRef('');
   const [manual, setManual] = useState<'off' | 'offer' | 'visible'>('off');
   const field = useRef<HTMLInputElement>(null);
@@ -61,6 +62,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
   const hideKey = useCallback(() => {
     keyVersion.current++;
     secret.current = '';
+    setCopying(false);
     setManual('off');
     setExpires('');
   }, []);
@@ -149,9 +151,9 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
 
   async function copyKey() {
     const version = keyVersion.current;
-    if (busy || !secret.current || document.hidden) return;
+    if (busy || copying || !secret.current || document.hidden) return;
     setError('');
-    setBusy(true);
+    setCopying(true);
     try {
       if (manual === 'offer') {
         if (await verify(kind === 'guide') && version === keyVersion.current) setManual('visible');
@@ -177,7 +179,9 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
       if (version !== keyVersion.current) return;
       if (manual === 'offer') setError(message(Error('session'), locale));
       else setManual('offer');
-    } finally { setBusy(false); }
+    } finally {
+      if (version === keyVersion.current) setCopying(false);
+    }
   }
 
   async function review(item: Receipt) {
@@ -257,7 +261,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
             </label>}
             <div className={styles.row}>
               {manual !== 'visible' && <button className={styles.primary} data-testid={manual === 'offer' ? 'agent-show-key' : 'agent-copy-key'}
-                disabled={busy} onClick={copyKey}>{manual === 'offer' ? t('Show key for manual copy','顯示金鑰以手動複製') : t('Copy delivery key','複製投遞金鑰')}</button>}
+                disabled={busy || copying} onClick={copyKey}>{manual === 'offer' ? t('Show key for manual copy','顯示金鑰以手動複製') : t('Copy delivery key','複製投遞金鑰')}</button>}
               <button className={styles.link} onClick={hideKey}>{t('Hide key','隱藏金鑰')}</button>
             </div>
           </div> : <>

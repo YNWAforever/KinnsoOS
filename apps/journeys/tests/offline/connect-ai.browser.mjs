@@ -71,10 +71,14 @@ async function fixture(t, locale, owner = actor, home = false) {
     if(url.pathname==='/api/catalog') return route.fulfill({json:{status:'ready',items:[]}});
     if(url.pathname.startsWith('/photos/')) return route.abort();
     const ok=data=>route.fulfill({json:{ok:true,data}});
-    if(url.pathname==='/api/session') {
+    if(url.pathname==='/api/session' || url.pathname==='/'+locale+'/connect-ai/session') {
+      const scoped=url.pathname!=='/api/session';
+      if(scoped && request.headers()['x-kinnso-intent-actor']!==actor.id) state.errors.push('missing session intent');
       const current=state.owner;
       await state.sessionPause;
       if (state.offline) return route.abort();
+      if (state.backendDown) return scoped ? route.fulfill({status:503,json:{ok:false,retryable:true}}) : ok(null);
+      if (scoped && current?.id!==actor.id) return route.fulfill({status:401,json:{ok:false}});
       return ok(current && {id:current.id,roles:current.creator?['creator']:[]});
     }
     if(url.pathname!=='/api/agent-connections' || url.search || request.headers()['x-kinnso-intent-actor']!==actor.id) {
@@ -235,11 +239,11 @@ test('a delayed session response cannot stage a draft after the user clears it',
   await id('confirm').check();
   let release;
   state.sessionPause=new Promise(resolve=>{release=resolve});
-  const pending=page.waitForRequest('**/api/session');
+  const pending=page.waitForRequest('**/session');
   await id('handoff').click();
   await pending;
   await id('clear').click();
-  const response=page.waitForResponse('**/api/session');
+  const response=page.waitForResponse('**/session');
   release();
   await response;
   await expect(id('json')).toHaveValue('');
@@ -268,7 +272,7 @@ test('tab return keeps local import available offline, retries privately and cle
   const session=Promise.withResolvers();
   state.sessionPause=session.promise;
   state.offline=true;
-  const pending=page.waitForRequest('**/api/session');
+  const pending=page.waitForRequest('**/session');
   await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
   await pending;
   try {
@@ -348,7 +352,7 @@ test('key copy cannot resolve an outstanding write after invalidation',async t=>
   const session=Promise.withResolvers();
   state.sessionPause=session.promise;
   try {
-    const pending=page.waitForRequest('**/api/session');
+    const pending=page.waitForRequest('**/session');
     await id('copy-key').click();
     await pending;
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('kinnso:account-invalidated',{detail:{ownerId:'other'}})));
@@ -384,14 +388,14 @@ test('confirmed discard cancels a pending handoff before a delayed delete return
   state.sessionPause=session.promise;
   state.deletePause=deletion.promise;
   try {
-    const pending=page.waitForRequest('**/api/session');
+    const pending=page.waitForRequest('**/session');
     await id('handoff').click();
     await pending;
     await id('discard').click();
     const deleting=page.waitForRequest('**/api/agent-connections');
     await id('discard-confirm').click();
     await deleting;
-    const returned=page.waitForResponse('**/api/session');
+    const returned=page.waitForResponse('**/session');
     session.resolve();
     await returned;
     await expect(id('preview')).toHaveCount(0,{timeout:1200});
@@ -415,4 +419,59 @@ test('oversized receipt shows the end of the draft and replacement advice withou
   await expect(id('confirm')).toHaveCount(0);
   await expect(id('handoff')).toHaveCount(0);
   await expect(id('discard')).toBeEnabled();
+});
+
+test('auth backend failure keeps the local draft and blocks private actions until verified',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await id('receipt').waitFor();
+  await id('json').fill(JSON.stringify(draft));
+  await id('import').click();
+  await id('confirm').check();
+  state.backendDown=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+  await expect(id('retry-session')).toBeVisible({timeout:2000});
+  await expect(id('json')).toHaveValue(JSON.stringify(draft));
+  await expect(id('receipt')).toHaveCount(0);
+  await expect(id('handoff')).toBeDisabled();
+  state.backendDown=false;
+  await id('retry-session').click();
+  await id('receipt').waitFor();
+  state.backendDown=true;
+  await id('handoff').click();
+  await expect(id('retry-session')).toBeVisible();
+  await expect(id('receipt')).toHaveCount(0);
+  await expect(id('json')).toHaveValue(JSON.stringify(draft));
+  await expect(id('handoff')).toBeDisabled();
+  state.backendDown=false;
+  state.owner={...actor,id:'other'};
+  await id('retry-session').click();
+  await expect(id('json')).toHaveValue('');
+  await expect(page.getByTestId('intake')).toHaveCount(0);
+  assert.deepEqual(state.writes,[]);
+});
+
+test('stalled key copy leaves disconnect, discard and refresh usable after hiding the key',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await activationClipboard(page);
+  await issueKey(id);
+  const session=Promise.withResolvers();
+  state.sessionPause=session.promise;
+  try {
+    const pending=page.waitForRequest('**/session');
+    await id('copy-key').click();
+    await pending;
+    await expect(id('copy-key')).toBeDisabled();
+    await page.getByRole('button',{name:'Hide key'}).click();
+    await expect(id('copy-key')).toHaveCount(0);
+    for (const action of ['disconnect','discard','refresh']) assert.ok(await id(action).isEnabled(),action);
+    await id('disconnect').click();
+    await expect(id('disconnect')).toHaveCount(0);
+    await id('discard').click();
+    await id('discard-confirm').click();
+    await expect(id('receipt')).toHaveCount(0);
+    await id('refresh').click();
+    await expect(id('refresh')).toBeEnabled();
+  } finally { session.resolve(); }
+  await expect.poll(()=>page.evaluate(()=>window.copyResult)).toBe('blocked');
+  await expect(id('manual-key')).toHaveCount(0);
 });

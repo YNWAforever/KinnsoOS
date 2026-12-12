@@ -30,28 +30,29 @@ export function ConnectAI({locale, origin, owner}: Props) {
   const verify = useCallback(async (creator: boolean) => {
     if (!owner || !active.current || document.hidden) return false;
     const version = revision.current;
-    const response = await fetch('/api/session', {cache:'no-store', redirect:'error'}).catch(() => null);
+    const response = await fetch('/' + locale + '/connect-ai/session', {
+      cache:'no-store', redirect:'error', mode:'same-origin', headers:{'X-Kinnso-Intent-Actor':owner.id},
+    }).catch(() => null);
     const result = response?.ok ? await response.json().catch(() => null) : null;
     if (version !== revision.current || !active.current || document.hidden) return false;
-    if (response?.status === 401 || (result?.ok && (result.data === null ||
-        (typeof result.data?.id === 'string' && result.data.id !== owner.id)))) {
+    if (response?.status === 401 || (result?.ok && typeof result.data?.id === 'string' && result.data.id !== owner.id)) {
       expire();
       return false;
     }
-    if (!result?.ok || result.data?.id !== owner.id) throw Error('session');
+    if (!result?.ok || result.data?.id !== owner.id || !Array.isArray(result.data.roles)) {
+      revision.current++;
+      setSession('retry');
+      return false;
+    }
     if (creator && !result.data.roles?.includes('creator')) throw Error('creator');
     return true;
-  }, [owner, expire]);
+  }, [locale, owner, expire]);
 
   const revalidate = useCallback(async () => {
     const version = ++revision.current;
     setSession('checking');
     if (document.hidden) return;
-    try {
-      if (await verify(false) && version === revision.current) setSession('ready');
-    } catch {
-      if (version === revision.current) setSession('retry');
-    }
+    if (await verify(false) && version === revision.current) setSession('ready');
   }, [verify]);
 
   useEffect(() => {
