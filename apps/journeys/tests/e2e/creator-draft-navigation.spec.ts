@@ -95,6 +95,23 @@ for(const locale of ['en','zh-HK']){
   return{title,commands,draft:()=>draft,back:()=>page.getByRole('link',{name:label('Back to guides','返回攻略'),exact:true}).click(),dialog:page.getByRole('dialog',{name:label('Unsaved guide draft','未保存的攻略草稿'),exact:true})};
  }
 
+ test(`a manual save after autosave does not write an identical revision (${locale})`,async({page})=>{
+  const h=await fixture(page);
+  const save=page.getByRole('button',{name:label('Save draft','保存草稿'),exact:true});
+  const status=page.getByTestId('creator-editor').getByRole('status');
+  await h.title.fill('Already saved by the timer');
+  await page.clock.runFor(950);
+  await expect(status).toHaveText(label('Draft saved.','草稿已保存。'));
+  expect(h.commands).toHaveLength(1);
+  await save.click();
+  await expect(status).toHaveText(label('Draft saved.','草稿已保存。'));
+  await h.title.fill('A distinct second edit');
+  await save.click();
+  await expect(status).toHaveText(label('Draft saved.','草稿已保存。'));
+  expect(h.commands.map(c=>c.payload.title)).toEqual(['Already saved by the timer','A distinct second edit']);
+  expect(h.commands[1].expectedRevision).toEqual(h.commands[0].expectedRevision+1);
+ });
+
  test(`three-stop private walk preview follows the editor order on mobile (${locale})`,async({page}, testInfo)=>{
   await page.setViewportSize({width:390,height:844});
   const h=await fixture(page,undefined,false,true);
