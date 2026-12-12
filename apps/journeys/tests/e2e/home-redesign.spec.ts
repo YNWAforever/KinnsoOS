@@ -15,6 +15,59 @@ for(const locale of ['en','zh-HK'] as const){
     empty:zh?'暫未有已發布攻略。':'No published guides yet.',
     requests:zh?'預訂':'Requests',
   };
+  test('cold direct Connect AI waits for hydration '+locale,async({page})=>{
+    let release!:()=>void;
+    const scriptsReady=new Promise<void>(resolve=>{release=resolve;});
+    await page.route(/\/_next\/static\/.*\.js(?:\?|$)/,async route=>{
+      await scriptsReady;
+      await route.continue();
+    });
+    const example=page.getByTestId('agent-example');
+    const file=page.getByTestId('agent-file');
+    const json=page.getByTestId('agent-json');
+    const preview=page.getByTestId('agent-preview');
+    const copyUrl=page.getByRole('button',{name:zh?'複製網址':'Copy URL'});
+    const copyConfig=page.getByRole('button',{name:zh?'複製設定':'Copy configuration'});
+    try {
+      await page.goto('/'+locale+'/connect-ai',{waitUntil:'commit'});
+      await expect(example).toBeVisible({timeout:20000});
+      await expect(example).toBeDisabled();
+      await expect(file).toBeDisabled();
+      await expect(json).toBeDisabled();
+      await expect(page.getByTestId('agent-import')).toBeDisabled();
+      await expect(copyUrl).toBeDisabled();
+      await page.locator('main summary').click();
+      await expect(copyConfig).toBeDisabled();
+      await expect(page.locator('main :is(button,input,textarea,select):enabled')).toHaveCount(0);
+      await expect(page.locator('main [aria-busy="true"]')).toBeVisible();
+      await page.locator('nav a[href="/'+locale+'"]').click({trial:true});
+      await page.locator('main a[href^="/'+locale+'/sign-in"]').click({trial:true});
+      for(const kind of ['trip','guide']){
+        const link=page.locator('a[href="/skills/kinnso-'+kind+'/SKILL.md"]');
+        await expect(link).toHaveAttribute('download','kinnso-'+kind+'.md');
+        await link.click({trial:true});
+      }
+    } finally {
+      release();
+    }
+    await expect(example).toBeEnabled({timeout:20000});
+    await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+    await expect(file).toBeEnabled();
+    await expect(json).toBeEditable();
+    await expect(copyUrl).toBeEnabled();
+    await expect(copyConfig).toBeEnabled();
+    await expect(page.getByTestId('agent-import')).toBeDisabled();
+    await example.click();
+    await expect(preview).toContainText(zh?'台北夜市散步':'An evening in Taipei');
+
+    const draft={...JSON.parse(await json.inputValue()),title:'First file import'};
+    const chooser=page.waitForEvent('filechooser');
+    await file.press('Enter');
+    await (await chooser).setFiles({name:'trip.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(draft))});
+    await expect(preview).toContainText(draft.title);
+    await expect(file).toHaveValue('');
+  });
+
   test('home is a clear guest entry with no demo scaffolding '+locale,async({page})=>{
     await emptyCatalog(page);
     await page.goto('/'+locale);
