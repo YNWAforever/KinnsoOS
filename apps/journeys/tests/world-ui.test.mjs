@@ -306,3 +306,60 @@ test('archive escapes titles in links and structured data and rejects invalid fi
   assert.doesNotMatch(await html(unavailable, 'en', {city:'q90'}), /application\/ld|places\/cities|offline/);
   await assert.rejects(html(page,'fr'), /404/);
 });
+
+test('out-of-range archive pages redirect to the last matching page without losing search or city', async () => {
+  const archive = await load('../readings/page.tsx');
+  const page = archive(routes);
+  const query = {q:' Paris & food ', city:'q90', page:'999', ignored:'drop'};
+  await assert.rejects(html(page, 'en', query), {message:'/en/readings?q=Paris+%26+food&city=q90&page=2'});
+  await assert.rejects(html(page, 'en', {...query, city:'q84'}), {message:'/en/readings?q=Paris+%26+food&city=q84'});
+  await assert.rejects(html(page, 'en', {q:'', page:'999'}), {message:'/en/readings?page=2'});
+  const empty = await html(page, 'en', {...query, q:'no matches'});
+  assert.match(empty, /No articles found/);
+  assert.doesNotMatch(empty, /rel="prev"/);
+});
+
+test('archive language links restart on page one with the active filters when the other locale has fewer articles', async () => {
+  const archive = await load('../readings/page.tsx');
+  const page = archive({...routes, readings:[...readings(), ...readings('ja').slice(0, 1)]});
+  const query = {q:'Paris & food', city:'q90', page:'2'};
+  const english = await html(page, 'en', query);
+  const href = english.match(/href="(\/ja\/readings[^"]*)"/)[1].replaceAll('&amp;', '&');
+  assert.equal(href, '/ja/readings?q=Paris+%26+food&city=q90');
+  const japanese = await html(page, 'ja', Object.fromEntries(new URL(href, 'https://example.org').searchParams));
+  assert.ok(japanese.includes(readings('ja')[0].url));
+  await assert.rejects(html(page, 'ja', query), {message:href});
+});
+
+test('a missing city label leaves an explicit localized filter and a way to remove only the city', async () => {
+  const archive = await load('../readings/page.tsx');
+  const indicators = new Set();
+  for (const locale of publicLanguages) {
+    const page = archive({readings: readings(locale), activeWorldDirectory: async () => {throw Error('offline');}});
+    const markup = await html(page, locale, {q:'Paris & food', city:'q90', page:'2'});
+    assert.match(markup, /Paris &amp; food #12/);
+    assert.doesNotMatch(markup, /places\/cities|offline/);
+    const indicator = markup.match(/<span>([^<]+)<\/span><a [^>]*href="\/[^/]+\/readings\?q=Paris\+%26\+food">([^<]+)<\/a>/);
+    assert.ok(indicator, locale);
+    indicators.add(indicator[1]);
+    if (locale === 'en') {
+      assert.match(indicator[1], /city filter/i);
+      assert.match(indicator[2], /remove city filter/i);
+    }
+  }
+  assert.ok(indicators.size >= 6);
+});
+
+test('nearby suggestions keep the closest distinct titles without rescanning all names for every candidate', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  let titleReads = 0;
+  const dense = Array.from({length: 128}, (_, i) => ({
+    ...place, id: 'id' + i, slug: 'q' + (1000 + i), lat: place.lat + i * .0001,
+    get title() { titleReads++; return i === 2 ? 'Stop 1' : 'Stop ' + i; },
+  }));
+  const markup = await html(city({activeWorldDirectory: async () => dense}));
+  const nearby = markup.match(/<section[^>]*aria-labelledby="nearby-title"[^>]*>(.*?)<\/section>/s)[1];
+  assert.deepEqual([...nearby.matchAll(/href="\/en\/places\/(q\d+)"/g)].map(match => match[1]), ['q1001','q1003','q1004']);
+  // Allow multiple render passes, but catch a per-candidate linear lookup in this dense group.
+  assert.ok(titleReads < dense.length * 20, 'unexpected title accesses: ' + titleReads);
+});

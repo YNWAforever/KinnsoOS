@@ -54,8 +54,15 @@ function Nearby({places, locale}: {places: WorldPlace[]; locale: PublicLanguage}
       .map(place => ({place, metres: distance(start, place)}))
       .filter(({metres}) => metres >= 1 && metres <= 5000)
       .sort((a, b) => a.metres - b.metres);
-    const neighbors = nearest.filter(({place}, i) =>
-      nearest.findIndex(item => item.place.title === place.title) === i).slice(0, 3);
+    const seen = new Set<string>();
+    const neighbors = [];
+    for (const candidate of nearest) {
+      const title = candidate.place.title;
+      if (seen.has(title)) continue;
+      seen.add(title);
+      neighbors.push(candidate);
+      if (neighbors.length === 3) break;
+    }
     if (!neighbors.length) continue;
     return <section className={styles.nearby} aria-labelledby="nearby-title">
       <div>
