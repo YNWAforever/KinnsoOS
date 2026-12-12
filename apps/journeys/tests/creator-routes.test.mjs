@@ -85,7 +85,15 @@ function storage(t, legacy, initial = saved(routePayload())) {
    receipts.set(key,structuredClone({args,result:next}));
    return ok(next);
   }
-  if(name === 'discard_kinnso_guide_draft') return ok({discarded:true,id});
+  if(name === 'discard_kinnso_guide_draft') {
+   const prior = receipts.get(args.p_request_id);
+   if (prior) return JSON.stringify(prior.args) === JSON.stringify(args) ? ok(prior.result) : fail('idempotency_conflict');
+   if (!state.draft) return fail('guide_not_found');
+   const result = {discarded:true,id};
+   receipts.set(args.p_request_id,structuredClone({args,result}));
+   state.draft = null;
+   return ok(result);
+  }
   if(name === 'publish_kinnso_pilot_guide_draft') return state.publish(args);
   if(name === 'kinnso_guide') return ok(state.live);
   if(name === 'kinnso_creator_guide_honesty') return ok(state.honesty);
@@ -369,6 +377,21 @@ test('discard validates its revision and delegates to the never-published-only c
  assert.equal(r.status, 200);
  assert.deepEqual(calls.filter(c => c.name === 'discard_kinnso_guide_draft')[0].args, { p_guide_id: id, p_expected_revision: 2, p_request_id: id });
 });
+test('discard replays its stored receipt after a lost reply and rejects unrelated missing guides',async t=>{
+ const state=storage(t,false);
+ const attempt=(requestId,expectedRevision=1)=>discard.POST(request({requestId,expectedRevision},undefined,'POST'),context);
+ const requestId=crypto.randomUUID();
+ const first=await attempt(requestId);
+ assert.equal(first.status,200);
+ assert.equal(state.draft,null);
+ const retry=await attempt(requestId);
+ assert.equal(retry.status,200);
+ assert.deepEqual(await retry.json(),await first.json());
+ assert.equal((await attempt(requestId,2)).status,409);
+ assert.equal((await attempt(crypto.randomUUID())).status,404);
+ assert.equal(state.receipts.size,1);
+});
+
 test('discard refuses a guide with published history', async t => {
  const state=storage(t,false,saved(routePayload(),2)); state.draft.publishedVersion=1;
  const r = await discard.POST(request({ requestId: id, expectedRevision: 2 }, undefined, 'POST'), context);
