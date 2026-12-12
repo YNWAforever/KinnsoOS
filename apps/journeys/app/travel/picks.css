@@ -204,6 +204,21 @@
 }
 .picks-hero-actions a:hover { text-decoration: underline; }
 .picks-hero-actions a:focus-visible { outline-color: #fff; }
+.picks-hero-actions:has(.picks-connect-ai) { row-gap: 8px; margin-top: 14px; }
+.picks-hero-actions .picks-connect-ai {
+  background: var(--picks-orange);
+  color: #312012;
+  border-radius: 10px;
+  padding: 9px 15px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.picks-hero-actions .picks-connect-ai svg { flex: none; }
+.picks-hero-actions .picks-connect-ai:hover { background: #ffac6b; text-decoration: none; }
+.picks-hero-actions .picks-connect-ai:focus-visible { outline: 3px solid white; outline-offset: 3px; }
 .picks-photo-label {
   position: absolute;
   right: 20px;

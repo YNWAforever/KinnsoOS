@@ -7,6 +7,8 @@
     "apps/journeys/app/travel/GuideWorkspace.tsx",
     "apps/journeys/app/travel/workbench.css",
     "apps/journeys/playwright.stale-tab.config.ts",
+    "apps/journeys/public/skills/kinnso-guide/SKILL.md",
+    "apps/journeys/public/skills/kinnso-trip/SKILL.md",
     "apps/journeys/scripts/real-integration-runner.mjs",
     "apps/journeys/scripts/real-suite-source.mjs",
     "apps/journeys/scripts/source-manifest.json",
@@ -22,6 +24,7 @@
     "apps/web/tests/design.k2-tokens.test.ts",
     "apps/web/vercel.json",
     "docs/implementation/PR_INTEGRATION_SOURCE_MANIFEST.json",
+    "docs/operations/agent-ready-picks.md",
     "scripts/git_deployment_hold_test.py",
     "supabase/migrations/20261024120000_kinnso_private_trip_progress.sql",
     "vercel.json"

@@ -56,6 +56,7 @@ export function AccountCenter({actor}:{actor:Actor|null}) {
         <h2 id="account-data">{t('Privacy & data','私隱與資料')}</h2>
         <nav className="k-account-shortcuts">
           <Link href={href('account/data')}><Icon name="lock"/><span>{t('Export or delete your data','匯出或刪除你的資料')}</span><Icon name="chevron" size={14}/></Link>
+          <Link href={href('connect-ai')+'#connections'}><Icon name="spark"/><span>{t('Connected agents','已連接的 AI 助手')}</span><Icon name="chevron" size={14}/></Link>
           <Link href={href('legal/privacy')}><Icon name="info"/><span>{t('Privacy information','私隱資訊')}</span><Icon name="chevron" size={14}/></Link>
           <Link href={href('help')}><Icon name="note"/><span>{t('Help','支援')}</span><Icon name="chevron" size={14}/></Link>
         </nav>
