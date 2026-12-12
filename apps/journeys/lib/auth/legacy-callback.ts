@@ -1,15 +1,26 @@
+import {publicAccountLanguage, publicLanguage} from '../seo/public-language.ts';
 import {safeReturnPath} from './return-path.ts';
-import {legacyEntry} from '../routing/legacy-entry.ts';
 
-/** Internal handler delegation only: never emit a redirect containing provider credentials. */
-export function prepareLegacyAuthCallback(request:Request,rawLocale:string):Request|null{
- if(request.method!=='GET'||!['en','zh-hk','zh-HK'].includes(rawLocale))return null;
- const locale=rawLocale==='en'?'en':'zh-HK',url=new URL(request.url),params=url.searchParams;
- if(['code','token_hash','type','flow','next','locale'].some(key=>params.getAll(key).length>1)||(params.has('code')&&params.has('token_hash')))return null;
- const raw=params.get('next');
- const next=safeReturnPath(raw===null?`/${locale}/studio`:raw.replace(/^\/zh-hk(?=\/|$)/,'/zh-HK'),locale);
- const local=new URL(next,url.origin),entry=legacyEntry(local.pathname,'GET');
- if(entry)local.pathname=entry.pathname;
- url.pathname='/auth/callback';params.set('locale',locale);params.set('next',local.pathname+local.search+local.hash);
- return new Request(url,{method:'GET',headers:request.headers});
+export function ambiguousCallback(params: URLSearchParams): boolean {
+  return ['code','token_hash','type','flow','next','locale'].some(key => params.getAll(key).length > 1)
+    || (params.has('code') && params.has('token_hash'));
+}
+
+/** Delegate internally. The authenticated callback alone may exchange a code or verify an OTP. */
+export function prepareLegacyAuthCallback(request: Request, rawLocale: string): Request | null {
+  const language = publicLanguage(rawLocale);
+  if (request.method !== 'GET' || !language) return null;
+  const url = new URL(request.url);
+  const params = url.searchParams;
+  if (ambiguousCallback(params)) return null;
+  const target = new URL('/auth/callback',url.origin);
+  for (const key of ['code','token_hash','type','flow']) {
+    const value = params.get(key);
+    if (value !== null) target.searchParams.set(key,value);
+  }
+  // The email may have been opened from a different language than the destination.
+  target.searchParams.set('locale',publicAccountLanguage(language));
+  const next = params.get('next') ?? '/' + language + '/studio';
+  target.searchParams.set('next',safeReturnPath(next,language,true));
+  return new Request(target,{method:'GET',headers:request.headers});
 }

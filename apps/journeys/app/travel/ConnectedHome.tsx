@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {useApp,Icon} from './ui';
+import {PicksHero, PicksSearch} from './PicksHero';
+import {PicksGallery} from './PicksGallery';
 import {trips} from '../../lib/trips/repository';
 import type {CatalogResult} from '../../lib/catalog';
 import type {Actor} from '../../lib/auth/actor';
@@ -19,11 +21,6 @@ async function readJson(path: string) {
   } catch {
     return {status: 0, body: null};
   }
-}
-
-function GuideCover({cover,city}:{cover:string|null;city:string}) {
-  const [failed,setFailed]=useState(false);
-  return <div className="os-guide-image">{cover&&!failed?<img src={cover} alt="" width={400} height={300} loading="lazy" style={{width:'100%',height:'100%'}} onError={()=>setFailed(true)}/>:<div className="os-image-fallback">{city}</div>}</div>;
 }
 
 export function ConnectedHome({actor}:{actor:Actor|null}) {
@@ -84,36 +81,23 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
     summary.unread?{key:'inbox',count:summary.unread,label:t('Unread notifications','未讀通知'),path:'inbox',icon:'note'}:null,
   ].filter(Boolean) as Array<{key:string;count:number;label:string;path:string;icon:string}>:[];
 
-  return <div className="k-home k-home-v2">
-    <section className="k-home-hero">
-      <div className="k-home-copy">
-        <p className="k-eyebrow">{actor?t('WELCOME BACK','歡迎回來'):t('TRAVEL WITH PEOPLE WHO KNOW THE PLACE','跟著熟悉當地的人旅行')}</p>
-        <h1>{actor?t('Welcome back, '+name+'.','歡迎回來，'+name+'。'):t('Travel with someone who knows the place.','跟著熟悉當地的人旅行。')}</h1>
-        <p className="k-home-lede">{t('Browse published guides, request your dates, and keep the whole trip in one place.','瀏覽已發布攻略，向創作者申請日期，並在同一個地方整理整趟旅程。')}</p>
-        <form action={href('explore')} className="os-search k-home-search">
-          <label>{t('City, country or interest','城市、國家或興趣')}<input name="q" maxLength={120} placeholder={t('Search by city, country or interest…','搜尋城市、國家或興趣…')}/></label>
-          <button className="k-btn primary">{t('Find guides','尋找攻略')}</button>
-        </form>
-        <div className="k-home-cta-row">
-          <Link className="k-text-btn" href={href('workroom/plan')}>{t('Plan with Studio','用 Studio 規劃行程')}<Icon name="arrow" size={14}/></Link>
-          {!actor&&<>
-            <Link className="k-text-btn" href={href('for-creators')}>{t('Become a creator','成為創作者')}<Icon name="arrow" size={14}/></Link>
-            <Link className="k-text-btn" href={href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{t('Sign in to plan','登入後規劃行程')}<Icon name="arrow" size={14}/></Link>
-          </>}
-        </div>
+  return <div className="k-home k-home-v2 picks-home">
+    <PicksHero locale={locale} explore={t('Explore','探索')} title={actor
+      ? t('Welcome back, '+name+'.','歡迎回來，'+name+'。')
+      : t('Travel with someone who knows the place.','跟著熟悉當地的人旅行。')}
+      intro={t('Explore published guides, request your dates and plan your trip.','瀏覽創作者的攻略，申請預約日期，規劃你的旅程。')}>
+      <PicksSearch locale={locale} label={t('City, country or interest','城市、國家或興趣')}
+        placeholder={t('City or interest','城市、國家或興趣')}
+        submit={t('Find guides','尋找攻略')} maxLength={120}/>
+      <div className="picks-hero-actions">
+        <Link className="picks-studio" href={href('workroom/plan')}>{t('Plan with Studio','用 Studio 規劃行程')}<Icon name="arrow" size={16}/></Link>
       </div>
-      <div className="k-home-aside">
-        {latest?<Link className="k-home-continue" href={href('trips/'+latest.id)}>
-          <span className="k-home-continue-icon" aria-hidden="true"><Icon name="trip"/></span>
-          <span><small>{t('CONTINUE WHERE YOU LEFT OFF','繼續上次的旅程')}</small><strong>{latest.title}</strong></span>
-          <Icon name="arrow" size={16}/>
-        </Link>:<ol className="k-home-steps">
-          <li>{t('Find a guide that fits the place and the pace.','找一份適合當地節奏的攻略。')}</li>
-          <li>{t('Request your dates directly from the creator.','直接向創作者申請日期。')}</li>
-          <li>{t('Keep the itinerary, photos and notes together.','把行程、照片與筆記放在一起。')}</li>
-        </ol>}
-      </div>
-    </section>
+    </PicksHero>
+    {latest && <Link className="k-home-continue" href={href('trips/'+latest.id)}>
+      <span className="k-home-continue-icon" aria-hidden="true"><Icon name="trip"/></span>
+      <span><small>{t('CONTINUE WHERE YOU LEFT OFF','繼續上次的旅程')}</small><strong>{latest.title}</strong></span>
+      <Icon name="arrow" size={16}/>
+    </Link>}
 
     {actor&&<section className="k-home-attention" aria-labelledby="home-attention-title">
       <div className="k-section-title">
@@ -146,14 +130,11 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
 
     <section className="k-home-guides" aria-labelledby="home-guides-title">
       <div className="k-section-title">
-        <div><h2 id="home-guides-title">{t('Published guides','已發布攻略')}</h2></div>
+        <div><h2 id="home-guides-title">{t('Explore creator picks','探索創作者精選')}</h2></div>
         <Link className="k-text-btn" href={href('explore')}>{t('Explore all','探索全部')}<Icon name="arrow"/></Link>
       </div>
-      {catalog===null?<div className="k-card-grid home k-home-guide-skeleton" aria-hidden="true">{[0,1,2,3].map(index=><div key={index} className="k-guide-skeleton"/>)}</div>:
-        catalog.status==='ready'?catalog.items.length?<div className="k-card-grid home">{catalog.items.slice(0,4).map(guide=><article className="os-guide" key={guide.id} lang="">
-          <GuideCover cover={guide.cover} city={guide.city}/>
-          <div className="os-guide-body"><h2><Link href={href('g/'+guide.id)}>{guide.title}</Link></h2><p>{guide.summary}</p><span>{guide.creator||guide.city}</span></div>
-        </article>)}</div>:<div className="k-home-empty">
+      {catalog===null?<div className="k-home-guide-skeleton" aria-hidden="true">{[0,1,2].map(index=><div key={index} className="k-guide-skeleton"/>)}</div>:
+        catalog.status==='ready'?catalog.items.length?<PicksGallery key={locale} locale={locale} guides={catalog.items}/>:<div className="k-home-empty">
           <p>{t('No published guides yet.','暫未有已發布攻略。')}</p>
           {actor?.roles.includes('creator')?<Link className="k-btn" href={href('studio/guides/new')}>{t('Write the first guide','撰寫第一篇攻略')}</Link>:<Link className="k-btn" href={href('for-creators')}>{t('Publish a guide','發布攻略')}</Link>}
         </div>:<div className="k-home-empty">
@@ -161,6 +142,11 @@ export function ConnectedHome({actor}:{actor:Actor|null}) {
           {catalog.status==='error'&&<button className="k-btn" onClick={()=>setRetry(value=>value+1)}>{t('Retry','重試')}</button>}
         </div>}
     </section>
+
+    {!actor && <div className="picks-join">
+      <Link className="k-text-btn" href={href('for-creators')}>{t('Become a creator','成為創作者')}<Icon name="arrow" size={15}/></Link>
+      <Link className="k-text-btn" href={href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{t('Sign in to plan','登入後規劃行程')}<Icon name="arrow" size={15}/></Link>
+    </div>}
 
     <section className="k-record-banner">
       <div className="k-banner-icon"><Icon name="camera" size={36}/></div>

@@ -1,7 +1,7 @@
 /** Server-side catalog boundary. Public/published records only; never an identity adapter. */
 import { backendTarget } from './contracts/capabilities.ts';
 import { destinationAlias } from './catalog/destinations.ts';
-import { catalogFieldReadings } from './seo/catalogue-readings/server.ts';
+import { catalogFieldReadings, readingsFor, translatedFields } from './seo/catalogue-readings/server.ts';
 import { readPublicRows } from './seo/public-http.ts';
 import type { PublicLanguage } from './seo/public-language.ts';
 export type CatalogItem = {
@@ -175,6 +175,15 @@ async function localizedCatalogUrl(
   const rows = await readPublicRows(probe, key, transport);
   if (rows.length > 1) throw new Error('catalog_invalid_response');
   return rows.length ? url : null;
+}
+
+/** The initial Explore view and subsequent API reads use the same public fields and language. */
+export async function localizedCatalog(params: URLSearchParams, env: Environment, language: PublicLanguage | null): Promise<CatalogResult> {
+  const result = await queryCatalog(parseCatalogQuery(params), env, fetch, language);
+  if (!language || result.status !== 'ready') return result;
+  const readings = await readingsFor(language, result.items);
+  if (!Object.keys(readings).length) return result;
+  return {...result, items: result.items.map(item => translatedFields(item, ['title', 'summary', 'city', 'creator'], readings))};
 }
 
 export async function queryCatalog(

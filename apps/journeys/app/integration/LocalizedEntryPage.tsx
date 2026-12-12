@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import {PicksWordmark} from '../travel/PicksHero';
 import type {Metadata} from 'next';
 import type {ReactNode} from 'react';
 import {LocalizedDiscovery, localizedDiscoveryDescription, localizedDiscoveryTitle} from '../../lib/seo/LocalizedDiscovery';
@@ -16,7 +17,13 @@ type Navigation = {
   agent: string; about: string; contact: string; 'for-creators': string; 'for-business': string; 'legal/creator-terms': string;
 };
 
-const navigation: Record<AdditionalPublicLanguage, Navigation> = {
+const navigation: Record<PublicLanguage, Navigation> = {
+  en: {skip: 'Skip to content', home: 'Home', navigation: 'Main navigation', explore: 'Explore', creators: 'Creators',
+    merchants: 'Merchants', agent: 'Travel agent', about: 'About', contact: 'Contact',
+    'for-creators': 'For creators', 'for-business': 'For business', 'legal/creator-terms': 'Creator terms'},
+  'zh-HK': {skip: '跳至內容', home: '主頁', navigation: '主導航', explore: '探索路線', creators: '創作者',
+    merchants: '合作商戶', agent: '旅遊助手', about: '關於我們', contact: '聯絡我們',
+    'for-creators': '創作者合作', 'for-business': '商戶合作', 'legal/creator-terms': '創作者條款'},
   ja: {skip: '本文へ移動', home: 'ホーム', navigation: 'メインナビゲーション', explore: 'ガイドを探す', creators: 'クリエイター',
     merchants: '加盟店', agent: '旅行エージェント', about: 'KINNSOについて', contact: 'お問い合わせ',
     'for-creators': 'クリエイターの方へ', 'for-business': '事業者の方へ', 'legal/creator-terms': 'クリエイター規約'},
@@ -58,23 +65,32 @@ export function LocalizedEntryContent({locale, path, query, embedded = false}: {
 export function LocalizedEntryPage({locale, path, query}: {
   locale: AdditionalPublicLanguage; path: LocalizedEntryPath; query: PublicEntryQuery;
 }) {
+  return <PublicEntryFrame locale={locale} path={path} query={query}>
+    <LocalizedEntryContent locale={locale} path={path} query={query}/>
+  </PublicEntryFrame>;
+}
+
+export function PublicEntryFrame({locale, path, query, children}: {
+  locale: PublicLanguage; path?: LocalizedEntryPath; query?: PublicEntryQuery; children: ReactNode;
+}) {
   const labels = navigation[locale];
+  const Container = path === undefined ? 'div' : 'main';
   const navLink = (route: Exclude<LocalizedEntryPath, ''>): ReactNode => (
     <Link key={route} href={localizedEntryHref(locale, route)} aria-current={route === path ? 'page' : undefined}>{labels[route]}</Link>
   );
   return <div className="k-app public-entry-site">
     <a className="k-skip" href="#k-main">{labels.skip}</a>
     <header className="public-entry-header">
-      <Link className="k-logo" href={'/' + locale} aria-label={'KINNSO · ' + labels.home}>kinnso<span aria-hidden="true">✳</span></Link>
+      <Link className="k-logo" href={'/' + locale} aria-label={'KINNSO · ' + labels.home}><PicksWordmark/></Link>
       <nav aria-label={labels.navigation}>{navLink('explore')}{navLink('creators')}{navLink('merchants')}{navLink('agent')}</nav>
     </header>
-    <main id="k-main" className="k-main" tabIndex={-1}>
-      <LocalizedEntryContent locale={locale} path={path} query={query}/>
-    </main>
+    <Container id="k-main" className={path === undefined ? 'k-main picks-reading' : 'k-main'} tabIndex={-1}>
+      {children}
+    </Container>
     <footer className="k-footer public-entry-footer">
       <span>© Kinnso 2026</span>
       <div>{navLink('about')}{navLink('contact')}{navLink('for-creators')}{navLink('for-business')}{navLink('legal/creator-terms')}</div>
-      <PublicEntryLanguages locale={locale} path={path} suffix={publicFilterSuffix(path, query)}/>
+      {path !== undefined && <PublicEntryLanguages locale={locale} path={path} suffix={publicFilterSuffix(path, query ?? {})}/>}
     </footer>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { canDiscard } from '../../guide-storage';
 import { apiContext, backendFailure, boundedBody, failure, reply } from '../../../../../../lib/api/server';
 import { object, uuid } from '../../../../../../lib/api/validation';
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -12,6 +13,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   expectedRevision = Number(body.expectedRevision);
  } catch { return failure('INVALID', 400); }
  try {
+  if (!ctx.actor.roles.includes('creator')) return failure('FORBIDDEN', 403);
+  const read = await ctx.client.rpc('get_kinnso_guide_draft', { p_draft_id: id });
+  // A completed discard removes the draft. Only the actor-scoped command
+  // can tell a retry with a stored receipt from a genuinely missing guide.
+  if (read.error) {
+    if (read.error.message !== 'guide_not_found') return backendFailure(read.error);
+  } else if (read.data?.id !== id || read.data.revision !== expectedRevision ||
+      !await canDiscard(ctx.client, ctx.actor.id, read.data)) return failure('CONFLICT', 409);
   const result = await ctx.client.rpc('discard_kinnso_guide_draft', { p_guide_id: id, p_expected_revision: expectedRevision, p_request_id: requestId });
   if (result.error) {
    switch (result.error.message) {

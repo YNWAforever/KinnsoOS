@@ -54,12 +54,15 @@ for(const locale of ['en','zh-HK']){
  const label=(en:string,zh:string)=>locale==='en'?en:zh;
  const walkDestination={slug:label('taipei','hong-kong'),name:label('Taipei','香港')};
  async function fixture(page:import('@playwright/test').Page,save?:(body:any)=>Promise<any>,historyFixture=false,isNew=false,prehydration=false){
-  let draft={id,revision:1,publishedVersion:0,sourceChanged:false,status:'draft',payload:{title:'Saved authored title',city:'Kyoto',summary:'Authored summary',content:{days:[]}}};
+  let draft={id,revision:1,walkSupport:'available',publishedVersion:0,sourceChanged:false,status:'draft',payload:{title:'Saved authored title',city:'Kyoto',summary:'Authored summary',content:{days:[]}}};
   const commands:any[]=[];
   await page.route('**/*',async route=>{
    if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:'<div id="root"></div><script>window.nativeHistory={push:history.pushState.bind(history),replace:history.replaceState.bind(history)};if(location.hash==="#prehydration"){history.replaceState(null,"","/'+locale+'/studio/guides");history.pushState(null,"","/'+locale+'/studio/guides/'+id+'/edit");}</script><script src="/fixture.js"></script>'});
    const {pathname}=new URL(route.request().url());
    if(pathname==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:bundle});
+   if(pathname==='/api/creator/guides'&&new URL(route.request().url()).searchParams.get('capabilities')==='walk'){
+    return route.fulfill({json:{ok:true,data:{walkSupport:'available'}}});
+   }
    if(pathname==='/api/creator/destinations'&&route.request().method()==='GET'){
     return route.fulfill({json:{ok:true,data:{destinations:[walkDestination]}}});
    }

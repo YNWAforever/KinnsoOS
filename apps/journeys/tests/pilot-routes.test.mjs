@@ -701,7 +701,18 @@ test('publish trusts the atomic RPC for review and emits only confirmed pilot pu
   await expectFailure(await post(2), 409, 'CONFLICT');
   assert.deepEqual(state.events, []);
   state.error = null;
-  const ordinary = {draft: {revision: 1}, snapshot: {version: 1}};
+  const payload = {title:'Local guide',city:'HK',summary:'A walk',content:{days:[{offset:0,title:'Day',stops:[{title:'Pier',description:'North'}]}]}};
+  const ordinary = {draft: {id:otherId,revision:2,publishedVersion:1,status:'published',payload,
+    title:payload.title,city:payload.city,summary:payload.summary}, snapshot: {
+    kind:'itinerary',id:otherId,creator:{id:actorId},title:payload.title,version:1,days:payload.content.days}};
+  const rpc=state.client.rpc;
+  const reads=[];
+  state.client.rpc = async (name,args) => {
+    const results={get_kinnso_guide_draft:ordinary.draft,kinnso_guide:ordinary.snapshot,
+      kinnso_creator_guide_honesty:{id:otherId,status:'attested',attestedAt:'2026-11-03T01:00:00Z',published:true,draftRevision:2,latestAttestedVersion:1}};
+    if(!(name in results)) return rpc(name,args);
+    reads.push(name);return {data:results[name],error:null};
+  };
   state.mutation = ordinary;
   assert.deepEqual(await (await post(1)).json(), {ok: true, data: ordinary});
   assert.deepEqual(state.events, []);
@@ -716,6 +727,7 @@ test('publish trusts the atomic RPC for review and emits only confirmed pilot pu
   state.throws = true;
   await expectFailure(await post(1), 503, 'UNAVAILABLE');
   assert.equal(state.events.length, 1);
+  assert.deepEqual(reads,['get_kinnso_guide_draft','kinnso_guide','kinnso_creator_guide_honesty','get_kinnso_guide_draft']);
   assert.ok(state.calls.every(call => call.name === 'publish_kinnso_pilot_guide_draft'));
 });
 

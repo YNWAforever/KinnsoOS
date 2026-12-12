@@ -20,7 +20,8 @@
       "codex/aud-09-10-lint-deps": false,
       "codex/homepage-trip-planning-20261104": false,
       "codex/single-site-integration-20261212": false,
-      "codex/localized-legacy-pages": false
+      "codex/localized-legacy-pages": false,
+      "codex/picks-and-retirement-readiness": false
     }
   },
   "crons": [

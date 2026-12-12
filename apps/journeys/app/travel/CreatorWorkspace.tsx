@@ -11,8 +11,8 @@ import {checkIdentity,identityMessage,normalizeHandle} from '../../lib/creators/
 import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from './ui';
 import {WalkScouting} from './WalkScouting';
-import {alignFieldDirections, completeDirections} from '../../lib/walks/field-directions';
-import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DestinationOption, type DraftPayload, type GuideDraft, type Profile } from '../../lib/creators/contracts';
+import {completeDirections} from '../../lib/walks/field-directions';
+import { creators, emptyDraft, emptyProfile, type CreatorProgress, type DestinationOption, type DraftPayload, type GuideDraft, type Profile, type WalkSupport } from '../../lib/creators/contracts';
 import { PLATFORMS } from '../../lib/creators/handles';
 import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import {CreatorAvatar} from './CreatorAvatar';
@@ -22,7 +22,8 @@ import {CreatorPerformance} from './CreatorPerformance';
 import {CreatorBookingInbox} from './CreatorBookingInbox';
 import {WorkspaceServiceState} from './WorkspaceServiceState';
 import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
-import {publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved} from '../../lib/creators/editor-operations';
+import {publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved,
+ forgetGuide, readGuideRecovery, rememberGuide, sameAuthoredDraft, withoutEditorIds, type GuideRecovery} from '../../lib/creators/editor-operations';
 
 export function CreatorWorkspace({ path, actorId, enabled }: { path: string; actorId: string | null; enabled: boolean }) {
  const { t, href, locale } = useApp();
@@ -54,7 +55,7 @@ export function CreatorWorkspace({ path, actorId, enabled }: { path: string; act
  const editor = path === 'studio/guides/new' || path === 'studio/adventures/new' || path.endsWith('/edit');
  const unpublished = progress.profilePublished === false;
  const showConfirm = unpublished && confirmOpen;
-  return editor ? <CreatorEditor key={path} path={path} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
+  return editor ? <CreatorEditor key={actorId+':'+path} path={path} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
 }
 
 function CreatorOnboarding({ actorId, progress, onDone, open = true }: { actorId: string; progress: CreatorProgress; onDone: (published: boolean, identity: { displayName: string; handle: string }, savedProfile: Profile) => void; open?: boolean }) {
@@ -163,7 +164,7 @@ function CreatorGuides({ hidden = false, profilePublished, avatarUrl, displayNam
   {!loaded && !message && <p role="status">{t('Loading guides…', '正在載入攻略…')}</p>}{loaded && !items.length && <p>{t('Start with your first authored route.', '由你的第一份創作路線開始。')}</p>}
   <div className="k-card-grid">{items.map(d => {
    const state = d.status === 'published'
-    ? d.hasNewerDraftEdits ? t(`Published version ${d.publishedVersion} · newer draft edits`, `已發布第 ${d.publishedVersion} 版 · 有較新草稿修改`) : t(`Published version ${d.publishedVersion}`, `已發布第 ${d.publishedVersion} 版`)
+    ? d.publishedVersion === 0 ? t('Published summary', '已發布摘要') : d.hasNewerDraftEdits ? t(`Published version ${d.publishedVersion} · newer draft edits`, `已發布第 ${d.publishedVersion} 版 · 有較新草稿修改`) : t(`Published version ${d.publishedVersion}`, `已發布第 ${d.publishedVersion} 版`)
     : d.publishedVersion > 0 ? t(`Unpublished · version ${d.publishedVersion} history`, `已下架 · 第 ${d.publishedVersion} 版紀錄`) : t('Private draft', '私人草稿');
    const updated = d.updatedAt && Number.isFinite(Date.parse(d.updatedAt))
     ? new Intl.DateTimeFormat(locale === 'zh-HK' ? 'zh-HK' : 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d.updatedAt)) : '';
@@ -215,6 +216,14 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  const [actionError, setActionError] = useState<{ action: 'save' | 'publish' | 'withdraw' | 'unpublish' | 'discard'; message: string } | null>(null);
  const [saveRejected,setSaveRejected]=useState(false);
  const [destinations,setDestinations]=useState<DestinationOption[]>([]);
+ const [walkSupport,setWalkSupport]=useState<WalkSupport|null>(null);
+ const [discardAllowed,setDiscardAllowed]=useState(false);
+ const [localCopy,setLocalCopy]=useState<GuideRecovery|null>(null);
+ const recoveryTarget = isNew ? 'new' : path.split('/')[2];
+ function clearLocalCopy() {
+  if (!actorId) return;
+  try { forgetGuide(window.sessionStorage, actorId, recoveryTarget); } catch { /* Storage can be disabled. */ }
+ }
  const [studio,setStudio]=useState<StudioGuideBinding|null>(null),[confirmation,setConfirmation]=useState<{action:'save'|'publish'|'unpublish'|'discard';payload:string}|null>(null),[confirmed,setConfirmed]=useState(false),[recovering,setRecovering]=useState(false);
  const saved = useRef(JSON.stringify(editor.payload)), head = useRef(0), busyRef = useRef(false), lifetime = useRef(0);
  const intent = useRef<EditorIntent | null>(null);
@@ -228,13 +237,16 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  }, []);
  function accept(d: GuideDraft, replace = true, unchangedDestination?: string) {
   setStudio(d.studio ?? null);
+  if (d.walkSupport) setWalkSupport(d.walkSupport);
+  setDiscardAllowed(d.canDiscard === true && d.status === 'draft' && d.publishedVersion === 0);
   // Reads and saves return the walk intent beside the authored content. Publishing
   // and unpublishing do not change it or include it in their draft receipts.
   const destinationSlug = d.destinationSlug === undefined
    ? d.payload.destinationSlug ?? unchangedDestination
    : d.destinationSlug;
   const payload = identifyDraftStops({
-   ...d.payload, destinationSlug: destinationSlug ?? undefined, content: d.payload.content ?? emptyDraft().content,
+   ...d.payload, title: d.payload.title ?? d.title, city: d.payload.city ?? d.city, summary: d.payload.summary ?? d.summary,
+   destinationSlug: destinationSlug ?? undefined, content: d.payload.content ?? emptyDraft().content,
   }, d.walkStopIds);
   saved.current = JSON.stringify(payload);
   head.current = d.revision;
@@ -259,20 +271,99 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   return latest;
  }
  useEffect(() => {
-  if (isNew) { setId(crypto.randomUUID()); return; }
-  let active = true; creators.get(path.split('/')[2]).then(r => { if (!active) return; if (r.ok) accept(r.data); else setMessage(r.code === 'NOT_FOUND' ? t('Guide not found.', '找不到攻略。') : t('Could not load the draft. Refresh to retry.', '未能載入草稿，請重新整理。')); });
+  let active = true;
+  let copy: GuideRecovery | null = null;
+  try { if (actorId) copy = readGuideRecovery(window.sessionStorage, actorId, recoveryTarget); } catch { /* Private mode. */ }
+  const guideId = isNew ? copy?.guideId ?? crypto.randomUUID() : recoveryTarget;
+  setId(guideId);
+  if (isNew && !copy) {
+   const probe = creators.walkSupport?.(actorId ?? undefined);
+   if (probe) void probe.then(r => { if (active) setWalkSupport(previous => previous ?? (r.ok ? r.data.walkSupport : 'unavailable')); });
+   return () => { active = false; };
+  }
+  setLoaded(false);
+  void creators.get(guideId, actorId ?? undefined).then(r => {
+   if (!active) return;
+   if (r.ok) {
+    accept(r.data);
+    if (copy && !r.data.studio && !sameAuthoredDraft(copy.payload, r.data)) setLocalCopy(copy);
+    else if (copy) {
+     clearLocalCopy();
+     if (isNew && r.data.revision > 0)
+      window.history.replaceState(window.history.state, '', href('studio/guides/' + guideId + '/edit'));
+    }
+   } else if (copy && isNew && copy.revision === 0 && r.code === 'NOT_FOUND') {
+    // A first save can be interrupted before a server row exists.
+    setLocalCopy(copy);
+    setLoaded(true);
+    void creators.walkSupport?.(actorId ?? undefined).then(result => {
+     if (active) setWalkSupport(result.ok ? result.data.walkSupport : 'unavailable');
+    });
+   } else {
+    setMessage(r.code === 'NOT_FOUND' ? t('Guide not found.', '找不到攻略。') : t('Could not load the draft. Refresh to retry.', '未能載入草稿，請重新整理。'));
+   }
+  });
   return () => { active = false; };
- }, [path, isNew]);
+ }, [path, isNew, actorId]);
+ // Only preserve an unsynced manual form on a page exit or account change.
+ // Choosing "Discard unsaved edits" in the in-app leave guard never creates a copy.
+ useEffect(() => {
+  if (!actorId || !id || !loaded || studio || discarded || localCopy) return;
+  function preserve() {
+   const payload = currentEditor.current.payload;
+   const command = intent.current;
+   if (JSON.stringify(payload) === saved.current && command?.action !== 'save') return;
+   const target = isNew && window.location?.pathname?.endsWith('/edit') ? id! : recoveryTarget;
+   try {
+    rememberGuide(window.sessionStorage, actorId!, target, {
+     guideId: id!, revision: head.current, payload,
+     ...(command?.action === 'save' ? {pendingSave: {requestId: command.requestId, payload: command.payload}} : {}),
+    });
+   } catch { /* The unload warning still protects a browser with storage disabled. */ }
+  }
+  const unsubscribe = subscribeAccountInvalidation?.(next => { if (next !== actorId) preserve(); });
+  window.addEventListener('pagehide', preserve);
+  return () => { unsubscribe?.(); window.removeEventListener('pagehide', preserve); };
+ }, [actorId, id, loaded, studio, discarded, localCopy, isNew, recoveryTarget]);
+ function resolveLocalCopy(restore: boolean) {
+  if (!localCopy) return;
+  if (restore) {
+   const next = editorState(localCopy.payload, () => crypto.randomUUID());
+   currentEditor.current = next;
+   editRevision.current++;
+   setEditor(next);
+   setSaveRejected(true);
+   if (localCopy.revision !== head.current) {
+    setConflict(true);
+   } else if (localCopy.pendingSave) {
+    const { requestId, payload } = localCopy.pendingSave;
+    const latest = JSON.stringify(payload) === JSON.stringify(localCopy.payload);
+    intent.current = {action:'save',requestId,preparationId:crypto.randomUUID(),revision:head.current,payload,
+     editRevision: latest ? editRevision.current : editRevision.current - 1};
+    setPending(true);
+   }
+   setMessage(t('Local edits restored. Review before saving.', '已恢復本機修改，請核對後再保存。'));
+  } else if (isNew && head.current === 0) {
+   setId(crypto.randomUUID());
+  } else if (isNew) {
+   canonicalizeSavedGuide();
+  }
+  clearLocalCopy();
+  setLocalCopy(null);
+ }
   useEffect(() => {
-   // Destination options are an enhancement; a stubbed or older client contract must not break the editor.
+   if (walkSupport !== 'available') return;
+   // Loading the options must never clear an existing selection.
    let active = true;
    const loading = creators.destinations?.();
    if (loading) void loading.then(r => { if (active && r.ok) setDestinations(r.data.destinations); }).catch(() => {});
    return () => { active = false; };
-  }, []);
+  }, [walkSupport]);
   useEffect(()=>{if(!studio||!actorId||!id)return;let active=true;void import('../../lib/studio/guide-editor').then(module=>{if(active&&module.pendingStudioGuide(actorId,id)){setRecovering(true);setPending(true);setMessage(t('An earlier action needs an outcome check.','上次操作需要核對結果。'));}});return()=>{active=false;};},[studio?.artifactId,actorId,id]);
   async function run(action: EditorAction, reviewedCurrentVersion = false, studioConfirmed=false):Promise<boolean> {
-   if (!id || busyRef.current || (conflict && !reviewedCurrentVersion)) return false;
+   if (!id || localCopy || busyRef.current || (conflict && !reviewedCurrentVersion)) return false;
+   if (action === 'discard' && (!discardAllowed || guideStatus !== 'draft' || version !== 0 || head.current < 1)) return false;
+   const retry = intent.current !== null;
    if(studio&&(action==='save'||action==='publish')&&(!actorId||(!intent.current&&!studioConfirmed)))return false;
    const command = intent.current ?? { action, requestId: crypto.randomUUID(), preparationId:crypto.randomUUID(), revision: head.current, payload:JSON.parse(JSON.stringify(currentEditor.current.payload)) as DraftPayload,editRevision:editRevision.current };
    const startedLifetime = lifetime.current;
@@ -281,31 +372,55 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    // Studio compares the handoff payload exactly and retains its preparation on retry.
    const studioCommand = studio && actorId && (command.action === 'save' || command.action === 'publish')
      ? command as StudioGuideIntent : null;
-   if (studioCommand) delete studioCommand.payload.destinationSlug;
+   if (studioCommand) {
+    delete studioCommand.payload.destinationSlug;
+    // Studio authenticates the entire preparation before the SQL validator runs.
+    if (walkSupport === 'legacy') studioCommand.payload = withoutEditorIds(studioCommand.payload);
+   }
    let r;
    if (studioCommand && actorId) {
      r = await import('../../lib/studio/guide-editor')
        .then(module => module.runStudioGuideAction(actorId, id, studioCommand))
        .catch(() => ({ok:false as const, code:'UNAVAILABLE' as const, retryable:true}));
    } else if (command.action === 'save') {
-     r = await creators.save(id, command.revision, command.requestId, command.payload);
+     r = await creators.save(id, command.revision, command.requestId, command.payload, actorId ?? undefined);
    } else if (command.action === 'publish') {
-     r = await creators.publish(id, command.revision, command.requestId);
+     r = await creators.publish(id, command.revision, command.requestId, actorId ?? undefined, version);
    } else if (command.action === 'unpublish') {
-     r = await creators.unpublish(id, command.revision, command.requestId);
+     r = await creators.unpublish(id, command.revision, command.requestId, actorId ?? undefined);
    } else if (command.action === 'discard') {
-     r = await creators.discard(id, command.revision, command.requestId);
+     r = await creators.discard(id, command.revision, command.requestId, actorId ?? undefined);
    } else {
-     r = await creators.withdraw(id);
+     r = await creators.withdraw(id, actorId ?? undefined);
    }
    if (lifetime.current !== startedLifetime) return false;
   busyRef.current = false; setBusy(false);
   if (!r.ok) {
     if(studio&&['AUTH_REQUIRED','FORBIDDEN','RESTRICTED'].includes(r.code)){setLoaded(false);const blank=editorState(emptyDraft(),()=>crypto.randomUUID());currentEditor.current=blank;setEditor(blank);setPreview(false);setConfirmation(null);setUndo(null);setMessage(t('Account or source access changed. Reload and select permitted sources.','帳戶或來源權限已改變，請重新載入並選擇有權使用的資料。'));intent.current=null;setPending(false);return false;}
+   if (!studio && r.code === 'CONFLICT' && 'requestId' in r && r.requestId === command.requestId) {
+    const details = r as { verifiedPublication?: {draft: GuideDraft}; savedDraft?: GuideDraft };
+    const visible = details.verifiedPublication?.draft;
+    if (command.action === 'publish' && retry && visible?.id === id && visible.status === 'published' &&
+        visible.revision === command.revision + 1 && visible.publishedVersion === version + 1 &&
+        sameAuthoredDraft(command.payload, visible, true)) {
+     intent.current = null; setPending(false); setConfirmation(null); setConfirmed(false); setActionError(null);
+     acceptAck(visible, command.editRevision, command.payload.destinationSlug);
+     setMessage(t('The reviewed version is published. The original request could not be confirmed.', '已核對這個版本已發布，原來的請求未能確認。'));
+     return false;
+    }
+    const committed = details.savedDraft;
+    if (command.action === 'save' && committed?.id === id && committed.revision === command.revision + 1 &&
+        sameAuthoredDraft(command.payload, committed, true)) {
+     intent.current = null; setPending(false); setSaveRejected(true); accept(committed, false);
+     setMessage('');
+     setActionError({action:'save',message:t('The guide was saved, but the destination was not confirmed. Review your selection and save again.', '攻略已保存，但目的地尚未確認。請核對選擇並再次保存。')});
+     return false;
+    }
+   }
    setPending(r.retryable); setConflict(r.code === 'CONFLICT'); if (!r.retryable) intent.current = null;
    if(command.action==='save'&&!r.retryable)setSaveRejected(true);
    setMessage('');
-   setActionError({ action: command.action, message: r.code === 'PILOT_REVIEW_REQUIRED' ? t('This draft needs pilot review before publication. Your draft is kept.', '這份草稿須通過試點審核才能發布，草稿已保留。') : r.code === 'ATTESTATION_REQUIRED' ? t('Record a rights attestation for this saved draft before publishing.', '發布前請為此已保存草稿記錄作者權利聲明。') : r.code === 'SOURCE_REQUIRED' ? t('Licensed content needs at least one source before publishing.', '授權內容發布前須至少有一個來源。') : r.code === 'CONFLICT' ? command.action==='discard' ? t('This draft cannot be discarded because it has published history or is in use.', '此草稿已有發布紀錄或正被使用，未能刪除。') : t('Another version was saved. Review the saved draft before retrying.', '已有另一版本保存，請核對已保存草稿後再試。') : r.code === 'INVALID' ? command.action==='publish'?t('Complete the authored route before publication. Your input is kept.', '發布前請完成創作路線，輸入已保留。'):t('The draft was not saved. Check the supported fields or retry; keep this tab open.','草稿未能保存，請檢查支援欄位或重試，並保持此頁開啟。') : t('The action was not confirmed. Your input is kept; retry the same action.', '操作尚未確認，輸入已保留，請重試同一操作。') }); return false;
+   setActionError({ action: command.action, message: 'reason' in r && r.reason === 'walk_unsupported' ? t('This editor cannot save walk destinations or field directions here. Your input is kept.', '此處未能保存步行目的地或實地指引，已保留輸入。') : r.code === 'PILOT_REVIEW_REQUIRED' ? t('This draft needs pilot review before publication. Your draft is kept.', '這份草稿須通過試點審核才能發布，草稿已保留。') : r.code === 'ATTESTATION_REQUIRED' ? t('Record a rights attestation for this saved draft before publishing.', '發布前請為此已保存草稿記錄作者權利聲明。') : r.code === 'SOURCE_REQUIRED' ? t('Licensed content needs at least one source before publishing.', '授權內容發布前須至少有一個來源。') : r.code === 'CONFLICT' ? command.action==='discard' ? t('This draft cannot be discarded because it has published history or is in use.', '此草稿已有發布紀錄或正被使用，未能刪除。') : t('Another version was saved. Review the saved draft before retrying.', '已有另一版本保存，請核對已保存草稿後再試。') : r.code === 'INVALID' ? command.action==='publish'?t('Complete the authored route before publication. Your input is kept.', '發布前請完成創作路線，輸入已保留。'):t('The draft was not saved. Check the supported fields or retry; keep this tab open.','草稿未能保存，請檢查支援欄位或重試，並保持此頁開啟。') : t('The action was not confirmed. Your input is kept; retry the same action.', '操作尚未確認，輸入已保留，請重試同一操作。') }); return false;
   }
   intent.current = null; setPending(false);setConfirmation(null);setConfirmed(false);
   setActionError(previous => previous?.action === command.action ? null : previous);
@@ -348,13 +463,14 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  const status = busy ? intent.current?.action === 'publish' ? t('Publishing version…', '正在發布版本…') : intent.current?.action === 'unpublish' ? t('Unpublishing guide…', '正在下架攻略…') : intent.current?.action === 'discard' ? t('Discarding draft…', '正在刪除草稿…') : intent.current?.action === 'withdraw' ? t('Withdrawing adoption…', '正在撤回套用…') : t('Saving draft…', '正在保存草稿…')
   : message || (dirty ? t('Draft changes pending.', '草稿修改待保存。') : revision > 0 ? t('Draft saved.', '草稿已保存。') : t('Draft not saved yet.', '草稿尚未保存。'));
  function transform(update:(previous:EditorState)=>EditorState,removedKey?:string){if(pending||conflict)return;setConfirmation(null);setConfirmed(false);const previous=currentEditor.current;const next=update(previous);if(next===previous)return;
-  for (const day of next.payload.content.days) {
-    if (!day.fieldDirections) continue;
-    const aligned=next.payload.content.days.length === 1 ? alignFieldDirections(day.stops,day.fieldDirections) : undefined;
-    if (!aligned || JSON.stringify(aligned)!==JSON.stringify(day.fieldDirections)) {
-      next.payload={...next.payload,content:{...next.payload.content,days:next.payload.content.days.map(d=>d===day?{...d,fieldDirections:aligned}:d)}};
-    }
-  }setUndo(removedKey?{editor:previous,focusKey:removedKey}:null);setSaveRejected(false);editRevision.current++;currentEditor.current=next;setEditor(next);setMessage('');}
+  // A structural edit would invalidate leg endpoints. Require the author to
+  // remove the directions explicitly instead of silently deleting observations.
+  if (previous.payload.content.days.some(day => day.fieldDirections) &&
+      JSON.stringify(previous.keys) !== JSON.stringify(next.keys)) {
+   setMessage(t('Remove field directions before changing the stops or days.', '請先移除實地步行指引，再更改站點或日期。'));
+   return;
+  }
+  setUndo(removedKey?{editor:previous,focusKey:removedKey}:null);setSaveRejected(false);editRevision.current++;currentEditor.current=next;setEditor(next);setMessage('');}
  function edit(update: (previous: DraftPayload) => DraftPayload) {transform(previous=>({...previous,payload:update(previous.payload)}));}
  function focusAfterEdit(selector:string){
   const origin=document.activeElement,startedLifetime=lifetime.current;
@@ -382,20 +498,33 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  function reorderStop(day:number,from:number,to:number){const key=currentEditor.current.keys[day].stops[from];transform(e=>({payload:{...e.payload,content:moveStop(e.payload.content,day,from,to)},keys:e.keys.map((k,i)=>i===day?{...k,stops:moved(k.stops,from,to)}:k)}));focusItem(key);}
  useEffect(() => { if (studio || !loaded || !id || !dirty || busy || pending || conflict || saveRejected) return; const timer = setTimeout(() => { void run('save'); }, 900); return () => clearTimeout(timer); }, [payload, loaded, id, busy, pending, conflict, saveRejected, studio]);
  function changeStop(day: number, stop: number, patch: Partial<DraftPayload['content']['days'][number]['stops'][number]>) { edit(p => ({ ...p, content: { days: p.content.days.map((d, i) => i === day ? { ...d, stops: d.stops.map((s, j) => j === stop ? { ...s, ...patch } : s) } : d) } })); }
+ if (localCopy) return <section className="k-page os-editor" data-testid="creator-editor">
+  <h1>{t('Recover unsaved guide edits', '恢復未保存的攻略修改')}</h1>
+  <p>{t('This tab has changes that were not confirmed by the server.', '此分頁有尚未獲伺服器確認的修改。')}</p>
+  <h2>{t('Local edits', '本機修改')}</h2><p>{localCopy.payload.title}</p><p>{localCopy.payload.summary}</p>
+  {revision > 0 && <><h2>{t('Saved draft', '已保存草稿')}</h2><p>{payload.title}</p><p>{payload.summary}</p></>}
+  <div className="k-actions">
+   <button className="k-btn primary" onClick={()=>resolveLocalCopy(true)}>{t('Review local edits','核對本機修改')}</button>
+   <button className="k-btn" onClick={()=>resolveLocalCopy(false)}>{t('Discard local edits','放棄本機修改')}</button>
+  </div>
+ </section>;
  if(discarded) return <section className="k-page" data-testid="creator-editor"><h1>{t('Draft discarded', '草稿已刪除')}</h1><p>{message}</p><Link className="k-btn" href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link></section>;
  return <section className="k-page os-editor" data-testid="creator-editor"><Link href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link><h1>{t('Author your route', '創作你的路線')}</h1><p>{t('Write only itinerary content you have rights to publish. Summary text is never converted into stops.', '只填寫你有權公開的行程內容，摘要不會自動變成站點。')}</p>
   {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <>
-   {!studio && singleDay && singleDay.stops.length < 3 && <button type="button" className="k-btn" disabled={pending || conflict || busy} onClick={startWalk}>{t('Set up a three-stop walk', '建立三站步行路線')}</button>}
+   {!studio && walkSupport === 'legacy' && <p>{t('You can save guides and stops here. Walk destinations and field directions are unavailable.', '你可在此保存攻略及站點。暫未能指定步行目的地或加入實地指引。')}</p>}
+   {!studio && walkSupport === 'unavailable' && <p role="alert">{t('The walk destination could not be checked. Retry saving before leaving.', '未能核對步行目的地，離開前請重試保存。')}</p>}
+   {guideStatus === 'published' && version === 0 && <p>{t('The published summary stays visible while you edit. Save a draft before publishing a structured version or unpublishing.', '編輯時已發布的摘要仍然公開。請先保存草稿，再發布結構化版本或下架。')}</p>}
+   {!studio && walkSupport === 'available' && singleDay && singleDay.stops.length < 3 && <button type="button" className="k-btn" disabled={pending || conflict || busy} onClick={startWalk}>{t('Set up a three-stop walk', '建立三站步行路線')}</button>}
    <section className="k-card" aria-labelledby={fieldPrefix+'-readiness'}>
     <h2 id={fieldPrefix+'-readiness'}>{t('Before publishing','發布前檢查')}</h2>
     <p>{t(`${readiness.dayCount} authored days · ${readiness.stopCount} stops`,`${readiness.dayCount} 個創作日期 · ${readiness.stopCount} 個站點`)}</p>
     {readiness.issues.length?<><p>{t('Complete these fields before publishing:','發布前請完成以下欄位：')}</p><ul>{readiness.issues.map((issue,i)=><li key={i}><a href={'#'+issueField(issue)}>{issueLabel(issue)}</a></li>)}</ul></>:<p>{t('Required content is filled in. Publication will check the saved version.','必填內容已填寫；發布時會核對已保存版本。')}</p>}
-    {singleDay?.stops.length === 3 && singleDay.stops.some(stop => !stop.description.trim()) && <p>{t('Add walking directions at each stop to use this guide as a destination walk.', '要將攻略用作目的地步行路線，請為每一站填寫步行提示。')}</p>}
+    {walkSupport === 'available' && singleDay?.stops.length === 3 && singleDay.stops.some(stop => !stop.description.trim()) && <p>{t('Add walking directions at each stop to use this guide as a destination walk.', '要將攻略用作目的地步行路線，請為每一站填寫步行提示。')}</p>}
     {(dirty||revision<1)&&<p>{t('Save your latest changes before publishing.','發布前請先保存最新修改。')}</p>}
    </section>
    <fieldset disabled={pending || conflict}><legend>{t('Guide details', '攻略資料')}</legend>{(['title', 'city', 'summary'] as const).map(key => <label key={key}>{({ title: t('Guide title', '攻略名稱'), city: t('Destination', '目的地'), summary: t('Summary', '摘要') })[key]}<input id={fieldPrefix+'-'+key} value={payload[key]} maxLength={key === 'summary' ? 4000 : key === 'city' ? 120 : 200} onChange={e => edit(p => ({ ...p, [key]: e.target.value }))}/></label>)}</fieldset>
-   {!studio && <fieldset disabled={pending || conflict}><legend>{t('Destination walk', '目的地路線')}</legend><label>{t('Destination', '目的地')}<select id={fieldPrefix+'-destination'} value={payload.destinationSlug ?? ''} onChange={e => edit(p => ({ ...p, destinationSlug: e.target.value || undefined }))}><option value="">{t('Not requested yet', '暫未指定')}</option>{destinations.map(option => <option key={option.slug} value={option.slug}>{option.name}</option>)}{payload.destinationSlug && !destinations.some(option => option.slug === payload.destinationSlug) && <option value={payload.destinationSlug}>{payload.destinationSlug}</option>}</select></label><p>{t('Operations reviews this destination before the route becomes public.', '營運核對目的地後，這條路線才會公開。')}</p></fieldset>}
-   {!studio && singleDay && <WalkScouting stops={singleDay.stops} field={singleDay.fieldDirections} disabled={pending || conflict} change={fieldDirections=>edit(p=>({...p,content:{days:[{...p.content.days[0],fieldDirections}]}}))}/>}
+   {!studio && (walkSupport === 'available' || payload.destinationSlug) && <fieldset disabled={pending || conflict}><legend>{t('Destination walk', '目的地路線')}</legend><label>{t('Destination', '目的地')}<select id={fieldPrefix+'-destination'} value={payload.destinationSlug ?? ''} onChange={e => edit(p => ({ ...p, destinationSlug: e.target.value || (walkSupport === 'legacy' ? undefined : '') }))}><option value="">{t('Not requested yet', '暫未指定')}</option>{destinations.map(option => <option key={option.slug} value={option.slug}>{option.name}</option>)}{payload.destinationSlug && !destinations.some(option => option.slug === payload.destinationSlug) && <option value={payload.destinationSlug}>{payload.destinationSlug}</option>}</select></label><p>{t('Operations reviews this destination before the route becomes public.', '營運核對目的地後，這條路線才會公開。')}</p></fieldset>}
+   {!studio && singleDay && (walkSupport === 'available' || singleDay.fieldDirections) && <WalkScouting stops={singleDay.stops} field={singleDay.fieldDirections} disabled={pending || conflict} change={fieldDirections=>edit(p=>({...p,content:{days:[{...p.content.days[0],fieldDirections}]}}))}/>}
     {singleDay?.fieldDirections && !completeDirections(singleDay.fieldDirections,singleDay.stops) && <p>{t('Complete the meeting point, check date and both walking legs before publishing.','發布前請填妥集合地點、核對日期及兩段步行指引。')}</p>}
     {id && (!isNew || revision > 0) && <GuidePricePanel guideId={id}/>}
    {payload.content.days.map((day, di) => <fieldset key={editor.keys[di].day} data-testid="editor-day" disabled={pending || conflict}><legend>{t(`Day ${day.offset + 1}`, `第 ${day.offset + 1} 日`)}</legend><label>{t('Day title', '日期名稱')}<input data-editor-focus={editor.keys[di].day} value={day.title} maxLength={200} onChange={e => edit(p => ({ ...p, content: { days: p.content.days.map((d, i) => i === di ? { ...d, title: e.target.value } : d) } }))}/></label>
@@ -410,13 +539,13 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    <button id={fieldPrefix+'-days'} className="k-btn" disabled={pending || conflict || payload.content.days.length >= 30 || payload.content.days.some(d=>d.offset>=364)} onClick={() => transform(e=>({payload:{...e.payload,content:{days:[...e.payload.content.days,{...emptyDraft().content.days[0],offset:Math.max(-1,...e.payload.content.days.map(d=>d.offset))+1}]}},keys:[...e.keys,{day:crypto.randomUUID(),stops:[crypto.randomUUID()]}]}))}>{t('Add day', '加入一天')}</button>
    {undo&&<><button type="button" className="k-btn" data-editor-undo disabled={pending||conflict} onClick={()=>{const restored=undo;transform(()=>restored.editor);focusItem(restored.focusKey);}}>{t('Undo last deletion','復原上次刪除')}</button><p>{t('Undo is available until the next edit.','下一次修改前可復原此刪除。')}</p></>}
    <button className="k-btn" disabled={busy || pending || conflict} onClick={() => {if(studio){setConfirmation({action:'save',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}else return run('save');}}>{t('Save draft', '保存草稿')}</button><button type="button" className="k-btn" aria-expanded={preview} aria-controls={fieldPrefix+'-preview'} onClick={() => {setPreview(!preview); if(!preview) focusAfterEdit('#'+CSS.escape(fieldPrefix+'-preview'));}}>{t('Preview', '預覽')}</button>
-   <button className="k-btn primary" disabled={busy || pending || conflict || dirty || revision < 1 || readiness.issues.length > 0 || (!!singleDay?.fieldDirections && !completeDirections(singleDay.fieldDirections,singleDay.stops))} onClick={() => {setConfirmation({action:'publish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}}>{t('Publish structured version', '發布結構化版本')}</button>{guideStatus === 'published' && <button className="k-btn" disabled={busy || pending || conflict || dirty} onClick={() => {setConfirmation({action:'unpublish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Unpublish guide', '下架攻略')}</button>}{guideStatus === 'published' && version > 0 && <button className="k-btn" disabled={busy || pending || conflict} onClick={() => run('withdraw')}>{t('Withdraw adoption', '撤回套用')}</button>}{version === 0 && revision > 0 && <button className="k-btn" disabled={busy || pending || conflict || dirty} onClick={() => {setConfirmation({action:'discard',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Discard draft', '刪除草稿')}</button>}
+   <button className="k-btn primary" disabled={busy || pending || conflict || dirty || revision < 1 || readiness.issues.length > 0 || (!!singleDay?.fieldDirections && !completeDirections(singleDay.fieldDirections,singleDay.stops))} onClick={() => {setConfirmation({action:'publish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}}>{t('Publish structured version', '發布結構化版本')}</button>{guideStatus === 'published' && <button className="k-btn" disabled={busy || pending || conflict || dirty || revision < 1} onClick={() => {setConfirmation({action:'unpublish',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Unpublish guide', '下架攻略')}</button>}{guideStatus === 'published' && version > 0 && <button className="k-btn" disabled={busy || pending || conflict} onClick={() => run('withdraw')}>{t('Withdraw adoption', '撤回套用')}</button>}{discardAllowed && guideStatus === 'draft' && version === 0 && revision > 0 && <button className="k-btn" disabled={busy || pending || conflict || dirty} onClick={() => {setConfirmation({action:'discard',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(false);}}>{t('Discard draft', '刪除草稿')}</button>}
    {profilePublished === false && <p>{t('This guide can be published, but it will not appear publicly until you publish your creator profile.','此攻略可以發布，但在你發布創作者檔案前不會公開顯示。')} <Link href={href('studio')}>{t('Publish creator profile','發布創作者檔案')}</Link></p>}
    {studio&&<p>{t('This draft pins its source brief version. Later brief edits stay separate. Every save and publication checks source permission and requires confirmation.','此草稿保留交接時的 brief 版本；後續 brief 修改會分開保存。每次保存及發布仍會核對來源權限，並由你確認。')} <Link href={href('workroom/t/'+studio.threadId)}>{t('Open source brief','開啟來源 brief')}</Link></p>}
-   {confirmation&&<section aria-label={confirmation.action==='unpublish'?t('Confirm unpublish','確認下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除草稿'):t('Confirm complete content','確認完整內容')}><h2>{confirmation.action==='unpublish'?t('Confirm unpublish','確認下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除草稿'):confirmation.action==='publish'?t('Confirm public publication','確認公開發布'):t('Confirm private draft save','確認私人草稿保存')}</h2><p>{confirmation.action==='unpublish'?t('This removes the guide from public view. Existing reader copies keep their private notes; their source is marked withdrawn. Published versions and edit history are preserved.','這會將攻略從公開視圖移除。既有旅人副本保留私人筆記，其來源會標記為已撤回；已發布版本及編輯紀錄仍然保留。'):confirmation.action==='discard'?t('This permanently deletes this never-published draft. This cannot be undone.','這會永久刪除這份從未發布的草稿，無法復原。'):t('Review the complete preview below, including destination, descriptions and times. Publication is a separate action from saving.','請核對下方完整預覽，包括目的地、描述及時間。保存後仍須另外確認發布。')}</p><label><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>{confirmation.action==='unpublish'?t('I understand this removes public access.','我明白這會移除公開存取。'):confirmation.action==='discard'?t('I understand this permanently deletes this draft.','我明白這會永久刪除此草稿。'):t('I reviewed this content and have permission to use every included item.','我已核對完整內容，並有權使用每項已包含的資料。')}</label>{confirmation.action==='publish'&&id&&<DraftAttestation key={revision} guideId={id} draftRevision={revision} onAttested={()=>{}}/>}<button className="k-btn primary" disabled={!confirmed||busy||confirmation.payload!==JSON.stringify(payload)} onClick={()=>run(confirmation.action,false,true)}>{confirmation.action==='unpublish'?t('Confirm unpublish now','確認現在下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除'):confirmation.action==='publish'?t('Confirm publication now','確認現在發布'):t('Confirm save','確認保存')}</button><button className="k-btn" onClick={()=>setConfirmation(null)}>{t('Cancel','取消')}</button></section>}
+   {confirmation&&<section aria-label={confirmation.action==='unpublish'?t('Confirm unpublish','確認下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除草稿'):t('Confirm complete content','確認完整內容')}><h2>{confirmation.action==='unpublish'?t('Confirm unpublish','確認下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除草稿'):confirmation.action==='publish'?t('Confirm public publication','確認公開發布'):t('Confirm private draft save','確認私人草稿保存')}</h2><p>{confirmation.action==='unpublish'?t('This removes the guide from public view. Existing reader copies keep their private notes; their source is marked withdrawn. Published versions and edit history are preserved.','這會將攻略從公開視圖移除。既有旅人副本保留私人筆記，其來源會標記為已撤回；已發布版本及編輯紀錄仍然保留。'):confirmation.action==='discard'?t('This permanently deletes this never-published draft. This cannot be undone.','這會永久刪除這份從未發布的草稿，無法復原。'):t('Review the complete preview below, including destination, descriptions and times. Publication is a separate action from saving.','請核對下方完整預覽，包括目的地、描述及時間。保存後仍須另外確認發布。')}</p><label><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>{confirmation.action==='unpublish'?t('I understand this removes public access.','我明白這會移除公開存取。'):confirmation.action==='discard'?t('I understand this permanently deletes this draft.','我明白這會永久刪除此草稿。'):t('I reviewed this content and have permission to use every included item.','我已核對完整內容，並有權使用每項已包含的資料。')}</label>{confirmation.action==='publish'&&id&&<DraftAttestation key={revision} guideId={id} draftRevision={revision} onAttested={()=>{}}/>}<button className="k-btn primary" disabled={!confirmed||busy||pending||(conflict&&confirmation.action!=='save')||confirmation.payload!==JSON.stringify(payload)} onClick={()=>run(confirmation.action,confirmation.action==='save'&&conflict,true)}>{confirmation.action==='unpublish'?t('Confirm unpublish now','確認現在下架'):confirmation.action==='discard'?t('Confirm discard','確認刪除'):confirmation.action==='publish'?t('Confirm publication now','確認現在發布'):t('Confirm save','確認保存')}</button><button className="k-btn" onClick={()=>setConfirmation(null)}>{t('Cancel','取消')}</button></section>}
    {recovering&&actorId&&id&&<button className="k-btn" disabled={busy} onClick={async()=>{const generation=lifetime.current,edits=editRevision.current;setBusy(true);const module=await import('../../lib/studio/guide-editor');const result=await module.recoverStudioGuide(actorId,id);if(generation!==lifetime.current)return;setBusy(false);if(result.ok){acceptAck('draft' in result.data?result.data.draft:result.data,edits);setRecovering(false);setPending(false);setMessage(t('Earlier action checked against saved content.','已按保存內容核對上次操作。'));}else{setMessage(t('Outcome could not be verified. Keep the same request; no success is claimed.','未能核實結果。保留同一請求，尚未確認成功。'));if(!result.retryable){setRecovering(false);setPending(false);setLoaded(false);setEditor(editorState(emptyDraft(),()=>crypto.randomUUID()));setPreview(false);}}}}>{t('Check earlier action','核對上次操作')}</button>}
    {pending && !recovering && <button className="k-btn primary" disabled={busy} onClick={() => run(intent.current?.action ?? 'save')}>{t('Retry same action', '重試同一操作')}</button>}
-   {conflict && <><p role="alert">{t('A newer source version or draft exists. Your input is retained. Review the published guide and reload the saved draft before continuing.', '已有較新的來源版本或草稿，輸入仍保留。請先核對已發布攻略及重新載入已保存草稿。')}</p><button className="k-btn" onClick={async () => { const r = await creators.get(id!); if (r.ok) accept(r.data); }}>{t('Reload saved draft (replace this form)', '載入已保存草稿（替換此表格）')}</button><button className="k-btn" disabled={busy} onClick={() => {if(studio){setConfirmation({action:'save',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}else void run('save', true);}}>{t('I reviewed the current version; save this draft', '我已核對目前版本，保存此草稿')}</button></>}
+   {conflict && <><p role="alert">{t('A newer source version or draft exists. Your input is retained. Review the published guide and reload the saved draft before continuing.', '已有較新的來源版本或草稿，輸入仍保留。請先核對已發布攻略及重新載入已保存草稿。')}</p><button className="k-btn" onClick={async () => { const r = await creators.get(id!,actorId ?? undefined); if (r.ok) { accept(r.data); setActionError(null); setSaveRejected(false); setMessage(''); setConfirmation(null); setConfirmed(false); } }}>{t('Reload saved draft (replace this form)', '載入已保存草稿（替換此表格）')}</button><button className="k-btn" disabled={busy} onClick={() => {if(studio){setConfirmation({action:'save',payload:JSON.stringify(payload)});setConfirmed(false);setPreview(true);}else void run('save', true);}}>{t('I reviewed the current version; save this draft', '我已核對目前版本，保存此草稿')}</button></>}
    {actionError && <p role="alert">{actionError.message}</p>}
    <p role="status">{status}</p>
    {guideStatus === 'draft' && version > 0 && <p>{t(`Unpublished · version ${version} history`, `已下架 · 第 ${version} 版紀錄`)}</p>}

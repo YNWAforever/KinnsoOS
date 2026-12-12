@@ -12,7 +12,12 @@ export function ImportPreview({actorId}:{actorId:string|null}) {
  const [readFailed,setReadFailed]=useState(false);
  const [selectedDevice,setSelectedDevice]=useState<GuestTrip|null>(null),[editing,setEditing]=useState<GuestTrip|null>(null),[reading,setReading]=useState(false);
  const [editorActor,setEditorActor]=useState<string|null>(actorId),epoch=useRef(0),currentActor=useRef(actorId);
- useLayoutEffect(()=>{epoch.current++;currentActor.current=actorId;intent.current=null;writeLock.current=false;readLock.current=false;setReading(false);setReadFailed(false);setBusy(false);setGuests([]);setCandidates([]);setOwner('');setPreview(null);setSelectedDevice(null);setMessage('');return()=>{epoch.current++}},[actorId]);
+ useLayoutEffect(()=>{
+  const invalidate=()=>{epoch.current++;currentActor.current=null;intent.current=null;};
+  invalidate();currentActor.current=actorId;writeLock.current=false;readLock.current=false;
+  setReading(false);setReadFailed(false);setBusy(false);setGuests([]);setCandidates([]);setOwner('');setPreview(null);setSelectedDevice(null);setMessage('');
+  return invalidate;
+ },[actorId]);
  const needsResume=editing!==null&&editorActor!==actorId;
  const readLock=useRef(false),blocked=busy||reading||editing!==null,selectionBlocked=blocked||!!intent.current;
  async function loadDevice(){
@@ -38,11 +43,11 @@ export function ImportPreview({actorId}:{actorId:string|null}) {
  {selectedDevice&&<button className="k-btn" disabled={selectionBlocked} onClick={()=>{setEditorActor(actorId);setEditing(selectedDevice);setMessage('')}}>{t('Edit this saved device draft','編輯此已保存的裝置草稿')}</button>}
  {preview?.ok&&<div><p>{t('Local identity','本機身份')}: {preview.localOwnerId} · {preview.payload.title}</p><p>{preview.payload.days.length} {t('days','日')} · {preview.payload.pendingPhotos.length} {t('photos pending separate upload','張照片待另行上載')}</p><p>{t('Source credits will be unverified. The signed-in server account becomes the owner.','來源標識將視為未驗證。擁有人由已登入 server 帳戶決定。')}</p>
  {actorId?<button className="k-btn primary" disabled={blocked||readFailed} onClick={async()=>{
-  if(blocked||readFailed||writeLock.current)return;
+  if(blocked||readFailed||writeLock.current||currentActor.current!==actorId)return;
   const generation=epoch.current;writeLock.current=true;setBusy(true);
   if(!intent.current)intent.current={key:JSON.stringify(preview.payload),requestId:crypto.randomUUID(),sourceId:preview.sourceId,payload:preview.payload};
   const command=intent.current;
-  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload});
+  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId);
   if(generation!==epoch.current)return;
   if(result.ok){setMessage(result.data.pendingPhotos.length?t('Trip imported; photos are still pending. Original files are kept.','行程已匯入；照片仍待處理，原檔保留。'):t('Trip imported to your account.','行程已匯入你的帳戶。'));intent.current=null;}
   else if(result.code==='INVALID'&&!result.retryable){intent.current=null;setMessage(t('Check this local trip, including its date and time zone. Import was rejected; original data is kept.','請檢查此本機行程，包括日期及時區。匯入未獲接納，原資料已保留。'));}
