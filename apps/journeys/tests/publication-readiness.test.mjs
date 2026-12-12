@@ -36,6 +36,7 @@ async function editor(payload,locale='en',profilePublished=true,guide={status:'d
   if(name==='./WorkspaceServiceState')return{WorkspaceServiceState(){throw Error('Editor must not render the entry service state');}};
   if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
   if(name==='../../lib/walks/field-directions')return fieldDirections;
+    if(name==='./WorldStopPicker')return{};
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
     if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
   if(name==='../../lib/trips/local-drafts'||name==='./CreatorCollaborationTasks')return{};

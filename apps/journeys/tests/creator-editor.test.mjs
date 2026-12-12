@@ -44,6 +44,7 @@ for(const item of ['day','stop'])for(const focusState of ['control','chosen-fiel
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
     if(name==='../../lib/walks/field-directions')return fieldDirections;
+    if(name==='./WorldStopPicker')return{};
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
     if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
@@ -80,6 +81,7 @@ for(const locale of [null,'en','zh-HK'])test(locale ? 'pilot publish preserves t
    if(name==='./CreatorCollaborationTasks')return{CreatorCollaborationTasks(){throw Error('The editor must not render the overview');}};
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};if(name==='../../lib/trips/local-drafts')return{};if(name==='../../lib/creators/editor-operations')return ops;
     if(name==='../../lib/walks/field-directions')return fieldDirections;
+    if(name==='./WorldStopPicker')return{};
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
     if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
