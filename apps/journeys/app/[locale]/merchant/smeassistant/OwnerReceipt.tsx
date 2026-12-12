@@ -71,8 +71,8 @@ export function OwnerReceipt({receipt, locale, serverNow, locked, onReview, onDi
   </article>;
 }
 
-export function DiscardReceipt({receipt, locale, onCancel, onConfirm}: {
-  receipt: SmeHandoffReceipt; locale: OwnerLocale; onCancel: () => void; onConfirm: () => void;
+export function DiscardReceipt({receipt, locale, locked, onCancel, onConfirm}: {
+  receipt: SmeHandoffReceipt; locale: OwnerLocale; locked: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   const t = translate(locale);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,14 +82,19 @@ export function DiscardReceipt({receipt, locale, onCancel, onConfirm}: {
     return () => node?.close();
   }, []);
   const cancel = () => {dialog.current?.close(); onCancel();};
-  const confirm = () => {dialog.current?.close(); onConfirm();};
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby="sme-discard-title" aria-describedby="sme-discard-description"
     onCancel={event => {event.preventDefault(); cancel();}}>
     <h2 id="sme-discard-title">{t('Discard this snapshot?', '捨棄此快照？')}</h2>
-    <p id="sme-discard-description">{receipt.snapshot.locationName} · {t('This removes it from the private inbox.', '此快照會從私人交接紀錄移除。')}</p>
+    <div id="sme-discard-description">
+      <p>{receipt.snapshot.locationName}</p>
+      <p>{t('Recipient branch', '接收分店')} · {receipt.branchName ?? t('Company only', '僅限公司')}</p>
+      <p>{t('Observed by Picks', 'Picks 接收時間')} · <LocalTime locale={locale} value={receipt.receivedAt}/></p>
+      <p>{t('This removes it from the private inbox.', '此快照會從私人交接紀錄移除。')}</p>
+    </div>
+    {locked && <p role="status">{t('Checking whether the snapshot is still in the inbox…', '正在確認快照是否仍在私人交接紀錄中…')}</p>}
     <div className={styles.actions}>
       <button type="button" onClick={cancel}>{t('Cancel', '取消')}</button>
-      <button type="button" className={styles.danger} data-testid="sme-owner-confirm-discard" onClick={confirm}>
+      <button type="button" className={styles.danger} data-testid="sme-owner-confirm-discard" disabled={locked} onClick={onConfirm}>
         {t('Discard snapshot', '捨棄快照')}
       </button>
     </div>

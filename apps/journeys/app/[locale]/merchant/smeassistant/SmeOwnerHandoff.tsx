@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {uuid} from '../../../../lib/api/validation';
 import type {
-  SmeHandoffAction, SmeHandoffCode, SmeHandoffInbox, SmeHandoffIssued, SmeHandoffReceipt,
+  SmeHandoffAction, SmeHandoffCode, SmeHandoffInbox, SmeHandoffIssued,
 } from '../../../../lib/integrations/smeassistant/handoff-types';
 import {subscribeAccountInvalidation} from '../../../../lib/trips/local-drafts';
 import {DiscardReceipt, LocalTime, OwnerReceipt, translate, type OwnerLocale} from './OwnerReceipt';
@@ -13,7 +13,8 @@ import styles from './handoff.module.css';
 export type OwnerCompany = {id: string; name: string};
 type Scope = {locale: OwnerLocale; actorId: string; merchantId: string};
 type Clock = {server: number; received: number};
-type Code = SmeHandoffIssued & {deadline: number};
+type Destination = Pick<SmeHandoffInbox, 'merchantId' | 'companyName'> & {branchId: string | null; branchName: string | null};
+type Code = SmeHandoffIssued & {deadline: number; destination: Destination};
 const minute = 60_000;
 const endpoint = '/api/merchant/smeassistant';
 
@@ -55,17 +56,34 @@ const nowOnServer = (clock: Clock | null, frame: number) => clock ? clock.server
 const codeStatus = (code: SmeHandoffCode, now: number | null) =>
   code.revokedAt ? 'revoked' : code.usedAt ? 'used' : now !== null && Date.parse(code.expiresAt) <= now ? 'expired' : 'issued';
 
+function matchesDestination(inbox: SmeHandoffInbox, issued: Code, now: number | null) {
+  const {merchantId, companyName, branchId, branchName} = issued.destination;
+  return inbox.enabled && inbox.merchantId === merchantId && inbox.companyName === companyName &&
+    (branchId === null || inbox.branches.some(branch => branch.id === branchId && branch.name === branchName)) &&
+    inbox.codes.some(code => code.id === issued.id && code.branchId === branchId && code.branchName === branchName &&
+      Date.parse(code.expiresAt) === Date.parse(issued.expiresAt) && codeStatus(code, now) === 'issued');
+}
+
+const handoffPath = (locale: OwnerLocale, company: string) =>
+  `/${locale}/merchant/smeassistant?${new URLSearchParams({company})}`;
+
 export function SmeOwnerHandoff({locale, actorId, merchantId, companies}: Scope & {companies: OwnerCompany[]}) {
   const [selected, setSelected] = useState(merchantId);
   const [denied, setDenied] = useState(false);
   const deny = useCallback(() => setDenied(true), []);
   const t = translate(locale);
-  if (denied) return <OwnerAccessMessage locale={locale} reason="changed" returnPath={`/${locale}/merchant/smeassistant`}/>;
+  if (denied) return <OwnerAccessMessage locale={locale} reason="changed" returnPath={handoffPath(locale, selected)}/>;
+
+  function selectCompany(id: string) {
+    if (id === selected || !uuid(id) || !companies.some(company => company.id === id)) return;
+    window.history.replaceState(null, '', handoffPath(locale, id));
+    setSelected(id);
+  }
 
   return <div className={styles.handoff}>
     {companies.length > 1 && <label className={styles.field}>
       {t('Your company', '你的公司')}
-      <select data-testid="sme-owner-company" value={selected} onChange={event => setSelected(event.currentTarget.value)}>
+      <select data-testid="sme-owner-company" value={selected} onChange={event => selectCompany(event.currentTarget.value)}>
         {companies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
       </select>
     </label>}
@@ -84,7 +102,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
   const [readError, setReadError] = useState(false);
   const [writeError, setWriteError] = useState(false);
   const [status, setStatus] = useState<'copied' | 'manual' | 'issued' | 'revoked' | 'reviewed' | 'discarded' | 'hidden' | null>(null);
-  const [discard, setDiscard] = useState<SmeHandoffReceipt | null>(null);
+  const [discardId, setDiscardId] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const foreground = useRef(false);
   const copyVersion = useRef(0);
@@ -93,8 +111,13 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
   const inboxTitle = useRef<HTMLHeadingElement>(null);
   const t = translate(locale);
 
-  const abort = useCallback(() => {
+  const clearPrivate = useCallback(() => {
     copyVersion.current++;
+    setData(null);
+    setCredential(null);
+    setDiscardId(null);
+  }, []);
+  const abort = useCallback(() => {
     request.current?.abort();
     request.current = null;
   }, []);
@@ -112,7 +135,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       if (!active(controller)) return null;
       const inbox = result.data;
       if ([401, 403, 404].includes(result.status) || (inbox && (inbox.actorId !== actorId || inbox.merchantId !== merchantId))) {
-        setCredential(null);
+        clearPrivate();
         onDenied();
         return null;
       }
@@ -122,23 +145,22 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       const now = performance.now();
       setFrame(now);
       setData({inbox, clock: result.clock});
-      setCredential(current => inbox.enabled && current &&
-        inbox.codes.some(code => code.id === current.id && codeStatus(code, nowOnServer(result.clock, now)) === 'issued') ? current : null);
+      const serverNow = nowOnServer(result.clock, now);
+      setCredential(current => current && matchesDestination(inbox, current, serverNow) ? current : null);
+      setDiscardId(current => inbox.receipts.some(receipt => receipt.id === current) ? current : null);
       setBranchId(previous => inbox.branches.some(branch => branch.id === previous) ? previous : '');
       setReadError(false);
       setWriteError(false);
       return {inbox, clock: result.clock};
     } catch {
       if (active(controller)) {
-        setData(null);
-        setCredential(null);
+        clearPrivate();
         setStatus(null);
-        setDiscard(null);
         setReadError(true);
       }
       return null;
     }
-  }, [active, actorId, merchantId, onDenied]);
+  }, [active, actorId, clearPrivate, merchantId, onDenied]);
 
   const load = useCallback(async (clear = true) => {
     const controller = begin();
@@ -147,7 +169,6 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
     if (clear) {
       copyVersion.current++;
       setCredential(null);
-      setDiscard(null);
       setStatus(null);
       setConsent(null);
     }
@@ -162,9 +183,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
     function hide() {
       foreground.current = false;
       abort();
-      setCredential(null);
-      setData(null);
-      setDiscard(null);
+      clearPrivate();
       setStatus(null);
       setConsent(null);
       setReading(false);
@@ -203,7 +222,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       window.clearInterval(refresh);
       window.clearInterval(tick);
     };
-  }, [abort, actorId, load, onDenied]);
+  }, [abort, actorId, clearPrivate, load, onDenied]);
 
   useEffect(() => {
     if (credential) credentialFocus.current?.focus();
@@ -216,14 +235,19 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
   const locked = reading || writing || writeError;
   const activeCode = inbox?.codes.some(code => codeStatus(code, serverNow) === 'issued');
   const branch = inbox?.branches.find(item => item.id === branchId);
-  const consentScope = JSON.stringify([inbox?.companyName, branch?.id, branch?.name]);
+  const destination = inbox ? {
+    merchantId, companyName: inbox.companyName, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
+  } : null;
+  const consentScope = destination && JSON.stringify(destination);
   const canIssue = inbox?.enabled && !locked && consent === consentScope && !activeCode && !liveCode;
+  const discard = inbox?.receipts.find(receipt => receipt.id === discardId);
 
   async function command(action: SmeHandoffAction) {
     if (!inbox || locked) return;
     const controller = begin();
     if (!controller) return;
     setWriting(true);
+    if (action.action === 'discard') setDiscardId(null);
     setConsent(null);
     setStatus(null);
     if (action.action === 'revoke') {
@@ -234,12 +258,12 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       const result = await api<SmeHandoffIssued | {id: string}>(actorId, merchantId, controller.signal, action);
       if (!active(controller)) return;
       if (result.status === 401) {
-        setCredential(null);
+        clearPrivate();
         onDenied();
         return;
       }
       if (result.status === 403) {
-        setCredential(null);
+        clearPrivate();
         if (await read(controller) && active(controller)) setWriteError(true);
         return;
       }
@@ -248,7 +272,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
       const updated = await read(controller);
       if (!updated || !active(controller)) return;
       if (action.action === 'issue') {
-        if (!('code' in response) || !/^ks1_[A-Za-z0-9_-]{43}$/.test(response.code) ||
+        if (!destination || !('code' in response) || !/^ks1_[A-Za-z0-9_-]{43}$/.test(response.code) ||
           !Number.isFinite(Date.parse(response.expiresAt))) throw Error('code');
         const now = performance.now();
         const trustedNow = nowOnServer(result.clock, now);
@@ -256,12 +280,12 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
         // when an intermediary omits Date, and never use the device's wall clock.
         const deadline = Math.min(result.started + 15 * minute,
           trustedNow === null ? Infinity : now + Date.parse(response.expiresAt) - trustedNow);
-        const usable = updated.inbox.enabled && deadline > now && updated.inbox.codes.some(code =>
-          code.id === response.id && Date.parse(code.expiresAt) === Date.parse(response.expiresAt) &&
-          codeStatus(code, nowOnServer(updated.clock, now)) === 'issued');
-        if (usable) setCredential({...response, deadline});
+        const issued = {...response, deadline, destination};
+        const usable = deadline > now && matchesDestination(updated.inbox, issued, nowOnServer(updated.clock, now));
+        if (usable) setCredential(issued);
         setStatus(usable ? 'issued' : 'hidden');
       } else {
+        if (action.action === 'discard') inboxTitle.current?.focus();
         setStatus(action.action === 'revoke' ? 'revoked' : action.action === 'review' ? 'reviewed' : 'discarded');
       }
     } catch {
@@ -338,7 +362,7 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
           '只有現任公司擁有人可以查看此快照。交接只供私人參考，不會連結帳戶、發布內容、建立預訂、訂單或付款。')}</p>
         {inbox.enabled ? <form className={styles.stack} onSubmit={event => {
           event.preventDefault();
-          if (canIssue) void command({action: 'issue', merchantId, branchId: branch?.id ?? null});
+          if (canIssue && destination) void command({action: 'issue', merchantId, branchId: destination.branchId});
         }}>
           {inbox.branches.length > 0 && <label className={styles.field}>
             {t('Recipient branch (optional)', '接收分店（選填）')}
@@ -398,13 +422,10 @@ function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDeni
           locked={locked} onReview={() => {
             inboxTitle.current?.focus();
             void command({action: 'review', merchantId, id: receipt.id});
-          }} onDiscard={() => setDiscard(receipt)}/>)}
+          }} onDiscard={() => setDiscardId(receipt.id)}/>)}
       </section>
     </div>}
-    {discard && <DiscardReceipt receipt={discard} locale={locale} onCancel={() => setDiscard(null)} onConfirm={() => {
-      setDiscard(null);
-      inboxTitle.current?.focus();
-      void command({action: 'discard', merchantId, id: discard.id});
-    }}/>}
+    {discard && <DiscardReceipt receipt={discard} locale={locale} locked={locked} onCancel={() => setDiscardId(null)}
+      onConfirm={() => void command({action: 'discard', merchantId, id: discard.id})}/>}
   </>;
 }

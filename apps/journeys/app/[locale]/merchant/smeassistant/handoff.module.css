@@ -51,7 +51,7 @@
 .panel .button { width: fit-content; display: inline-flex; align-items: center; }
 .handoff .primary { background: #163d2d; color: #fff; border-color: #163d2d; }
 .handoff .danger, .dialog .danger { background: #842a21; color: #fff; border-color: #842a21; }
-.handoff button:disabled { color: #514d46; background: #f0eee8; border-color: #a39d91; }
+.handoff button:disabled, .dialog button:disabled { color: #514d46; background: #f0eee8; border-color: #a39d91; }
 .page :focus-visible, .handoff :focus-visible, .dialog :focus-visible { outline: solid 3px #a73712; outline-offset: 3px; }
 .consent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; align-items: start; }
 .consent input { inline-size: 1rem; block-size: 1rem; margin: .2rem 0 0; accent-color: #163d2d; }
