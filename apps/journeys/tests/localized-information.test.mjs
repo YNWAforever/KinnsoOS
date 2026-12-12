@@ -204,13 +204,15 @@ function mountForm(locale, catalogue) {
   let index = 0;
   let focused = false;
   const state = [];
+  const input = {value: '', focus() { focused = true; }};
   const hooks = {
     useState(initial) {
       const slot = index++;
       if (!(slot in state)) state[slot] = initial;
       return [state[slot], next => { state[slot] = next; }];
     },
-    useRef: () => ({ current: { focus() { focused = true; } } }),
+    useRef: () => ({current: input}),
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     useMemo: derive => derive(),
   };
   const module = { exports: {} };
@@ -231,7 +233,7 @@ function mountForm(locale, catalogue) {
     return null;
   }
   const ask = value => {
-    find(render(), el => el.type === 'textarea').props.onChange({ currentTarget: { value } });
+    find(render(), el => el.type === 'textarea').props.ref.current.value = value;
     let prevented = false;
     find(render(), el => el.type === 'form').props.onSubmit({ preventDefault() { prevented = true; } });
     assert.ok(prevented);
@@ -240,6 +242,7 @@ function mountForm(locale, catalogue) {
   const next = () => {
     find(render(), el => el.type === 'button' && el.props.type === 'button').props.onClick();
     assert.ok(focused);
+    assert.equal(input.value, '');
     return renderToStaticMarkup(render());
   };
   return { ask, next };
