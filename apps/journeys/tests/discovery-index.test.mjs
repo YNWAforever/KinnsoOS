@@ -153,6 +153,30 @@ test('robots and sitemap use exactly the same locale-specific inventory with one
   assert.deepEqual(api.calls.directory, ['en','en']);
 });
 
+test('a Places outage preserves only qualifying localized archives on the canonical host', async () => {
+  const options = {
+    directory:() => {throw Error('places_unavailable');},
+    archive:locale => ({
+      en:readings('en',12,'Q90'), 'zh-HK':readings('zh-HK',13,'Q90'),
+      ja:readings('ja',11,'Q90'), th:readings('en',12,'Q90'),
+    })[locale] ?? [],
+  };
+  const api = fixture(options);
+  const languages = {en:origin+'/en/readings', 'zh-HK':origin+'/zh-HK/readings'};
+  assert.deepEqual(await api.sitemap(), Object.values(languages).map(url => ({url, alternates:{languages}})));
+  assert.deepEqual(await api.robots(), {
+    rules:{userAgent:'*', disallow:'/', allow:['/en/readings$', '/zh-HK/readings$']},
+    sitemap:origin+'/sitemap.xml',
+  });
+  assert.deepEqual(api.calls.directory, ['en','en']);
+  assert.deepEqual((await api.discoveryMetadata({...input, path:'/readings?city=q90'})).robots, closed);
+
+  const alternate = fixture({...options, request:{host:'preview.vercel.app'}});
+  assert.deepEqual(await alternate.sitemap(), []);
+  assert.deepEqual(await alternate.robots(), blocked);
+  assert.deepEqual(alternate.calls, {directory:[], archive:[]});
+});
+
 test('offsite and wrong-language original links never qualify a city or archive', async () => {
   for (const prefix of ['https://www.kinnso.ai.example/en/', 'https://www.kinnso.ai/ja/']) {
     const api = fixture({

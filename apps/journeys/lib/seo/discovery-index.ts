@@ -76,7 +76,8 @@ export async function discoveryMetadata({locale, path, title, description, eligi
 export async function discoverySitemap(): Promise<MetadataRoute.Sitemap> {
   if (!await discoveryEnabled()) return [];
   try {
-    const places = await activeWorldDirectory('en', process.env);
+    // A visibility outage excludes all places and cities. The verified archive is independent.
+    const places = await activeWorldDirectory('en', process.env).catch(() => []);
     const cities = new Map<string, Set<string>>();
     for (const {id, cityId} of places) {
       if (!cityKey.test(cityId)) continue;
