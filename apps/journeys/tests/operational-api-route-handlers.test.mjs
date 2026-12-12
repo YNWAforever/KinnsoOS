@@ -14,17 +14,28 @@ async function load(relative,stubs=[]){
  return module.exports;
 }
 
-test('retention route authenticates, purges once and sanitizes failures',async t=>{
- const previous=process.env.CRON_SECRET;process.env.CRON_SECRET='s3cret';t.after(()=>{if(previous===undefined)delete process.env.CRON_SECRET;else process.env.CRON_SECRET=previous;});
+test('retention route authenticates, waits for ownership and sanitizes database failures',async t=>{
  const calls=[];globalThis.__retentionService={rpc:async name=>{calls.push(name);return{data:null,error:null};}};
  t.after(()=>{delete globalThis.__retentionService;});
  const route=await load('../app/api/cron/traveller-analytics-retention/route.ts',[[/telemetry\/server$/,'telemetry','export function telemetryService(){return globalThis.__retentionService}']]);
- let response=await route.GET(new Request('https://kinnso.test/api/cron/traveller-analytics-retention'));
+ const previous=process.env;
+ const secret='x'.repeat(40);
+ process.env={CRON_SECRET:secret,KINNSO_SITE_URL:'https://kinnso.test',VERCEL_ENV:'production',KINNSO_ENVIRONMENT:'production'};
+ t.after(()=>{process.env=previous;});
+ const url='https://kinnso.test/api/cron/traveller-analytics-retention';
+ const invoke=()=>route.GET(new Request(url,{headers:{authorization:'Bearer '+secret}}));
+ let response=await route.GET(new Request(url));
  assert.equal(response.status,401);assert.equal(calls.length,0);
- response=await route.GET(new Request('https://kinnso.test/api/cron/traveller-analytics-retention',{headers:{authorization:'Bearer s3cret'}}));
+ response=await invoke();
+ assert.equal(response.status,503);assert.equal(calls.length,0);
+ process.env.KINNSO_TRAVELLER_ANALYTICS_RETENTION_OWNER='journeys';
+ response=await invoke();
  assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true});assert.deepEqual(calls,['purge_traveller_analytics_events']);
  globalThis.__retentionService={rpc:async()=>({error:{message:'private database detail'}})};
- response=await route.GET(new Request('https://kinnso.test/api/cron/traveller-analytics-retention',{headers:{authorization:'Bearer s3cret'}}));
+ response=await invoke();
+ assert.equal(response.status,500);assert.deepEqual(await response.json(),{ok:false,error:'retention failed'});
+ Object.defineProperty(globalThis,'__retentionService',{configurable:true,get(){throw Error('private config detail');}});
+ response=await invoke();
  assert.equal(response.status,500);assert.deepEqual(await response.json(),{ok:false,error:'retention failed'});
 });
 

@@ -105,7 +105,8 @@ function publicDb(t, overrides = {}) {
 
 const render = async (locale, path, searchParams = {}, embedded = false) =>
   renderToStaticMarkup(await LocalizedDiscovery({ locale, path, searchParams, embedded }));
-const links = html => [...html.matchAll(/href="([^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
+// Image preloads also carry href. Only the page's navigable links have locale paths.
+const links = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(match => match[1].replaceAll('&amp;', '&'));
 
 test('each entry uses its reviewed heading and visible description; native directory embeds compose with an existing h1', async t => {
   publicDb(t);

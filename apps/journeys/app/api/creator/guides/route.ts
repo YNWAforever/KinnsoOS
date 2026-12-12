@@ -1,5 +1,6 @@
 import { apiContext, backendFailure, failure, reply } from '../../../../lib/api/server';
 import { uuid } from '../../../../lib/api/validation';
+import { readWalk } from './guide-storage';
 type Cursor = { updatedAt: string; id: string };
 function decodeCursor(value: string): Cursor | null {
  try {
@@ -18,7 +19,13 @@ function encodeCursor(value: unknown): string | null {
 }
 export async function GET(request: Request) {
  const ctx = await apiContext(request, 'creator'); if (ctx.response) return ctx.response;
- const after = new URL(request.url).searchParams.get('after');
+ if (!ctx.actor.roles.includes('creator')) return failure('FORBIDDEN', 403);
+ const params = new URL(request.url).searchParams;
+ if (params.get('capabilities') === 'walk') {
+  const { walkSupport } = await readWalk(ctx.client, null);
+  return reply({ ok: true, data: { walkSupport } });
+ }
+ const after = params.get('after');
  const cursor = after ? decodeCursor(after) : null;
  if (after && !cursor) return failure('INVALID', 400);
  const result = await ctx.client.rpc('list_kinnso_creator_guides', {

@@ -1,5 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { Actor } from '../../lib/auth/actor';
+import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import { useApp } from './ui';
 
 type RequestRow = {
@@ -19,105 +22,185 @@ const STATUS_LABEL: Record<RequestRow['status'], [string, string]> = {
   rejected: ['Rejected', '已拒絕'],
 };
 
-/** Data rights on this account: download, delete AI conversations, request anything else. */
-export function DataRights() {
+type Account = Pick<Actor, 'id' | 'roles'>;
+type Access = 'checking' | 'ready' | 'ended' | 'unavailable';
+
+function SignIn() {
+  const {t, href} = useApp();
+  return <section className="k-page">
+    <h1>{t('Your data', '你的資料')}</h1>
+    <p>{t('Sign in again to access your data.', '請重新登入以存取你的資料。')}</p>
+    <Link className="k-btn primary" href={href('sign-in')+'?next='+encodeURIComponent(href('account/data'))}>{t('Sign in', '登入')}</Link>
+  </section>;
+}
+
+export function DataRights({actor}: {actor: Account | null}) {
+  if (!actor || !Array.isArray(actor.roles)) return <SignIn/>;
+  const creator = actor.roles.includes('creator');
+  return <AccountData key={actor.id+':'+creator} actorId={actor.id} creator={creator}/>;
+}
+
+function AccountData({actorId, creator}: {actorId: string; creator: boolean}) {
   const { t } = useApp();
+  const [access, setAccess] = useState<Access>('checking');
+  const scope = useRef<AbortController | null>(null);
+  const ended = useRef(false), running = useRef(false), historyVersion = useRef(0);
   const [requests, setRequests] = useState<RequestRow[] | null>(null);
   const [listError, setListError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [form, setForm] = useState<{ kind: 'export' | 'delete' | 'access' | 'correction'; scope: 'ai_conversations' | 'creator_content' | 'account'; note: string }>({
-    kind: 'access',
-    scope: 'account',
-    note: '',
+  const [form, setForm] = useState<{ kind: RequestRow['kind']; scope: RequestRow['scope']; note: string }>({
+    kind: 'access', scope: 'account', note: '',
   });
 
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch('/api/privacy/requests', { cache: 'no-store' });
-      if (!response.ok) { setListError(true); return; }
-      const payload = await response.json().catch(() => null);
-      if (!payload?.ok || !Array.isArray(payload.data?.items)) { setListError(true); return; }
-      setRequests(payload.data.items);
-      setListError(false);
-    } catch {
-      setListError(true);
+  const suspend = useCallback((next: Exclude<Access, 'ready'>) => {
+    scope.current?.abort();
+    scope.current = null;
+    running.current = false;
+    setAccess(next);
+    setBusy(false);
+    setRequests(null);
+    setListError(false);
+    setConfirmDelete(false);
+    setMessage('');
+    setError('');
+    if (next === 'ended') {
+      ended.current = true;
+      setForm({kind:'access', scope:'account', note:''});
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  const requestData = useCallback(async (path: string, signal: AbortSignal, body?: unknown) => {
+    signal.throwIfAborted();
+    const response = await fetch(path, {
+      cache: 'no-store', signal,
+      headers: {'X-Kinnso-Intent-Actor': actorId, ...(body ? {'Content-Type':'application/json'} : {})},
+      ...(body ? {method:'POST', body:JSON.stringify(body)} : {}),
+    });
+    signal.throwIfAborted();
+    if (response.status === 401 || response.status === 403) suspend('ended');
+    const expectedStatus = body && path === '/api/privacy/requests' ? 201 : 200;
+    if (response.status !== expectedStatus) throw Error(response.status === 413 ? 'EXPORT_LIMIT' : 'UNAVAILABLE');
+    const payload = await response.json();
+    signal.throwIfAborted();
+    if (payload?.ok !== true) throw Error('UNAVAILABLE');
+    return payload.data;
+  }, [actorId, suspend]);
 
-  const exportData = async () => {
+  const verify = useCallback(async (signal: AbortSignal) => {
+    const current = await requestData('/api/session', signal);
+    signal.throwIfAborted();
+    if (current?.id !== actorId || !Array.isArray(current.roles) || current.roles.includes('creator') !== creator) {
+      suspend('ended');
+      return false;
+    }
+    return document.visibilityState === 'visible';
+  }, [actorId, creator, requestData, suspend]);
+
+  const load = useCallback(async (signal: AbortSignal) => {
+    const version = ++historyVersion.current;
+    try {
+      const data = await requestData('/api/privacy/requests', signal);
+      if (signal.aborted || version !== historyVersion.current) return;
+      if (!Array.isArray(data?.items)) throw Error('UNAVAILABLE');
+      setRequests(data.items);
+      setListError(false);
+    } catch {
+      if (!signal.aborted && version === historyVersion.current) setListError(true);
+    }
+  }, [requestData]);
+
+  useLayoutEffect(() => {
+    const hide = () => { if (!ended.current) suspend('checking'); };
+    const check = async () => {
+      if (ended.current) return;
+      hide();
+      if (document.visibilityState !== 'visible') return;
+      const controller = new AbortController();
+      scope.current = controller;
+      const {signal} = controller;
+      try {
+        if (!await verify(signal) || signal.aborted) return;
+        setAccess('ready');
+        await load(signal);
+      } catch {
+        if (!signal.aborted) suspend('unavailable');
+      }
+    };
+    const resume = (event: PageTransitionEvent) => { if (event.persisted) void check(); };
+    const off = subscribeAccountInvalidation(next => { if (next !== actorId) suspend('ended'); });
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', resume);
+    void check();
+    return () => {
+      scope.current?.abort();
+      off();
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', resume);
+    };
+  }, [actorId, load, suspend, verify]);
+
+  async function perform(action: (signal: AbortSignal) => Promise<void>, failure: string) {
+    const signal = scope.current?.signal;
+    if (access !== 'ready' || running.current || !signal || signal.aborted || document.visibilityState !== 'visible') return;
+    running.current = true;
     setBusy(true); setMessage(''); setError('');
     try {
-      const response = await fetch('/api/privacy/data', { cache: 'no-store' });
-      if (!response.ok) { setError(t('The export could not be generated. Retry.', '匯出未能產生，請重試。')); return; }
-      const payload = await response.json().catch(() => null);
-      if (!payload?.ok) { setError(t('The export could not be generated. Retry.', '匯出未能產生，請重試。')); return; }
-      const blob = new Blob([JSON.stringify(payload.data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
+      await action(signal);
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error && cause.message === 'EXPORT_LIMIT'
+        ? t('This file is too large to download here. Choose Export help below to request a copy.', '檔案過大，未能直接下載。請在下方選擇「匯出協助」申請副本。')
+        : failure);
+    } finally {
+      if (!signal.aborted) {running.current = false; setBusy(false);}
+    }
+  }
+
+  const exportData = () => perform(async signal => {
+    const data = await requestData('/api/privacy/data', signal);
+    if (data?.version !== 1 || !Array.isArray(data.guides) || !Array.isArray(data.spaces)) throw Error('UNAVAILABLE');
+    // Cookie or role changes can race a response even without a channel event.
+    if (!await verify(signal) || signal.aborted || document.visibilityState !== 'visible') return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    try {
       link.href = url;
       link.download = `kinnso-export-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(link);
       link.click();
+    } finally {
       link.remove();
       URL.revokeObjectURL(url);
-      setMessage(t('Export downloaded for the Spaces and creator data listed below.', '已下載下列 Spaces 及創作者資料的匯出檔。'));
-    } catch {
-      setError(t('The export could not be generated. Retry.', '匯出未能產生，請重試。'));
-    } finally {
-      setBusy(false);
     }
-  };
+    setMessage(t('Your download has started.', '已開始下載。'));
+  }, t('The export could not be generated. Retry.', '匯出未能產生，請重試。'));
 
-  const deleteConversations = async () => {
-    setBusy(true); setMessage(''); setError('');
-    try {
-      const response = await fetch('/api/privacy/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'ai_conversations', confirm: true }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (response.status !== 200 || !payload?.ok) {
-        setError(t('Deletion could not be completed. Retry or use the request form.', '刪除未能完成，請重試或使用申請表格。'));
-        return;
-      }
-      setMessage(t('Spaces chat deletion completed. Other records and copies may remain as described below.', 'Spaces 對話刪除操作已完成；其他紀錄及副本可能仍按下述安排保留。'));
-      setConfirmDelete(false);
-      await load();
-    } catch {
-      setError(t('Deletion could not be completed. Retry or use the request form.', '刪除未能完成，請重試或使用申請表格。'));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const deleteConversations = () => perform(async signal => {
+    await requestData('/api/privacy/data', signal, {scope:'ai_conversations', confirm:true});
+    if (signal.aborted) return;
+    setMessage(t('Spaces chat deletion completed. Other records and copies may remain as described below.', 'Spaces 對話刪除操作已完成；其他紀錄及副本可能仍按下述安排保留。'));
+    setConfirmDelete(false);
+    await load(signal);
+  }, t('Deletion could not be completed. Retry or use the request form.', '刪除未能完成，請重試或使用申請表格。'));
 
-  const submitRequest = async () => {
-    setBusy(true); setMessage(''); setError('');
-    try {
-      const response = await fetch('/api/privacy/requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-      const payload = await response.json().catch(() => null);
-      if (response.status !== 201 || !payload?.ok) {
-        setError(t('The request could not be recorded. Check the fields and retry.', '申請未能記錄，請檢查欄位後重試。'));
-        return;
-      }
-      setMessage(t('Request recorded. Operations will respond through this page.', '申請已記錄，營運團隊將透過此頁面回覆。'));
-      setForm((f) => ({ ...f, note: '' }));
-      await load();
-    } catch {
-      setError(t('The request could not be recorded. Check the fields and retry.', '申請未能記錄，請檢查欄位後重試。'));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const submitRequest = () => perform(async signal => {
+    await requestData('/api/privacy/requests', signal, form);
+    if (signal.aborted) return;
+    setMessage(t('Request recorded. Operations will respond through this page.', '申請已記錄，營運團隊將透過此頁面回覆。'));
+    setForm(f => ({...f, note:''}));
+    await load(signal);
+  }, t('The request could not be recorded. Check the fields and retry.', '申請未能記錄，請檢查欄位後重試。'));
+
+  if (access === 'ended') return <SignIn/>;
+  if (access === 'checking') return <p className="k-page" role="status">{t('Checking account…', '正在核對帳戶…')}</p>;
+  if (access === 'unavailable') return <section className="k-page">
+    <p role="alert">{t('We couldn’t verify your account.', '未能核對你的帳戶。')}</p>
+    <button type="button" className="k-btn" onClick={() => window.location.reload()}>{t('Retry', '重試')}</button>
+  </section>;
 
   return (
     <section className="k-page" data-testid="data-rights">
@@ -126,7 +209,7 @@ export function DataRights() {
 
       <section className="k-card" data-testid="data-rights-export">
         <h2>{t('Export Spaces and creator data', '匯出 Spaces 及創作者資料')}</h2>
-        <p>{t('Includes Spaces chats and messages, saved guide drafts, guide metadata, author attestations and privacy requests. Studio work, published guide content and other account records require a separate request.', '包含 Spaces 對話及訊息、已儲存攻略草稿、攻略基本資料、作者聲明及私隱申請。Studio 工作、已發布攻略內容及其他帳戶紀錄須另行申請。')}</p>
+        <p>{t('Includes your Spaces chats, messages and privacy requests. Creators can also download accessible saved guide drafts, author attestations and guide details, including the slug, city, summary, cover URL and publication date. Request other records, Studio work or published guide content separately.', '包含你的 Spaces 對話、訊息及私隱申請。創作者亦可下載有權存取的攻略草稿、作者聲明及攻略資料，包括網址代稱、城市、摘要、封面網址及發布日期。其他紀錄、Studio 工作及已發布攻略內容須另行申請。')}</p>
         <button type="button" className="k-btn primary" onClick={() => void exportData()} disabled={busy} data-testid="data-rights-export-button">
           {busy ? t('Working…', '處理中…') : t('Download my data', '下載我的資料')}
         </button>

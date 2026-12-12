@@ -10,7 +10,8 @@ export type CreatorProgress = { step: Step; jobId: string | null; jobStatus: Job
 export type DraftContent = { days: { fieldDirections?:FieldDirections; offset: number; title: string; stops: { walkStopId?: string; studioBlockId?:string; title: string; description: string; placeId: string | null; startMinuteOfDay: number | null; durationMinutes: number | null }[] }[] };
 export type DestinationOption = { slug: string; name: string };
 export type DraftPayload = { title: string; city: string; summary: string; content: DraftContent; destinationSlug?: string };
-export type GuideDraft = { walkStopIds?: Record<string,string>; studio?:import('../studio/contracts').StudioGuideBinding|null; id: string; revision: number; publishedVersion: number; sourceChanged: boolean; hasNewerDraftEdits?: boolean; updatedAt?: string; status: 'draft' | 'published'; payload: DraftPayload; title: string; city: string; summary: string; destinationSlug?: string | null };
+export type WalkSupport = 'available' | 'legacy' | 'unavailable';
+export type GuideDraft = { walkSupport?: WalkSupport; canDiscard?: boolean; walkStopIds?: Record<string,string>; studio?:import('../studio/contracts').StudioGuideBinding|null; id: string; revision: number; publishedVersion: number; sourceChanged: boolean; hasNewerDraftEdits?: boolean; updatedAt?: string; status: 'draft' | 'published'; payload: DraftPayload; title: string; city: string; summary: string; destinationSlug?: string | null };
 export const emptyProfile = (): Profile => ({ bio: '', niches: [], content_pillars: [], tone: [], languages: [] });
 export const emptyDraft = (): DraftPayload => ({ title: '', city: '', summary: '', content: { days: [{ offset: 0, title: '', stops: [{ walkStopId: crypto.randomUUID(), title: '', description: '', placeId: null, startMinuteOfDay: null, durationMinutes: null }] }] } });
 export const creators = {
@@ -22,13 +23,14 @@ export const creators = {
  handles: (handles: CreatorProgress['handles']) => request<{ saved: true }>('/api/creator/handles', 'POST', { handles }),
  scan: (jobId?: string) => request<{ jobId: string }>('/api/creator/scan', 'POST', { jobId: jobId ?? null }),
  list: (after?: string) => request<{ items: GuideDraft[]; nextCursor: string | null }>('/api/creator/guides' + (after ? '?after=' + encodeURIComponent(after) : '')),
- get: (id: string) => request<GuideDraft>('/api/creator/guides/' + encodeURIComponent(id)),
+ get: (id: string, actorId?: string) => request<GuideDraft>('/api/creator/guides/' + encodeURIComponent(id), 'GET', undefined, undefined, actorId),
+ walkSupport: (actorId?: string) => request<{walkSupport: WalkSupport}>('/api/creator/guides?capabilities=walk', 'GET', undefined, undefined, actorId),
  destinations: () => request<{ destinations: DestinationOption[] }>('/api/creator/destinations'),
- save: (id: string, expectedRevision: number, requestId: string, payload: DraftPayload) => request<GuideDraft>('/api/creator/guides/' + encodeURIComponent(id), 'PUT', { expectedRevision, requestId, payload }),
- publish: (id: string, expectedRevision: number, requestId: string) => request<{ draft: GuideDraft; snapshot: GuideSnapshot }>('/api/creator/guides/' + encodeURIComponent(id) + '/publish', 'POST', { expectedRevision, requestId }),
- unpublish: (id: string, expectedRevision: number, requestId: string) => request<{ draft: GuideDraft; publishedVersion: number; changed: boolean }>('/api/creator/guides/' + encodeURIComponent(id) + '/unpublish', 'POST', { expectedRevision, requestId }),
- discard: (id: string, expectedRevision: number, requestId: string) => request<{ discarded: true; id: string }>('/api/creator/guides/' + encodeURIComponent(id) + '/discard', 'POST', { expectedRevision, requestId }),
- withdraw: (id: string) => request<{ withdrawn: true }>('/api/creator/guides/' + encodeURIComponent(id) + '/withdraw', 'POST', {}),
+ save: (id: string, expectedRevision: number, requestId: string, payload: DraftPayload, actorId?: string) => request<GuideDraft>('/api/creator/guides/' + encodeURIComponent(id), 'PUT', { expectedRevision, requestId, payload }, undefined, actorId),
+ publish: (id: string, expectedRevision: number, requestId: string, actorId?: string, previousVersion?: number) => request<{ draft: GuideDraft; snapshot: GuideSnapshot }>('/api/creator/guides/' + encodeURIComponent(id) + '/publish', 'POST', { expectedRevision, requestId, previousVersion }, undefined, actorId),
+ unpublish: (id: string, expectedRevision: number, requestId: string, actorId?: string) => request<{ draft: GuideDraft; publishedVersion: number; changed: boolean }>('/api/creator/guides/' + encodeURIComponent(id) + '/unpublish', 'POST', { expectedRevision, requestId }, undefined, actorId),
+ discard: (id: string, expectedRevision: number, requestId: string, actorId?: string) => request<{ discarded: true; id: string }>('/api/creator/guides/' + encodeURIComponent(id) + '/discard', 'POST', { expectedRevision, requestId }, undefined, actorId),
+ withdraw: (id: string, actorId?: string) => request<{ withdrawn: true }>('/api/creator/guides/' + encodeURIComponent(id) + '/withdraw', 'POST', {}, undefined, actorId),
  price: (id: string) => request<{ guideId: string; priceMinor: number | null; currency: string; paymentsEnabled: boolean; minMinor: number; maxMinor: number }>('/api/creator/guides/' + encodeURIComponent(id) + '/price'),
  setPrice: (id: string, priceMinor: number | null) => request<{ guideId: string; priceMinor: number | null; currency: string }>('/api/creator/guides/' + encodeURIComponent(id) + '/price', 'PUT', { priceMinor }),
 };

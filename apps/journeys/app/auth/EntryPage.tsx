@@ -1,17 +1,19 @@
 import Link from 'next/link';
+import {PicksWordmark} from '../travel/PicksHero';
 import {notFound} from 'next/navigation';
 import {backendTarget} from '../../lib/contracts/capabilities';
-import {parseAuthIntent,authPath,type AuthEntry} from '../../lib/auth/auth-intent';
+import {AccountLanguageHint} from './AccountLanguageHint';
+import {pageAuthIntent,authPath,type AuthEntry,type EntryQuery} from '../../lib/auth/auth-intent';
 import {authFailureMessage} from '../../lib/auth/failure';
 import {AuthSubmit,AuthError} from './AuthSubmit';
 import {currentRecovery} from '../../lib/auth/recovery';
 import {recoveryConfigured} from '../../lib/auth/recovery-proof';
 import {restartRecovery} from '../[locale]/forgot-password/actions';
-export type EntryProps={params:Promise<{locale:string}>;searchParams:Promise<{next?:string;error?:string;sent?:string}>};
+export type EntryProps={params:Promise<{locale:string}>;searchParams:Promise<EntryQuery>};
 export async function EntryPage({params,searchParams,entry,action}:{params:EntryProps['params'];searchParams:EntryProps['searchParams'];entry:Exclude<AuthEntry,'sign-in'>;action:(form:FormData)=>Promise<void>}){
  const {locale}=await params;if(!['en','zh-HK'].includes(locale))notFound();
  const query=await searchParams;
- const intent=parseAuthIntent(new URLSearchParams({next:query.next??'',flow:entry==='sign-up'?'sign-up':'recovery'}),locale);
+ const intent=pageAuthIntent(query,locale,entry==='sign-up'?'sign-up':'recovery');
  const t=(en:string,zh:string)=>locale==='en'?en:zh;
  const recovery=entry==='reset-password'?await currentRecovery():null;
  const ready=backendTarget(process.env)&&(entry==='sign-up'||recoveryConfigured(process.env.KINNSO_AUTH_RECOVERY_SECRET));
@@ -20,7 +22,8 @@ export async function EntryPage({params,searchParams,entry,action}:{params:Entry
  const next=recovery?.proof.next??intent.next;
  const creatorEntry=entry==='sign-up'&&/^\/(?:en|zh-HK)\/studio(?:\/|$|\?)/.test(next);
  const title=entry==='sign-up'?creatorEntry?t('Create your creator account','建立你的創作者帳戶'):t('Create your Kinnso account','建立 Kinnso 帳戶'):entry==='forgot-password'?t('Recover your password','復原密碼'):t('Choose a new password','設定新密碼');
- return <main className="k-page" style={{maxWidth:560,margin:'auto'}}><Link className="k-logo" href={`/${locale}`}>kinnso<span>✳</span></Link><h1>{title}</h1>
+ return <main id={entry==='reset-password'?'recovery':undefined} className="k-page" style={{maxWidth:560,margin:'auto'}}><Link className="k-logo" href={`/${locale}`}><PicksWordmark/></Link><h1>{title}</h1>
+  <AccountLanguageHint locale={locale} fromLocale={query.fromLocale} next={next}/>
   <p>{creatorEntry?t('Your creator studio opens after you create your account. Your profile draft stays on this device until you confirm it.','建立帳戶後會開啟創作者工作室。檔案草稿在你確認前只留在此裝置。'):t('Your original task is kept. Device drafts are imported only after your preview and confirmation.','原有任務會保留，裝置草稿只會在你預覽及確認後匯入。')}</p>
   {query.sent==='1'?<p role="status">{entry==='sign-up'?t('If confirmation is needed and a message arrives, open it in this browser. Delivery has not been confirmed. You can sign in or try again.','如需確認及收到郵件，請在此瀏覽器開啟。郵件送達尚未確認，你可以登入或重試。'):t('If this address has an account and a recovery message arrives, open it in this browser. Delivery has not been confirmed. You can request another link.','如電郵對應帳戶並收到復原郵件，請在此瀏覽器開啟。郵件送達尚未確認，你可以再次索取連結。')}</p>:null}
   {!ready?<p role="alert">{t('This account service is unavailable. Your task is kept; retry later.','此帳戶服務暫未接通，原有任務已保留，請稍後重試。')}</p>:invalid?<><AuthError message={t('This recovery link is invalid, expired or already used. Request a new link.','復原連結無效、已過期或已使用，請索取新連結。')}/><Link href={authPath(intent,'forgot-password')}>{t('Request a new link','索取新連結')}</Link></>:activeRecovery?<form action={restartRecovery} className="k-form">

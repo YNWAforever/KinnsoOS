@@ -1,8 +1,11 @@
 import Link from 'next/link';
+import {PicksHero, PicksSearch} from '../../app/travel/PicksHero';
+import {PicksGallery} from '../../app/travel/PicksGallery';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { articleLabels } from './article-labels.ts';
 import { readingOf, readingsFor } from './catalogue-readings/server.ts';
+import {ArchivedArticleNotice} from '../../app/integration/ArchivedArticleNotice';
 import { discoveryLabels } from './localized-discovery-labels.ts';
 import {
   DiscoveryLimit, discoveryHref, discoveryQuery, readDiscoveryCreators, readDiscoveryGuides, readDiscoveryMerchants,
@@ -135,8 +138,13 @@ async function discoveryResults(locale: PublicLanguage, path: DiscoveryPath, que
     const text = readingOf(name, readings);
     return { slug, name: text, lang: text === name ? '' : contentLanguage(locale) };
   });
+  const picks = path === '' ? items.map(item => ({
+    id: item.id, title: readingOf(item.title, readings), city: readingOf(item.city, readings),
+    creator: item.currentHandle ? '@' + item.currentHandle : '', creatorHandle: item.currentHandle,
+    cover: item.coverUrl,
+  })) : undefined;
   const cards = items.map(guide => <GuideCard key={guide.id} guide={guide} locale={locale} heading={heading} renderText={renderText}/>);
-  return { cards, hasNext, destinations: choices, moreDestinations, query: selected };
+  return { cards, picks, hasNext, destinations: choices, moreDestinations, query: selected };
 }
 
 function Pagination({ locale, path, query, hasNext }: {
@@ -176,23 +184,21 @@ export async function LocalizedDiscovery({ locale, path, searchParams, embedded 
     const empty = home ? copy.home.empty : query.q || query.city || query.destination ? copy[path].noMatch : copy[path].empty;
     results = <p role="status">{empty}</p>;
   }
-  if (path === '') return <div className="k-page k-home-v2" lang={contentLanguage(locale)}>
-    <section className="k-home-copy" style={{ maxWidth: '52rem', marginBottom: 40 }}>
-      <Heading>{heading}</Heading>
-      <p className="k-home-lede">{intro}</p>
-      {form}
-      <nav className="k-home-cta-row" aria-label={heading}>
-        <Link className="k-text-btn" href={discoveryHref(locale, 'creators')}>{copy.home.creators}</Link>
-        <Link className="k-text-btn" href={'/' + locale + '/destinations'}>{copy.home.destinations}</Link>
-        <Link className="k-text-btn" href={'/' + locale + '/articles'}>{copy.home.articles}</Link>
-        <Link className="k-text-btn" href={'/' + locale + '/sessions'}>{copy.home.sessions}</Link>
+  if (path === '') return <div className="k-home k-home-v2 picks-home" lang={contentLanguage(locale)}>
+    <PicksHero locale={locale} explore={copy.explore.search} title={heading} intro={intro}>
+      <PicksSearch locale={locale} label={copy.explore.search} placeholder={copy.explore.placeholder} submit={copy.explore.search} maxLength={200}/>
+      <nav className="picks-hero-actions" aria-label={heading}>
+        <Link href={discoveryHref(locale, 'creators')}>{copy.home.creators}</Link>
+        <Link href={'/' + locale + '/destinations'}>{copy.home.destinations}</Link>
+        <Link href={'/' + locale + '/articles'}>{copy.home.articles}</Link>
+        <Link href={'/' + locale + '/sessions'}>{copy.home.sessions}</Link>
       </nav>
-    </section>
-    <section>
+    </PicksHero>
+    <section className="k-home-guides">
       <div className="k-section-title"><h2>{copy.home.featured}</h2>
         <Link className="k-text-btn" href={discoveryHref(locale, 'explore')}>{copy.home.seeAll}</Link>
       </div>
-      {results}
+      {data && 'picks' in data && data.picks?.length ? <PicksGallery locale={locale} guides={data.picks}/> : results}
     </section>
     <div className="k-card-grid" style={{ marginTop: 40, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 18rem), 1fr))' }}>
       <section className="k-adventure-card k-card-body"><h2>{copy.home.creatorHeading}</h2><p>{copy.home.creatorBody}</p>
@@ -209,6 +215,7 @@ export async function LocalizedDiscovery({ locale, path, searchParams, embedded 
 
   return <section className="k-page" aria-labelledby="discovery-heading" lang={contentLanguage(locale)}>
     <div className="k-page-heading"><div><Heading id="discovery-heading">{heading}</Heading><p>{intro}</p></div></div>
+    {path === 'explore' && searchParams.legacy === 'old-ramen' && <ArchivedArticleNotice locale={locale}/>}
     {form}
     {path === 'explore' && (outcome === 'limit' || data?.moreDestinations) &&
       <Link className="k-text-btn" href={'/' + locale + '/destinations'}>{copy.home.destinations}</Link>}

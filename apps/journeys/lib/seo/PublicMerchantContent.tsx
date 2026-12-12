@@ -1,3 +1,4 @@
+import { PublicAction } from '../public-actions/PublicAction';
 import { PublishedReadingSwitch, PublishedText } from './catalogue-readings/PublishedText';
 import Link from 'next/link';
 import { publicLabels } from './public-labels.ts';
@@ -8,10 +9,12 @@ export function PublicMerchantContent({
   locale,
   merchant,
   experiences,
+  canEnquire = false,
 }: {
   locale: string;
   merchant: PublicMerchant;
   experiences: PublicExperienceCard[];
+  canEnquire?: boolean;
 }) {
   const labels = publicLabels(locale);
   if (!labels) throw new Error('unsupported_public_language');
@@ -35,6 +38,7 @@ export function PublicMerchantContent({
             {labels.merchants.websiteLabel}
           </a>
         )}
+        <PublicAction action="merchant_contact" available={canEnquire} locale={locale} targetId={merchant.id} />
       </article>
       <section>
         <h2>{labels.merchants.experiencesHeading}</h2>

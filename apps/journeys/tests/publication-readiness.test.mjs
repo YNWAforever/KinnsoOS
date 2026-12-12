@@ -29,7 +29,7 @@ async function editor(payload,locale='en',profilePublished=true,guide={status:'d
  runInContext(compiled.code,createContext({module,exports:module.exports,crypto,window:{addEventListener(){},removeEventListener(){}},setTimeout:()=>0,clearTimeout(){},require:name=>{
   if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard(){return()=>false;}};if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};if(name==='next/navigation')return{useRouter:()=>({refresh(){}})};
   if(name==='./ui')return{useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:p=>'/'+locale+'/'+p})};
-  if(name==='../../lib/creators/contracts')return{emptyDraft:()=>ready(),creators:{get:async()=>({ok:true,data:{id:'guide',payload,revision:guide.revision,publishedVersion:guide.publishedVersion,sourceChanged:false,hasNewerDraftEdits:false,updatedAt:'2026-11-17T02:00:00.000Z',status:guide.status}}),publish:async(...args)=>{writes.push(args);return{ok:false,code:'UNAVAILABLE',retryable:true};},unpublish:async(...args)=>{unpublishes.push(args);return{ok:true,data:{draft:{id:'guide',payload,revision:guide.revision,publishedVersion:guide.publishedVersion,sourceChanged:false,hasNewerDraftEdits:false,updatedAt:'2026-11-17T02:00:00.000Z',status:'draft'},publishedVersion:guide.publishedVersion,changed:true}};},discard:async(...args)=>{discards.push(args);return{ok:true,data:{discarded:true,id:'guide'}};}}};
+  if(name==='../../lib/creators/contracts')return{emptyDraft:()=>ready(),creators:{get:async()=>({ok:true,data:{id:'guide',payload,canDiscard:guide.canDiscard,walkSupport:guide.walkSupport,revision:guide.revision,publishedVersion:guide.publishedVersion,sourceChanged:false,hasNewerDraftEdits:false,updatedAt:'2026-11-17T02:00:00.000Z',status:guide.status}}),publish:async(...args)=>{writes.push(args);return{ok:false,code:'UNAVAILABLE',retryable:true};},unpublish:async(...args)=>{unpublishes.push(args);return{ok:true,data:{draft:{id:'guide',payload,canDiscard:guide.canDiscard,walkSupport:guide.walkSupport,revision:guide.revision,publishedVersion:guide.publishedVersion,sourceChanged:false,hasNewerDraftEdits:false,updatedAt:'2026-11-17T02:00:00.000Z',status:'draft'},publishedVersion:guide.publishedVersion,changed:true}};},discard:async(...args)=>{discards.push(args);return{ok:true,data:{discarded:true,id:'guide'}};}}};
   if(name==='../../lib/creators/editor-operations')return ops;
   if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
   if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
@@ -82,7 +82,7 @@ test('publication opens a review first and a changed snapshot cannot be confirme
  assert.equal(h.writes.length,0);
 });
 test('a never-published draft can be discarded only after confirmation',async()=>{
- const h=await editor(ready(),'en',true,{status:'draft',publishedVersion:0,revision:1});
+ const h=await editor(ready(),'en',true,{status:'draft',publishedVersion:0,revision:1,canDiscard:true});
  const button=label=>h.elements().find(n=>n.type==='button'&&n.props.children===label);
  assert.ok(button('Discard draft'));
  button('Discard draft').props.onClick();h.render();
@@ -98,6 +98,31 @@ test('a never-published draft can be discarded only after confirmation',async()=
  assert.match(h.text(),/Draft discarded/);
  assert.ok(h.elements().some(n=>n.type==='a'&&n.props.href==='/en/studio/guides'));
 });
+test('legacy summary editing never offers an unverified discard or an unsupported walk control',async()=>{
+ for(const [status,revision] of [['published',0],['published',1],['draft',1]]){
+  const h=await editor({...ready(),content:null},'en',true,{status,revision,publishedVersion:0,walkSupport:'legacy',canDiscard:false});
+  const button=label=>h.elements().find(n=>n.type==='button'&&n.props.children===label);
+  assert.equal(button('Discard draft'),undefined);
+  assert.equal(button('Set up a three-stop walk'),undefined);
+  assert.equal(h.elements().find(n=>n.type==='select'),undefined);
+  assert.match(h.text(),/Walk destinations and field directions are unavailable/);
+  if(status==='published'){
+   assert.equal(button('Unpublish guide').props.disabled,revision===0);
+   assert.match(h.text(),/published summary stays visible/);
+  }
+ }
+});
+test('adding a day cannot silently remove authored walking directions',async()=>{
+ const payload=ready(),day=payload.content.days[0];
+ day.stops=Array.from({length:3},()=>({...stop(),walkStopId:crypto.randomUUID()}));
+ day.fieldDirections={...fieldDirections.alignFieldDirections(day.stops),meeting:'Keep this meeting point'};
+ const h=await editor(payload,'en',true,{status:'draft',revision:1,publishedVersion:0,walkSupport:'available'});
+ h.elements().find(n=>n.type==='button'&&n.props.children==='Add day').props.onClick();h.render();
+ assert.match(h.text(),/Remove field directions before changing/);
+ assert.equal(h.elements().filter(n=>n.props?.['data-testid']==='editor-day').length,1);
+ assert.ok(h.elements().some(n=>n.props?.field?.meeting==='Keep this meeting point'));
+});
+
 test('published guides are not offered discard',async()=>{
  const h=await editor(ready(),'en',true,{status:'published',publishedVersion:2,revision:3});
  const button=label=>h.elements().find(n=>n.type==='button'&&n.props.children===label);

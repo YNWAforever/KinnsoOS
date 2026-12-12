@@ -1,4 +1,11 @@
 {
+  "westKowloon": {
+    "localPath": "public/photos/westKowloon.jpg",
+    "imageUrl": "https://commons.wikimedia.org/wiki/File:HK_West_Kowloon_Waterfront_Promenade_March_2025_R12S_03.jpg",
+    "photographer": "BAMAA Nai Kamiao",
+    "license": "CC0",
+    "adaptation": "Hong Kong city photograph from the Kinnso Picks prototype."
+  },
   "hongKong": {
     "imageId": "1765705410261-b8c7867470c0",
     "localPath": "public/photos/hongKong.jpg",

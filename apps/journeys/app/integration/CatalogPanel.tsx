@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import {ArchivedArticleNotice} from './ArchivedArticleNotice';
+import {cityPhoto} from "../travel/PicksGallery";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "../travel/ui";
 import type { CatalogResult } from "../../lib/catalog";
@@ -51,6 +53,7 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
   return (
     <div className="k-page os-library">
       <div className="os-eyebrow">KINNSO LIBRARY</div>
+      {params.get("legacy") === "old-ramen" && <ArchivedArticleNotice locale={locale}/>}
       <h1>{t("Real guides. A clear source.", "真實攻略，清楚來源。")}</h1>
       <p className="os-intro">
         {t(
@@ -145,12 +148,14 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
           </p>
           {result.items.length ? (
             <div className="os-guide-grid">
-              {result.items.map((item) => (
+              {result.items.map((item) => {
+                const cover = item.cover || cityPhoto(item.city);
+                return (
                 <article className="os-guide" key={item.id} lang="">
                   <div className="os-guide-image">
-                    {item.cover ? (
+                    {cover ? (
                       <Image
-                        src={item.cover}
+                        src={cover}
                         alt=""
                         fill
                         sizes="(max-width: 600px) 100vw, (max-width: 1000px) 50vw, 33vw"
@@ -184,7 +189,8 @@ export function CatalogPanel({ demoEnabled = false }: { demoEnabled?: boolean })
                     </small>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="os-state">

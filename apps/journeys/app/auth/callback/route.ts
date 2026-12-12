@@ -4,12 +4,16 @@ import {serverClient} from '../../../lib/supabase/server';
 import {callbackOrigin} from '../../../lib/auth/callback-origin';
 import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
 import {createRecoveryProof,recoveryConfigured} from '../../../lib/auth/recovery-proof';
+import {ambiguousCallback} from '../../../lib/auth/legacy-callback';
 import {RECOVERY_COOKIE} from '../../../lib/auth/recovery';
 export async function GET(request:Request){
  const url=new URL(request.url),origin=callbackOrigin(process.env);
  if(!origin)return Response.json({ok:false,code:'UNAVAILABLE'},{status:503,headers:{'Cache-Control':'private, no-store'}});
- const intent=parseAuthIntent(url.searchParams,url.searchParams.get('locale')??(url.searchParams.get('next')?.startsWith('/zh-HK/')?'zh-HK':'en'));
- const send=(path:string)=>NextResponse.redirect(new URL(path,origin),{headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+ if(ambiguousCallback(url.searchParams))return Response.json({ok:false,code:'INVALID_CALLBACK'},{status:400,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+ const intent=parseAuthIntent(url.searchParams,url.searchParams.get('locale')??(/^\/zh-hk(?:[/?#]|$)/i.test(url.searchParams.get('next')??'')?'zh-HK':'en'));
+ // A response to an old implicit link must not inherit the incoming browser fragment.
+ const clearFragment=!url.searchParams.has('code')&&!url.searchParams.has('token_hash');
+ const send=(path:string)=>NextResponse.redirect(new URL(clearFragment&&!path.includes('#')?path+'#auth-error':path,origin),{headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
  const retry=intent.flow==='recovery'?'forgot-password':intent.flow==='sign-up'?'sign-up':'sign-in';
  const client=await serverClient(),jar=await cookies();jar.delete(RECOVERY_COOKIE);
  if(!client)return send(authPath(intent,retry,{error:'unavailable'}));

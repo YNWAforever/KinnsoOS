@@ -5,6 +5,7 @@ import "./travel/workbench.css";
 import "./travel/destination-walk.css";
 import "./integration/integration.css";
 import "./integration/localized-entry.css";
+import "./travel/picks.css";
 import {UnsavedDraftNavigationProvider} from './travel/UnsavedDraftGuard';
 import {DocumentLanguage} from './DocumentLanguage';
 import {publicLanguage} from '../lib/seo/public-language';
