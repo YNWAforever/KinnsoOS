@@ -45,5 +45,34 @@ class GitDeploymentHoldTests(unittest.TestCase):
         self.assertIn('vercel.json', app['files'])
 
 
+class AgentReleaseGuideTests(unittest.TestCase):
+    def setUp(self):
+        guide = ROOT / 'docs/operations/agent-ready-picks.md'
+        self.guide = guide.read_text(encoding='utf-8')
+
+    def test_delivery_retry_stays_on_the_original_grant(self):
+        instructions = {'operator guide': self.guide}
+        for kind in ('guide', 'trip'):
+            skill = ROOT / f'apps/journeys/public/skills/kinnso-{kind}/SKILL.md'
+            instructions[kind] = skill.read_text(encoding='utf-8')
+        for name, document in instructions.items():
+            with self.subTest(document=name):
+                text = ' '.join(document.split())
+                self.assertIn('original valid key, the same request ID and identical draft contents', text)
+                self.assertIn('check the inbox before resubmitting with another grant', text)
+
+    def test_site_origin_is_verified_in_the_browser_rehearsal(self):
+        activation = self.guide.split('## Activation, disable and rollback', 1)[1].split('## ', 1)[0]
+        self.assertIn('KINNSO_SITE_URL', activation)
+        self.assertIn('browser origin used for rehearsal', ' '.join(activation.split()))
+
+    def test_withdrawal_is_applied_to_the_serving_deployment(self):
+        withdrawal = self.guide.split('KINNSO_AGENT_WITHDRAWALS', 1)[1].split('\n\n', 1)[0]
+        text = ' '.join(withdrawal.split())
+        self.assertIn('restart or redeploy', text)
+        self.assertIn('active deployment', text)
+        self.assertIn('both public transports', text)
+
+
 if __name__ == '__main__':
     unittest.main()

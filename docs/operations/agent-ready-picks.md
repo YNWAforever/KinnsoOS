@@ -15,7 +15,7 @@ is available at `/en/connect-ai` and `/zh-HK/connect-ai`.
   `ready`, `partial` or `unavailable`. The JSON route returns 503 for unavailable.
 - `/api/mcp` remains the separate, cookie-authenticated conversation service.
 
-Use Download on Connect your AI or open the two version 1.0.0 skill URLs on the
+Use Download on Connect your AI or open the two version 1.0.1 skill URLs on the
 Journeys origin, `/skills/kinnso-trip/SKILL.md` and `/skills/kinnso-guide/SKILL.md`.
 Check `metadata.version`. Copy the reviewed instructions or install the
 `SKILL.md` in a trusted client's skills folder under its published name. Keep
@@ -50,9 +50,13 @@ prompts, URLs and logs.
 
 Every inbox MCP request requires a valid Bearer key. The only tool is
 `kinnso_submit_draft({requestId: UUID, draft: AgentDraft})`. It returns a
-receipt ID for owner review. Retry an identical draft with the same UUID.
-A changed draft with the same UUID conflicts. A revoked or expired key
-cannot retrieve the receipt. The scope permits proposal delivery only.
+receipt ID for owner review. After a timeout, retry with the original valid
+key, the same request ID and identical draft contents. A changed draft with
+the same key and request ID conflicts. A revoked or expired key cannot
+retrieve the receipt. If a replacement is needed, have the owner check the
+inbox before resubmitting with another grant. A replacement grant can create
+a second draft even with the same request ID. The scope permits proposal
+delivery only.
 Booking, spending and publishing require separate user actions. Owner
 listing, connect, revoke and discard use `/api/agent-connections` with the
 signed-in session and `X-Kinnso-Intent-Actor`. Writes require the same origin.
@@ -70,13 +74,18 @@ enabling external account access or importing content in production.
    `KINNSO_APPROVED_SUPABASE_ORIGIN` and `KINNSO_LEGACY_AUTH_ORIGIN`. The server
    needs `KINNSO_SUPABASE_PUBLISHABLE_KEY` and either `KINNSO_SUPABASE_SECRET_KEY`
    or `KINNSO_SUPABASE_SERVICE_ROLE_KEY`. Use the environment's secret store.
+   Set `KINNSO_SITE_URL` to the exact browser origin used for rehearsal.
+   Match the scheme, host and port shown by `window.location.origin`.
    Set `KINNSO_AGENT_DELIVERY_ENABLED=true` on the authorized deployment, then
    enable the private SQL switch and read it back. Both gates are required
    for issuance and delivery. A missing switch row denies intake.
 3. Verify public search and JSON import in English and Hong Kong Chinese with
-   delivery off. With both gates on, use two isolated fixture owners. Issue a
-   trip key, deliver and retry the same UUID, confirm one draft and the same
-   receipt, confirm the other owner cannot see it, then revoke and retry.
+   delivery off. With both gates on, verify a signed-in owner write from that
+   browser and public and private MCP requests with the matching `Origin`
+   header. Use two isolated fixture owners. Issue a
+   trip key, deliver and retry with that key and the same request ID and
+   draft. Confirm one draft and the same receipt, confirm the other owner
+   cannot see it, then revoke the key and retry.
    Also verify a guide requires the creator role, missing configuration
    denies intake and `/api/mcp` still requires its internal session.
 4. To disable or roll back, turn the SQL switch off first, then remove or
@@ -112,11 +121,17 @@ The review expires at `2027-01-12T00:00:00Z`. Before renewal, check each origina
 locale URL against its Laravel ID, localized public path, publication window,
 withdrawal status and rights. Update the
 [editorial snapshot](../../apps/journeys/lib/agent-connect/references.ts) after
-review. To withdraw immediately, set `KINNSO_AGENT_WITHDRAWALS` to a JSON array
+review. To withdraw a reference, set `KINNSO_AGENT_WITHDRAWALS` to a JSON array
 of string article IDs, place IDs or locale-scoped keys, for example
-`["1429:zh-hk","584","maokong-gondola:en"]`. An article hold also removes its
-dependent places. Verify withdrawal through both public transports. Invalid
-hold configuration makes article and place search unavailable.
+`["1429:zh-hk","584","maokong-gondola:en"]`. Apply the updated runtime
+environment to the active deployment. If the deployment keeps its original
+environment, restart or redeploy the reviewed revision with the updated
+setting and confirm it serves the Journeys origin. An article hold also
+removes its dependent places. Query the affected locales at the serving
+origin through both public transports, `POST /mcp` and `GET /api/agent-catalog`.
+Confirm the withdrawn references and any dependent places are absent from
+successful searches. Invalid hold configuration makes article and place
+search unavailable.
 
 From the repository root, run the offline readiness check on an approved
 authoritative Laravel export with the installed workspace dependencies. Supply

@@ -2,7 +2,7 @@
 name: kinnso-guide
 description: Research public Kinnso sources and prepare a creator guide draft for the user to review.
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # Kinnso guide draft
@@ -30,4 +30,4 @@ Save an approved draft as a UTF-8 JSON file for the user to import and review. U
 }
 ```
 
-If the user explicitly approves delivery and has separately authorized a compatible client for guide drafts, that client can use `/mcp/inbox` and call `kinnso_submit_draft({requestId: UUID, draft: AgentDraft})`. Use the same request ID for a retry of the same draft. Use the client's authorized connection and keep keys and browser cookies out of chat and URLs. Use the JSON file when delivery is unavailable. A receipt means the draft was delivered for review. Publishing and any commercial decisions require separate action by the creator.
+If the user explicitly approves delivery and has separately authorized a compatible client for guide drafts, that client can use `/mcp/inbox` and call `kinnso_submit_draft({requestId: UUID, draft: AgentDraft})`. After a timeout, retry with the original valid key, the same request ID and identical draft contents. Ask the owner to check the inbox before resubmitting with another grant. A replacement grant can create a duplicate. Keep keys and browser cookies out of chat and URLs. Use the JSON file when delivery is unavailable. A receipt means the draft was delivered for review. Publishing and any commercial decisions require separate action by the creator.
