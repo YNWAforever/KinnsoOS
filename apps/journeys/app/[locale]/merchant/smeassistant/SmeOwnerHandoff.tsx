@@ -1,0 +1,410 @@
+'use client';
+
+import Link from 'next/link';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {uuid} from '../../../../lib/api/validation';
+import type {
+  SmeHandoffAction, SmeHandoffCode, SmeHandoffInbox, SmeHandoffIssued, SmeHandoffReceipt,
+} from '../../../../lib/integrations/smeassistant/handoff-types';
+import {subscribeAccountInvalidation} from '../../../../lib/trips/local-drafts';
+import {DiscardReceipt, LocalTime, OwnerReceipt, translate, type OwnerLocale} from './OwnerReceipt';
+import styles from './handoff.module.css';
+
+export type OwnerCompany = {id: string; name: string};
+type Scope = {locale: OwnerLocale; actorId: string; merchantId: string};
+type Clock = {server: number; received: number};
+type Code = SmeHandoffIssued & {deadline: number};
+const minute = 60_000;
+const endpoint = '/api/merchant/smeassistant';
+
+export function OwnerAccessMessage({locale, reason, returnPath}: {
+  locale: OwnerLocale; reason: 'sign-in' | 'owner-only' | 'unavailable' | 'changed'; returnPath: string;
+}) {
+  const t = translate(locale);
+  return <section className={styles.panel} aria-label={t('Handoff access', '交接權限')} data-testid="sme-owner-denied">
+    <p>{reason === 'sign-in' ? t('Sign in with your merchant owner account to continue.', '請以商戶擁有人帳戶登入後繼續。')
+      : reason === 'owner-only' ? t('Only an active owner of this company can open its private handoff.', '只有此公司的現任擁有人可以開啟私人交接。')
+      : reason === 'changed' ? t('Your session or company access has changed.', '你的登入狀態或公司權限已變更。')
+      : t('Company access could not be checked. Try again shortly.', '暫時無法確認公司權限。請稍後再試。')}</p>
+    {reason === 'sign-in' ? <Link className={styles.button} href={`/${locale}/sign-in?next=${encodeURIComponent(returnPath)}`}>
+      {t('Sign in to continue', '登入後繼續')}
+    </Link> : reason !== 'owner-only' && <a className={styles.button} href={returnPath}>
+      {t('Reload company access', '重新載入公司權限')}
+    </a>}
+  </section>;
+}
+
+async function api<T>(actorId: string, merchantId: string, signal: AbortSignal, action?: SmeHandoffAction) {
+  const started = performance.now();
+  const response = await fetch(action ? endpoint : endpoint + '?' + new URLSearchParams({merchantId}), {
+    method: action ? 'POST' : 'GET', mode: 'same-origin', credentials: 'same-origin',
+    cache: 'no-store', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    headers: {'X-Kinnso-Intent-Actor': actorId, ...(action ? {'Content-Type': 'application/json'} : {})},
+    body: action ? JSON.stringify(action) : undefined,
+  });
+  const received = performance.now();
+  const data = response.ok ? await response.json() as {ok?: boolean; data?: T} : null;
+  const date = Date.parse(response.headers.get('Date') ?? '');
+  // HTTP Date is rounded to seconds. Include that precision and the full transit time
+  // in the estimate so the code is hidden before the server will reject it.
+  const clock = Number.isFinite(date) ? {server: date + 1000 + received - started, received} : null;
+  return {status: response.status, data: data?.ok === true ? data.data : undefined, clock, started};
+}
+
+const nowOnServer = (clock: Clock | null, frame: number) => clock ? clock.server + Math.max(0, frame - clock.received) : null;
+const codeStatus = (code: SmeHandoffCode, now: number | null) =>
+  code.revokedAt ? 'revoked' : code.usedAt ? 'used' : now !== null && Date.parse(code.expiresAt) <= now ? 'expired' : 'issued';
+
+export function SmeOwnerHandoff({locale, actorId, merchantId, companies}: Scope & {companies: OwnerCompany[]}) {
+  const [selected, setSelected] = useState(merchantId);
+  const [denied, setDenied] = useState(false);
+  const deny = useCallback(() => setDenied(true), []);
+  const t = translate(locale);
+  if (denied) return <OwnerAccessMessage locale={locale} reason="changed" returnPath={`/${locale}/merchant/smeassistant`}/>;
+
+  return <div className={styles.handoff}>
+    {companies.length > 1 && <label className={styles.field}>
+      {t('Your company', '你的公司')}
+      <select data-testid="sme-owner-company" value={selected} onChange={event => setSelected(event.currentTarget.value)}>
+        {companies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+      </select>
+    </label>}
+    <CompanyHandoff key={selected} locale={locale} actorId={actorId} merchantId={selected} onDenied={deny}/>
+  </div>;
+}
+
+function CompanyHandoff({locale, actorId, merchantId, onDenied}: Scope & {onDenied: () => void}) {
+  const [data, setData] = useState<{inbox: SmeHandoffInbox; clock: Clock | null} | null>(null);
+  const [frame, setFrame] = useState(0);
+  const [credential, setCredential] = useState<Code | null>(null);
+  const [branchId, setBranchId] = useState('');
+  const [consent, setConsent] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [readError, setReadError] = useState(false);
+  const [writeError, setWriteError] = useState(false);
+  const [status, setStatus] = useState<'copied' | 'manual' | 'issued' | 'revoked' | 'reviewed' | 'discarded' | 'hidden' | null>(null);
+  const [discard, setDiscard] = useState<SmeHandoffReceipt | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const foreground = useRef(false);
+  const copyVersion = useRef(0);
+  const credentialFocus = useRef<HTMLDivElement>(null);
+  const codeText = useRef<HTMLElement>(null);
+  const inboxTitle = useRef<HTMLHeadingElement>(null);
+  const t = translate(locale);
+
+  const abort = useCallback(() => {
+    copyVersion.current++;
+    request.current?.abort();
+    request.current = null;
+  }, []);
+  const active = useCallback((controller: AbortController) =>
+    request.current === controller && foreground.current && !document.hidden, []);
+  const begin = useCallback(() => {
+    if (request.current || !foreground.current || document.hidden) return null;
+    const controller = new AbortController();
+    request.current = controller;
+    return controller;
+  }, []);
+  const read = useCallback(async (controller: AbortController) => {
+    try {
+      const result = await api<SmeHandoffInbox>(actorId, merchantId, controller.signal);
+      if (!active(controller)) return null;
+      const inbox = result.data;
+      if ([401, 403, 404].includes(result.status) || (inbox && (inbox.actorId !== actorId || inbox.merchantId !== merchantId))) {
+        setCredential(null);
+        onDenied();
+        return null;
+      }
+      if (!inbox || typeof inbox.companyName !== 'string' || typeof inbox.enabled !== 'boolean' ||
+        !Array.isArray(inbox.branches) || !Array.isArray(inbox.codes) || !Array.isArray(inbox.receipts)) throw Error('inbox');
+
+      const now = performance.now();
+      setFrame(now);
+      setData({inbox, clock: result.clock});
+      setCredential(current => inbox.enabled && current &&
+        inbox.codes.some(code => code.id === current.id && codeStatus(code, nowOnServer(result.clock, now)) === 'issued') ? current : null);
+      setBranchId(previous => inbox.branches.some(branch => branch.id === previous) ? previous : '');
+      setReadError(false);
+      setWriteError(false);
+      return {inbox, clock: result.clock};
+    } catch {
+      if (active(controller)) {
+        setData(null);
+        setCredential(null);
+        setStatus(null);
+        setDiscard(null);
+        setReadError(true);
+      }
+      return null;
+    }
+  }, [active, actorId, merchantId, onDenied]);
+
+  const load = useCallback(async (clear = true) => {
+    const controller = begin();
+    if (!controller) return;
+    setReading(true);
+    if (clear) {
+      copyVersion.current++;
+      setCredential(null);
+      setDiscard(null);
+      setStatus(null);
+      setConsent(null);
+    }
+    await read(controller);
+    if (active(controller)) {
+      request.current = null;
+      setReading(false);
+    }
+  }, [active, begin, read]);
+
+  useEffect(() => {
+    function hide() {
+      foreground.current = false;
+      abort();
+      setCredential(null);
+      setData(null);
+      setDiscard(null);
+      setStatus(null);
+      setConsent(null);
+      setReading(false);
+      setWriting(false);
+    }
+    function visibility() {
+      if (document.hidden) hide();
+      else if (!foreground.current) {
+        foreground.current = true;
+        void load();
+      }
+    }
+    const unsubscribe = subscribeAccountInvalidation(next => {
+      if (next !== actorId) {
+        hide();
+        onDenied();
+      }
+    });
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', visibility);
+    visibility();
+    const refresh = window.setInterval(() => void load(false), 30_000);
+    const tick = window.setInterval(() => {
+      const now = performance.now();
+      setFrame(now);
+      setCredential(current => current && current.deadline <= now ? null : current);
+    }, 1000);
+    return () => {
+      foreground.current = false;
+      abort();
+      unsubscribe();
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', visibility);
+      window.clearInterval(refresh);
+      window.clearInterval(tick);
+    };
+  }, [abort, actorId, load, onDenied]);
+
+  useEffect(() => {
+    if (credential) credentialFocus.current?.focus();
+  }, [credential]);
+
+  const inbox = data?.inbox;
+  const serverNow = nowOnServer(data?.clock ?? null, frame);
+  const liveCode = credential && credential.deadline > frame ? credential : null;
+  const visibleStatus = !liveCode && (status === 'issued' || status === 'copied' || status === 'manual') ? 'hidden' : status;
+  const locked = reading || writing || writeError;
+  const activeCode = inbox?.codes.some(code => codeStatus(code, serverNow) === 'issued');
+  const branch = inbox?.branches.find(item => item.id === branchId);
+  const consentScope = JSON.stringify([inbox?.companyName, branch?.id, branch?.name]);
+  const canIssue = inbox?.enabled && !locked && consent === consentScope && !activeCode && !liveCode;
+
+  async function command(action: SmeHandoffAction) {
+    if (!inbox || locked) return;
+    const controller = begin();
+    if (!controller) return;
+    setWriting(true);
+    setConsent(null);
+    setStatus(null);
+    if (action.action === 'revoke') {
+      copyVersion.current++;
+      setCredential(null);
+    }
+    try {
+      const result = await api<SmeHandoffIssued | {id: string}>(actorId, merchantId, controller.signal, action);
+      if (!active(controller)) return;
+      if (result.status === 401) {
+        setCredential(null);
+        onDenied();
+        return;
+      }
+      if (result.status === 403) {
+        setCredential(null);
+        if (await read(controller) && active(controller)) setWriteError(true);
+        return;
+      }
+      const response = result.data;
+      if (!response || !uuid(response.id) || (action.action !== 'issue' && response.id !== action.id)) throw Error('action');
+      const updated = await read(controller);
+      if (!updated || !active(controller)) return;
+      if (action.action === 'issue') {
+        if (!('code' in response) || !/^ks1_[A-Za-z0-9_-]{43}$/.test(response.code) ||
+          !Number.isFinite(Date.parse(response.expiresAt))) throw Error('code');
+        const now = performance.now();
+        const trustedNow = nowOnServer(result.clock, now);
+        // The issuance contract is 15 minutes. Bound the fallback by request start even
+        // when an intermediary omits Date, and never use the device's wall clock.
+        const deadline = Math.min(result.started + 15 * minute,
+          trustedNow === null ? Infinity : now + Date.parse(response.expiresAt) - trustedNow);
+        const usable = updated.inbox.enabled && deadline > now && updated.inbox.codes.some(code =>
+          code.id === response.id && Date.parse(code.expiresAt) === Date.parse(response.expiresAt) &&
+          codeStatus(code, nowOnServer(updated.clock, now)) === 'issued');
+        if (usable) setCredential({...response, deadline});
+        setStatus(usable ? 'issued' : 'hidden');
+      } else {
+        setStatus(action.action === 'revoke' ? 'revoked' : action.action === 'review' ? 'reviewed' : 'discarded');
+      }
+    } catch {
+      if (active(controller)) {
+        setCredential(null);
+        setWriteError(true);
+      }
+    } finally {
+      if (active(controller)) {
+        request.current = null;
+        setWriting(false);
+      }
+    }
+  }
+
+  async function copy() {
+    if (!liveCode || !foreground.current || document.hidden || liveCode.deadline <= performance.now()) {
+      setCredential(null);
+      return;
+    }
+    const version = ++copyVersion.current;
+    try {
+      await navigator.clipboard.writeText(liveCode.code);
+      if (copyVersion.current === version && foreground.current && !document.hidden) setStatus('copied');
+    } catch {
+      if (copyVersion.current === version && foreground.current && !document.hidden && codeText.current) {
+        setStatus('manual');
+        codeText.current.focus();
+      }
+    }
+  }
+
+  const message = {
+    copied: t('Code copied. Paste it in SMEassistant.', '已複製代碼，請貼到 SMEassistant。'),
+    manual: t('Copy did not work. Select and copy the code before leaving this tab.', '未能自動複製。請在離開此分頁前選取並複製代碼。'),
+    issued: t('Code ready to copy.', '代碼已可複製。'),
+    hidden: t('The code is no longer available to copy. Check its status below.', '代碼已不可複製，請查看下方狀態。'),
+    revoked: t('Code revoked.', '已撤銷代碼。'),
+    reviewed: t('Snapshot kept as a private reference.', '已保留快照作私人參考。'),
+    discarded: t('Snapshot discarded.', '已捨棄快照。'),
+  };
+  const labels = {
+    issued: t('Issued', '已建立'), used: t('Used', '已使用'), revoked: t('Revoked', '已撤銷'), expired: t('Expired', '已到期'),
+  };
+
+  return <>
+    <div className={styles.toolbar}>
+      {inbox && <p data-testid="sme-owner-recipient">{t('Recipient company', '接收公司')} · <strong>{inbox.companyName}</strong></p>}
+      <button type="button" disabled={reading || writing} data-testid="sme-owner-refresh" onClick={() => void load()}>
+        {t('Refresh handoff', '重新載入交接紀錄')}
+      </button>
+    </div>
+    {reading && <p role="status">{t('Checking current company access…', '正在確認目前公司權限…')}</p>}
+    {readError && <p role="alert" className={styles.error} data-testid="sme-owner-read-error">
+      {t('Could not load the handoff. Refresh to check the latest status.', '未能載入交接紀錄。請重新載入以查看最新狀態。')}
+    </p>}
+    {writeError && <p role="alert" className={styles.error} data-testid="sme-owner-write-error">
+      {t('Could not confirm the action. Refresh to check its status before trying again.', '未能確認操作結果。請重新載入並查看狀態後再試。')}
+    </p>}
+    <div role="status">{visibleStatus && message[visibleStatus]}</div>
+    {inbox && <div className={styles.columns}>
+      <section className={styles.panel} aria-labelledby="sme-owner-send-title">
+        <h2 id="sme-owner-send-title">{t('Receive one snapshot', '接收一次私人快照')}</h2>
+        <ol>
+          <li>{t('Create and copy a one-time code. It expires in 15 minutes.', '建立並複製一次性代碼，代碼在 15 分鐘後到期。')}</li>
+          <li>{t('In', '在')} <a href="https://smeassistant.vercel.app" target="_blank" rel="noopener noreferrer"
+            aria-label={t('SMEassistant (opens in a new tab)', 'SMEassistant（在新分頁開啟）')}>SMEassistant</a>{' '}
+            {t('open Business → Integrations. Paste the code, check the recipient, and choose what to send.',
+              '開啟「商戶 → 整合」（Business → Integrations）。貼上代碼、核對接收方，然後選擇要傳送的資料。')}
+          </li>
+          <li>{t('Return here and refresh to review the private snapshot.', '返回此頁並重新載入，即可檢視私人快照。')}</li>
+        </ol>
+        <p className={styles.note}>{t('Only current company owners can see this snapshot. The transfer keeps a private reference only. It creates no account link, publication, booking, order or payment.',
+          '只有現任公司擁有人可以查看此快照。交接只供私人參考，不會連結帳戶、發布內容、建立預訂、訂單或付款。')}</p>
+        {inbox.enabled ? <form className={styles.stack} onSubmit={event => {
+          event.preventDefault();
+          if (canIssue) void command({action: 'issue', merchantId, branchId: branch?.id ?? null});
+        }}>
+          {inbox.branches.length > 0 && <label className={styles.field}>
+            {t('Recipient branch (optional)', '接收分店（選填）')}
+            <select data-testid="sme-owner-branch" value={branch?.id ?? ''} disabled={locked} onChange={event => {
+              copyVersion.current++;
+              setBranchId(event.currentTarget.value);
+              setConsent(null);
+              setCredential(null);
+              setStatus(null);
+            }}>
+              <option value="">{t('Company only', '僅限公司')}</option>
+              {inbox.branches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>}
+          <p className={styles.destination}>{inbox.companyName} · {branch?.name ?? t('Company only', '僅限公司')}</p>
+          <label className={styles.consent}>
+            <input type="checkbox" data-testid="sme-owner-consent" checked={consent === consentScope} disabled={locked || activeCode}
+              onChange={event => setConsent(event.currentTarget.checked ? consentScope : null)}/>
+            <span>{t('I agree to receive one private venue snapshot for this recipient. It may include one offer.',
+              '我同意為上述接收方接收一次私人地點快照，當中可包含一項優惠。')}</span>
+          </label>
+          <div className={styles.actions}>
+            <button type="submit" className={styles.primary} data-testid="sme-owner-issue" disabled={!canIssue}>
+              {t('Create one-time code', '建立一次性代碼')}
+            </button>
+          </div>
+          {activeCode && <p>{t('Use or revoke the active code before creating another.', '請先使用或撤銷現有代碼，再建立新代碼。')}</p>}
+        </form> : <p role="status">{t('Code creation is currently unavailable.', '目前無法建立代碼。')}</p>}
+        {liveCode && <div ref={credentialFocus} tabIndex={-1} className={styles.credential} data-testid="sme-owner-credential">
+          <p>{t('Copy before leaving this tab. The code is shown once.', '請在離開此分頁前複製。代碼只會顯示一次。')}</p>
+          <code dir="ltr" ref={codeText} tabIndex={0}
+            onFocus={event => window.getSelection()?.selectAllChildren(event.currentTarget)}>{liveCode.code}</code>
+          <button type="button" className={styles.primary} data-testid="sme-owner-copy" disabled={reading || writing} onClick={() => void copy()}>
+            {t('Copy code', '複製代碼')}
+          </button>
+        </div>}
+        <h3>{t('Code activity', '代碼紀錄')}</h3>
+        {inbox.codes.length ? <ul className={styles.codes}>
+          {inbox.codes.map(code => {
+            const state = codeStatus(code, serverNow);
+            return <li key={code.id}>
+              <strong>{labels[state]} · {code.branchName ?? t('Company only', '僅限公司')}</strong>
+              <p>{t('Expires', '到期時間')} · <LocalTime locale={locale} value={code.expiresAt}/></p>
+              {state === 'issued' && <button type="button" data-testid="sme-owner-revoke" disabled={locked}
+                onClick={() => void command({action: 'revoke', merchantId, id: code.id})}>
+                {t('Revoke code', '撤銷代碼')}
+              </button>}
+            </li>;
+          })}
+        </ul> : <p>{t('No codes issued.', '未有建立代碼。')}</p>}
+      </section>
+      <section className={styles.panel} aria-labelledby="sme-owner-inbox-title">
+        <h2 id="sme-owner-inbox-title" ref={inboxTitle} tabIndex={-1}>{t('Private handoff inbox', '私人交接紀錄')}</h2>
+        {inbox.receipts.length === 0 ? <p data-testid="sme-owner-empty">
+          {t('No snapshots received for this company.', '此公司尚未收到快照。')}
+        </p> : inbox.receipts.map(receipt => <OwnerReceipt key={receipt.id} receipt={receipt} locale={locale} serverNow={serverNow}
+          locked={locked} onReview={() => {
+            inboxTitle.current?.focus();
+            void command({action: 'review', merchantId, id: receipt.id});
+          }} onDiscard={() => setDiscard(receipt)}/>)}
+      </section>
+    </div>}
+    {discard && <DiscardReceipt receipt={discard} locale={locale} onCancel={() => setDiscard(null)} onConfirm={() => {
+      setDiscard(null);
+      inboxTitle.current?.focus();
+      void command({action: 'discard', merchantId, id: discard.id});
+    }}/>}
+  </>;
+}
