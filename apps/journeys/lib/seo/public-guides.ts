@@ -174,6 +174,8 @@ export async function readPublicGuideSearch(
 ): Promise<(PublicGuideCard & { author: string | null })[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 24) throw new Error('guide_query');
   const key = normalizePlannerText(query).slice(0, 120);
+  const withoutPunctuation = (value: string) => value.replace(/\p{P}/gu, '').replace(/\s+/g, ' ').trim();
+  const fallback = withoutPunctuation(key);
   const term = key.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim();
   const now = new Date();
   const params = new URLSearchParams({
@@ -181,6 +183,7 @@ export async function readPublicGuideSearch(
     status: 'eq.published',
     synthetic: 'eq.false',
     id: 'not.in.(' + [...pilotIds].join(',') + ')',
+    and: '(or(creator_handle.is.null,creator_handle.not.in.(' + [...pilotHandles].join(',') + ')))',
     published_at: 'lte.' + now.toISOString(),
     order: recentFirst,
     limit: String(limit),
@@ -193,7 +196,9 @@ export async function readPublicGuideSearch(
     const columns = new Set(['city', 'title', 'summary']);
     const clauses = [...columns].map(column => column + '.ilike.%' + term + '%');
     for (const { column, source, reading } of await catalogFieldReadings(locale)) {
-      if (columns.has(column) && normalizePlannerText(reading).includes(key) &&
+      const text = normalizePlannerText(reading);
+      const localizedMatch = text.includes(key) || (!!fallback && withoutPunctuation(text).includes(fallback));
+      if (columns.has(column) && localizedMatch &&
           !source.toLowerCase().includes(term)) clauses.push(column + '.eq.' + JSON.stringify(source));
     }
     params.set('or', '(' + clauses.join(',') + ')');

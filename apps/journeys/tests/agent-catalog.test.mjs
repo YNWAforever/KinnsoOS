@@ -112,21 +112,14 @@ test('article search verifies current source ID, language and visibility and hol
       { id: 707, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/different-original' },
     ],
   }) };
-  const result = await searchCatalog('articles', query('zh-tw', '目前'), verified, async (input, options) => {
+  const result = await searchCatalog('articles', query('zh-tw', '台北旅遊'), verified, async input => {
     const url = new URL(input);
     assert.equal(url.origin, env.KINNSO_SUPABASE_URL);
-    if (url.pathname.endsWith('/search_articles')) {
-      const body = JSON.parse(options.body);
-      assert.equal(body.p_locale, 'zh-tw');
-      return Response.json(body.p_category === 'destination' ? rows.map(row => ({
-        url: row.url, category: row.category, published_at: row.published_at,
-        title: '候選', summary: '', thumbnails: [], total_count: rows.length,
-      })) : []);
-    }
-    assert.equal(url.pathname, '/rest/v1/articles');
+    const ids = requestedArticleIds(url);
     assert.equal(url.searchParams.get('article_translations.locale'), 'eq.zh-tw');
     assert.equal(url.searchParams.get('is_coupon'), 'eq.false');
-    return Response.json(rows.filter(row => url.searchParams.get('url').includes(JSON.stringify(row.url))));
+    assert.ok(!ids.includes(387) && !ids.includes(706));
+    return Response.json(rows.filter(row => ids.includes(row.legacy_post_id)));
   });
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.items, [{
@@ -143,9 +136,13 @@ test('successful empty sources differ from missing config and failing upstream',
   assert.equal((await searchCatalog('guides', query('en'), env, unavailable)).status, 'unavailable');
   assert.equal((await searchCatalog('articles', query('en'), mirror, unavailable)).status, 'unavailable');
   assert.equal((await searchCatalog('articles', query('zh-HK'), mirror, unavailable)).status, 'unavailable');
-  const mixed = async (_url, options) => JSON.parse(options.body).p_category === 'dining'
+  const mixed = async input => new URL(input).searchParams.get('category') === 'eq.dining'
     ? unavailable() : Response.json([]);
-  assert.equal((await searchCatalog('articles', query('en'), mirror, mixed)).status, 'partial');
+  const withDining = { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
+    expiresAt: '2026-12-20T00:00:00Z',
+    sources: [{ id: 701, locale: 'en', url: 'https://www.kinnso.ai/en/articles/dining/current-dining' }],
+  }) };
+  assert.equal((await searchCatalog('articles', query('en'), withDining, mixed)).status, 'partial');
   assert.equal((await searchCatalog('articles', query('en'), mirror, empty)).status, 'ready');
 });
 
@@ -180,10 +177,9 @@ test('withdrawn and mismatched mirror sources cannot fall back to the editorial 
   const configured = mirror;
   const transport = async input => {
     const url = new URL(input);
-    if (url.pathname.endsWith('/search_articles')) return Response.json([]);
     assert.equal(url.pathname, '/rest/v1/articles');
     assert.equal(url.searchParams.get('article_translations.locale'), 'eq.zh-hk');
-    assert.ok(url.searchParams.get('url').includes(slug));
+    assert.ok(requestedArticleIds(url).includes(row.legacy_post_id));
     return Response.json(current);
   };
   for (const kind of ['articles', 'places']) {
@@ -277,14 +273,14 @@ test('stable pilot IDs and registered handles exclude reworded published guides'
 test('single characters and copied Japanese guide names match reviewed text through the active published reader', async () => {
   const title = 'Three Ways to Read Hollywood Road: Temple, Design and Civic Heritage';
   const id = '91675a00-7666-482a-9576-18a5f518b3fc';
-  for (const search of ['寺', 'ホリウッド・ロード']) {
+  for (const search of ['寺', '「寺」', 'ホリウッド・ロード']) {
     let guideRequests = 0;
     const result = await searchCatalog('guides', query('ja', search), env, async input => {
       const url = new URL(input);
       if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
       guideRequests++;
       assert.equal(url.pathname, '/rest/v1/guides');
-      assert.match(url.searchParams.get('or'), /title\.eq\."Three Ways to Read Hollywood Road/);
+      if (!/title\.eq\."Three Ways to Read Hollywood Road/.test(url.searchParams.get('or'))) return Response.json([]);
       return Response.json([{ ...guideRow, title, id, summary: '' }]);
     });
     assert.equal(guideRequests, 1);
@@ -314,36 +310,79 @@ test('a registered pilot is excluded before the upstream 24-guide limit', async 
   assert.deepEqual(result.items.map(item => item.id), eligible.map(row => row.id));
 });
 
-test('mirror search reaches a verified result at rank 13 and reports partial after three pages', async () => {
-  for (const rank of [13, 37]) {
-    const ranked = Array.from({ length: rank }, (_, i) => articleRow(811 + i, 'taipei-' + (811 + i)));
-    const verified = ranked.at(-1);
-    const sourceUrl = 'https://www.kinnso.ai/zh-tw/articles/destinations/' + verified.url;
-    const config = { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
-      expiresAt: '2026-12-20T00:00:00Z',
-      sources: [{ id: verified.legacy_post_id, locale: 'zh-tw', url: sourceUrl }],
-    }) };
-    const offsets = [];
-    let detailReads = 0;
-    const result = await searchCatalog('articles', query('zh-tw', '散策', 1), config, async (input, options) => {
-      const url = new URL(input);
-      if (url.pathname.endsWith('/search_articles')) {
-        const { p_category, p_limit, p_offset } = JSON.parse(options.body);
-        if (p_category !== 'destination') return Response.json([]);
-        offsets.push(p_offset);
-        return Response.json(ranked.slice(p_offset, p_offset + p_limit).map(row => ({
-          url: row.url, category: row.category, published_at: row.published_at,
-          title: '散策', summary: '', thumbnails: [], total_count: ranked.length,
-        })));
-      }
-      assert.equal(url.pathname, '/rest/v1/articles');
-      detailReads++;
-      const urls = url.searchParams.get('url');
-      return Response.json(ranked.filter(row => urls.includes(JSON.stringify(row.url))));
-    });
-    assert.deepEqual(result.items.map(item => item.sourceUrl), rank === 13 ? [sourceUrl] : []);
-    assert.equal(result.status, rank === 13 ? 'ready' : 'partial');
-    assert.deepEqual(offsets, rank === 13 ? [0, 12] : [0, 12, 24]);
-    assert.equal(detailReads, rank === 13 ? 1 : 0);
-  }
+test('a handle-only pilot never consumes a slot or drops guides with null handles', async () => {
+  const eligible = Array.from({ length: 24 }, (_, i) => ({
+    ...guideRow, id: guideRow.id.slice(0, -2) + i.toString(16).padStart(2, '0'), creator_handle: null,
+  }));
+  const ranked = [{ ...guideRow, creator_handle: 'pilot-zhhk', summary: 'A reworded waterfront walk.' }, ...eligible];
+  const result = await searchCatalog('guides', query('en', '', 24), env, async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/creators')) return Response.json([{ id: creator }]);
+    const filter = url.searchParams.get('and') ?? '';
+    const handles = filter.match(/creator_handle\.not\.in\.\(([^)]+)\)/)?.[1].split(',');
+    const visible = handles ? ranked.filter(row => row.creator_handle === null
+      ? filter.includes('creator_handle.is.null')
+      : !handles.includes(row.creator_handle)) : ranked;
+    return Response.json(visible.slice(0, Number(url.searchParams.get('limit'))));
+  });
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(item => item.id), eligible.map(row => row.id));
+});
+
+function mirrorProof(rows) {
+  return { ...mirror, KINNSO_AGENT_VERIFIED_ARTICLE_SOURCES: JSON.stringify({
+    expiresAt: '2026-12-20T00:00:00Z',
+    sources: rows.map(row => ({
+      id: row.legacy_post_id, locale: 'zh-tw', url: 'https://www.kinnso.ai/zh-tw/articles/destinations/' + row.url,
+    })),
+  }) };
+}
+
+function requestedArticleIds(url) {
+  assert.equal(url.pathname, '/rest/v1/articles');
+  return url.searchParams.get('legacy_post_id').slice(4, -1).split(',').map(Number);
+}
+
+test('mirror search requests only eligible identities and finds the sole verified rank-37 match', async () => {
+  const ranked = Array.from({ length: 37 }, (_, i) => articleRow(811 + i, 'taipei-' + (811 + i), {
+    article_translations: [{ locale: 'zh-tw', title: '台北散策', summary: '' }],
+  }));
+  const verified = ranked.at(-1);
+  const requested = [];
+  let openSearches = 0;
+  const result = await searchCatalog('articles', query('zh-tw', '散策', 1), mirrorProof([verified]), async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/search_articles')) {
+      openSearches++;
+      const { p_category, p_limit, p_offset } = JSON.parse(options.body);
+      return Response.json(p_category !== 'destination' ? [] : ranked.slice(p_offset, p_offset + p_limit).map(row => ({
+        url: row.url, category: row.category, published_at: row.published_at,
+        title: '散策', summary: '', thumbnails: [], total_count: ranked.length,
+      })));
+    }
+    const ids = requestedArticleIds(url);
+    requested.push(...ids);
+    return Response.json(ranked.filter(row => ids.includes(row.legacy_post_id)));
+  });
+  assert.deepEqual(result.items.map(item => item.id), ['article:' + verified.legacy_post_id]);
+  assert.equal(result.status, 'ready');
+  assert.equal(openSearches, 0);
+  assert.deepEqual(requested.filter(id => id >= 811 && id <= verified.legacy_post_id), [verified.legacy_post_id]);
+});
+
+test('a later failed mirror batch keeps the matching article already verified', async () => {
+  const rows = Array.from({ length: 51 }, (_, i) => articleRow(911 + i, 'batch-' + (911 + i), {
+    article_translations: [{ locale: 'zh-tw', title: i === 0 ? '已核實的散策' : '其他文章', summary: '' }],
+  }));
+  const requested = [];
+  const result = await searchCatalog('articles', query('zh-tw', '散策', 2), mirrorProof(rows), async input => {
+    const ids = requestedArticleIds(new URL(input));
+    assert.ok(ids.length <= 50);
+    requested.push(...ids);
+    if (ids.includes(rows.at(-1).legacy_post_id)) return unavailable();
+    return Response.json(rows.filter(row => ids.includes(row.legacy_post_id)));
+  });
+  assert.deepEqual(result.items.map(item => item.id), ['article:911']);
+  assert.equal(result.status, 'partial');
+  assert.ok(requested.includes(rows.at(-1).legacy_post_id));
 });
