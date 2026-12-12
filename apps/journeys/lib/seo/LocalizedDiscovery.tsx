@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import {PicksHero, PicksSearch} from '../../app/travel/PicksHero';
+import {LibraryLink, PicksHero, PicksSearch} from '../../app/travel/PicksHero';
 import {PicksGallery} from '../../app/travel/PicksGallery';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
@@ -215,6 +215,7 @@ export async function LocalizedDiscovery({ locale, path, searchParams, embedded 
 
   return <section className="k-page" aria-labelledby="discovery-heading" lang={contentLanguage(locale)}>
     <div className="k-page-heading"><div><Heading id="discovery-heading">{heading}</Heading><p>{intro}</p></div></div>
+    {path === 'explore' && <LibraryLink locale={locale}/>}
     {path === 'explore' && searchParams.legacy === 'old-ramen' && <ArchivedArticleNotice locale={locale}/>}
     {form}
     {path === 'explore' && (outcome === 'limit' || data?.moreDestinations) &&

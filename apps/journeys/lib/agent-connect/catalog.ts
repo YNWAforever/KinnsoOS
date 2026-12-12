@@ -1,3 +1,4 @@
+import { searchWorldPlaces } from '../places/world.ts';
 import sanitizeHtml from 'sanitize-html';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import { articleCategories, type ArticleCategory } from '../seo/article-listing.ts';
@@ -195,7 +196,36 @@ async function readMirrorArticles(
 }
 
 /** Public catalogue projection for JSON and MCP transports. */
-export async function searchCatalog(
+async function combinedPlaces(query:CatalogQuery, env:Record<string,string|undefined>, transport:typeof fetch):Promise<CatalogResult> {
+  const [editorial, world] = await Promise.all([
+    searchEditorial('places',query,env,transport),
+    searchWorldPlaces({locale:query.locale,q:query.q,limit:query.limit}, env, transport),
+  ]);
+  if (world.status !== 'ready') {
+    return {...editorial, status:editorial.status==='unavailable' ? 'unavailable' : 'partial'};
+  }
+  const places = world.items.map(p=>({
+    id:'place:'+p.id, title:p.title, city:p.city, language:p.language,
+    url:CONSOLIDATED_ORIGIN+p.url, sourceUrl:p.sourceUrl,
+    summary:p.city+' · '+p.country+' · '+p.timezone, attribution:'Wikidata · CC0',
+  }));
+  // Preserve existing editorial matches. Interleave to make both sources
+  // discoverable on the first page and never infer a commercial offer.
+  const items = [];
+  for (let index=0; index<query.limit; index++) {
+    if (editorial.items[index]) items.push(editorial.items[index]);
+    if (places[index]) items.push(places[index]);
+  }
+  return {kind:'places',locale:query.locale,items:items.slice(0,query.limit),
+    status:editorial.status==='ready'?'ready':'partial'};
+}
+
+export async function searchCatalog(kind:CatalogKind, query:CatalogQuery, env:Record<string,string|undefined>, transport:typeof fetch=fetch):Promise<CatalogResult> {
+  if (kind==='places' && env.KINNSO_WORLD_PLACES_ENABLED==='true') return combinedPlaces(query,env,transport);
+  return searchEditorial(kind,query,env,transport);
+}
+
+async function searchEditorial(
   kind: CatalogKind, query: CatalogQuery, env: Record<string, string | undefined>, transport: typeof fetch = fetch,
 ): Promise<CatalogResult> {
   const { locale } = query;

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import {LibraryLink} from "../travel/PicksHero";
 import {ArchivedArticleNotice} from './ArchivedArticleNotice';
 import {cityPhoto} from "../travel/PicksGallery";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -66,6 +67,7 @@ export function CatalogPanel({ demoEnabled = false, initialCatalog }: {
               "瀏覽創作者已發布的攻略。結構化版本可套用成你的行程。",
         )}
       </p>
+      <LibraryLink locale={locale}/>
       {demoEnabled && (
         <div className="os-tabs">
           <Link href={`/${locale}/demo/explore`}>

@@ -6,7 +6,7 @@ import {
 const descriptions = {
   guides: 'Search published Kinnso Picks guides.',
   articles: 'Search public Kinnso travel articles.',
-  places: 'Search public place references from Kinnso travel sources.',
+  places: 'Find public tourist places by name, city or country. For a Kinnso draft, use the item url. Cite its sourceUrl and attribution separately.',
 };
 
 const tools: McpTool[] = catalogKinds.map(kind => ({

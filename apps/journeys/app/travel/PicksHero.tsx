@@ -7,6 +7,21 @@ export function PicksWordmark() {
   return <><img src="/kinnso-logo.svg" width="111" height="28" alt="Kinnso"/><b>Picks</b></>;
 }
 
+const places: Record<PublicLanguage, string> = {
+  en: 'Places', 'zh-HK': '世界景點庫', 'zh-tw': '世界景點庫', 'zh-cn': '世界景点库',
+  ja: 'スポット', ko: '세계 명소', th: 'สถานที่ทั่วโลก',
+};
+
+export function LibraryLink({locale}: {locale: PublicLanguage}) {
+  return <Link prefetch={false} className="picks-library-link" href={'/' + locale + '/places'}>
+    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
+      <path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Zm6-2v16m6-14v16"/>
+    </svg>
+    {places[locale]}
+  </Link>;
+}
+
 const captions: Record<PublicLanguage, {section: string; photo: string}> = {
   en: {section: 'Creator picks', photo: 'Hong Kong at night'},
   'zh-HK': {section: '創作者精選', photo: '香港 · 街頭夜景'},
@@ -35,6 +50,7 @@ export function PicksHero({locale, explore, title, intro, children}: HeroProps) 
     <div className="picks-crumb">
       <Link href={'/' + locale + '/explore'}>{explore}</Link>
       <span aria-hidden="true">›</span>{caption.section}
+      <LibraryLink locale={locale}/>
     </div>
     <section className="picks-hero">
       <div className="picks-photograph" aria-hidden="true">
