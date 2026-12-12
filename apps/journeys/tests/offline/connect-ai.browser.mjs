@@ -194,6 +194,7 @@ test('role loss and expiry prevent handoff, 503 leaves local review available',a
   await expect(page.getByRole('alert').first()).toBeVisible();
   await expect(page.getByTestId('intake')).toHaveCount(0);
   state.status=401;
+  state.owner=null;
   await id('refresh').click();
   await expect(page.locator('header a[href*="sign-in"]')).toBeVisible();
   await expect(id('json')).toHaveValue('');
@@ -474,4 +475,52 @@ test('stalled key copy leaves disconnect, discard and refresh usable after hidin
   } finally { session.resolve(); }
   await expect.poll(()=>page.evaluate(()=>window.copyResult)).toBe('blocked');
   await expect(id('manual-key')).toHaveCount(0);
+});
+
+test('inbox 401 verifies the owner before clearing a local preview on refresh or write',async t=>{
+  const {page,id,state}=await fixture(t,'en');
+  await id('receipt').waitFor();
+  await id('example').click();
+  await id('confirm').check();
+  const text=await id('preview').textContent();
+  const pending=Promise.withResolvers();
+  state.status=401;
+  state.backendDown=true;
+  state.sessionPause=pending.promise;
+  try {
+    await id('refresh').click();
+    await expect(id('receipt')).toHaveCount(0);
+    await expect(id('preview')).toHaveText(text,{timeout:1500});
+    await expect(id('handoff')).toBeDisabled();
+    await expect(id('refresh')).toHaveCount(0);
+  } finally { pending.resolve(); }
+  await expect(id('retry-session')).toBeVisible();
+  await expect(id('preview')).toHaveText(text);
+  state.backendDown=false;
+  state.status=200;
+  await id('retry-session').click();
+  await id('receipt').waitFor();
+  await expect(id('handoff')).toBeEnabled();
+
+  // A healthy session with a rejected write must not replay it or loop on reads.
+  state.status=401;
+  const reads=state.reads;
+  const checked=page.waitForResponse('**/connect-ai/session');
+  await id('disconnect').click();
+  await checked;
+  await expect(id('refresh')).toBeEnabled();
+  await expect(id('receipt')).toHaveCount(0);
+  await expect(id('preview')).toHaveText(text);
+  assert.equal(state.reads,reads+1);
+  state.status=200;
+  await id('refresh').click();
+  await id('receipt').waitFor();
+  assert.deepEqual(state.writes,[]);
+
+  state.status=401;
+  state.owner=null;
+  await id('disconnect').click();
+  await expect(id('json')).toHaveValue('');
+  await expect(id('preview')).toHaveCount(0);
+  await expect(page.locator('header a[href*="sign-in"]')).toBeVisible();
 });

@@ -14,7 +14,7 @@ type Connection = {
 type Receipt = {id: string; connectionId: string; createdAt: string; draft: unknown};
 type Inbox = {actorId: string; enabled: boolean; connections: Connection[]; drafts: Receipt[]};
 type Action = {action:'connect'; label:string; kind:Kind} | {action:'discard'|'revoke'; id:string};
-type Props = ReviewProps & {owner: Owner; origin:string; expire:()=>void};
+type Props = ReviewProps & {owner: Owner; origin:string; checkInbox:()=>Promise<void>};
 
 async function request(actorId: string, action?: Action) {
   const response = await fetch('/api/agent-connections', {
@@ -29,7 +29,7 @@ async function request(actorId: string, action?: Action) {
   return data;
 }
 
-export function Delivery({owner, origin, expire, locale, verify}: Props) {
+export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Props) {
   const t = translate(locale);
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [busy, setBusy] = useState(true);
@@ -78,13 +78,13 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
       if (version === generation.current) setInbox(data);
     } catch (reason) {
       if (version !== generation.current) return;
-      if (reason instanceof Error && reason.message === '401') expire();
       setInbox(null);
       hideKey();
+      if (reason instanceof Error && reason.message === '401') await checkInbox();
     } finally {
       if (version === generation.current) setBusy(false);
     }
-  }, [owner.id, expire, hideKey]);
+  }, [owner.id, checkInbox, hideKey]);
 
   const invalidate = useCallback(() => {
     generation.current++;
@@ -140,7 +140,13 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
     } catch (reason) {
       if (version !== generation.current) return;
       const code = reason instanceof Error ? reason.message : '';
-      if (code === '401') return expire();
+      if (code === '401') {
+        setInbox(null);
+        setSelected(null);
+        setDiscard('');
+        await checkInbox();
+        return;
+      }
       setError(code === '429' ? t('Key limit reached. Check active keys or try later.','已達金鑰上限，請檢查有效金鑰或稍後再試。') :
         code === 'creator' ? message(reason, locale) :
         t('Could not confirm the change. Refresh to check your connections.','未能確認更改，請重新整理以查看連接狀態。'));
@@ -200,6 +206,7 @@ export function Delivery({owner, origin, expire, locale, verify}: Props) {
     }
   }
 
+  if (locked) return null;
   return <section id="connections" className={styles.delivery}>
     <div className={styles.heading}>
       <h2><Icon name="lock"/>{t('Private draft inbox','私人草稿收件箱')}</h2>

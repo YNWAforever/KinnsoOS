@@ -15,7 +15,7 @@ type Props = {locale: Locale; origin: string; owner: Owner | null};
 export function ConnectAI({locale, origin, owner}: Props) {
   const t = translate(locale);
   const [expired, setExpired] = useState(false);
-  const [session, setSession] = useState<'ready' | 'checking' | 'retry'>('ready');
+  const [session, setSession] = useState<'ready' | 'checking' | 'checkingInbox' | 'retry'>('ready');
   const revision = useRef(0);
   const active = useRef(false);
   const invalidate = useCallback(() => {
@@ -48,12 +48,15 @@ export function ConnectAI({locale, origin, owner}: Props) {
     return true;
   }, [locale, owner, expire]);
 
-  const revalidate = useCallback(async () => {
+  const checkSession = useCallback(async (pending: 'checking' | 'checkingInbox') => {
     const version = ++revision.current;
-    setSession('checking');
+    setSession(pending);
     if (document.hidden) return;
     if (await verify(false) && version === revision.current) setSession('ready');
   }, [verify]);
+  const revalidate = useCallback(() => checkSession('checking'), [checkSession]);
+  // Preserve the emptied inbox while checking a 401 so a valid session won't remount it and repeat the GET.
+  const checkInbox = useCallback(() => checkSession('checkingInbox'), [checkSession]);
 
   useEffect(() => {
     if (!owner || expired) return;
@@ -94,7 +97,7 @@ export function ConnectAI({locale, origin, owner}: Props) {
       </div>
       {expired && <p role="alert">{t('Your session ended or your account changed. Sign in again to continue.',
         '登入已逾時或帳戶已更改。請重新登入以繼續。')}</p>}
-      {session === 'checking' && <p role="status">{t('Checking your account…','正在核對帳戶…')}</p>}
+      {(session === 'checking' || session === 'checkingInbox') && <p role="status">{t('Checking your account…','正在核對帳戶…')}</p>}
       {session === 'retry' && <div className={styles.row}>
         <p role="alert">{t('Could not verify your account. You can still preview a local draft.','未能核對帳戶。你仍可在此分頁預覽草稿。')}</p>
         <button className={styles.secondary} data-testid="agent-retry-session" onClick={revalidate}>
@@ -106,7 +109,8 @@ export function ConnectAI({locale, origin, owner}: Props) {
           <Setup origin={origin} locale={locale}/>
           <ImportDraft {...review} signIn={signIn}/>
         </div>
-        {account ? session === 'ready' && <Delivery {...review} owner={account} origin={origin} expire={expire}/> :
+        {account ? (session === 'ready' || session === 'checkingInbox') &&
+          <Delivery {...review} owner={account} origin={origin} checkInbox={checkInbox}/> :
           <section className={styles.banner}>
             <div><h2><Icon name="lock"/>{t('Private draft inbox','私人草稿收件箱')}</h2>
               <p>{t('Sign in to review deliveries or give a compatible assistant a personal, write-only key for one draft type. It expires in 24 hours.',
