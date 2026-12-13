@@ -16,7 +16,7 @@ type Props = {params: Promise<{locale: string; city: string}>; searchParams: Pro
 const collection = cache(async (locale: PublicLanguage, city: string) => {
   if (!/^q[1-9]\d*$/.test(city)) notFound();
   const id = city.toUpperCase();
-  const places = (await directory(locale))?.filter(place => place.cityId === id);
+  const places = (await directory(locale,id))?.filter(place => place.cityId === id);
   if (!places) return null;
   if (!places.length) notFound();
   const copy = discoveryCopy[locale];

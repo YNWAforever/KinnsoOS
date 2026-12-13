@@ -12,6 +12,21 @@ const env={KINNSO_SUPABASE_URL:'https://approved.supabase.co',KINNSO_APPROVED_SU
   KINNSO_WORLD_PLACES_ENABLED:'true'};
 const active=raw.places.map(p=>({id:p.id,provider_place_id:'wikidata:'+p.qid,status:'active'}));
 const reviewed=new Set(active.map(p=>p.id));
+
+test('city pages verify only their own inventory, including withdrawals, in one small request',async()=>{
+  const ids=raw.places.filter(p=>p.cityId==='Q8646').map(p=>p.id);
+  const visible=reader(active.filter(p=>p.id!==ids[0]));
+  let calls=0;
+  const small=async(url,init)=>{
+    calls++;
+    assert.deepEqual(JSON.parse(init.body).p_ids,ids);
+    return visible(url,init);
+  };
+  const rows=await activeWorldDirectory('zh-HK',env,small,'Q8646');
+  assert.deepEqual(rows.map(r=>r.id),ids.slice(1));
+  assert.deepEqual(await activeWorldDirectory('en',env,small,'Q9999999999999'),[]);
+  assert.equal(calls,1);
+});
 function reader(rows=active){
   return async (value,init)=>{
     const url=new URL(value);

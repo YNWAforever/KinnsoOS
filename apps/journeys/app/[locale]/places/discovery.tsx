@@ -11,8 +11,8 @@ import {Icon} from './presentation';
 import styles from './places.module.css';
 
 // Share the same visibility snapshot between metadata and markup for this request only.
-export const directory = cache(async (locale: PublicLanguage) =>
-  activeWorldDirectory(locale, process.env).catch(() => null));
+export const directory = cache(async (locale: PublicLanguage, cityId?: string) =>
+  activeWorldDirectory(locale, process.env, fetch, cityId).catch(() => null));
 
 export function cityPath(id: string) {
   return '/places/cities/' + id.toLowerCase();

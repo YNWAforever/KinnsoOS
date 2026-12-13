@@ -172,10 +172,12 @@ async function activePlaces(env:Environment,transport:typeof fetch,requested:Ent
 }
 
 export async function activeWorldDirectory(
-  locale:PublicLanguage,env:Environment,transport:typeof fetch=fetch,
+  locale:PublicLanguage,env:Environment,transport:typeof fetch=fetch,cityId?:string,
 ):Promise<DirectoryPlace[]> {
   if (publicLanguage(locale)!==locale) throw Error('invalid_locale');
-  const active=await activePlaces(env,transport,places);
+  // Verify the requested city without transferring the global directory.
+  const requested=cityId===undefined ? places : places.filter(place=>place.cityId===cityId);
+  const active=await activePlaces(env,transport,requested);
   return active.map(record=>projection(record,locale));
 }
 
