@@ -1,3 +1,4 @@
+import starters from './starters.json' with {type:'json'};
 import inventory from './archive-data.json' with {type:'json'};
 import world from '../places/world-data.json' with {type:'json'};
 import {authoredLanguage, publicLanguages, type PublicLanguage} from '../seo/public-language.ts';
@@ -43,8 +44,9 @@ export function indexRows(locale:PublicLanguage, rows:unknown[], checkedOn:strin
     const id=category+'/'+slug;
     if(singles.has(id))continue;
     singles.add(id);
-    const reading={id,category,title,date,cityIds,locale,url:origin+'/'+language+'/articles/'+id};
-    const terms=normalize([title,slug,category,...cityIds.flatMap(id=>Object.values(cities[id].names))].join(' '));
+    const plan=starters.find(plan=>plan.locale===locale && plan.id===id && (plan.original===title || plan.title===title));
+    const reading={id,category,title:plan?.title ?? title,date,cityIds,locale,url:origin+'/'+language+'/articles/'+id};
+    const terms=normalize([title,plan?.title,plan?.route,slug,category,...cityIds.flatMap(id=>Object.values(cities[id].names))].join(' '));
     result.push({reading,terms,prior:pilot.get(slug)});
   }
   result.sort((a,b)=>b.reading.date.localeCompare(a.reading.date)||a.reading.id.localeCompare(b.reading.id,'en'));

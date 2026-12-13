@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
-import {usePathname} from 'next/navigation';
+import {usePathname, useSearchParams} from 'next/navigation';
+import {parseGuideStarter} from '../../lib/creators/guide-starter';
 import {useEffect, useRef, useState} from 'react';
 import type {Actor} from '../../lib/auth/actor';
 import {actorDisplayName, actorInitials, actorRoles, actorWorkspaces, ROLE_LABELS} from '../../lib/account/identity';
@@ -16,7 +17,9 @@ export function AccountMenu({actor}:{actor:Actor|null}) {
   const {t,href}=useApp(),pathname=usePathname(),
     [open,setOpen]=useState(false),[expired,setExpired]=useState(false),
     [checking,setChecking]=useState(false),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
-  const next=pathname||'';
+  const query=useSearchParams();
+  const starter=pathname===href('studio/guides/new') ? parseGuideStarter(query) : null;
+  const next=starter ? pathname+'?'+new URLSearchParams({starter:starter.key,lang:starter.locale}) : pathname||'';
   const signInHref=href('sign-in')+'?next='+encodeURIComponent(next);
 
   useEffect(()=>{

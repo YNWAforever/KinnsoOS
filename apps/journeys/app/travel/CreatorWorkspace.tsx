@@ -23,13 +23,16 @@ import {CreatorPerformance} from './CreatorPerformance';
 import {CreatorBookingInbox} from './CreatorBookingInbox';
 import {WorkspaceServiceState} from './WorkspaceServiceState';
 import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
-import {publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved,
+import {parseGuideStarter, starterDraft, sameValue, publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved,
  forgetGuide, readGuideRecovery, rememberGuide, sameAuthoredDraft, withoutEditorIds, type GuideRecovery} from '../../lib/creators/editor-operations';
 
-export function CreatorWorkspace({ path, actorId, enabled }: { path: string; actorId: string | null; enabled: boolean }) {
+export function CreatorWorkspace({ path, actorId, enabled, starterQuery }: { path: string; actorId: string | null; enabled: boolean; starterQuery?: string }) {
  const { t, href, locale } = useApp();
  const [progress, setProgress] = useState<CreatorProgress | null>(null), [error, setError] = useState(''), [validAccount, setValidAccount] = useState(true), [confirmOpen, setConfirmOpen] = useState(false);
  const [readVersion,setReadVersion]=useState(0);
+ const starter = path === 'studio/guides/new' && starterQuery && parseGuideStarter(new URLSearchParams(starterQuery))
+   ? starterQuery : undefined;
+ const returnPath = href(path) + (starter ? '?' + starter : '');
  function markProfileConfirmed(published: boolean, identity: { displayName: string; handle: string }, savedProfile: Profile) {
   setConfirmOpen(false);
   // Completion activates the account; publication is a separate explicit command.
@@ -49,14 +52,14 @@ export function CreatorWorkspace({ path, actorId, enabled }: { path: string; act
   void load(); return () => { active = false; clearTimeout(timer); unsubscribe(); };
  }, [actorId, enabled, readVersion]);
  if (!enabled) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><p role="status">{t('Creator publishing is not connected yet.', '創作者發布服務尚未接通。')}</p><Link className="k-btn" href={href('explore')}>{t('Explore guides','探索攻略')}</Link></section>;
- if (!actorId || !validAccount) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><p>{t('Sign in to continue your creator account, or create one with your email.','登入以繼續你的創作者帳戶，或以電郵建立新帳戶。')}</p><div className="k-actions"><Link className="k-btn primary" href={`/${locale}/sign-in?next=${encodeURIComponent(href(path))}`}>{t('Sign in to continue', '登入後繼續')}</Link><Link className="k-btn" href={`/${locale}/sign-up?${new URLSearchParams({next:href(path)})}`}>{t('Create a creator account', '建立創作者帳戶')}</Link></div></section>;
- if (error) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><WorkspaceServiceState locale={locale} code={error} retryState="read" returnPath={href(path)} onRetry={()=>setReadVersion(value=>value+1)}/></section>;
+ if (!actorId || !validAccount) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><p>{t('Sign in to continue your creator account, or create one with your email.','登入以繼續你的創作者帳戶，或以電郵建立新帳戶。')}</p><div className="k-actions"><Link className="k-btn primary" href={`/${locale}/sign-in?next=${encodeURIComponent(returnPath)}`}>{t('Sign in to continue', '登入後繼續')}</Link><Link className="k-btn" href={`/${locale}/sign-up?${new URLSearchParams({next:returnPath})}`}>{t('Create a creator account', '建立創作者帳戶')}</Link></div></section>;
+ if (error) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><WorkspaceServiceState locale={locale} code={error} retryState="read" returnPath={returnPath} onRetry={()=>setReadVersion(value=>value+1)}/></section>;
  if (!progress) return <p className="k-page" role="status">{t('Loading your studio…', '正在載入工作室…')}</p>;
  if (progress.step !== 'done') return <CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed}/>;
  const editor = path === 'studio/guides/new' || path === 'studio/adventures/new' || path.endsWith('/edit');
  const unpublished = progress.profilePublished === false;
  const showConfirm = unpublished && confirmOpen;
-  return editor ? <CreatorEditor key={actorId+':'+path} path={path} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
+  return editor ? <CreatorEditor key={actorId+':'+path} path={path} starterQuery={starter} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
 }
 
 function CreatorOnboarding({ actorId, progress, onDone, open = true }: { actorId: string; progress: CreatorProgress; onDone: (published: boolean, identity: { displayName: string; handle: string }, savedProfile: Profile) => void; open?: boolean }) {
@@ -204,7 +207,7 @@ function identifyDraftStops(payload: DraftPayload, hints: GuideDraft['walkStopId
 
 type EditorState={payload:DraftPayload;keys:{day:string;stops:string[]}[]};
 function editorState(payload:DraftPayload,key:(day:number,stop?:number)=>string):EditorState{return{payload,keys:payload.content.days.map((d,i)=>({day:key(i),stops:d.stops.map((_,j)=>key(i,j))}))};}
-function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: string; actorId?: string|null; profilePublished?: boolean }) {
+function CreatorEditor({ path, actorId=null, profilePublished=true, starterQuery }: { path: string; actorId?: string|null; profilePublished?: boolean; starterQuery?: string }) {
  const { t, href, locale } = useApp();
  const isNew = path.endsWith('/new');
  const editorId=useId();
@@ -221,6 +224,11 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  const [discardAllowed,setDiscardAllowed]=useState(false);
  const [localCopy,setLocalCopy]=useState<GuideRecovery|null>(null);
  const [suggestion, setSuggestion] = useState<string | null>(null);
+ const [freshGuide, setFreshGuide] = useState(false);
+ const [starterRead, setStarterRead] = useState<{query: string; result: Awaited<ReturnType<typeof creators.starter>>; changed?: boolean} | null>(null);
+ const [starterRetry, setStarterRetry] = useState(0);
+ const [checkingStarter, setCheckingStarter] = useState(false);
+ const starterAttempt = useRef<symbol | null>(null);
  const recoveryTarget = isNew ? 'new' : path.split('/')[2];
  function clearLocalCopy() {
   if (!actorId) return;
@@ -279,6 +287,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   const guideId = isNew ? copy?.guideId ?? crypto.randomUUID() : recoveryTarget;
   setId(guideId);
   if (isNew && !copy) {
+   if (actorId && path === 'studio/guides/new' && !editRevision.current) setFreshGuide(true);
    if (actorId && path === 'studio/guides/new' && window.location?.search && !editRevision.current)
     setSuggestion(suggestedPlace(window.location.search));
    const probe = creators.walkSupport?.(actorId ?? undefined);
@@ -309,11 +318,29 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
   });
   return () => { active = false; };
  }, [path, isNew, actorId]);
+ // Recovery owns the editor whenever there is a local copy. Never remount
+ // the form or replace its contents in response to a query change or a read.
+ const starterSearch = freshGuide && !revision && !busy && !pending && !conflict ? starterQuery : undefined;
+ const starter = starterRead?.query === starterSearch ? starterRead?.result : undefined;
+ useEffect(() => {
+  if (!starterSearch || !actorId) return;
+  let active = true;
+  setCheckingStarter(false);
+  setStarterRead(null);
+  void creators.starter(starterSearch, actorId).then(result => {
+   if (active && !editRevision.current) setStarterRead({query: starterSearch, result});
+  });
+  return () => { active = false; starterAttempt.current = null; };
+ }, [actorId, starterSearch, starterRetry, path, locale]);
  // Only preserve an unsynced manual form on a page exit or account change.
  // Choosing "Discard unsaved edits" in the in-app leave guard never creates a copy.
  useEffect(() => {
   if (!actorId || !id || !loaded || studio || discarded || localCopy) return;
   function preserve() {
+   if (starterAttempt.current) {
+    starterAttempt.current = null;
+    setCheckingStarter(false);
+   }
    const payload = currentEditor.current.payload;
    const command = intent.current;
    if (JSON.stringify(payload) === saved.current && command?.action !== 'save') return;
@@ -484,7 +511,31 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
    setMessage(t('Remove field directions before changing the stops or days.', '請先移除實地步行指引，再更改站點或日期。'));
    return;
   }
+  setFreshGuide(false);
   setUndo(undoKey?{editor:previous,focusKey:undoKey,placeChange}:null);setSaveRejected(false);editRevision.current++;currentEditor.current=next;setEditor(next);setMessage('');}
+ async function startPrivateGuide() {
+  if (!starter?.ok || !starterSearch || !actorId || starterAttempt.current) return;
+  const eligible = () => !editRevision.current && !head.current && !busyRef.current && !intent.current && !isLeavePending() &&
+   window.location.pathname === href(path) && new URLSearchParams(window.location.search).toString() === starterSearch;
+  if (!eligible()) return;
+  const attempt = Symbol();
+  starterAttempt.current = attempt;
+  setCheckingStarter(true);
+  const result = await creators.starter(starterSearch, actorId);
+  if (starterAttempt.current !== attempt) return;
+  starterAttempt.current = null;
+  setCheckingStarter(false);
+  if (!eligible()) return;
+  // The canonical article URL identifies the edition. Compare the entire
+  // reviewed projection, including the order and identities of every stop.
+  if (!result.ok || !sameValue(starter.data, result.data)) {
+   setStarterRead({query: starterSearch, result, changed: result.ok});
+   return;
+  }
+  transform(() => editorState(starterDraft(result.data), () => crypto.randomUUID()));
+  setPreview(false);
+  focusAfterEdit('#' + CSS.escape(fieldPrefix + '-title'));
+ }
  function edit(update: (previous: DraftPayload) => DraftPayload) {transform(previous=>({...previous,payload:update(previous.payload)}));}
  function focusAfterEdit(selector:string){
   const origin=document.activeElement,startedLifetime=lifetime.current;
@@ -539,6 +590,20 @@ function CreatorEditor({ path, actorId=null, profilePublished=true }: { path: st
  if(discarded) return <section className="k-page" data-testid="creator-editor"><h1>{t('Draft discarded', '草稿已刪除')}</h1><p>{message}</p><Link className="k-btn" href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link></section>;
  return <section className="k-page os-editor" data-testid="creator-editor"><Link href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link><h1>{t('Author your route', '創作你的路線')}</h1><p>{t('Write only itinerary content you have rights to publish. Summary text is never converted into stops.', '只填寫你有權公開的行程內容，摘要不會自動變成站點。')}</p>
   {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <WorldStopDirectory key={locale} content={manualGuide ? payload.content : undefined}>
+   {starterSearch && (!starter ? <p role="status">{t('Checking the article and places…','正在核對文章及地點…')}</p> :
+    !starter.ok ? <WorkspaceServiceState locale={locale} code={starter.code} retryState="read"
+     returnPath={href(path) + '?' + starterSearch} onRetry={() => {setStarterRead(null); setStarterRetry(n => n + 1);}}/> :
+    <section className="k-card" aria-labelledby={fieldPrefix+'-starter'}>
+     {starterRead?.changed && <p role="status">{t('This route changed. Review it again before starting.', '路線已更新，請再次核對後才開始。')}</p>}
+     <h2 id={fieldPrefix+'-starter'}>{starter.data.route}</h2>
+     <p>{t('Source article', '來源文章')} · <a href={starter.data.article.url} target="_blank" rel="noopener noreferrer">{starter.data.article.title}</a></p>
+     <ol>{starter.data.stops.map(stop => <li key={stop.placeId}>{stop.title} · {stop.city}</li>)}</ol>
+     <p>{t('The title and stops will autosave as a private draft. You can edit them and add your own notes.', '攻略名稱及站點會自動保存為私人草稿。你可以修改內容，並加入自己的筆記。')}</p>
+     <div className="k-actions">
+      <button type="button" className="k-btn primary" disabled={checkingStarter} onClick={startPrivateGuide}>{checkingStarter ? t('Checking route…','正在核對路線…') : t('Start private draft','建立私人草稿')}</button>
+      <button type="button" className="k-btn" onClick={() => {starterAttempt.current = null; setFreshGuide(false);}}>{t('Start blank','從空白開始')}</button>
+     </div>
+    </section>)}
    {!studio && walkSupport === 'legacy' && <p>{t('You can save guides and stops here. Walk destinations and field directions are unavailable.', '你可在此保存攻略及站點。暫未能指定步行目的地或加入實地指引。')}</p>}
    {!studio && walkSupport === 'unavailable' && <p role="alert">{t('The walk destination could not be checked. Retry saving before leaving.', '未能核對步行目的地，離開前請重試保存。')}</p>}
    {guideStatus === 'published' && version === 0 && <p>{t('The published summary stays visible while you edit. Save a draft before publishing a structured version or unpublishing.', '編輯時已發布的摘要仍然公開。請先保存草稿，再發布結構化版本或下架。')}</p>}

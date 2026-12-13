@@ -1,5 +1,6 @@
 import type {Metadata} from 'next';
 import {redirect} from 'next/navigation';
+import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import {archiveResults, CityList, cityLinks, cityPath, CollectionData, directory, Pagination, ReadingList} from '../places/discovery';
@@ -104,6 +105,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
         {items.length > 0 && <Pagination locale={locale} page={page} hasMore={page < lastPage}
           href={next => base + archivePath(q, city, next)}/>}
       </section>
+      {query && page === 1 && await renderArticleRoutes({locale, articles: q || city ? items : rows})}
       <CityList cities={cities} locale={locale}/>
       <CollectionData locale={locale} title={title} description={copy.intro}
         items={items.map(row => ({name: row.title, url: row.url}))}/>
