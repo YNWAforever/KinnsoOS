@@ -32,7 +32,7 @@ export async function readArticleListing(locale:string,category:string,query:Art
   const matches=archive.search(checked.q??'').filter(row=>{
    if(row.category!==category||!nativePath(row,env))return false;
    const source=copyId(row.locale,row.id);
-   if(!source)return false;
+   if(!source)return row.newsroom==='original'&&!checked.tag&&!checked.region;
    const [regions,tags]=metadata[String(source)]??[[],[]];
    return (!checked.region||regions.includes(checked.region))&&(!checked.tag||tags.includes(checked.tag));
   });

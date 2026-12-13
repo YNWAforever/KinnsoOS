@@ -10,8 +10,8 @@ type Plan = Route & {article: Reading};
 function match(row: Route, articles: Reading[]): Plan | null {
   const article = articles.find(item => item.id === row.id && item.locale === row.locale);
   if (!article || article.url !== 'https://www.kinnso.ai/' + authoredLanguage(row.locale) + '/articles/' + row.id ||
-      (article.title !== row.original && article.title !== row.title)) return null;
-  return {...row, article: {...article, title: row.title}};
+      (!article.newsroom && article.title !== row.original && article.title !== row.title)) return null;
+  return {...row, article: article.newsroom ? article : {...article, title: row.title}};
 }
 
 // Both entry points resolve an exact edition against the current withdrawal-filtered archive.

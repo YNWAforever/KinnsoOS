@@ -1,10 +1,11 @@
+import {readReleases} from '../newsroom/visibility.ts';
 import starters from './starters.json' with {type:'json'};
 import inventory from './archive-data.json' with {type:'json'};
 import world from '../places/world-data.json' with {type:'json'};
 import {authoredLanguage, publicLanguages, type PublicLanguage} from '../seo/public-language.ts';
 import {archiveHolds, isReferenceHeld, heldArticle, referencesFor, reviewExpiresAt, withdrawalHolds} from '../agent-connect/references.ts';
 
-export type Reading = {id:string; title:string; url:string; locale:PublicLanguage; category:string; date:string; cityIds:string[]};
+export type Reading = {id:string; title:string; url:string; locale:PublicLanguage; category:string; date:string; cityIds:string[]; newsroom?:'original'|'imported'};
 type Env = Record<string,string|undefined>;
 const languages:Record<string,string[][]> = inventory.languages;
 const pilot=new Map<string,number>(referencesFor('en').articles.map(a=>[a.slug,a.id]));
@@ -112,7 +113,7 @@ export function readingsForCity(cityId:string,locale:PublicLanguage,env:Env=proc
 }
 
 // A request projects holds and expiry over one snapshot. Never merge missing articles back in.
-export async function readArchive(locale:PublicLanguage,env:Env=process.env) {
+export async function readSourceArchive(locale:PublicLanguage,env:Env=process.env) {
   const enabled=publicLanguages.includes(locale) && env.KINNSO_EDITORIAL_SYNC_ENABLED==='true' &&
     env.NODE_ENV==='production' && (!env.VERCEL_ENV || env.VERCEL_ENV==='production') &&
     (!env.VERCEL_TARGET_ENV || env.VERCEL_TARGET_ENV==='production');
@@ -120,5 +121,40 @@ export async function readArchive(locale:PublicLanguage,env:Env=process.env) {
     : {index:bundledIndex(locale),checkedOn:bundledDate};
   const source=!snapshot ? 'unavailable' : enabled ? 'feed' : 'bundled';
   const visible=published(locale,env,snapshot?.index??[]);
-  return {source, checkedOn:snapshot?.checkedOn, search:(query:string)=>search(visible,query)} as const;
+  return {source, checkedOn:snapshot?.checkedOn, entries:visible, search:(query:string)=>search(visible,query)} as const;
+}
+
+// Keep original source eligibility independent of private editorial state. A
+// draft never enters discovery and a withdrawn edition never falls back to its
+// imported copy. The public projection contains titles, not working revisions.
+export async function readArchive(locale:PublicLanguage,env:Env=process.env) {
+  const source=await readSourceArchive(locale,env);
+  if(!readReleases(env)||!publicLanguages.includes(locale))return source;
+  try{
+    const {releaseIndex}=await import('../newsroom/public.server.ts');
+    const {onHold}=await import('../newsroom/validation.ts');
+    const releases=await releaseIndex(locale,env);
+    if(!releases.length)return source;
+    const byId=new Map(source.entries.map(item=>[item.reading.id,item]));
+    for(const item of releases){
+      const id=item.category+'/'+item.slug;
+      const old=byId.get(id);
+      byId.delete(id);
+      if(!item.live||onHold(item,env)||item.imported!==!!old)continue;
+      const date=old?.reading.date??new Date(Date.parse(item.publishedAt!)+8*3600000).toISOString().slice(0,10);
+      const names=old?.reading.cityIds??[];
+      const terms=normalize([item.title,item.slug,item.category,...names.flatMap(c=>Object.values(cities[c].names))].join(' '));
+      const url=old?.reading.url??'https://kinnso-os.vercel.app/'+locale+'/articles/'+id;
+      const reading:Reading={id,title:item.title,date,category:item.category,url,cityIds:names,locale,
+        newsroom:item.imported?'imported':'original'};
+      byId.set(id,{reading,terms,prior:old?.prior});
+    }
+    const entries=Array.from(byId.values()).sort((a,b)=>b.reading.date.localeCompare(a.reading.date)||
+      a.reading.id.localeCompare(b.reading.id,'en'));
+    // Originals remain readable without reviving imports during an upstream outage.
+    const status=source.source==='unavailable' && entries.length ? 'workspace' as const : source.source;
+    return {...source,source:status,entries,search:(query:string)=>search(entries,query)};
+  }catch{
+    return {...source,source:'unavailable' as const,entries:[],search:(_query:string):Reading[]=>[]};
+  }
 }

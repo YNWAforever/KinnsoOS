@@ -66,7 +66,7 @@ export function NativeArticle({article, locale}: {article: PublicArticle; locale
   return <main lang={contentLanguage(locale)} className={styles.reader}>
     <nav className={styles.links} aria-label={articleLabels[locale].title}>
       <a href={library}><Icon name="back"/>{copy.archive}</a>
-      <a href={source} rel="external noreferrer">{copy.source}<Icon name="external"/></a>
+      {article.originalUrl && <a href={source} rel="external noreferrer">{copy.source}<Icon name="external"/></a>}
     </nav>
     <script type="application/ld+json" dangerouslySetInnerHTML={{__html: articleStructuredData(article)}}/>
     <article lang={contentLanguage(article.locale)}>
@@ -86,7 +86,14 @@ export function NativeArticle({article, locale}: {article: PublicArticle; locale
         : article.coverImage ? <img className={styles.cover} src={article.coverImage} alt={article.title} fetchPriority="high"/> : <Horizon/>}
       </header>
       {photo && <p id="article-photo-credit" className={styles.photoCredit}>
-        {photo.alt} · <a href={photo.source} rel="external noreferrer"><bdi>{photo.creator}</bdi> / Wikimedia Commons</a> · <a href={photo.licenseUrl} rel="license noreferrer">{photo.license}</a>
+        {photo.alt} · {article.editorialPhoto ? <>
+          <bdi>{photo.creator}</bdi> · {photo.source.startsWith('https://')
+            ? <a href={photo.source} rel="external nofollow noreferrer">{photo.source}</a> : <bdi>{photo.source}</bdi>}
+          {' · '}<bdi>{photo.license}</bdi>
+        </> : <>
+          <a href={photo.source} rel="external noreferrer"><bdi>{photo.creator}</bdi> / Wikimedia Commons</a>
+          {' · '}<a href={photo.licenseUrl} rel="license noreferrer">{photo.license}</a>
+        </>}
       </p>}
       <div className={styles.column}>
         {headings.length >= 4 && <details className={styles.contents}>

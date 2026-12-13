@@ -32,7 +32,8 @@
       "codex/discovery-performance": false,
       "codex/editorial-guide-starters": false,
       "codex/native-article-library": false,
-      "codex/primary-publisher-prep": false
+      "codex/primary-publisher-prep": false,
+      "codex/journeys-newsroom": false
     }
   },
   "crons": [

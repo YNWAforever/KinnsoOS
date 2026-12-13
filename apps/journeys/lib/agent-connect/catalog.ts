@@ -1,3 +1,4 @@
+import {readReleases} from '../newsroom/visibility.ts';
 import sanitizeHtml from 'sanitize-html';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import type { readArchive } from '../editorial/archive.ts';
@@ -223,7 +224,7 @@ async function editorialArticles(
     const slug = id.split('/')[1];
     if (reading.locale !== query.locale || !Object.hasOwn(articleCategories, category) ||
         !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(slug) || id !== category + '/' + slug ||
-        url !== PUBLIC_ORIGIN + '/' + language + '/articles/' + id || url.length > maxLength ||
+        url !== (reading.newsroom==='original' ? CONSOLIDATED_ORIGIN+'/'+query.locale : PUBLIC_ORIGIN+'/'+language) + '/articles/' + id || url.length > maxLength ||
         reserved.has(slug.toLowerCase()) || seen.has(url)) continue;
     const title = plain(reading.title, 200);
     if (!title) continue;
@@ -305,10 +306,10 @@ async function searchEditorial(
   }
   // The pilot and its dependent places are also public article references. Check
   // membership before matching or limiting results, including in mirror mode.
-  const snapshot = env.KINNSO_EDITORIAL_SYNC_ENABLED === 'true'
+  const snapshot = env.KINNSO_EDITORIAL_SYNC_ENABLED === 'true' || readReleases(env)
     ? await (await import('../editorial/archive.ts')).readArchive(locale, env) : undefined;
   if (snapshot?.source === 'unavailable') return result([], 'unavailable');
-  const published = snapshot?.source === 'feed' ? new Map(snapshot.search('').map(row => [row.url, row.title])) : undefined;
+  const published = snapshot && (snapshot.source === 'feed' || readReleases(env)) ? new Map(snapshot.search('').map(row => [row.url, row.title])) : undefined;
   const active = reviewCurrent ? articles.filter(reference =>
     (!published || published.has(reference.sourceUrl)) && !isReferenceHeld(holds, reference.id, language) &&
     !isReferenceHeld(archive, 'destinations/' + reference.slug, language))
