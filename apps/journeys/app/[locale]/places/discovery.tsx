@@ -1,8 +1,8 @@
 import {cache} from 'react';
-import {readingsForCity, type Reading} from '../../../lib/editorial/archive';
+import {readArchive, type Reading} from '../../../lib/editorial/archive';
 import {activeWorldDirectory} from '../../../lib/places/world';
 import type {WorldPlace} from '../../../lib/places/world-types';
-import {cityEligible} from '../../../lib/seo/discovery-index';
+import {cityEligible, readingCities} from '../../../lib/seo/discovery-index';
 import {CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN} from '../../../lib/seo/migration-policy';
 import {authoredLanguage, contentLanguage, type PublicLanguage} from '../../../lib/seo/public-language';
 import {discoveryCopy} from './discovery-copy';
@@ -22,27 +22,44 @@ export function detailPath(locale: PublicLanguage, place: WorldPlace) {
   return '/' + locale + '/places/' + encodeURIComponent(place.slug);
 }
 
-export function cityLinks(places: Array<WorldPlace & {cityId: string}>, locale: PublicLanguage) {
+export const archiveRows = cache(async (locale: PublicLanguage, query = '') =>
+  sourceArticles((await readArchive(locale)).search(query), locale));
+
+export async function relatedReadings(locale: PublicLanguage, cityId: string) {
+  const rows = (await archiveRows(locale)).filter(row => row.cityIds.includes(cityId));
+  return {rows: rows.slice(0, 3), total: rows.length};
+}
+
+export function cityLinks(places: Array<WorldPlace & {cityId: string}>, locale: PublicLanguage, rows: Reading[]) {
+  const related = readingCities(rows, locale);
   const cities = new Map<string, typeof places>();
   for (const place of places) {
     const group = cities.get(place.cityId) ?? [];
     group.push(place);
     cities.set(place.cityId, group);
   }
-  return [...cities].filter(([id, group]) => cityEligible(id, locale, group))
+  return [...cities].filter(([id, group]) => cityEligible(id, locale, group, related))
     .map(([id, group]) => ({id, name: group[0].city, count: group.length}))
     .sort((a, b) => a.name.localeCompare(b.name, locale));
 }
 
 export function CityList({cities, locale}: {cities: ReturnType<typeof cityLinks>; locale: PublicLanguage}) {
   if (!cities.length) return null;
+  const list = (group: typeof cities) => <ul className={styles.cityList}>
+    {group.map(({id, name, count}) => <li key={id}>
+      <a href={'/' + locale + cityPath(id)}><bdi>{name}</bdi><span>{count.toLocaleString(locale)}</span></a>
+    </li>)}
+  </ul>;
+  const size = 32;
   return <section id="cities" aria-labelledby="city-title">
     <div className={styles.summary}><h2 id="city-title">{discoveryCopy[locale].cities}</h2></div>
-    <ul className={styles.cityList}>
-      {cities.map(({id, name, count}) => <li key={id}>
-        <a href={'/' + locale + cityPath(id)}><bdi>{name}</bdi><span>{count.toLocaleString(locale)}</span></a>
-      </li>)}
-    </ul>
+    {cities.length <= size ? list(cities) : Array.from({length: Math.ceil(cities.length / size)}, (_, i) => {
+      const group = cities.slice(i * size, (i + 1) * size);
+      return <details key={group[0].id} className={styles.cityGroup} name="city-directory">
+        <summary><bdi>{group[0].name}</bdi> – <bdi>{group[group.length - 1].name}</bdi></summary>
+        {list(group)}
+      </details>;
+    })}
   </section>;
 }
 
@@ -94,16 +111,18 @@ export function ReadingList({rows, locale}: {rows: Reading[]; locale: PublicLang
   </ul>;
 }
 
-export function Related({cityId, city, locale}: {cityId: string; city: string; locale: PublicLanguage}) {
+export function Related({cityId, city, locale, articles}: {
+  cityId: string; city: string; locale: PublicLanguage; articles: Awaited<ReturnType<typeof relatedReadings>>;
+}) {
   const copy = discoveryCopy[locale];
-  const rows = sourceArticles(readingsForCity(cityId, locale), locale);
+  const {rows, total} = articles;
   if (!rows.length) return null;
   return <section aria-labelledby="related-title" id="related">
     <div className={styles.summary}>
-      <h2 id="related-title">{copy.related(city)} <span>{rows.length.toLocaleString(locale)}</span></h2>
+      <h2 id="related-title">{copy.related(city)} <span>{total.toLocaleString(locale)}</span></h2>
       <a className={styles.link} href={'/' + locale + '/readings?city=' + cityId.toLowerCase()}>{copy.all}<Icon name="next"/></a>
     </div>
-    <ReadingList rows={rows.slice(0, 3)} locale={locale}/>
+    <ReadingList rows={rows} locale={locale}/>
   </section>;
 }
 

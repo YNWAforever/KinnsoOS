@@ -248,6 +248,13 @@
 .hero .links { margin-top: 12px; }
 .search.archiveSearch { grid-template-columns: minmax(0, 1fr) auto; }
 .search.archiveSearch label { grid-column: auto; }
+.cityGroup > summary {
+  padding-block: 14px;
+  cursor: pointer;
+  font-weight: 620;
+  border-bottom: 1px solid var(--picks-line);
+}
+.cityGroup > summary:hover, .cityGroup[open] > summary { color: var(--picks-deep); }
 .cityList, .readings {
   list-style: none;
   padding: 0;

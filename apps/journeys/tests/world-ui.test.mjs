@@ -37,15 +37,14 @@ async function load(path) {
     const module = {exports: {}};
     new Function('require', 'module', 'exports', outputFiles[0].text)(name => {
       const rows = world.readings ?? readings();
-      const forCity = (id, locale) => rows.filter(row => row.locale === locale && row.cityIds.includes(id));
       if (name === 'world') return world;
       if (name === 'archive') return {
-        searchReadings: (locale, query) => rows.filter(row => row.locale === locale && row.title.includes(query)),
-        readingsForCity: forCity,
+        readArchive: async locale => ({search: query => rows.filter(row => row.locale === locale && row.title.includes(query))}),
       };
       if (name === 'discovery') return {
         discoveryMetadata: async options => ({...options, robots: {index: options.eligible, follow: options.eligible}}),
-        cityEligible: (id, locale, places) => places.length >= 5 && places.every(p => p.cityId === id) && forCity(id, locale).length > 0,
+        readingCities: articles => new Set(articles.flatMap(row => row.cityIds)),
+        cityEligible: (id, locale, places, related) => places.length >= 5 && places.every(p => p.cityId === id) && related.has(id),
       };
       if (name === 'styles') return {};
       if (name === 'frame') return {PublicEntryFrame: ({children}) => children};
@@ -362,4 +361,25 @@ test('nearby suggestions keep the closest distinct titles without rescanning all
   assert.deepEqual([...nearby.matchAll(/href="\/en\/places\/(q\d+)"/g)].map(match => match[1]), ['q1001','q1003','q1004']);
   // Allow multiple render passes, but catch a per-candidate linear lookup in this dense group.
   assert.ok(titleReads < dense.length * 20, 'unexpected title accesses: ' + titleReads);
+});
+
+test('large directories retain every eligible city link in bounded native groups on both entry pages', async () => {
+  const cities = Array.from({length: 1000}, (_, i) => 'Q' + (1000 + i));
+  const entries = cities.flatMap(cityId => Array.from({length: 20}, (_, n) => ({
+    ...place, id: cityId + '-' + n, cityId, city: 'City ' + cityId,
+  })));
+  const data = {activeWorldDirectory: async () => entries, readings: [{...readings()[0], cityIds: cities}]};
+  const archive = await load('../readings/page.tsx');
+  for (const page of [directory(data), archive(data)]) {
+    const markup = await html(page);
+    const groups = [...markup.matchAll(/<details[^>]*name="city-directory"[^>]*><summary>.*?<\/summary>(.*?)<\/details>/gs)];
+    assert.equal(groups.length, 32);
+    const ids = groups.flatMap(([, group]) => {
+      const links = [...group.matchAll(/href="\/en\/places\/cities\/(q\d+)"/g)].map(match => match[1].toUpperCase());
+      assert.ok(links.length > 0 && links.length <= 32);
+      return links;
+    });
+    assert.deepEqual(ids, cities);
+    assert.doesNotMatch(markup, /"cityIds"|"originalName"/);
+  }
 });

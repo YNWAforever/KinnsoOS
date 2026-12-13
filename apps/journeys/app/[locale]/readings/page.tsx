@@ -1,10 +1,8 @@
 import type {Metadata} from 'next';
 import {redirect} from 'next/navigation';
-import {cache} from 'react';
-import {searchReadings} from '../../../lib/editorial/archive';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
-import {CityList, cityLinks, cityPath, CollectionData, directory, Pagination, ReadingList, sourceArticles} from '../places/discovery';
+import {archiveRows, CityList, cityLinks, cityPath, CollectionData, directory, Pagination, ReadingList} from '../places/discovery';
 import {discoveryCopy} from '../places/discovery-copy';
 import {labels} from '../places/labels';
 import {Atlas, Icon, PlacesFrame} from '../places/presentation';
@@ -24,15 +22,10 @@ const cityFilter: Record<PublicLanguage, {active: string; remove: string}> = {
   th: {active: 'กรองตามเมืองอยู่', remove: 'ล้างตัวกรองเมือง'},
 };
 
-const matches = cache((locale: PublicLanguage, q: string, city: string) => {
-  const rows = sourceArticles(searchReadings(locale, q), locale);
-  return city ? rows.filter(row => row.cityIds.includes(city.toUpperCase())) : rows;
-});
-
 export async function generateMetadata({params, searchParams}: Props): Promise<Metadata> {
   const locale = languageOf((await params).locale);
   const copy = discoveryCopy[locale];
-  const eligible = Object.keys(await searchParams).length === 0 && matches(locale, '', '').length >= limit;
+  const eligible = Object.keys(await searchParams).length === 0 && (await archiveRows(locale, '')).length >= limit;
   return discoveryMetadata({locale, path: '/readings', title: copy.archive, description: copy.intro, eligible});
 }
 
@@ -58,7 +51,8 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   const query = parse(fields);
   const {q, city, page} = query ?? {q: '', city: '', page: 1};
   const base = '/' + locale;
-  const rows = query ? matches(locale, q, city) : [];
+  const matches = query ? await archiveRows(locale, q) : [];
+  const rows = city ? matches.filter(row => row.cityIds.includes(city.toUpperCase())) : matches;
   const lastPage = Math.ceil(rows.length / limit);
   if (lastPage > 0 && page > lastPage) redirect(base + archivePath(q, city, lastPage));
   if (query && fields.q !== undefined && !q) redirect(base + archivePath(q, city, page));
@@ -70,7 +64,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   const showCities = query && !q && !city && page === 1 && rows.length > 0;
   const places = city || showCities ? await directory(locale) : null;
   const location = city && places?.find(place => place.cityId === city.toUpperCase());
-  const cities = showCities ? cityLinks(places ?? [], locale) : [];
+  const cities = showCities ? cityLinks(places ?? [], locale, rows) : [];
   const title = location ? copy.related(location.city) : copy.archive;
   // The target language may have fewer matches, so switch languages on the first page.
   return <PlacesFrame locale={locale} path={archivePath(q, city, 1)}>

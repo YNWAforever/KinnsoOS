@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
+import type { readArchive } from '../editorial/archive.ts';
 import { articleCategories, type ArticleCategory } from '../seo/article-listing.ts';
 import { readingOf, readingsFor } from '../seo/catalogue-readings/server.ts';
 import { CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
@@ -195,8 +196,11 @@ async function readMirrorArticles(
   return { items, status };
 }
 
+type Archive = Awaited<ReturnType<typeof readArchive>>;
+
 async function editorialArticles(
   query: CatalogQuery, env: Environment, language: string, pilot: ArticleReference[], matched: ArticleReference[],
+  snapshot: Archive | undefined,
 ): Promise<CatalogItem[]> {
   const items = matched.map(reference => referenceItem(reference, 'article'));
   const exactSlug = query.q.trim().toLowerCase();
@@ -204,8 +208,8 @@ async function editorialArticles(
   if (env.KINNSO_PUBLIC_DISCOVERY_ENABLED !== 'true' || (!exactSlug && items.length >= query.limit)) return items;
 
   // Only the server's enabled article search needs the archive and its city labels.
-  const [{ searchReadings }, { default: world }] = await Promise.all([
-    import('../editorial/archive.ts'),
+  const [archive, { default: world }] = await Promise.all([
+    snapshot ?? import('../editorial/archive.ts').then(module => module.readArchive(query.locale, env)),
     import('../places/world-data.json', { with: { type: 'json' } }),
   ]);
   const cities = world.cities as Record<string, { names: Partial<Record<PublicLanguage, string>> }>;
@@ -213,7 +217,7 @@ async function editorialArticles(
   const reserved = new Set<string>([heldArticle.slug, ...pilot.map(article => article.slug)]);
   const seen = new Set(items.map(item => item.sourceUrl));
   const maxLength = draftSchema.properties.stops.items.properties.sourceUrl.maxLength;
-  for (const reading of searchReadings(query.locale, query.q, env)) {
+  for (const reading of archive.search(query.q)) {
     const { id, category, url, date, cityIds } = reading;
     const slug = id.split('/')[1];
     if (reading.locale !== query.locale || !Object.hasOwn(articleCategories, category) ||
@@ -296,10 +300,20 @@ async function searchEditorial(
   } catch {
     return result([], 'unavailable');
   }
-  const active = reviewCurrent ? articles.filter(reference => !isReferenceHeld(holds, reference.id, language) &&
-    !isReferenceHeld(archive, 'destinations/' + reference.slug, language)) : [];
+  // The pilot and its dependent places are also public article references. Check
+  // membership before matching or limiting results, including in mirror mode.
+  const snapshot = env.KINNSO_EDITORIAL_SYNC_ENABLED === 'true'
+    ? await (await import('../editorial/archive.ts')).readArchive(locale, env) : undefined;
+  const published = snapshot?.enabled ? new Map(snapshot.search('').map(row => [row.url, row.title])) : undefined;
+  const active = reviewCurrent ? articles.filter(reference =>
+    (!published || published.has(reference.sourceUrl)) && !isReferenceHeld(holds, reference.id, language) &&
+    !isReferenceHeld(archive, 'destinations/' + reference.slug, language))
+    .map(reference => ({
+      ...reference, reviewedTitle: reference.title,
+      title: published ? plain(published.get(reference.sourceUrl), 200) : reference.title,
+    })) : [];
   const matchingArticles = active.filter(reference =>
-    matches(needle, [reference.title, reference.city, reference.summary, reference.names, reference.slug]));
+    matches(needle, [reference.title, reference.reviewedTitle, reference.city, reference.summary, reference.names, reference.slug]));
   const activeIds = new Set(active.map(reference => reference.id));
   const matchingPlaces = places.filter(reference =>
     !isReferenceHeld(holds, reference.id, language) && activeIds.has(reference.articleId) &&
@@ -313,7 +327,7 @@ async function searchEditorial(
       return result([], 'unavailable');
     }
     if (kind === 'places') return result(matchingPlaces.map(reference => referenceItem(reference, 'place')), 'ready');
-    return result(await editorialArticles({ locale, q, limit }, env, language, articles, matchingArticles), 'ready');
+    return result(await editorialArticles({ locale, q, limit }, env, language, articles, matchingArticles, snapshot), 'ready');
   }
   if (mode !== 'mirror') return result([], 'unavailable');
   const target = backendTarget(env);
@@ -338,10 +352,11 @@ async function searchEditorial(
   const curatedIds = new Set<number>(articles.map(article => article.id));
   const curatedSlugs = new Set<string>(articles.map(article => article.slug));
   const additional = verified.filter(source =>
+    (!published || published.has(source.sourceUrl)) &&
     !isReferenceHeld(holds, source.id, language) && !isReferenceHeld(archive, source.category + '/' + source.slug, language) &&
     source.slug !== heldArticle.slug && !curatedIds.has(source.id) &&
     !(source.category === 'destinations' && curatedSlugs.has(source.slug)));
   const live = await readMirrorArticles([...curated, ...additional], locale, language, now, target, transport);
-  const aliases = new Map(curated.map(source => ['article:' + source.id, source.reference.names]));
+  const aliases = new Map(curated.map(source => ['article:' + source.id, source.reference.names + ' ' + source.reference.reviewedTitle]));
   return result(live.items.filter(item => matches(needle, [item.title, item.city, item.summary, aliases.get(item.id) ?? ''])), live.status);
 }
