@@ -1,6 +1,6 @@
 import inventory from './world-data.json' with {type:'json'};
-import {categories, maxWorldPlaces, regions, type WorldQuery, type WorldCategory, type WorldPlace, type WorldRegion, type WorldResult} from './world-types.ts';
-import {publicLanguage, type PublicLanguage} from '../seo/public-language.ts';
+import {categories, maxWorldPlaces, maxWorldCities, regions, type WorldQuery, type WorldCategory, type WorldPlace, type WorldRegion, type WorldResult} from './world-types.ts';
+import {publicLanguage, publicLanguages, type PublicLanguage} from '../seo/public-language.ts';
 import {backendTarget, type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from '../seo/public-http.ts';
 
@@ -11,11 +11,12 @@ type City = {
 type Entry = {
   id:string; qid:string; names:Labels; aliases?:string[]; cityId:string; category:WorldCategory; lat:number; lng:number;
 };
-const cities = inventory.cities as Record<string, City>;
-const places = inventory.places as Entry[];
+// Keep the generated JSON's inferred types out of the search and directory code.
+const {cities,places} = inventory as unknown as {cities:Record<string,City>;places:Entry[]};
+const rpcLimit=7000; // public.active_world_places(uuid[])
+const cityCount=Object.keys(cities).length;
 let byId:Map<string,Entry>|undefined;
 let bySlug:Map<string,Entry>|undefined;
-let directoryIds:string[]|undefined;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const positive = /^[1-9]\d{0,4}$/;
 const fields = new Set(['locale','q','region','category','page','limit','id','ids']);
@@ -26,7 +27,7 @@ function validQuery(query: WorldQuery) {
       Array.from(q).length>120 || /[\uFFFD\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(q)) return false;
   if (region!==undefined && !regions.includes(region)) return false;
   if (category!==undefined && !categories.includes(category)) return false;
-  if (!Number.isSafeInteger(page) || page<1 || page>10000 ||
+  if (!Number.isSafeInteger(page) || page<1 || page>maxWorldPlaces ||
       !Number.isSafeInteger(limit) || limit<1 || limit>24) return false;
   return ids === undefined || (Array.isArray(ids) && ids.length>0 && ids.length<=40 &&
     new Set(ids).size===ids.length && ids.every(id=>uuid.test(id)) &&
@@ -56,14 +57,19 @@ export function parseWorldQuery(params:URLSearchParams):WorldQuery|null {
 }
 
 const names = new Map<string,Intl.DisplayNames>();
+const countryLabels = new Map<string,string>();
 function country(code:string,locale:PublicLanguage,style:'short'|'long'='short') {
   const id=locale+':'+style;
+  const cached=countryLabels.get(id+code);
+  if (cached) return cached;
   let display=names.get(id);
   if (!display) {
     display=new Intl.DisplayNames([locale],{type:'region',style});
     names.set(id,display);
   }
-  return display.of(code) ?? code;
+  const label=display.of(code) ?? code;
+  countryLabels.set(id+code,label);
+  return label;
 }
 
 function normalize(value:string){
@@ -87,11 +93,21 @@ function labelFields(place:Entry|City) {
 const aliases: Record<string,string[]> = {
   US:['USA','U.S.A.','U.S.','United States of America','America','美國','สหรัฐอเมริกา'],
   GB:['UK','U.K.','Britain','Great Britain','England','イギリス'],
-  KR:['Republic of Korea','대한민국','Korea'], AE:['UAE','U.A.E.'],
+  KR:['Republic of Korea','대한민국','Korea','South Korea'], AE:['UAE','U.A.E.'],
+  MO:['Macau','Macao'], HK:['Hongkong'], TW:['Taiwan'], TH:['ประเทศไทย'],
+  VN:['Viet Nam'], TR:['Turkey','Türkiye'], NL:['Holland'], CN:['PRC','P.R.C.'],
 };
-function countryTerms(code:string,locale:PublicLanguage) {
-  return [code,country(code,'en'),country(code,'en','long'),country(code,locale),
-    country(code,locale,'long'),...(aliases[code]??[])].map(normalize);
+let countryIndex:Map<string,string[]>|undefined;
+function countryTerms() {
+  if (!countryIndex) {
+    countryIndex=new Map();
+    for(const {countryCode:code} of Object.values(cities)){
+      if(countryIndex.has(code)) continue;
+      const labels=publicLanguages.flatMap(locale=>[country(code,locale),country(code,locale,'long')]);
+      countryIndex.set(code,[...new Set([code,...labels,...(aliases[code]??[])].map(normalize))]);
+    }
+  }
+  return countryIndex;
 }
 
 type DirectoryPlace = WorldPlace & {cityId:string};
@@ -111,33 +127,33 @@ function projection(record:Entry,locale:PublicLanguage):DirectoryPlace {
 // The checked-in list is an allowlist of reviewed identities and translated
 // labels. Supabase controls visibility. A hidden or superseded ID must disappear
 // immediately even if the build still includes provenance for that source.
-async function activePlaces(env:Environment,transport:typeof fetch,selection?:string[]):Promise<Entry[]> {
+async function activePlaces(env:Environment,transport:typeof fetch,requested:Entry[],exact=false):Promise<Entry[]> {
   const target=backendTarget(env);
-  if (!target || places.length>maxWorldPlaces) throw Error('places_unavailable');
-  if (!selection && places.length>45) {
+  if (!target || places.length>maxWorldPlaces || cityCount>maxWorldCities) throw Error('places_unavailable');
+  if (!requested.length) return [];
+  if (!exact && places.length>45) {
     const url=new URL('/rest/v1/rpc/active_world_places',target.origin);
-    directoryIds ??= places.map(p=>p.id);
-    // One UUID and a Q-ID per entry, including JSON punctuation and whitespace.
-    const rows=await readPublicRows(url,target.key,transport,{p_ids:directoryIds},{maxBytes:64*places.length+64});
-    const row=rows[0];
-    if (rows.length!==1 || !row || typeof row!=='object') throw Error('places_schema');
-    const {active}=row as Record<string,unknown>;
-    if (!active || typeof active!=='object' || Array.isArray(active)) throw Error('places_schema');
-    const sources=active as Record<string,unknown>;
-    return places.filter(p=>{
-      const source=sources[p.id];
-      if (source!==undefined && typeof source!=='string') throw Error('places_schema');
-      return source===p.qid;
-    });
+    const chunks:Entry[][]=[];
+    for(let i=0;i<requested.length;i+=rpcLimit) chunks.push(requested.slice(i,i+rpcLimit));
+    // At most three concurrent calls. Verify only against the responding chunk.
+    // Promise.all preserves order and rejects the entire read on any outage.
+    const verified=await Promise.all(chunks.map(async chunk=>{
+      const rows=await readPublicRows(url,target.key,transport,{p_ids:chunk.map(p=>p.id)},{maxBytes:64*chunk.length+64});
+      const row=rows[0];
+      if (rows.length!==1 || !row || typeof row!=='object') throw Error('places_schema');
+      const {active}=row as Record<string,unknown>;
+      if (!active || typeof active!=='object' || Array.isArray(active)) throw Error('places_schema');
+      const sources=active as Record<string,unknown>;
+      return chunk.filter(p=>{
+        const source=sources[p.id];
+        if (source!==undefined && typeof source!=='string') throw Error('places_schema');
+        return source===p.qid;
+      });
+    }));
+    return verified.flat();
   }
 
   // Keep exact selections and small inventories within a single 2 KiB GET.
-  let requested=places;
-  if (selection) {
-    const lookup=byId ??= new Map(places.map(p=>[p.id,p]));
-    requested=selection.map(id=>lookup.get(id.toLowerCase())).filter(p=>p!==undefined);
-  }
-  if (!requested.length) return [];
   const url=new URL('/rest/v1/places',target.origin);
   url.search=new URLSearchParams({
     select:'id,provider_place_id,status',provider:'eq.manual',status:'eq.active',
@@ -159,7 +175,7 @@ export async function activeWorldDirectory(
   locale:PublicLanguage,env:Environment,transport:typeof fetch=fetch,
 ):Promise<DirectoryPlace[]> {
   if (publicLanguage(locale)!==locale) throw Error('invalid_locale');
-  const active=await activePlaces(env,transport);
+  const active=await activePlaces(env,transport,places);
   return active.map(record=>projection(record,locale));
 }
 
@@ -171,35 +187,41 @@ export async function searchWorldPlaces(
   const key=normalize(q), terms=key.split(' ').filter(Boolean);
   if (q.trim() && !key) return {status:'ready',items:[],total:0,hasMore:false,page};
   try {
-    const active=await activePlaces(env,transport,ids);
     if (ids) {
+      const lookup=byId ??= new Map(places.map(p=>[p.id,p]));
+      const requested=ids.map(id=>lookup.get(id.toLowerCase())).filter(p=>p!==undefined);
+      const active=await activePlaces(env,transport,requested,true);
       const items=active.map(record=>projection(record,locale));
       return {status:'ready',items,page:1,total:items.length,hasMore:false};
     }
-    const countries=new Map<string,string[]>();
-    if(key) for(const {countryCode:code} of Object.values(cities)){
-      if(!countries.has(code)) countries.set(code,countryTerms(code,locale));
-    }
-    const exactCountry=Array.from(countries).find(([,labels])=>labels.includes(key))?.[0];
-    // Four stable ranks: exact title, exact city, title prefix, then other matches.
-    const ranks:Entry[][]=[[],[],[],[]];
-    for (const record of active) {
+    // Narrow the allowlist locally, but never page or count until visibility is verified.
+    const countries=key ? countryTerms() : undefined;
+    const exactCountry=countries && Array.from(countries).find(([,labels])=>labels.includes(key))?.[0];
+    const candidates=!key && !query.region && !query.category ? places : places.filter(record=>{
       const city=cities[record.cityId];
       if ((query.region && city.region!==query.region) || (query.category && record.category!==query.category) ||
-          (exactCountry && city.countryCode!==exactCountry)) continue;
-      if (!key) {
-        ranks[3].push(record);
-        continue;
-      }
-      const title=labelFields(record),cityNames=labelFields(city),countryNames=countries.get(city.countryCode)!;
-      if (!terms.every(term=>title.some(value=>value.includes(term)) ||
+          (exactCountry && city.countryCode!==exactCountry)) return false;
+      if (!key || exactCountry) return true;
+      const title=labelFields(record),cityNames=labelFields(city),countryNames=countries!.get(city.countryCode)!;
+      return terms.every(term=>title.some(value=>value.includes(term)) ||
           cityNames.some(value=>value.includes(term)) || countryNames.some(value=>value.includes(term)) ||
-          city.region.includes(term) || record.category.includes(term))) continue;
+          city.region.includes(term) || record.category.includes(term));
+    });
+    if (!candidates.length) {
+      // Preserve the catalogue's partial/outage signal even for zero local matches.
+      await activePlaces(env,transport,places.slice(0,1));
+      return {status:'ready',items:[],page,total:0,hasMore:false};
+    }
+    const active=await activePlaces(env,transport,candidates);
+    // Four stable ranks: exact title, exact city, title prefix, then other matches.
+    const ranks:Entry[][]=[[],[],[],[]];
+    if (key) for (const record of active) {
+      const title=labelFields(record),cityNames=labelFields(cities[record.cityId]);
       const rank=title.includes(key)?0:cityNames.includes(key)?1:title.some(value=>value.startsWith(key))?2:3;
       ranks[rank].push(record);
     }
     const start=(page-1)*limit;
-    const matches=key?ranks.flat():ranks[3];
+    const matches=key?ranks.flat():active;
     return {status:'ready',items:matches.slice(start,start+limit).map(record=>projection(record,locale)),
       total:matches.length,hasMore:matches.length>start+limit,page};
   } catch {
@@ -213,6 +235,6 @@ export async function readWorldPlace(
   bySlug ??= new Map(places.map(p=>[p.qid.toLowerCase(),p]));
   const entry=bySlug.get(slug);
   if (!entry || publicLanguage(locale)!==locale) return null;
-  const active=await activePlaces(env,transport,[entry.id]);
+  const active=await activePlaces(env,transport,[entry],true);
   return active.length ? projection(entry,locale) : null;
 }

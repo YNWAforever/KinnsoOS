@@ -7,9 +7,20 @@ import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {publicLanguages} from '../apps/journeys/lib/seo/public-language.ts';
-import {regions,categories,maxWorldPlaces} from '../apps/journeys/lib/places/world-types.ts';
+import {regions,categories,maxWorldPlaces,maxWorldCities} from '../apps/journeys/lib/places/world-types.ts';
 
 const batchSize=150;
+const cityLocales=['zh-HK','zh-tw','zh-cn'];
+
+// The release package may extend the established inventory, never reorder or replace it.
+function checkRelease(data) {
+  const originalCount=5474;
+  assert(data.places.length===originalCount || data.places.length===maxWorldPlaces,'incomplete world inventory');
+  const ids=data.places.slice(0,originalCount).map(p=>p.id).join('\n');
+  assert.equal(createHash('sha256').update(ids).digest('hex'),
+    '8ac24cab7e9c1fcc393e28f7d7250597bc26e360e965053ec563d4d8641a2d04','changed original world identities');
+}
+
 const urlNamespace = Buffer.from('6ba7b8119dad11d180b400c04fd430c8','hex');
 const source = qid=>'https://www.wikidata.org/wiki/'+qid;
 function placeIdentity(qid) {
@@ -36,15 +47,24 @@ function validateReference(entry){
 export function validateWorld(data) {
   assert(data.version===1 && data.license==='CC0-1.0');
   assert(Array.isArray(data.places)&&data.places.length>0&&data.places.length<=maxWorldPlaces,'invalid world inventory size');
-  assert(Object.keys(data.cities).length<=data.places.length);
-  const ids=new Set(),cities=new Set(),markets=new Set();
+  const cityCount=Object.keys(data.cities).length;
+  assert(cityCount>0 && cityCount<=Math.min(maxWorldCities,data.places.length),'invalid world city count');
+  const ids=new Set(),cities=new Set(),markets=new Set(),timezones=new Set();
   for(const [key,city] of Object.entries(data.cities)){
     validateReference(city);
-    assert(city.names['zh-HK'] && city.names['zh-tw'] && city.names['zh-cn']);
+    const fallback=city.fallbackLocales??[];
+    assert(Array.isArray(fallback) && fallback.every(locale=>cityLocales.includes(locale)));
+    for(const locale of cityLocales){
+      assert(city.names[locale] && (city.names[locale]!==city.names.en || fallback.includes(locale)),
+        'missing or unmarked city label '+key+' '+locale);
+    }
     assert(key===city.qid && regions.includes(city.region));
     assert(typeof city.countryCode==='string' && /^[A-Z]{2}$/.test(city.countryCode));
     assert(typeof city.timezone==='string' && city.timezone.trim().length>0);
-    new Intl.DateTimeFormat('en',{timeZone:city.timezone});
+    if(!timezones.has(city.timezone)){
+      new Intl.DateTimeFormat('en',{timeZone:city.timezone});
+      timezones.add(city.timezone);
+    }
     markets.add(city.countryCode);
   }
   for (const entry of data.places) {
@@ -55,17 +75,28 @@ export function validateWorld(data) {
     ids.add(entry.id);
     cities.add(entry.cityId);
   }
-  assert.equal(cities.size,Object.keys(data.cities).length);
+  assert.equal(cities.size,cityCount);
   return {places:ids.size,cities:cities.size,countriesAndTerritories:markets.size};
 }
 
 export function importSql(data,batch=undefined){
-  validateWorld(data);
-  const batched=batch!==undefined;
-  if (batched) {
+  if (batch!==undefined) {
     assert(Number.isSafeInteger(batch) && batch>=1 && batch<=Math.ceil(data.places.length/batchSize),
       'invalid world place batch');
   }
+  // Check the entire source, including potential conflicts outside this batch.
+  validateWorld(data);
+  return renderSql(data,batch);
+}
+
+// Generate the complete ordered set offline without revalidating 20,000 rows per batch.
+export function importBatches(data){
+  validateWorld(data);
+  return Array.from({length:Math.ceil(data.places.length/batchSize)},(_,i)=>renderSql(data,i+1));
+}
+
+function renderSql(data,batch){
+  const batched=batch!==undefined;
   const selected=batched ? data.places.slice((batch-1)*batchSize,batch*batchSize) : data.places;
   const records=selected.map(({id,qid,names,cityId,lat,lng})=>{
     const {countryCode,timezone}=data.cities[cityId];
@@ -102,13 +133,14 @@ end $import$;`;
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const args=process.argv.slice(2);
-  const batched=args.length===3 && args[1]==='--batch' && /^[1-9]\d?$/.test(args[2]);
+  const batched=args.length===3 && args[1]==='--batch' && /^[1-9]\d{0,2}$/.test(args[2]);
   if (args.length && (args[0]!=='--sql' || (args.length!==1 && !batched))) {
     throw Error('expected no arguments, --sql or --sql --batch N');
   }
   const path=new URL('../apps/journeys/lib/places/world-data.json',import.meta.url);
   assert(statSync(path).size<=16*1024*1024,'world inventory file too large');
   const inventory=JSON.parse(readFileSync(path,'utf8'));
+  checkRelease(inventory);
   const output=args.length ? importSql(inventory,batched?Number(args[2]):undefined) : JSON.stringify(validateWorld(inventory));
   process.stdout.write(output+'\n');
 }

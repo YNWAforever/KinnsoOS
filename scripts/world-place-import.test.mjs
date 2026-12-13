@@ -4,13 +4,13 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import data from '../apps/journeys/lib/places/world-data.json' with {type:'json'};
-import {importSql,validateWorld} from './world-place-import.mjs';
+import {importBatches,importSql,validateWorld} from './world-place-import.mjs';
 
 test('place inventory uses stable identities and additive SQL only',()=>{
   const cities=Object.values(data.cities);
   assert.deepEqual(validateWorld(data),{places:data.places.length,cities:cities.length,
     countriesAndTerritories:new Set(cities.map(c=>c.countryCode)).size});
-  const sql=importSql(data);
+  const sql=importSql(generatedInventory(1));
   assert.equal(sql.match(/on conflict(?:\(place_id\))? do nothing/g).length,2);
   assert(!/\b(delete|update|truncate)\b/i.test(sql.replace(/\$places\$.*?\$places\$/s,'')));
   assert.match(sql,/p\.status='active'/);
@@ -25,16 +25,16 @@ test('broken IDs, missing location data and unsafe source labels fail before gen
     item=>{item.lat=91;},item=>{item.lng=null;},item=>{item.names.en='$import$';},
     item=>{item.names.en='x\nfoo';},item=>{item.cityId='missing';},item=>{item.qid='Q0';},item=>{delete item.names.en;},item=>{item.names.ja='';},
   ]){
-    const value=globalThis.structuredClone(data);change(value.places[0]);
+    const value=generatedInventory(1);change(value.places[0]);
     assert.throws(()=>importSql(value));
   }
-  const invalid=globalThis.structuredClone(data);
+  const invalid=generatedInventory(1);
   const city=Object.values(invalid.cities)[0];
   city.countryCode=[city.countryCode];
   assert.throws(()=>importSql(invalid));
-  const missing=globalThis.structuredClone(data);delete Object.values(missing.cities)[0].timezone;
+  const missing=generatedInventory(1);delete Object.values(missing.cities)[0].timezone;
   assert.throws(()=>importSql(missing));
-  const input=globalThis.structuredClone(data);input.places.push(input.places[0]);assert.throws(()=>importSql(input));
+  const input=generatedInventory(1);input.places.push(input.places[0]);assert.throws(()=>importSql(input));
 });
 
 // validateWorld verifies the UUIDv5 of every Q-ID, including these original sources.
@@ -61,14 +61,14 @@ Q244347 Q131354 Q860621 Q4710973 Q57965 Q64436 Q9188 Q1202239 Q706761 Q528079 Q1
 function generatedInventory(count){
   const template=data.places[0],cityId=template.cityId;
   const places=Array.from({length:count},(_,i)=>{
-    const qid='Q'+(10000000+i);
+    const qid='Q'+(90000000000+i);
     const hash=createHash('sha1').update(Buffer.from('6ba7b8119dad11d180b400c04fd430c8','hex'))
       .update('https://www.wikidata.org/wiki/'+qid).digest('hex');
     const variant=((parseInt(hash[16],16)&3)|8).toString(16);
     const id=[hash.slice(0,8),hash.slice(8,12),'5'+hash.slice(13,16),variant+hash.slice(17,20),hash.slice(20,32)].join('-');
     return {...template,id,qid,names:{en:'Fixture '+i}};
   });
-  return {...data,places,cities:{[cityId]:data.cities[cityId]}};
+  return {...data,places,cities:{[cityId]:globalThis.structuredClone(data.cities[cityId])}};
 }
 
 const records=sql=>JSON.parse(sql.split('$places$')[1]);
@@ -82,21 +82,63 @@ test('7,000 English-only records validate and batch output is bounded, transacti
     assert(sql.includes('world_place_identity_or_data_conflict')&&sql.includes('world_place_evidence_conflict'));
   }
   for(const invalid of [0,-1,1.5,48,null,Infinity]) assert.throws(()=>importSql(inventory,invalid));
-  inventory.places.push(inventory.places[0]);
-  assert.throws(()=>importSql(inventory,1),/size/);
-  inventory.places.pop();
+  assert.throws(()=>importSql({...inventory,places:Array(20001)},1),/size/);
   inventory.places.at(-1).names.en='$places$';
   assert.throws(()=>importSql(inventory,1));
+});
+
+test('20,000 entries and 2,000 cities retain the original ordered IDs and bounded final batch',()=>{
+  const prefix=data.places.slice(0,5474);
+  assert.equal(createHash('sha256').update(prefix.map(p=>p.id).join('\n')).digest('hex'),
+    '8ac24cab7e9c1fcc393e28f7d7250597bc26e360e965053ec563d4d8641a2d04');
+  const inventory=generatedInventory(20000-prefix.length);
+  const city=Object.values(inventory.cities)[0];
+  for(const p of prefix) inventory.cities[p.cityId]=data.cities[p.cityId];
+  for(let i=Object.keys(inventory.cities).length;i<2000;i++){
+    const qid='Q'+(20000000+i);
+    inventory.cities[qid]={...city,qid};
+    inventory.places[i].cityId=qid;
+  }
+  inventory.places=[...prefix,...inventory.places];
+  const batches=importBatches(inventory).map(records);
+  assert.equal(batches.length,134);
+  assert(batches.slice(0,-1).every(batch=>batch.length===150));
+  assert.equal(batches.at(-1).length,50);
+  assert.deepEqual(batches.flat().map(r=>r.id),inventory.places.map(p=>p.id));
+  assert.throws(()=>importSql(inventory,135),/batch/);
+  inventory.cities.Q22222222={...city,qid:'Q22222222'};
+  inventory.places.at(-1).cityId='Q22222222';
+  assert.throws(()=>validateWorld(inventory),/city count/);
+});
+
+test('city translations require explicit English fallback and valid source revisions',()=>{
+  const inventory=generatedInventory(1);
+  const city=Object.values(inventory.cities)[0];
+  delete city.names['zh-tw'];
+  assert.throws(()=>validateWorld(inventory));
+  city.names['zh-tw']=city.names.en;
+  assert.throws(()=>validateWorld(inventory));
+  city.fallbackLocales=['zh-tw'];
+  assert.equal(validateWorld(inventory).cities,1);
+  city.revision=0;
+  assert.throws(()=>validateWorld(inventory));
 });
 
 test('CLI validates by default and only emits batches behind explicit valid switches',()=>{
   const run=(...args)=>spawnSync(process.execPath,['--experimental-strip-types',
     fileURLToPath(new URL('./world-place-import.mjs',import.meta.url)),...args],{encoding:'utf8',maxBuffer:8_000_000});
-  assert.deepEqual(JSON.parse(run().stdout),validateWorld(data));
-  assert.equal(run('--sql').stdout.trim(),importSql(data));
-  assert.equal(run('--sql','--batch','2').stdout.trim(),importSql(data,2));
+  const cities=Object.values(data.cities);
+  assert.deepEqual(JSON.parse(run().stdout),{places:data.places.length,cities:cities.length,
+    countriesAndTerritories:new Set(cities.map(c=>c.countryCode)).size});
+  const full=run('--sql').stdout.trim();
+  assert.equal(full,importSql(data));
+  const last=Math.ceil(data.places.length/150);
+  for(const n of [2,last]){
+    const sql=run('--sql','--batch',String(n)).stdout.trim();
+    assert.deepEqual(records(sql).map(r=>r.id),data.places.slice((n-1)*150,n*150).map(p=>p.id));
+  }
   for(const args of [['--batch','1'],['--sql','--batch'],['--sql','--batch','0'],['--sql','--batch','1x'],
-    ['--sql','--batch','100'],['--sql','--batch','1','extra']]){
+    ['--sql','--batch',String(last+1)],['--sql','--batch','01'],['--sql','--batch','135'],['--sql','--batch','1','extra']]){
     const result=run(...args);
     assert.notEqual(result.status,0);
     assert.equal(result.stdout,'');
