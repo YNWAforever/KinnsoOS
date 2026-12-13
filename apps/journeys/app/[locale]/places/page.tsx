@@ -3,7 +3,7 @@ import {redirect} from 'next/navigation';
 import {searchWorldPlaces} from '../../../lib/places/world';
 import {categories, regions, type WorldQuery, type WorldResult} from '../../../lib/places/world-types';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
-import {CityList, cityLinks, CollectionData, directory, Pagination} from './discovery';
+import {archiveRows, CityList, cityLinks, CollectionData, directory, Pagination} from './discovery';
 import {discoveryCopy} from './discovery-copy';
 import {labels} from './labels';
 import {browseQuery, languageOf, placesPath, type SearchParams} from './query';
@@ -104,8 +104,8 @@ export default async function PlacesPage({params, searchParams}: Props) {
   if (!query) {
     result = {status: 'invalid'};
   } else if (Object.keys(fields).length === 0) {
-    const places = await directory(locale);
-    cities = cityLinks(places ?? [], locale);
+    const [places, rows] = await Promise.all([directory(locale), archiveRows(locale)]);
+    cities = cityLinks(places ?? [], locale, rows);
     const items = places?.slice(0, query.limit) ?? [];
     result = places ? {status: 'ready', page: 1, total: places.length, items, hasMore: places.length > items.length}
       : {status: 'unavailable'};

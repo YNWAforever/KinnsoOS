@@ -12,6 +12,21 @@ const env={KINNSO_SUPABASE_URL:'https://approved.supabase.co',KINNSO_APPROVED_SU
   KINNSO_WORLD_PLACES_ENABLED:'true'};
 const active=raw.places.map(p=>({id:p.id,provider_place_id:'wikidata:'+p.qid,status:'active'}));
 const reviewed=new Set(active.map(p=>p.id));
+
+test('city pages verify only their own inventory, including withdrawals, in one small request',async()=>{
+  const ids=raw.places.filter(p=>p.cityId==='Q8646').map(p=>p.id);
+  const visible=reader(active.filter(p=>p.id!==ids[0]));
+  let calls=0;
+  const small=async(url,init)=>{
+    calls++;
+    assert.deepEqual(JSON.parse(init.body).p_ids,ids);
+    return visible(url,init);
+  };
+  const rows=await activeWorldDirectory('zh-HK',env,small,'Q8646');
+  assert.deepEqual(rows.map(r=>r.id),ids.slice(1));
+  assert.deepEqual(await activeWorldDirectory('en',env,small,'Q9999999999999'),[]);
+  assert.equal(calls,1);
+});
 function reader(rows=active){
   return async (value,init)=>{
     const url=new URL(value);
@@ -22,8 +37,11 @@ function reader(rows=active){
       assert.equal(url.pathname,'/rest/v1/rpc/active_world_places');
       assert.equal(url.search,'');
       assert.deepEqual(init.headers,{apikey:env.KINNSO_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'});
-      assert.deepEqual(JSON.parse(init.body),{p_ids:[...reviewed]});
-      return Response.json([{active:Object.fromEntries(rows.filter(r=>reviewed.has(r.id)&&r.status==='active')
+      const {p_ids}=JSON.parse(init.body);
+      const requested=new Set(p_ids);
+      assert(requested.size>0 && requested.size<=7000 && requested.size===p_ids.length);
+      assert(p_ids.every(id=>reviewed.has(id)));
+      return Response.json([{active:Object.fromEntries(rows.filter(r=>requested.has(r.id)&&r.status==='active')
         .map(r=>[r.id,r.provider_place_id.slice('wikidata:'.length)]))}]);
     }
     assert.equal(init.method,'GET');
@@ -44,8 +62,8 @@ const search=(q={},rows)=>searchWorldPlaces({locale:'en',...q},env,reader(rows))
 
 test('world data has unique, stable records linked to the selected cities and referenced sources',async()=>{
   assert.equal(raw.version,1);
-  assert(raw.places.length>=180 && raw.places.length<=7000);
-  assert(Object.keys(raw.cities).length>=71);
+  assert([5474,20000].includes(raw.places.length));
+  assert(Object.keys(raw.cities).length>=71 && Object.keys(raw.cities).length<=2000);
   assert.equal(new Set(raw.places.map(p=>p.id)).size,raw.places.length);
   assert.equal(new Set(raw.places.map(p=>p.qid)).size,raw.places.length);
   const countries=new Set(),regions=new Set();
@@ -94,7 +112,8 @@ test('inactive, mismatched or unrecognized records never resolve and outages are
 
 test('country search honors full names, short names and exact country aliases',async()=>{
   for(const [locale,q,code] of [['en','USA','US'],['en','United States','US'],['en','United Kingdom','GB'],
-    ['ja','イギリス','GB'],['ko','대한민국','KR'],['th','สหรัฐอเมริกา','US'],['zh-HK','美國','US']]){
+    ['ja','イギリス','GB'],['ko','대한민국','KR'],['th','สหรัฐอเมริกา','US'],['zh-HK','美國','US'],
+    ['en','日本','JP'],['en','香港','HK'],['zh-cn','Taiwan','TW'],['en','Macau','MO'],['en','ประเทศไทย','TH']]){
     const r=await search({locale,q});
     assert(r.items.length>0 && r.items.every(p=>p.countryCode===code),q);
     const agent=await publicCatalogSearch('places',{locale,q,limit:5},env,reader());
@@ -109,7 +128,7 @@ test('visibility reads are limited to reviewed IDs even alongside unrelated rows
 });
 
 test('invalid filters, excessive requests and mixed selection modes are rejected',()=>{
-  for (const q of ['q=%FF','q=%C3%28','limit=25','page=0','region=unknown','category=nope','q=a&q=b','locale=fr','id=abc','ids='+active[0].id+'&q=hello',
+  for (const q of ['q=%FF','q=%C3%28','limit=25','page=0','page=20001','region=unknown','category=nope','q=a&q=b','locale=fr','id=abc','ids='+active[0].id+'&q=hello',
     'q='+ 'x'.repeat(121),'ids='+active.slice(0,41).map(i=>i.id).join(','),'sort=private']){
     assert.equal(parseWorldQuery(new URLSearchParams(q)),null,q);
   }
@@ -166,10 +185,10 @@ test('directory rejects failed or malformed visibility reads and search reports 
   await assert.rejects(()=>activeWorldDirectory('en',{},reader()));
 });
 
-test('7,000 reviewed identities use one request per read, with stable ranking, pagination and English fallback',async()=>{
-  const places=Array.from({length:7000},(_,i)=>({
+async function fixture(count) {
+  const places=Array.from({length:count},(_,i)=>({
     ...raw.places[0],id:'00000000-0000-5000-8000-'+String(i).padStart(12,'0'),
-    qid:'Q'+(10000000000+i),names:{en:i===6999?'Sample':'Sample '+i},aliases:[],
+    qid:'Q'+(10000000000+i),names:{en:i===count-1?'Sample':'Sample '+i},aliases:[],
   }));
   const bundle=await build({
     entryPoints:[fileURLToPath(new URL('../lib/places/world.ts',import.meta.url))],
@@ -179,6 +198,11 @@ test('7,000 reviewed identities use one request per read, with stable ranking, p
     }}],
   });
   const large=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+  return {places,large};
+}
+
+test('7,000 reviewed identities use one request per read, with stable ranking, pagination and English fallback',async()=>{
+  const {places,large}=await fixture(7000);
   let calls=0;
   const transport=async (url,init)=>{
     calls++;
@@ -201,4 +225,56 @@ test('7,000 reviewed identities use one request per read, with stable ranking, p
   assert.equal(calls,3);
   assert.equal(last.hasMore,false);
   assert.deepEqual(last.items.map(p=>p.id),all.slice(-16).map(p=>p.id));
+});
+
+test('20,000 places use three concurrent, independently verified chunks in inventory order',async()=>{
+  const {places,large}=await fixture(20000);
+  const pending=[];
+  const transport=async (url,init)=>{
+    assert.equal(new URL(url).pathname,'/rest/v1/rpc/active_world_places');
+    assert.equal(init.method,'POST');
+    assert.equal(init.cache,'no-store');
+    const {p_ids}=JSON.parse(init.body);
+    return new Promise(resolve=>pending.push({p_ids,resolve}));
+  };
+  const directory=large.activeWorldDirectory('ko',env,transport);
+  assert.deepEqual(pending.map(r=>r.p_ids.length),[7000,7000,6000]);
+  assert.deepEqual(pending.flatMap(r=>r.p_ids),places.map(p=>p.id));
+  // A hidden row in the second chunk cannot be restored by a different chunk.
+  for(const i of [2,1,0]){
+    const rows=places.slice(i*7000,(i+1)*7000);
+    const active=Object.fromEntries(rows.map(p=>[p.id,p.qid]));
+    if(i===1) delete active[places[7000].id];
+    if(i===0) active[places[7000].id]=places[7000].qid;
+    if(i===2) active[places[14000].id]='Q1';
+    pending[i].resolve(Response.json([{active}]));
+  }
+  const all=await directory;
+  assert.deepEqual(all.map(p=>p.id),places.filter((_,i)=>i!==7000&&i!==14000).map(p=>p.id));
+  const byId=new Map(places.map(p=>[p.id,p.qid]));
+  const requests=[];
+  const visible=async (_,init)=>{
+    const {p_ids}=JSON.parse(init.body);
+    requests.push(p_ids.length);
+    return Response.json([{active:Object.fromEntries(p_ids.map(id=>[id,byId.get(id)]))}]);
+  };
+  const last=await large.searchWorldPlaces({locale:'th',page:20000,limit:1},env,visible);
+  assert.deepEqual(requests,[7000,7000,6000]);
+  assert.equal(last.total,20000);
+  assert.equal(last.hasMore,false);
+  assert.equal(last.items[0].language,'en');
+  assert.equal(last.items[0].id,places.at(-1).id);
+  const ranked=await large.searchWorldPlaces({locale:'en',q:'Sample'},env,visible);
+  assert.equal(ranked.items[0].id,places.at(-1).id);
+  requests.length=0;
+  const narrow=await large.searchWorldPlaces({locale:'en',q:'Sample 19998'},env,visible);
+  assert.deepEqual(requests,[1]);
+  assert.equal(narrow.items[0].id,places[19998].id);
+  const hidden=await large.searchWorldPlaces({locale:'en',q:'Sample 19998'},env,async()=>Response.json([{active:{}}]));
+  assert.equal(hidden.total,0);
+  assert.deepEqual(hidden.items,[]);
+  const outage=async (url,init)=>JSON.parse(init.body).p_ids[0]===places[7000].id
+    ? Response.json([],{status:503}) : visible(url,init);
+  assert.deepEqual(await large.searchWorldPlaces({locale:'en'},env,outage),{status:'unavailable'});
+  await assert.rejects(large.activeWorldDirectory('en',env,outage));
 });

@@ -1,6 +1,6 @@
 import inventory from './archive-data.json' with {type:'json'};
 import world from '../places/world-data.json' with {type:'json'};
-import {authoredLanguage, publicLanguage, type PublicLanguage} from '../seo/public-language.ts';
+import {authoredLanguage, publicLanguages, type PublicLanguage} from '../seo/public-language.ts';
 import {archiveHolds, isReferenceHeld, heldArticle, referencesFor, reviewExpiresAt, withdrawalHolds} from '../agent-connect/references.ts';
 
 export type Reading = {id:string; title:string; url:string; locale:PublicLanguage; category:string; date:string; cityIds:string[]};
@@ -10,32 +10,36 @@ const pilot=new Map<string,number>(referencesFor('en').articles.map(a=>[a.slug,a
 const knownIds=new Set([String(heldArticle.id),...Array.from(pilot.values(),String)]);
 const origin='https://www.kinnso.ai';
 const cities=world.cities as Record<string,{names:Record<string,string>;countryCode:string}>;
-const cityByPlace=new Map(world.places.map(p=>[p.id,p.cityId]));
 const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replaceAll('臺','台').replace(/[\s\p{P}]+/gu,' ').trim();
 type Indexed={reading:Reading;terms:string;prior:number|undefined};
-const cache=new Map<string,Indexed[]>();
+const cache=new Map<PublicLanguage,Indexed[]>();
+let cityByPlace:Map<string,string>|undefined;
 
-export function cityForPlace(id:string) {return cityByPlace.get(id);}
+export function cityForPlace(id:string) {
+  cityByPlace ??= new Map(world.places.map(p=>[p.id,p.cityId]));
+  return cityByPlace.get(id);
+}
 
-// Only public listing metadata is retained. The source host and language come from
-// the deployment contract, never from arbitrary URLs in imported content.
-function index(locale:PublicLanguage){
-  const previous=cache.get(locale);
-  if(previous)return previous;
+export function calendarDate(value:unknown):value is string {
+  return typeof value==='string' && /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0,10)===value;
+}
+
+// Only public listing metadata is retained. Neither URLs nor hostnames come from the feed.
+export function indexRows(locale:PublicLanguage, rows:unknown[], checkedOn:string):Indexed[]{
   const result:Indexed[]=[];
   const language=authoredLanguage(locale);
-  if(!language || inventory.version!==1)return [];
+  if(!language)return [];
   const singles=new Set<string>();
-  for(const row of languages[locale]??[]){
+  for(const row of rows){
     if(!Array.isArray(row)||row.length!==5||!row.every(field=>typeof field==='string'))continue;
     const [category,slug,title,date,group]=row;
-    const cityIds=group?group.split(' '):[];
+    const cityIds:string[]=group?group.split(' '):[];
     if(!['destinations','shopping','dining'].includes(category)||slug===heldArticle.slug||
       !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,115}$/.test(slug)||!title.trim()||title!==title.trim()||
       title.length>450||/[<>\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(title)||
-      !/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||
-      new Date(date).toISOString().slice(0,10)!==date||date>inventory.checkedOn||
-      !cityIds.every(id=>Object.hasOwn(cities,id)))continue;
+      !calendarDate(date)||date>checkedOn||
+      cityIds.length>32||!cityIds.every(id=>Object.hasOwn(cities,id))||new Set(cityIds).size!==cityIds.length)continue;
     const id=category+'/'+slug;
     if(singles.has(id))continue;
     singles.add(id);
@@ -44,12 +48,25 @@ function index(locale:PublicLanguage){
     result.push({reading,terms,prior:pilot.get(slug)});
   }
   result.sort((a,b)=>b.reading.date.localeCompare(a.reading.date)||a.reading.id.localeCompare(b.reading.id,'en'));
+  return result;
+}
+
+export function bundledIndex(locale:PublicLanguage){
+  if(!publicLanguages.includes(locale)||inventory.version!==1)return [];
+  const previous=cache.get(locale);
+  if(previous)return previous;
+  const result=indexRows(locale,languages[locale]??[],inventory.checkedOn);
   cache.set(locale,result);
   return result;
 }
 
-function published(locale:PublicLanguage,env:Env):Indexed[]{
-  if(publicLanguage(locale)!==locale)return [];
+export const bundledDate=inventory.checkedOn;
+export function bundledIds(locale:PublicLanguage,category:string) {
+  return (languages[locale]??[]).filter(row=>row[0]===category).map(row=>category+'/'+row[1]);
+}
+
+function published(locale:PublicLanguage,env:Env,index:Indexed[]):Indexed[]{
+  if(!publicLanguages.includes(locale))return [];
   try {
     const prior=withdrawalHolds(env.KINNSO_AGENT_WITHDRAWALS);
     const language=authoredLanguage(locale)!;
@@ -61,18 +78,19 @@ function published(locale:PublicLanguage,env:Env):Indexed[]{
     }
     const holds=archiveHolds(env.KINNSO_ARCHIVE_WITHDRAWALS);
     const timely=Date.now()<Date.parse(reviewExpiresAt);
-    return index(locale).filter(({reading:r,prior:id})=>
+    return index.filter(({reading:r,prior:id})=>
       (id===undefined || (timely && !isReferenceHeld(prior,id,language))) &&
       !isReferenceHeld(holds,r.id,language));
   } catch {return [];}
 }
 
-export function searchReadings(locale:PublicLanguage,query:string,env:Env=process.env):Reading[]{
+function search(index:Indexed[],query:string):Reading[]{
   if(typeof query!=='string'||query.length>256||/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(query))return [];
   const q=normalize(query);
   if(query.trim()&&!q)return [];
+  if(!q)return index.map(row=>row.reading);
   const terms=q.split(' ').filter(Boolean);
-  const rows=published(locale,env).filter(row=>terms.every(t=>row.terms.includes(t))).map(row=>row.reading);
+  const rows=index.filter(row=>terms.every(t=>row.terms.includes(t))).map(row=>row.reading);
   // Keep newest-first browsing, but a copied slug must resolve before pagination.
   if(query.trim()){
     const slug=query.trim().toLowerCase();
@@ -82,7 +100,23 @@ export function searchReadings(locale:PublicLanguage,query:string,env:Env=proces
   return rows;
 }
 
+export function searchReadings(locale:PublicLanguage,query:string,env:Env=process.env):Reading[]{
+  return search(published(locale,env,bundledIndex(locale)),query);
+}
+
 export function readingsForCity(cityId:string,locale:PublicLanguage,env:Env=process.env):Reading[]{
   if(!Object.hasOwn(cities,cityId))return [];
-  return published(locale,env).filter(row=>row.reading.cityIds.includes(cityId)).map(row=>row.reading);
+  return searchReadings(locale,'',env).filter(row=>row.cityIds.includes(cityId));
+}
+
+// A request projects holds and expiry over one snapshot. Never merge missing articles back in.
+export async function readArchive(locale:PublicLanguage,env:Env=process.env) {
+  const enabled=publicLanguages.includes(locale) && env.KINNSO_EDITORIAL_SYNC_ENABLED==='true' &&
+    env.NODE_ENV==='production' && (!env.VERCEL_ENV || env.VERCEL_ENV==='production') &&
+    (!env.VERCEL_TARGET_ENV || env.VERCEL_TARGET_ENV==='production');
+  const snapshot=enabled ? await (await import('./feed.server.ts')).currentSnapshot(locale)
+    : {index:bundledIndex(locale),checkedOn:bundledDate};
+  const source=!snapshot ? 'unavailable' : enabled ? 'feed' : 'bundled';
+  const visible=published(locale,env,snapshot?.index??[]);
+  return {source, checkedOn:snapshot?.checkedOn, search:(query:string)=>search(visible,query)} as const;
 }

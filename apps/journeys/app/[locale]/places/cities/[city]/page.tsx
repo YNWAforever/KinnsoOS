@@ -2,9 +2,9 @@ import type {Metadata} from 'next';
 import {notFound} from 'next/navigation';
 import {cache} from 'react';
 import {categories, type WorldPlace} from '../../../../../lib/places/world-types';
-import {cityEligible, discoveryMetadata} from '../../../../../lib/seo/discovery-index';
+import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../../../lib/seo/public-language';
-import {cityPath, CollectionData, detailPath, directory, Related} from '../../discovery';
+import {cityPath, CollectionData, detailPath, directory, Related, relatedReadings} from '../../discovery';
 import {discoveryCopy} from '../../discovery-copy';
 import {labels} from '../../labels';
 import {Atlas, Icon, PlacesFrame, Stamp, Unavailable} from '../../presentation';
@@ -16,7 +16,7 @@ type Props = {params: Promise<{locale: string; city: string}>; searchParams: Pro
 const collection = cache(async (locale: PublicLanguage, city: string) => {
   if (!/^q[1-9]\d*$/.test(city)) notFound();
   const id = city.toUpperCase();
-  const places = (await directory(locale))?.filter(place => place.cityId === id);
+  const places = (await directory(locale,id))?.filter(place => place.cityId === id);
   if (!places) return null;
   if (!places.length) notFound();
   const copy = discoveryCopy[locale];
@@ -24,14 +24,16 @@ const collection = cache(async (locale: PublicLanguage, city: string) => {
   const names = new Intl.ListFormat(locale).format(examples);
   const title = copy.collection(places[0].city);
   const description = copy.summary(places.length.toLocaleString(locale), names);
-  return {id, places, title, description};
+  const articles = await relatedReadings(locale, id);
+  return {id, places, title, description, articles};
 });
 
 export async function generateMetadata({params, searchParams}: Props): Promise<Metadata> {
   const {locale: value, city} = await params;
   const locale = languageOf(value);
   const data = await collection(locale, city);
-  const eligible = Object.keys(await searchParams).length === 0 && !!data && cityEligible(data.id, locale, data.places);
+  const eligible = Object.keys(await searchParams).length === 0 && !!data &&
+    cityEligible(data.id, locale, data.places, readingCities(data.articles.rows, locale));
   return discoveryMetadata({
     locale, path: cityPath(city), eligible,
     title: data?.title ?? labels[locale].title, description: data?.description ?? labels[locale].unavailable,
@@ -112,7 +114,7 @@ export default async function CityPage({params}: Props) {
           </nav>
         </header>
         <Nearby places={data.places} locale={locale}/>
-        <Related locale={locale} cityId={data.id} city={data.places[0].city}/>
+        <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>
           <div className={styles.summary}>
             <h2 id={category}><Stamp category={category} locale={locale}/></h2>

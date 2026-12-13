@@ -37,7 +37,7 @@ const {outputFiles} = await build({
 });
 function fixture({
   env = production, request = {host}, directory = () => places('Q90', 12),
-  archive = () => [], cityReadings = (id, locale) => archive(locale).filter(row => row.cityIds.includes(id)),
+  archive = () => [],
 } = {}) {
   const calls = {directory:[], archive:[]};
   const dependencies = {
@@ -50,11 +50,12 @@ function fixture({
       return directory();
     }},
     '../editorial/archive':{
-      searchReadings(locale, query) {
-        calls.archive.push([locale, query]);
-        return archive(locale);
+      async readArchive(locale) {
+        return {search(query) {
+          calls.archive.push([locale, query]);
+          return archive(locale);
+        }};
       },
-      readingsForCity:cityReadings,
     },
   };
   const module = {exports:{}};
@@ -113,7 +114,9 @@ test('only clean eligible discovery routes get canonical URLs and supplied local
 });
 
 test('a city needs five distinct active places of its own and a verified local reading', () => {
-  const {cityEligible} = fixture({archive:() => readings('en', 1, 'Q90')});
+  const api = fixture();
+  const cityEligible = (id, locale, group) => api.cityEligible(id, locale, group,
+    api.readingCities(readings('en', 1, 'Q90'), locale));
   const city = places('Q90', 5);
   assert.equal(cityEligible('Q90','en',city), true);
   assert.equal(cityEligible('Q90','en',city.slice(1)), false);
@@ -123,7 +126,7 @@ test('a city needs five distinct active places of its own and a verified local r
   assert.equal(cityEligible('Q90','zh-hk',city), false);
   assert.equal(cityEligible('Q90',null,city), false);
   assert.equal(cityEligible('Q1','en',places('Q1',5)), false);
-  assert.equal(fixture({cityReadings:() => {throw Error();}}).cityEligible('Q90','en',city), false);
+  assert.equal(api.cityEligible('Q90','en',city,{has() {throw Error();}}), false);
 });
 
 test('robots and sitemap use exactly the same locale-specific inventory with one visibility read per request', async () => {
@@ -179,11 +182,9 @@ test('a Places outage preserves only qualifying localized archives on the canoni
 
 test('offsite and wrong-language original links never qualify a city or archive', async () => {
   for (const prefix of ['https://www.kinnso.ai.example/en/', 'https://www.kinnso.ai/ja/']) {
-    const api = fixture({
-      directory:() => places('Q90',5),
-      archive:() => readings('en',12,'Q90').map(row => ({...row, url:prefix+'articles/'+row.id})),
-    });
-    assert.equal(api.cityEligible('Q90','en',places('Q90',5)), false);
+    const archive = () => readings('en',12,'Q90').map(row => ({...row, url:prefix+'articles/'+row.id}));
+    const api = fixture({directory:() => places('Q90',5), archive});
+    assert.equal(api.cityEligible('Q90','en',places('Q90',5),api.readingCities(archive(),'en')), false);
     assert.deepEqual(await api.sitemap(), []);
     assert.deepEqual(await api.robots(), blocked);
   }

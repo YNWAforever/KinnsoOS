@@ -1,6 +1,6 @@
 import type {Metadata, MetadataRoute} from 'next';
 import {headers} from 'next/headers';
-import {readingsForCity, searchReadings, type Reading} from '../editorial/archive';
+import {readArchive, type Reading} from '../editorial/archive';
 import {activeWorldDirectory} from '../places/world';
 import type {WorldPlace} from '../places/world-types';
 import {CONSOLIDATED_ORIGIN, migrationRobots, PUBLIC_ORIGIN} from './migration-policy';
@@ -31,12 +31,16 @@ function localizedReading(row: Reading, locale: PublicLanguage) {
     row.url === PUBLIC_ORIGIN + '/' + authoredLanguage(locale) + '/articles/' + row.id;
 }
 
-export function cityEligible(cityId: string, locale: PublicLanguage, places: WorldPlace[]): boolean {
+export function readingCities(rows: Reading[], locale: PublicLanguage) {
+  return new Set(rows.filter(row => localizedReading(row, locale)).flatMap(row => row.cityIds));
+}
+
+export function cityEligible(cityId: string, locale: PublicLanguage, places: WorldPlace[], cities: ReadonlySet<string>): boolean {
   try {
     if (!publicLanguages.includes(locale) || !cityKey.test(cityId) ||
         !places.every(place => place.cityId === cityId) ||
         new Set(places.map(place => place.id)).size < minimumCitySize) return false;
-    return readingsForCity(cityId, locale).some(row => localizedReading(row, locale) && row.cityIds.includes(cityId));
+    return cities.has(cityId);
   } catch {
     return false;
   }
@@ -98,8 +102,9 @@ export async function discoverySitemap(): Promise<MetadataRoute.Sitemap> {
     // Scan each verified archive once, avoiding a separate lookup per city and language.
     const archives: PublicLanguage[] = [];
     const related = new Map<string, PublicLanguage[]>();
-    for (const locale of publicLanguages) {
-      const rows = searchReadings(locale, '').filter(row => localizedReading(row, locale));
+    const snapshots = await Promise.all(publicLanguages.map(locale => readArchive(locale)));
+    for (const [i, locale] of publicLanguages.entries()) {
+      const rows = snapshots[i].search('').filter(row => localizedReading(row, locale));
       if (rows.length >= minimumDirectorySize) archives.push(locale);
       for (const cityId of new Set(rows.flatMap(row => row.cityIds))) {
         if ((cities.get(cityId)?.size ?? 0) < minimumCitySize) continue;
