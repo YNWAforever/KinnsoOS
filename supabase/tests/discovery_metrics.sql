@@ -162,8 +162,9 @@ begin
     or not (report->'rows' @> jsonb_build_array((landing-'content')||jsonb_build_object('day',today,'count',3)))
     or exists(select from jsonb_array_elements(report->'rows') x where x ? 'content')
     or report->'top' is distinct from jsonb_build_array(
-      jsonb_build_object('event','landing','surface','city','content','q1490','count',3),
-      jsonb_build_object('event','landing','surface','city','content','q2','count',1))
+      jsonb_build_object('event','landing','surface','city','locale','zh-HK','content','q1490','count',2),
+      jsonb_build_object('event','landing','surface','city','locale','ja','content','q1490','count',1),
+      jsonb_build_object('event','landing','surface','city','locale','zh-HK','content','q2','count',1))
     then raise exception 'wrong daily or top aggregation %',report; end if;
   reset role;
 
@@ -203,9 +204,9 @@ begin
       or (select count(*) from jsonb_array_elements(report->'rows') x where x->>'event'='landing')
         <> (case n when 7 then 3 when 28 then 5 else 7 end)
       or (select count(*) from jsonb_array_elements(report->'top') x where x->>'event'='mcp_result') <> 30
-      or jsonb_array_length(report->'top') <> 33
+      or jsonb_array_length(report->'top') <> 34
       or not (report->'top' @> jsonb_build_array(jsonb_build_object('event','landing','content','q1490',
-        'count',case n when 7 then 4 when 28 then 6 else 8 end)))
+        'locale','zh-HK','count',case n when 7 then 3 when 28 then 5 else 7 end)))
       or not (report->'rows' @> '[{"event":"mcp_result","count":40},{"event":"mcp_search","count":4}]')
       then raise exception 'incorrect % day report %',n,report; end if;
   end loop;

@@ -181,9 +181,9 @@ begin
     select day,event,source,surface,locale,outcome,sum(hits) as count
     from observed group by day,event,source,surface,locale,outcome
   ), ranked as (
-    select event,surface,content,sum(hits) as count,
-      row_number() over (partition by event order by sum(hits) desc,surface,content) as position
-    from observed where content<>'' group by event,surface,content
+    select event,surface,content,locale,sum(hits) as count,
+      row_number() over (partition by event order by sum(hits) desc,surface,content,locale) as position
+    from observed where content<>'' group by event,surface,content,locale
   )
   select jsonb_build_object(
     'days',p_days,'from',first_day,'to',today,'started',activated,'timezone','Asia/Hong_Kong',

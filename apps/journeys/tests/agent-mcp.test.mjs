@@ -260,7 +260,7 @@ test('proxy bypasses cookie refresh only on exact external endpoints', async () 
   const { proxy } = await load('proxy.ts', {
     '@supabase/ssr': 'export function createServerClient() { return { auth: { getUser: globalThis.__agentProxyRefresh } }; }',
     './lib/contracts/capabilities': 'export function backendTarget() { return { origin: "https://backend.example.test", key: "fixture" }; }',
-    'next/server': 'export const NextResponse = { next(options) { return globalThis.__agentProxyFixture(options); } };',
+    'next/server': 'export function after() { throw new Error("unexpected measurement in fixture"); } export const NextResponse = { next(options) { return globalThis.__agentProxyFixture(options); } };',
   });
   let refreshes = 0;
   globalThis.__agentProxyFixture = options => ({ ...response(), options });
@@ -271,6 +271,12 @@ test('proxy bypasses cookie refresh only on exact external endpoints', async () 
       const result = await proxy(request(path));
       assert.equal(result.options, undefined, path);
     }
+    const measure=request('/api/telemetry/discovery');
+    measure.headers.set('cookie','session=private; __Host-kinnso-discovery=v1:denied; kinnso-analytics-consent=v1:denied');
+    measure.headers.set('authorization','fixture');
+    const forwarded=(await proxy(measure)).options.request.headers;
+    assert.equal(forwarded.has('authorization'),false);
+    assert.equal(forwarded.get('cookie'),'__Host-kinnso-discovery=v1:denied; kinnso-analytics-consent=v1:denied');
     assert.equal(refreshes, 0);
     for (const path of ['/api/mcp', '/api/agent-catalogue', '/mcp/inboxes', '/en/mcp']) {
       const result = await proxy(request(path));

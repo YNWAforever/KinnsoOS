@@ -10,6 +10,7 @@ import "./travel/picks.css";
 import {UnsavedDraftNavigationProvider} from './travel/UnsavedDraftGuard';
 import {DocumentLanguage} from './DocumentLanguage';
 import {publicLanguage} from '../lib/seo/public-language';
+import {observePage} from '../lib/discovery-metrics/observe.server';
 import {DiscoveryReferral} from './travel/DiscoveryReferral';
 import {discoveryEnabled, excludedHeaders, preference} from '../lib/discovery-metrics/referral';
 export const metadata: Metadata = {
@@ -25,6 +26,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const request = await headers();
   const locale = publicLanguage(request.get('x-kinnso-locale')??'')??'zh-HK';
   const discovery = discoveryEnabled(process.env, request);
+  if (discovery) observePage(request);
   return (
     <html lang={locale}>
       <body>
