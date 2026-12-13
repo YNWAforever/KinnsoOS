@@ -139,16 +139,20 @@ def assign(title, bindings):
 # Unicode 17 Script=Hiragana|Katakana|Hangul|Thai from feed.server.ts.
 # Python's stdlib re lacks Script properties. Block ranges would also count
 # shared punctuation and combining marks that the runtime ignores.
-other_scripts = re.compile(
-    r"[\u0e01-\u0e3a\u0e40-\u0e5b\u1100-\u11ff\u302e-\u302f"
+kana_chars = (
     r"\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fd-\u30ff"
-    r"\u3131-\u318e\u31f0-\u321e\u3260-\u327e\u32d0-\u32fe\u3300-\u3357"
-    r"\ua960-\ua97c\uac00-\ud7a3\ud7b0-\ud7c6\ud7cb-\ud7fb"
-    r"\uff66-\uff6f\uff71-\uff9d\uffa0-\uffbe\uffc2-\uffc7"
-    r"\uffca-\uffcf\uffd2-\uffd7\uffda-\uffdc"
+    r"\u31f0-\u31ff\u32d0-\u32fe\u3300-\u3357\uff66-\uff6f\uff71-\uff9d"
     r"\U0001aff0-\U0001aff3\U0001aff5-\U0001affb\U0001affd-\U0001affe"
     r"\U0001b000-\U0001b122\U0001b132\U0001b150-\U0001b152"
-    r"\U0001b155\U0001b164-\U0001b167\U0001f200]"
+    r"\U0001b155\U0001b164-\U0001b167\U0001f200"
+)
+kana_groups = re.compile(f"[{kana_chars}]+")
+other_scripts = re.compile(
+    f"[{kana_chars}"
+    r"\u0e01-\u0e3a\u0e40-\u0e5b\u1100-\u11ff\u302e-\u302f"
+    r"\u3131-\u318e\u3200-\u321e\u3260-\u327e"
+    r"\ua960-\ua97c\uac00-\ud7a3\ud7b0-\ud7c6\ud7cb-\ud7fb"
+    r"\uffa0-\uffbe\uffc2-\uffc7\uffca-\uffcf\uffd2-\uffd7\uffda-\uffdc]"
 )
 
 
@@ -156,8 +160,14 @@ def confirm(lang, t):
     han = r"[\u3400-\u9fff]"
     if lang.startswith("zh-"):
         han_count = len(re.findall(han, t))
-        other = other_scripts.findall(unicodedata.normalize("NFKC", t))
-        return han_count > 0 and len(other) * 2 <= han_count
+        normalized = unicodedata.normalize("NFKC", t)
+        if not han_count or len(other_scripts.findall(normalized)) * 2 > han_count:
+            return False
+        # Join a single kana name across long vowels and middle dots only for grouping.
+        groups = kana_groups.findall(normalized.replace("ー", "").replace("・", ""))
+        return len(groups) <= 1 and not re.search(
+            "ガイド|おすすめ|モデルコース", normalized
+        )
     if lang == "ja":
         return re.search(r"[\u3040-\u30fe]", t)
     if lang == "th":

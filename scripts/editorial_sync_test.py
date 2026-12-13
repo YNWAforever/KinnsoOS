@@ -63,6 +63,9 @@ class SourceTests(unittest.TestCase):
                 "東京旅遊ガイ",
                 "東京旅遊ｶﾞｲ",
                 "東京・の旅遊",
+                "東京唐吉訶德ドン・キホーテ購物優惠全攻略",
+                "東京観光完全ガ・イド",
+                "東京旅遊한國攻略ก",
             ):
                 with self.subTest(lang=lang, title=title):
                     self.assertTrue(confirm(lang, title))
@@ -70,6 +73,12 @@ class SourceTests(unittest.TestCase):
                 "東京のおすすめ観光スポット",
                 "東京の旅ガイド",
                 "東京旅行ｶﾞｲﾄﾞ",
+                "東京観光完全ガイド",
+                "東京観光完全ｶﾞｲﾄﾞ",
+                "台北温泉会館旅遊おすすめ",
+                "台湾絶景観光旅遊行程攻略モデルコース",
+                "東京の観光名所を徹底紹介",
+                "東京旅遊ア イ",
                 "東京 여행 추천 명소",
                 "เที่ยว 東京 ด้วยตัวเอง",
                 "Tokyo Guide",
