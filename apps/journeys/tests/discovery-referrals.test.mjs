@@ -63,6 +63,24 @@ test('only explicit public links qualify, even inside the booking panel', () => 
   assert.equal(click(origin+'/en/requests',{panel:true,form:true}),null);
 });
 
+test('only public actions available on the landing surface can reach the observer', () => {
+  const allowed = {
+    home:['plan_studio'], places:[], city:['open_article'], place:['open_article','start_guide'],
+    readings:['open_article'], guide:['booking_entry'], explore:[], connect:[],
+  };
+  for (const [surface,actions] of Object.entries(allowed)) {
+    for (const event of ['landing','open_article','start_guide','plan_studio','booking_entry']) {
+      const data={...base,surface,event};
+      assert.deepEqual(referral.parseReferral(data),event==='landing'||actions.includes(event)
+        ? {...data,outcome:'ok',content:''} : null,surface+' '+event);
+    }
+  }
+  assert.equal(referral.parseReferral({...base,surface:'home',locale:'ja',event:'plan_studio'}),null);
+  const page=visit({initial:referral.expiresAt()});
+  page.click();
+  assert.deepEqual(page.calls,[base], 'the Places directory cannot start a guide');
+});
+
 // Run the actual POST and byte limiter with no Next runtime, credentials, or external observer.
 function load(file, dependencies={}, browser={}) {
   const source = readFileSync(new URL(file, import.meta.url),'utf8');
@@ -133,7 +151,7 @@ test('dedicated consent and event POST enforce origin, denial, expiry and strict
 
 // Exercise the client with a fresh document per case. All transport stays in memory.
 function visit({path='/en/places?q=private', referrer='https://www.google.com/?q=private',
-  stored=null, initial='unknown', generalEnabled=false, privacy={}}={}) {
+  stored=null, initial='unknown', generalEnabled=false, privacy={}, storage=new Map(), blocked=false}={}) {
   const listeners = new Map(), hooks = [], calls = [];
   let next, cleanup, effect;
   const react = {
@@ -155,7 +173,10 @@ function visit({path='/en/places?q=private', referrer='https://www.google.com/?q
   }
   const nav = {name:location.href,type:'navigate',responseStatus:200};
   const browser = {document,window:document,location,navigator:privacy,Element:Link,HTMLAnchorElement:Link,
-    localStorage:{getItem:key=>key==='kinnso.analytics.consent.v1'?stored:null},
+    localStorage:{
+      getItem:key=>key==='kinnso.analytics.consent.v1'?stored:storage.get(key)??null,
+      setItem:(key,value)=>storage.set(key,value), removeItem:key=>storage.delete(key),
+    },
     performance:{getEntriesByType:()=>[nav]},
     fetch:async (url,options)=>{
       assert.equal(url,'/api/telemetry/discovery');
@@ -168,9 +189,9 @@ function visit({path='/en/places?q=private', referrer='https://www.google.com/?q
     react,referral,events,'jsx-runtime':{jsx,jsxs:jsx},
     navigation:{usePathname:()=>location.pathname,useSearchParams:()=>location.search},
   },browser);
-  function render() {
+  function render(props={}) {
     next=0;
-    const ui=DiscoveryReferral({initial,generalEnabled,blocked:false});
+    const ui=DiscoveryReferral({initial,generalEnabled,blocked,...props});
     cleanup?.();
     cleanup=effect();
     return ui;
@@ -181,7 +202,8 @@ function visit({path='/en/places?q=private', referrer='https://www.google.com/?q
 }
 
 test('the first grant counts only that landing and subsequent trusted links, withdrawal stops immediately', async () => {
-  const {calls,render,click,browser}=visit();
+  const {calls,render,click,browser}=visit({path:'/en/places/q243'});
+  const landing={...base,surface:'place'};
   const prompt=render();
   click();
   assert.deepEqual(calls,[]);
@@ -191,7 +213,7 @@ test('the first grant counts only that landing and subsequent trusted links, wit
   render();
   click(false);
   click();
-  assert.deepEqual(calls,[{accepted:true},base,{...base,event:'start_guide'}]);
+  assert.deepEqual(calls,[{accepted:true},landing,{...landing,event:'start_guide'}]);
   browser.fail=true;
   active.props.children[1].props.onClick();
   click();
@@ -204,6 +226,79 @@ test('the first grant counts only that landing and subsequent trusted links, wit
   assert.equal(render(),null);
   click();
   assert.deepEqual(calls.slice(3),[{accepted:false},{accepted:false}]);
+});
+
+test('stop takes effect across tabs before the storage event, including offline withdrawal and reload', async () => {
+  for (const fail of [false,true]) {
+    const storage=new Map();
+    const options={storage,path:'/en/places/q243',initial:referral.expiresAt()};
+    const first=visit(options),second=visit(options);
+    const landing={...base,surface:'place'};
+    second.click();
+    assert.deepEqual(second.calls,[landing,{...landing,event:'start_guide'}]);
+    first.browser.fail=fail;
+    first.render().props.children[1].props.onClick();
+    second.click();
+    assert.equal(second.calls.length,2, 'no attempt while the storage event is pending');
+    assert.equal(storage.size,1);
+    const [[key,value]]=storage;
+    assert.equal(key,'kinnso.discovery.denial.v1');
+    assert.equal(value,'denied:'+referral.expiresAt());
+    assert.ok(referral.expiresAt()<=Date.now()+7*86400000);
+    assert.equal(referral.expiresAt()%3600000,0);
+    second.listeners.get('storage')?.({key,newValue:value});
+    assert.equal(second.render(),null);
+    await Promise.resolve();
+    const reloaded=visit(options);
+    reloaded.click();
+    assert.deepEqual(reloaded.calls,[]);
+    assert.equal(reloaded.render(),null);
+    assert.equal(visit({storage}).render(),null);
+    const restored=visit({initial:options.initial,path:'/en/ops',storage});
+    restored.location.pathname='/en/places/q243';
+    restored.render();
+    assert.equal(restored.render(),null);
+    assert.deepEqual(restored.calls,[]);
+    storage.set(key,'denied:'+(referral.expiresAt()-168*3600000));
+    const expired=visit({storage});
+    assert.equal(storage.size,0);
+    assert.ok(expired.render());
+    assert.deepEqual(expired.calls,[], 'expiry never grants consent');
+    second.click();
+    assert.equal(second.calls.length,2);
+  }
+});
+
+test('a blocked RSC render or private navigation cannot lose public withdrawal or restart attribution', async () => {
+  const initial=referral.expiresAt();
+  const blocked=referral.excludedHeaders(new Headers({rsc:'1','next-router-prefetch':'1'}));
+  for (const path of ['/en/ops','/en/places/q243']) {
+    const page=visit({path,initial,blocked});
+    page.location.pathname='/en/requests';
+    assert.equal(page.render(),null);
+    page.location.pathname='/en/readings';
+    const withdraw=page.render().props.children[1];
+    assert.equal(withdraw.props.children,'Stop anonymous referral counts');
+    withdraw.props.onClick();
+    await Promise.resolve();
+    assert.deepEqual(page.calls,[{accepted:false}]);
+    assert.equal(page.render(),null);
+  }
+  const page=visit({path:'/en/places/q243',initial});
+  page.location.pathname='/en/trips';
+  assert.equal(page.render(),null);
+  page.location.pathname='/en/places/q243';
+  assert.ok(page.render({blocked:true,initial:'unknown'}));
+  assert.ok(page.render());
+  page.click();
+  assert.deepEqual(page.calls,[{...base,surface:'place'}]);
+  const stale=visit({path:'/en/ops'});
+  stale.location.pathname='/en/readings';
+  assert.ok(stale.render({blocked:true,initial}));
+  const retained=stale.render({initial:'unknown'});
+  assert.equal(retained.props.children[1].props.children,'Stop anonymous referral counts');
+  stale.click();
+  assert.deepEqual(stale.calls,[]);
 });
 
 test('no transfer of attribution across navigation or storage, privacy and other exclusions', () => {

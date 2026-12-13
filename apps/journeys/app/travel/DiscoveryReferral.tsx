@@ -4,7 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import {usePathname, useSearchParams} from 'next/navigation';
 import {readConsent} from '../../lib/telemetry/events';
 import {
-  clickAction, excludedQuery, expiresAt, publicEntry, referralSource, type preference,
+  allowsAction, clickAction, excludedQuery, expiresAt, publicEntry, referralSource, type preference,
 } from '../../lib/discovery-metrics/referral';
 
 const copy = {
@@ -19,10 +19,25 @@ const copy = {
 
 type Props = {initial: ReturnType<typeof preference>; blocked: boolean; generalEnabled: boolean};
 
+// Only a stop can be shared by browser storage. A grant needs the HttpOnly cookie.
+const denialKey = 'kinnso.discovery.denial.v1';
+function deniedLocally() {
+  const marker = localStorage.getItem(denialKey);
+  if (marker === null) return false;
+  const expiry = Number(/^denied:(\d{13})$/.exec(marker)?.[1]);
+  if (expiry <= Date.now()) {
+    localStorage.removeItem(denialKey);
+    return false;
+  }
+  return true;
+}
+
 function permitted(generalEnabled: boolean) {
   const browser = navigator as Navigator & {globalPrivacyControl?: boolean};
   if (browser.globalPrivacyControl || browser.doNotTrack === '1' || browser.webdriver) return false;
   try {
+    // Storage events arrive asynchronously. Read again immediately before each send.
+    if (deniedLocally()) return false;
     const stored = localStorage.getItem('kinnso.analytics.consent.v1');
     if (stored === 'denied') return false;
     // A general grant never substitutes for the separate discovery cookie.
@@ -53,7 +68,7 @@ function post(payload: object, choice = false) {
 export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
   const pathname = usePathname();
   const query = useSearchParams();
-  const [decision, setDecision] = useState(initial);
+  const [decision, setDecision] = useState<Props['initial'] | 'withdraw-only'>(initial);
   const [offer, setOffer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -62,19 +77,32 @@ export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
   const stopped = useRef(false);
 
   useEffect(() => {
+    // A later layout response can reveal a grant, but cannot start a new visit.
+    if (decision === 'unknown' && typeof initial === 'number') setDecision('withdraw-only');
     const entry = publicEntry(pathname);
     if (!entry || !originalVisit()) ended.current = true;
-    if (ended.current || !entry || blocked || decision === 'denied') {
+    if (!entry || decision === 'denied') {
       setOffer(false);
       return;
     }
     const workbench = generalEnabled && (entry.locale === 'en' || entry.locale === 'zh-HK') &&
       ['home','explore','guide'].includes(entry.surface);
     function eligible() {
-      return !ended.current && !stopped.current && originalVisit() && permitted(generalEnabled) &&
+      return !blocked && !ended.current && !stopped.current && originalVisit() && permitted(generalEnabled) &&
         document.visibilityState === 'visible' && referralSource(document.referrer);
     }
     function update() {
+      // Keep preference UI synchronized even after attribution has ended.
+      if (!stopped.current) {
+        try {
+          if (deniedLocally()) {
+            stopped.current = true;
+            setDecision('denied');
+            setOffer(false);
+            return;
+          }
+        } catch { setOffer(false); return; }
+      }
       const source = eligible();
       setOffer(Boolean(source) && !workbench && decision === 'unknown');
       if (!source || typeof decision !== 'number' || decision <= Date.now() || landed.current) return;
@@ -88,7 +116,7 @@ export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
       const link = event.target.closest('a[href]');
       if (!(link instanceof HTMLAnchorElement)) return;
       const action = clickAction(link);
-      if (action) void post({...entry,source,event:action}).catch(() => {});
+      if (action && entry && allowsAction(entry,action)) void post({...entry,source,event:action}).catch(() => {});
     }
     function leave() {
       ended.current = true;
@@ -98,42 +126,49 @@ export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
     window.addEventListener('pagehide',leave);
     window.addEventListener('popstate',leave);
     window.addEventListener('storage',update);
+    window.addEventListener('pageshow',update);
     document.addEventListener('visibilitychange',update);
-    if (typeof decision === 'number') document.addEventListener('click',click,true);
+    if (!blocked && !ended.current && typeof decision === 'number') document.addEventListener('click',click,true);
     return () => {
       window.removeEventListener('pagehide',leave);
       window.removeEventListener('popstate',leave);
       window.removeEventListener('storage',update);
+      window.removeEventListener('pageshow',update);
       document.removeEventListener('visibilitychange',update);
       document.removeEventListener('click',click,true);
     };
-  }, [pathname,query,decision,blocked,generalEnabled]);
+  }, [pathname,query,decision,initial,blocked,generalEnabled]);
 
   async function choose(accepted: boolean) {
     if (busy || (accepted && (ended.current || !originalVisit() || !permitted(generalEnabled)))) return;
-    if (!accepted) stopped.current = true;
+    if (!accepted) {
+      stopped.current = true;
+      try { localStorage.setItem(denialKey, 'denied:'+expiresAt()); }
+      catch { /* Still stop this document and request server withdrawal. */ }
+    }
     setBusy(true);
     setFailed(false);
     try {
       const response = await post({accepted}, true);
       if (!response.ok) throw new Error();
-      setDecision(accepted ? expiresAt() : 'denied');
+      setDecision(accepted && !stopped.current ? expiresAt() : 'denied');
     } catch { setFailed(true); }
     finally { setBusy(false); }
   }
 
   const page = publicEntry(pathname);
-  if (!page || decision === 'denied' || (decision === 'unknown' && !offer)) return null;
+  const withdrawable = decision !== 'unknown' || typeof initial === 'number';
+  if (!page || decision === 'denied' || (!withdrawable && !offer)) return null;
   const [question, allow, decline, withdraw, error] = copy[page.locale];
   return <aside lang={page.locale} aria-label={question} aria-busy={busy}
     style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:10,
       padding:'16px 20px calc(88px + env(safe-area-inset-bottom))',fontSize:'0.9rem'}}>
-    {decision === 'unknown' && <>
+    {!withdrawable && <>
       <span>{question}</span>
       <button type="button" className="k-btn" disabled={busy} onClick={() => void choose(true)}>{allow}</button>
     </>}
     <button type="button" className="k-btn" disabled={busy} onClick={() => void choose(false)}>
-      {decision === 'unknown' ? decline : withdraw}
+      {withdrawable ? withdraw : decline}
     </button>
     {failed && <span role="alert">{error}</span>}
   </aside>;

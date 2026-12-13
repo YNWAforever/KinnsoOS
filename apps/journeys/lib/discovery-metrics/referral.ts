@@ -66,6 +66,17 @@ export function publicEntry(pathname: string) {
 
 const allowedSources = [...new Set(providers.values())];
 const actions = ['landing','open_article','start_guide','plan_studio','booking_entry'] as const;
+// Only public calls to action. The home page's new-guide link is creator-only.
+export function allowsAction({surface,locale}: NonNullable<ReturnType<typeof publicEntry>>, event: typeof actions[number]) {
+  switch (event) {
+    case 'landing': return true;
+    case 'open_article': return surface === 'readings' || surface === 'city' || surface === 'place';
+    case 'start_guide': return surface === 'place';
+    case 'plan_studio': return surface === 'home' && (locale === 'en' || locale === 'zh-HK');
+    case 'booking_entry': return surface === 'guide';
+  }
+}
+
 export function clickAction(link: HTMLAnchorElement): Exclude<typeof actions[number],'landing'> | null {
   if (link.closest('form,[contenteditable],[role="form"]')) return null;
   let url: URL;
@@ -92,7 +103,7 @@ export function parseReferral(value: unknown): DiscoveryEvent | null {
   const surface = entries.find(([,item]) => item === data.surface)?.[1];
   const locale = publicLanguages.find(item => item === data.locale);
   if (!event || !source || !surface || !locale || !supported(surface,locale)) return null;
-  if (event === 'booking_entry' && surface !== 'guide') return null;
+  if (!allowsAction({surface,locale}, event)) return null;
   return {event, source, surface, locale, outcome:'ok', content:''};
 }
 
