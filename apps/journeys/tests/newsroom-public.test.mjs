@@ -87,6 +87,25 @@ test('a new release appears in its own language in the reader, library, categori
  assert(!JSON.stringify(result).includes('sb_secret'));
 });
 
+test('standalone media survive unrelated edits in their original order',()=>{
+ const block={title:'',subtitle:'',html:'',fields:[],images:[],image:null,type:'text'};
+ const img={...block,image:'https://cdn.kinnso.ai/top.jpg'};
+ const gallery={...block,type:'multiple-image',images:[{url:'https://cdn.kinnso.ai/g.jpg',description:''}]};
+ const inline={...block,html:'<img src="https://cdn.kinnso.ai/inline.jpg" />'};
+ const base={title,description:'Intro',author:'Editor',blocks:[img,{...block,html:'<p>Intro</p>'},gallery,inline,{...block,html:'<p>End</p>'},img]};
+ const original=importedDraft(base).body;
+ const rows=publishedBlocks('Preface\n\n'+original+'\n\nAfter',base);
+ assert.deepEqual(rows.map(r=>r.image||r.images[0]?.url||r.html),[
+  '<p>Preface</p>',img.image,'<p>Intro</p>',gallery.images[0].url,inline.html,'<p>End</p>',img.image,'<p>After</p>',
+ ]);
+ assert.deepEqual(rows.map(r=>r.id),rows.map((_,i)=>String(i+1)));
+ const changed=publishedBlocks('Changed\n\nEnd',base);
+ assert.deepEqual(changed.map(r=>r.image||r.images[0]?.url||r.html),[
+   img.image,'<p>Changed</p>',gallery.images[0].url,inline.html,'<p>End</p>',img.image,
+ ]);
+ assert.equal(publishedBlocks('New paragraph',{...base,blocks:[img]}).length,2);
+});
+
 test('metadata-only edits preserve source links, and changed blocks cannot add markup',()=>{
  const article={title,author:'Editor',description:'intro',blocks:[{title:'Visit',subtitle:'',fields:[],images:[],html:'<p>Read <a href="https://example.test">this</a>.</p>'}]};
  const text=importedDraft(article).body;

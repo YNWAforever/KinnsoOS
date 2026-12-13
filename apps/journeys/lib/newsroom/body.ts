@@ -29,12 +29,19 @@ function escapeText(value:string) {
 export function publishedBlocks(body:string,base:PublicArticle|null):ArticleBlock[] {
   if(base && importedDraft(base).body===body)return base.blocks;
   const sections=body.trim().split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean);
-  const candidates=new Map<string,Array<{pieces:string[];block:ArticleBlock}>>();
-  for(const block of base?.blocks??[]) {
+  const candidates=new Map<string,Array<{pieces:string[];block:ArticleBlock;ordinal:number}>>();
+  const original=base?.blocks??[];
+  const media:number[]=[];
+  const positions=new Map<number,number>();
+  for(const [ordinal,block] of original.entries()) {
     const pieces=asText(block).split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean);
-    if(!pieces.length)continue;
+    if(!pieces.length){
+      // A text-only editor cannot express deletion of images without captions.
+      if(block.image||block.images.length||/<img\b/i.test(block.html))media.push(ordinal);
+      continue;
+    }
     const group=candidates.get(pieces[0])??[];
-    group.push({pieces,block});
+    group.push({pieces,block,ordinal});
     candidates.set(pieces[0],group);
   }
   const result:ArticleBlock[]=[];
@@ -43,7 +50,8 @@ export function publishedBlocks(body:string,base:PublicArticle|null):ArticleBloc
     const group=candidates.get(s);
     const index=group?.findIndex(({pieces})=>pieces.every((value,n)=>value===sections[i+n]))??-1;
     if(group && index>=0){
-      const {pieces,block}=group.splice(index,1)[0];
+      const {pieces,block,ordinal}=group.splice(index,1)[0];
+      positions.set(ordinal,result.length);
       result.push({...block,id:String(result.length+1)});
       i+=pieces.length;
       continue;
@@ -54,5 +62,17 @@ export function publishedBlocks(body:string,base:PublicArticle|null):ArticleBloc
       fields:[],images:[],image:null});
     i++;
   }
-  return result;
+  if(!media.length)return result;
+  // Keep each run of standalone images next to its surviving paragraph. If
+  // both neighbours changed, preserve its original order within the article.
+  for(let i=0;i<media.length;){
+    const start=media[i++];
+    while(i<media.length && media[i]===media[i-1]+1)i++;
+    const end=media[i-1]+1;
+    const before=positions.get(start-1),after=positions.get(end);
+    const inserted=i-(end-start);
+    const at=before!==undefined ? before+1+inserted : after!==undefined ? after+inserted : start;
+    result.splice(at,0,...original.slice(start,end));
+  }
+  return result.map((block,index)=>({...block,id:String(index+1)}));
 }
