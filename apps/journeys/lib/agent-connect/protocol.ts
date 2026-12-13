@@ -27,6 +27,7 @@ type McpOptions = {
   env: Environment;
   serverInfo: { name: string; version: string; websiteUrl?: string };
   tools: readonly McpTool[];
+  onDiscovery?(method: 'initialize' | 'tools/list'): void;
 };
 
 const versions = ['2025-11-25', '2025-06-18'];
@@ -138,7 +139,16 @@ function acceptsJson(header: string | null): boolean {
 }
 
 /** JSON-only handler for a single endpoint. Authorize private callers before invoking it. */
-export function createMcpHandler({ env, serverInfo, tools }: McpOptions) {
+export function createMcpHandler({ env, serverInfo, tools, onDiscovery }: McpOptions) {
+  function notify(method: 'initialize' | 'tools/list') {
+    if (!onDiscovery) return;
+    try {
+      void Promise.resolve(onDiscovery(method)).catch(() => {});
+    } catch {
+      // Observers are optional and cannot alter the protocol response.
+    }
+  }
+
   const registry = new Map(tools.map(tool => [tool.definition.name, tool]));
   const definitions = [...registry.values()].map(tool => tool.definition);
 
@@ -185,6 +195,7 @@ export function createMcpHandler({ env, serverInfo, tools }: McpOptions) {
             typeof protocolVersion !== 'string' || !protocolVersion || !isJsonObject(capabilities) ||
             !isJsonObject(clientInfo) || typeof clientInfo.name !== 'string' || !clientInfo.name ||
             typeof clientInfo.version !== 'string' || !clientInfo.version) return rpcError(-32602, id);
+        notify(method);
         return rpcResult(id, {
           protocolVersion: versions.includes(protocolVersion) ? protocolVersion : versions[0],
           capabilities: { tools: {} },
@@ -194,6 +205,7 @@ export function createMcpHandler({ env, serverInfo, tools }: McpOptions) {
       case 'ping':
       case 'tools/list':
         if (!hasOnlyKeys(params, ['_meta'])) return rpcError(-32602, id);
+        if (method === 'tools/list') notify(method);
         return rpcResult(id, method === 'ping' ? {} : { tools: definitions });
       case 'tools/call': {
         if (!hasOnlyKeys(params, ['name', 'arguments', '_meta']) || typeof params.name !== 'string') {

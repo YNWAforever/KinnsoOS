@@ -1,5 +1,6 @@
 import { agentJson, isAllowedAgentOrigin } from '../../../lib/agent-connect/protocol';
 import { parseCatalogUrl, publicCatalogSearch } from '../../../lib/agent-connect/public-catalog';
+import { observeTool } from '../../../lib/discovery-metrics/tools';
 
 export async function GET(request: Request) {
   if (!isAllowedAgentOrigin(request, process.env)) {
@@ -17,5 +18,7 @@ export async function GET(request: Request) {
   }
 
   const result = await publicCatalogSearch(parsed.kind, parsed.query, process.env);
-  return agentJson(result, result.status === 'unavailable' ? 503 : 200);
+  const response = agentJson(result, result.status === 'unavailable' ? 503 : 200);
+  if (request.method === 'GET') observeTool(request, { event: 'api_search', result });
+  return response;
 }

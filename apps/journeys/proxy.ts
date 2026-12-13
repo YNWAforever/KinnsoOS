@@ -3,16 +3,39 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { backendTarget } from './lib/contracts/capabilities';
 import { applyLegacyEntry, legacyEntry, normalizeOpsSelector } from './lib/routing/legacy-entry';
 import { cleanPageQuery } from './lib/auth/return-path';
+import {crawlerEvent, measurable} from './lib/discovery-metrics/sources';
+import {observeDiscovery} from './lib/discovery-metrics/observe.server';
 import {publicLanguage} from './lib/seo/public-language';
 
 export async function proxy(request: NextRequest) {
   // Compose locale normalization with safe page aliases after refreshing cookies.
   const path=request.nextUrl.pathname;
+  if (path==='/api/telemetry/discovery' || path==='/api/telemetry/discovery/') {
+    // This endpoint needs preference cookies only. Never refresh a session or
+    // forward account credentials to a measurement handler.
+    const headers=new Headers(request.headers);
+    const consent=(headers.get('cookie')??'').split(';').map(c=>c.trim())
+      .filter(c=>/^(?:__Host-kinnso-discovery|kinnso-analytics-consent)=/.test(c));
+    headers.delete('cookie');
+    headers.delete('authorization');
+    if(consent.length)headers.set('cookie',consent.join('; '));
+    return NextResponse.next({request:{headers}});
+  }
   if (/^\/(?:mcp(?:\/inbox)?|api\/(?:agent-catalog|places|partners\/smeassistant))\/?$/.test(path)) {
     return NextResponse.next();
   }
   const locale = publicLanguage(path.split('/')[1]);
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete('x-kinnso-crawl-page');
+  if(measurable(request,process.env)){
+    const event=crawlerEvent(request);
+    if(event){
+      if(event.surface==='sitemap'||event.surface==='robots')observeDiscovery(request,[event]);
+      // Carry only a classified public path into the server layout. The
+      // source classifier excludes ambiguous non-document requests.
+      else requestHeaders.set('x-kinnso-crawl-page',path);
+    }
+  }
   requestHeaders.set('x-kinnso-locale', locale ?? 'zh-HK');
   let response = NextResponse.next({ request: { headers: requestHeaders } });
   const target = backendTarget(process.env);
