@@ -55,6 +55,28 @@ class SourceTests(unittest.TestCase):
             f'<div data-page="{page}"></div>', "en", "dining", 1
         )
 
+    def test_chinese_titles_match_runtime_mixed_script_threshold(self):
+        confirm = sync["index"]["confirm"]
+        for lang in ("zh-hk", "zh-tw", "zh-cn"):
+            for title in (
+                "東京青の洞窟冬季燈飾攻略",
+                "東京旅遊ガイ",
+                "東京旅遊ｶﾞｲ",
+                "東京・の旅遊",
+            ):
+                with self.subTest(lang=lang, title=title):
+                    self.assertTrue(confirm(lang, title))
+            for title in (
+                "東京のおすすめ観光スポット",
+                "東京の旅ガイド",
+                "東京旅行ｶﾞｲﾄﾞ",
+                "東京 여행 추천 명소",
+                "เที่ยว 東京 ด้วยตัวเอง",
+                "Tokyo Guide",
+            ):
+                with self.subTest(lang=lang, title=title):
+                    self.assertFalse(confirm(lang, title))
+
     def test_only_public_projection_and_fixed_pagination(self):
         self.assertEqual(
             self.parse(),
@@ -500,6 +522,43 @@ class FeedTests(unittest.TestCase):
         self.save("destinations-en", page)
         with self.assertRaises(ValueError):
             self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_new_ids_cannot_mask_cumulative_loss_of_bundled_dining_links(self):
+        base = ORIGIN + "en/articles/dining/"
+        other_links = [pair for pair in self.links if not pair[0].startswith(base)]
+        other_rows = [row for row in self.rows["en"] if row[0] != "dining"]
+        slugs = [f"dining-{i}" for i in range(225)]
+        self.rows["en"] = other_rows + [
+            ["dining", slug, TITLES["en"], "2023-11-15", "Q1490"] for slug in slugs
+        ]
+
+        def replace_first(count):
+            current = [f"new-{i}" for i in range(count)] + slugs[count:]
+            self.links = other_links + [[base + slug, "2026-10-09"] for slug in current]
+            self.save(
+                "dining-en",
+                {
+                    "url": base.rstrip("/"),
+                    "totalPages": 1,
+                    "rows": [
+                        [base + slug, TITLES["en"], 1700000000, [["jp-tk", "Tokyo"]]]
+                        for slug in current
+                    ],
+                },
+            )
+
+        replace_first(11)
+        self.build(checked=TODAY + timedelta(weeks=3))
+        previous = self.out
+        rows = json.loads((previous / "archive/en.json").read_bytes())["rows"]
+        self.assertEqual(sum(row[0] == "dining" for row in rows), 225)
+
+        # The next week loses only one prior ID but 12 of the 225 release IDs.
+        replace_first(12)
+        self.out = self.path / "week-four"
+        with self.assertRaisesRegex(ValueError, "en dining: coverage drop"):
+            self.build(previous, checked=TODAY + timedelta(weeks=4))
         self.assertFalse(self.out.exists())
 
     def test_partial_or_stale_inputs_do_not_create_output(self):

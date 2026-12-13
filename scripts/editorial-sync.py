@@ -284,12 +284,15 @@ def validate_refresh(prior, reviewed, rows, links, excluded, checked):
                 raise ValueError(
                     f"{locale} {category}: lost confirmed links still in sitemap"
                 )
+            # Replacements can hide cumulative losses over several successful weeks.
+            # Match feed.server.ts against both the prior feed and the bundled IDs.
             original = reviewed[locale][category]
             minimum = len(original)
             if (
                 not old
                 or not new
                 or len(removed) * 20 > len(old)
+                or len(original.keys() - new.keys()) * 20 > minimum
                 or min(len(old), len(new)) * 100 < minimum * 95
             ):
                 raise ValueError(f"{locale} {category}: coverage drop requires review")
