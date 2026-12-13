@@ -4,7 +4,7 @@ import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from './public-http.ts';
 import {trialNavigationHref} from '../canonical.ts';
 export type ArticleBlock={id:string;type:string;title:string;subtitle:string;html:string;image:string|null;fields:{label:string;href:string|null}[];images:{url:string;description:string}[]};
-export type PublicArticle={originalUrl?:string;id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
+export type PublicArticle={originalUrl?:string;journeysTranslation?:boolean;id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
 const categories:Record<string,string>={destinations:'destination',dining:'dining',shopping:'shopping'};
 const slugPattern=/^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]{0,199}$/u;
 const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

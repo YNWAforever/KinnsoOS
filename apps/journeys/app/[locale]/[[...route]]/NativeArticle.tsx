@@ -1,6 +1,6 @@
 import {Suspense} from 'react';
 import type {ArticleBlock, PublicArticle} from '../../../lib/seo/public-article';
-import {articleCanonical, articleStructuredData} from '../../../lib/seo/article-presentation';
+import {articleCanonical, articlePhoto, articleStructuredData} from '../../../lib/seo/article-presentation';
 import {articleLabels} from '../../../lib/seo/article-labels';
 import type {ArticleCategory} from '../../../lib/seo/article-listing';
 import {articleQuestions, contentLanguage, type PublicLanguage} from '../../../lib/seo/public-language';
@@ -12,6 +12,12 @@ import styles from './native-article.module.css';
 const contents: Record<PublicLanguage, string> = {
   en: 'In this article', 'zh-HK': '文章目錄', 'zh-tw': '文章目錄', 'zh-cn': '文章目录',
   ja: '目次', ko: '목차', th: 'สารบัญ',
+};
+
+const translationCredit:Record<PublicLanguage,string> = {
+  en:'Translation adapted by Kinnso Journeys', 'zh-HK':'Kinnso Journeys 翻譯整理',
+  'zh-tw':'Kinnso Journeys 翻譯整理', 'zh-cn':'Kinnso Journeys 翻译整理',
+  ja:'翻訳・編集 Kinnso Journeys', ko:'번역 및 편집 Kinnso Journeys', th:'แปลและเรียบเรียงโดย Kinnso Journeys',
 };
 
 function Horizon() {
@@ -50,6 +56,7 @@ function Block({block, index, number}: {block: ArticleBlock; index: number; numb
 export function NativeArticle({article, locale}: {article: PublicArticle; locale: PublicLanguage}) {
   const copy = discoveryCopy[locale];
   const source = articleCanonical(article);
+  const photo = articlePhoto(article);
   const library = '/' + locale + '/readings';
   // Archive calendar dates are based on Hong Kong publication time.
   const date = new Intl.DateTimeFormat(locale, {dateStyle: 'long', timeZone: 'Asia/Hong_Kong'});
@@ -71,11 +78,16 @@ export function NativeArticle({article, locale}: {article: PublicArticle; locale
           <h1>{article.title}</h1>
           <div className={styles.byline}>
             {article.author && <bdi>{article.author}</bdi>}
+            {article.journeysTranslation && <span>{translationCredit[locale]}</span>}
             <time dateTime={article.publishedAt}>{date.format(new Date(article.publishedAt))}</time>
           </div>
         </div>
-        {article.coverImage ? <img className={styles.cover} src={article.coverImage} alt={article.title} fetchPriority="high"/> : <Horizon/>}
+        {photo ? <img className={styles.cover} src={photo.path} alt={photo.alt} width={photo.width} height={photo.height} fetchPriority="high" aria-describedby="article-photo-credit"/>
+        : article.coverImage ? <img className={styles.cover} src={article.coverImage} alt={article.title} fetchPriority="high"/> : <Horizon/>}
       </header>
+      {photo && <p id="article-photo-credit" className={styles.photoCredit}>
+        {photo.alt} · <a href={photo.source} rel="external noreferrer"><bdi>{photo.creator}</bdi> / Wikimedia Commons</a> · <a href={photo.licenseUrl} rel="license noreferrer">{photo.license}</a>
+      </p>}
       <div className={styles.column}>
         {headings.length >= 4 && <details className={styles.contents}>
           <summary>{contents[locale]}</summary>

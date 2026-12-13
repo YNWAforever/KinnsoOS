@@ -186,6 +186,47 @@ class SourceTests(unittest.TestCase):
             source[0][2][0][1] = "An entirely different article"
             self.assertEqual(len(build([], links, set(), TODAY)[0]["en"]), 1)
 
+    def test_localized_repairs_require_exact_identity_and_sitemap_evidence(self):
+        index = sync["index"]
+        original = ORIGIN + "ja/articles/dining/guide"
+        alternate = original.replace("/dining/", "/destinations/")
+        title = "Reviewed source"
+        import hashlib
+
+        proof = {
+            "title": "東京の食べ歩きガイド",
+            "alias": "destinations",
+            "published": "2024-12-27",
+            "listingHash": hashlib.sha256(title.encode()).hexdigest(),
+            "dates": [],
+        }
+
+        def match(rule, urls, rows, denied=None):
+            known = {"ja": {}}
+            index["apply_repairs"](known, {original: rule}, rows, urls, denied or set())
+            return known["ja"].get(original)
+
+        listed = {alternate: [(title, 1735285200, [])]}
+        dated = {original: ["2026-08-26"]}
+        self.assertEqual(match(proof, dated, listed)[2], proof["title"])
+        for held in (alternate, original):
+            self.assertIsNone(match(proof, dated, listed, {held}))
+        self.assertIsNone(match(proof, {}, listed))
+        self.assertIsNone(match(proof, dated, {}))
+        self.assertIsNone(match(proof, {**dated, alternate: dated[original]}, listed))
+        self.assertIsNone(
+            match(proof, dated, {alternate: [("Changed", 1735285200, [])]})
+        )
+        pair = ["2026-03-02", "2026-08-26"]
+        self.assertIsNone(match(proof, {original: pair}, listed))
+        special = {**proof, "dates": pair, "listingHash": None, "alias": None}
+        self.assertEqual(match(special, {original: pair}, {})[1], "guide")
+        self.assertIsNone(match(special, {original: pair * 2}, {}))
+        self.assertIsNone(match(special, dated, {}))
+        self.assertIsNone(
+            match(special, {original: pair}, {original: listed[alternate]})
+        )
+
     def test_only_original_city_ids_participate_in_associations(self):
         world = ROOT / "apps/journeys/lib/places/world-data.json"
         data = json.loads(world.read_bytes())
