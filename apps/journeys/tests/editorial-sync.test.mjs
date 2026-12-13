@@ -118,7 +118,7 @@ test('one complete snapshot controls search, related links, canonical, crawl, JS
   const paths = (await api.sitemap()).map(entry => new URL(entry.url).pathname);
   const {rules} = await api.robots();
   assert.deepEqual(paths.filter(p => p.startsWith('/en/')).sort(), ['/en/places','/en/places/cities/q84','/en/readings']);
-  assert.deepEqual(rules.allow, paths.map(path => path + '$'));
+  assert.deepEqual(rules.allow, ['/sitemap.xml$', ...paths.map(path => path + '$')]);
   const query = args('river-walk', 1);
   const json = await catalog(api, query);
   assert.equal(json.items[0].sourceUrl, url);
