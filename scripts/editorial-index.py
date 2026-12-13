@@ -18,6 +18,12 @@ world = Path(__file__).resolve().parents[1] / "apps/journeys/lib/places/world-da
 langs = ["en", "zh-HK", "zh-tw", "zh-cn", "ja", "ko", "th"]
 categories = ("destinations", "dining", "shopping")
 held_slug = "tips-travel-taiwan-taipei-101-info"
+pilots = {
+    "kj-tips-must-go-hong-kong-west-kowloon-cultural-district",
+    "cheap-things-to-do-taipei",
+    "kj-tips-info-taiwan-taipei-maokong-gondola",
+    "tips-guide-taiwan-taipei-maokong-2d1n",
+}
 article = re.compile(
     r"https://www\.kinnso\.ai/(en|zh-hk|zh-tw|zh-cn|ja|ko|th)/articles/"
     r"(destinations|dining|shopping)/([a-zA-Z0-9][a-zA-Z0-9_-]{0,115})"
@@ -26,8 +32,26 @@ listing = re.compile(
     r"https://www\.kinnso\.ai/(en|zh-hk|zh-tw|zh-cn|ja|ko|th)/articles/"
     r"(destinations|dining|shopping)(?:\?page=([1-9][0-9]*))?"
 )
-raw = json.loads(world.read_bytes())
-cities = raw["cities"]
+# Editorial review on 2026-12-13 covered these identities (6c6a04ea).
+# New Places entries must not silently become headline matches or direct tags.
+# fmt: off
+approved_cities = (
+    "Q1490", "Q34600", "Q35765", "Q37951", "Q8646", "Q1867", "Q181557", "Q956",
+    "Q8686", "Q15174", "Q8684", "Q16520", "Q334", "Q1861", "Q52028", "Q1865",
+    "Q3630", "Q1461", "Q1858", "Q11711", "Q42941", "Q66485", "Q3037", "Q612",
+    "Q3861", "Q406", "Q90", "Q84", "Q23436", "Q220", "Q2044", "Q641",
+    "Q1492", "Q2807", "Q597", "Q727", "Q64", "Q1741", "Q1085", "Q1781",
+    "Q1524", "Q1748", "Q1754", "Q1764", "Q81788", "Q85", "Q101625", "Q5465",
+    "Q3870", "Q3761", "Q3718", "Q60", "Q62", "Q65", "Q1297", "Q24639",
+    "Q172", "Q1489", "Q1563", "Q8678", "Q1486", "Q2887", "Q2868", "Q5582862",
+    "Q2841", "Q2900", "Q3130", "Q3141", "Q37100", "Q23661", "Q38807", "Q490",
+    "Q1726", "Q1757", "Q585", "Q169134", "Q5826", "Q1761", "Q240", "Q34664",
+    "Q16572", "Q14773", "Q48320", "Q72", "Q140631", "Q1854", "Q25282", "Q38283",
+    "Q170919", "Q26600", "Q30002", "Q11751", "Q245023", "Q11725", "Q20934", "Q59095",
+)
+# fmt: on
+directory = json.loads(world.read_bytes())["cities"]
+cities = {qid: directory[qid] for qid in approved_cities}
 if any(
     not re.fullmatch(r"Q[1-9][0-9]*", key) or city["qid"] != key
     for key, city in cities.items()
@@ -128,11 +152,57 @@ def confirm(lang, t):
     )
 
 
+def reserved_alias(slug):
+    key = slug.lower()
+    return held_slug in key or (key in pilots and slug != key)
+
+
+def persistent_holds(requested):
+    """Only reviewed repository changes can add or release a manual hold."""
+    policy = json.loads(
+        Path(__file__).with_name("editorial-link-holds.json").read_bytes()
+    )
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != {"version", "urls"}
+        or type(policy["version"]) is not int
+        or policy["version"] != 1
+        or not isinstance(policy["urls"], list)
+        or any(
+            not isinstance(url, str) or not article.fullmatch(url)
+            for url in policy["urls"]
+        )
+    ):
+        raise ValueError("invalid persistent withdrawal list")
+    if not requested.issubset(policy["urls"]):
+        raise ValueError(
+            "mirror package withdrawals in the persistent editorial-link-holds.json first"
+        )
+    # Hold the case-insensitive slug in the original locale across category moves.
+    excluded = set()
+    for url in policy["urls"]:
+        lang, _, slug = article.fullmatch(url).groups()
+        for category in categories:
+            excluded.add(
+                f"https://www.kinnso.ai/{lang}/articles/{category}/{slug.lower()}"
+            )
+    return excluded
+
+
+def valid_region(code, label):
+    return (
+        isinstance(code, str)
+        and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", code) is not None
+        and isinstance(label, str)
+        and bool(label.strip())
+    )
+
+
 def read_package(p):
     holds = p / "link-holds.json"
     excluded = json.loads(holds.read_bytes()) if holds.exists() else []
     if not isinstance(excluded, list) or any(
-        not article.fullmatch(url) for url in excluded
+        not isinstance(url, str) or not article.fullmatch(url) for url in excluded
     ):
         raise ValueError("invalid withdrawal list")
     links = json.loads((p / "fresh-links.json").read_bytes())
@@ -165,7 +235,7 @@ def checked_pages(records):
         raise ValueError("incomplete listing export")
 
 
-def build_index(records, links, excluded, as_of):
+def build_index(records, links, excluded, as_of, *, live_at=None):
     cutoff = datetime.combine(
         as_of + timedelta(days=1), time.min, tzinfo=hk
     ).timestamp()
@@ -197,15 +267,13 @@ def build_index(records, links, excluded, as_of):
             if not match or match.group(1, 2) != (lang, category) or len(url) > 180:
                 raise ValueError("invalid listing destination")
             if not isinstance(regions, list) or any(
-                not isinstance(pair, list)
-                or len(pair) != 2
-                or not all(isinstance(v, str) for v in pair)
+                not isinstance(pair, list) or len(pair) != 2 or not valid_region(*pair)
                 for pair in regions
             ):
                 raise ValueError("invalid region metadata")
             slug = match[3]
             c["listed"] += 1
-            if url in excluded or fresh[url] != 1 or held_slug in slug.lower():
+            if url.lower() in excluded or fresh[url] != 1 or reserved_alias(slug):
                 c["unconfirmed"] += 1
                 continue
             title = unicodedata.normalize("NFC", html.unescape(title))
@@ -230,7 +298,12 @@ def build_index(records, links, excluded, as_of):
             if not confirm(lang, title):
                 c["language"] += 1
                 continue
-            if type(stamp) != int or stamp < 1262304000 or stamp >= cutoff:
+            if (
+                type(stamp) != int
+                or stamp < 1262304000
+                or stamp >= cutoff
+                or (live_at is not None and stamp > live_at)
+            ):
                 c["time"] += 1
                 continue
             published = datetime.fromtimestamp(stamp, tz=hk).date().isoformat()
@@ -272,7 +345,8 @@ def main():
     if args.as_of > datetime.now(hk).date():
         parser.error("The check date cannot be in the future")
     snapshot = args.as_of.isoformat()
-    out, c = build_index(*read_package(p), args.as_of)
+    pages, links, requested = read_package(p)
+    out, c = build_index(pages, links, persistent_holds(requested), args.as_of)
     seen = {r[0] + "/" + r[1] for l in out.values() for r in l}
     record = {"version": 1, "checkedOn": snapshot, "languages": out}
     result = (

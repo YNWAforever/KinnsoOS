@@ -29,12 +29,7 @@ ORIGIN = "https://www.kinnso.ai/"
 SITEMAPS = {f"{ORIGIN}{locale.lower()}/sitemap-post.xml" for locale in LOCALES}
 # These reviewed references also have independent runtime holds and an expiry.
 # Removing a pilot from a locale's feed must survive a later source replay.
-PILOTS = {
-    "kj-tips-must-go-hong-kong-west-kowloon-cultural-district",
-    "cheap-things-to-do-taipei",
-    "kj-tips-info-taiwan-taipei-maokong-gondola",
-    "tips-guide-taiwan-taipei-maokong-2d1n",
-}
+PILOTS = index["pilots"]
 MAX_RESPONSE = 8 * 1024 * 1024
 PACE = 1.35
 VERCEL = {"git": {"deploymentEnabled": {"codex/editorial-feed": False}}}
@@ -143,7 +138,14 @@ def parse_listing(body, lang, category, number):
         # Some listings also promote articles whose canonical category differs.
         if path.group(1, 2) != (lang, category):
             continue
-        regions = [[tag["value"], tag["label"]] for tag in post.get("regions", [])]
+        tags = post.get("regions")
+        if not isinstance(tags, list) or any(
+            not isinstance(tag, dict)
+            or not index["valid_region"](tag.get("value"), tag.get("label"))
+            for tag in tags
+        ):
+            raise ValueError("missing or malformed publisher regions")
+        regions = [[tag["value"], tag["label"]] for tag in tags]
         rows.append([url, post["title"], post["publishedAt"], regions])
     if not rows:
         raise ValueError("empty public listing")
@@ -207,7 +209,7 @@ def harvest():
 def identities(locale, rows, checked):
     if not isinstance(rows, list) or not rows:
         raise ValueError("empty locale")
-    result = {category: set() for category in CATEGORIES}
+    result = {category: {} for category in CATEGORIES}
     seen = set()
     for row in rows:
         if (
@@ -224,7 +226,7 @@ def identities(locale, rows, checked):
             category not in result
             or not index["article"].fullmatch(url)
             or len(url) > 180
-            or index["held_slug"] in slug.lower()
+            or index["reserved_alias"](slug)
             or slug.lower() in seen
             or not title.strip()
             or title != title.strip()
@@ -237,7 +239,7 @@ def identities(locale, rows, checked):
         ):
             raise ValueError("invalid or duplicate feed identity")
         seen.add(slug.lower())
-        result[category].add(url)
+        result[category][url] = set(cities)
     return result
 
 
@@ -246,11 +248,12 @@ def baseline(snapshot, previous, checked):
     if checked < released:
         raise ValueError("check predates reviewed snapshot")
     prior = {}
+    reviewed = {}
     generation = None
     for locale in LOCALES:
-        bundled = identities(locale, snapshot["languages"][locale], released)
+        reviewed[locale] = identities(locale, snapshot["languages"][locale], released)
         if previous is None:
-            prior[locale] = bundled
+            prior[locale] = reviewed[locale]
             continue
         feed = json.loads((previous / "archive" / f"{locale}.json").read_bytes())
         stamp = date.fromisoformat(feed["checkedOn"])
@@ -266,22 +269,23 @@ def baseline(snapshot, previous, checked):
             raise ValueError("invalid or inconsistent previous generation")
         generation = stamp
         prior[locale] = identities(locale, feed["rows"], stamp)
-    return prior
+    return prior, reviewed
 
 
-def validate_refresh(prior, snapshot, rows, links, excluded, checked):
+def validate_refresh(prior, reviewed, rows, links, excluded, checked):
     sitemap = {url for url, _ in links}
     for locale in LOCALES:
         current = identities(locale, rows[locale], checked)
         for category, old in prior[locale].items():
             new = current[category]
-            removed = old - new
+            removed = old.keys() - new.keys()
             # Never interpret a parsing, language or duplication failure as withdrawal.
-            if (removed & sitemap) - excluded:
+            if any(url.lower() not in excluded for url in removed & sitemap):
                 raise ValueError(
                     f"{locale} {category}: lost confirmed links still in sitemap"
                 )
-            minimum = sum(r[0] == category for r in snapshot["languages"][locale])
+            original = reviewed[locale][category]
+            minimum = len(original)
             if (
                 not old
                 or not new
@@ -289,6 +293,16 @@ def validate_refresh(prior, snapshot, rows, links, excluded, checked):
                 or min(len(old), len(new)) * 100 < minimum * 95
             ):
                 raise ValueError(f"{locale} {category}: coverage drop requires review")
+            # Compare the same surviving article/QID pairs. New articles cannot
+            # mask disappearing tags and legitimate withdrawals do not count.
+            for reference in (old, original):
+                common = reference.keys() & new.keys()
+                expected = sum(len(reference[url]) for url in common)
+                retained = sum(len(reference[url] & new[url]) for url in common)
+                if retained * 100 < expected * 80:
+                    raise ValueError(
+                        f"{locale} {category}: city association loss requires review"
+                    )
             if removed:
                 print(locale, category, len(removed), "withdrawals")
 
@@ -296,8 +310,12 @@ def validate_refresh(prior, snapshot, rows, links, excluded, checked):
 def generate(source, out, previous, checked, snapshot):
     if out.exists() or out.is_symlink():
         raise FileExistsError("output directory must be new")
-    prior = baseline(snapshot, previous, checked)
-    pages, links, excluded = index["read_package"](source) if source else harvest()
+    prior, reviewed = baseline(snapshot, previous, checked)
+    # Freeze the live publication boundary before the first request. Approved
+    # offline exports have a check date but no trustworthy time of day.
+    live_at = time.time() if source is None else None
+    pages, links, requested = index["read_package"](source) if source else harvest()
+    excluded = index["persistent_holds"](requested)
     # A pilot can only continue under its reviewed destination identity.
     # Reinstatement requires a reviewed change to the data branch.
     for locale in LOCALES:
@@ -306,10 +324,12 @@ def generate(source, out, previous, checked, snapshot):
                 url = f"{ORIGIN}{locale.lower()}/articles/{category}/{slug}"
                 if url not in known:
                     excluded.add(url)
-    rows, counts = index["build_index"](pages, links, excluded, checked)
+    rows, counts = index["build_index"](
+        pages, links, excluded, checked, live_at=live_at
+    )
     if counts["repeated"]:
         raise ValueError("overlapping listing pages")
-    validate_refresh(prior, snapshot, rows, links, excluded, checked)
+    validate_refresh(prior, reviewed, rows, links, excluded, checked)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "feed"
         (stage / "archive").mkdir(parents=True)

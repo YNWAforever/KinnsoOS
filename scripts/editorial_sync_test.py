@@ -5,7 +5,7 @@ import json
 import runpy
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -83,6 +83,57 @@ class SourceTests(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 self.parse()
+
+    def test_missing_or_malformed_regions_are_not_empty_region_lists(self):
+        del self.post["regions"]
+        with self.assertRaisesRegex(ValueError, "region"):
+            self.parse()
+        for bad in (
+            None,
+            {},
+            "jp-tk",
+            [None],
+            [{}],
+            [{"value": "jp-tk", "label": ""}],
+            [{"value": 0, "label": "Tokyo"}],
+            [{"value": "jp tk", "label": "Tokyo"}],
+        ):
+            with (
+                self.subTest(regions=bad),
+                self.assertRaisesRegex(ValueError, "region"),
+            ):
+                self.post["regions"] = bad
+                self.parse()
+        self.post["regions"] = []
+        self.assertEqual(self.parse()["rows"][0][-1], [])
+
+    def test_only_original_city_ids_participate_in_associations(self):
+        world = ROOT / "apps/journeys/lib/places/world-data.json"
+        data = json.loads(world.read_bytes())
+        for n in range(2000):
+            qid = f"Q9000000{n}"
+            name, country = ("Reading", "GB") if n % 2 else ("Nice", "FR")
+            data["cities"][qid] = {
+                "qid": qid,
+                "names": {"en": name},
+                "countryCode": country,
+                "region": "europe",
+            }
+        read = Path.read_bytes
+        with patch.object(
+            Path,
+            "read_bytes",
+            lambda file: json.dumps(data).encode() if file == world else read(file),
+        ):
+            expanded = runpy.run_path(str(ROOT / "scripts/editorial-index.py"))
+        self.assertEqual(len(expanded["cities"]), 96)
+        self.assertEqual(
+            expanded["assign"](
+                "Nice reading for London and Paris",
+                [["euro-gb", "UK"], ["euro-fr", "France"], ["jp-tk", "Tokyo"]],
+            ),
+            ["Q1490", "Q84", "Q90"],
+        )
 
     def test_namespaced_sitemap_retains_duplicates_and_checks_locale(self):
         entry = f"<url><loc>{self.post['url']}</loc><lastmod>2026-10-09</lastmod></url>"
@@ -233,6 +284,107 @@ class FeedTests(unittest.TestCase):
         ):
             sync["generate"](self.source, self.out, previous, checked, self.snapshot)
 
+    def policy(self, urls):
+        path = ROOT / "scripts/editorial-link-holds.json"
+        data = json.dumps({"version": 1, "urls": urls}).encode()
+        read = Path.read_bytes
+        return patch.object(
+            Path, "read_bytes", lambda file: data if file == path else read(file)
+        )
+
+    def scheduled_replay(self, previous, now):
+        pages = [
+            json.loads(f.read_bytes()) for f in (self.source / "lists").glob("*.json")
+        ]
+        with (
+            patch.dict(
+                sync["generate"].__globals__,
+                {"harvest": lambda: (pages, self.links, set())},
+            ),
+            patch("time.time", return_value=now.timestamp()),
+            patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=AssertionError("network"),
+            ),
+        ):
+            sync["generate"](None, self.out, previous, now.date(), self.snapshot)
+
+    def test_invalid_persistent_policy_blocks_generation(self):
+        for urls in (
+            {},
+            [None],
+            ["https://example.invalid/en/articles/dining/example"],
+        ):
+            with (
+                self.subTest(urls=urls),
+                self.policy(urls),
+                self.assertRaisesRegex(ValueError, "persistent"),
+            ):
+                self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_package_only_hold_requires_explicit_mirror(self):
+        (self.source / "link-holds.json").write_text(json.dumps([self.links[0][0]]))
+        with self.policy([]), self.assertRaisesRegex(ValueError, "persistent"):
+            self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_persistent_hold_survives_scheduled_refresh_and_case_changes(self):
+        url = self.links[0][0]
+        (self.source / "link-holds.json").write_text(json.dumps([url]))
+        with self.policy([url]):
+            self.build()
+            previous = self.out
+            self.out = self.path / "scheduled"
+            page = json.loads((self.source / "lists/destinations-en.json").read_bytes())
+            alias = url.replace("destinations-0", "DeSTinations-0")
+            page["rows"].append([alias, "Another title", 1700000000, []])
+            self.links.append([alias, "2026-10-09"])
+            self.save("destinations-en", page)
+            self.scheduled_replay(
+                previous, datetime(2026, 12, 20, 10, 17, tzinfo=sync["index"]["hk"])
+            )
+        rows = json.loads((self.out / "archive/en.json").read_bytes())["rows"]
+        self.assertNotIn("destinations-0", {r[1].lower() for r in rows})
+        self.assertEqual(len(rows), 62)
+        self.assertEqual(
+            len(json.loads((self.out / "archive/ja.json").read_bytes())["rows"]), 63
+        )
+
+    def test_scheduled_refresh_rejects_future_seconds_but_package_uses_day(self):
+        self.build()
+        previous = self.out
+        self.out = self.path / "offline"
+        now = datetime(2026, 12, 13, 10, 17, 23, tzinfo=sync["index"]["hk"])
+        page = json.loads((self.source / "lists/destinations-en.json").read_bytes())
+        for seconds in (0, 1):
+            link = page["url"] + f"/new-{seconds}"
+            page["rows"].append(
+                [link, "A Tokyo guide", int(now.timestamp()) + seconds, []]
+            )
+            self.links.append([link, "2026-12-13"])
+        self.save("destinations-en", page)
+        self.build()
+        self.assertEqual(
+            len(json.loads((self.out / "archive/en.json").read_bytes())["rows"]), 65
+        )
+        self.out = self.path / "scheduled"
+        self.scheduled_replay(previous, now)
+        rows = json.loads((self.out / "archive/en.json").read_bytes())["rows"]
+        self.assertEqual({r[1] for r in rows if r[1].startswith("new-")}, {"new-0"})
+
+    def test_mass_city_loss_blocks_unchanged_article_inventory(self):
+        self.build()
+        previous = self.out
+        self.out = self.path / "degraded"
+        page = json.loads((self.source / "lists/dining-ja.json").read_bytes())
+        for row in page["rows"]:
+            row[3] = []
+        self.save("dining-ja", page)
+        with self.assertRaisesRegex(ValueError, "city"):
+            self.build(previous)
+        self.assertFalse(self.out.exists())
+
     def test_complete_offline_generation_preserves_tuples_and_holds(self):
         (self.source / "link-holds.json").write_text(json.dumps([self.links[0][0]]))
         held = ORIGIN + "en/articles/dining/tips-travel-taiwan-taipei-101-info"
@@ -240,7 +392,8 @@ class FeedTests(unittest.TestCase):
         page["rows"].append([held, "Taipei travel guide", 1700000000, []])
         self.links.append([held, "2026-10-09"])
         self.save("dining-en", page)
-        self.build()
+        with self.policy([self.links[0][0]]):
+            self.build()
         self.assertEqual(
             {
                 f.relative_to(self.out).as_posix()
@@ -287,6 +440,21 @@ class FeedTests(unittest.TestCase):
             self.build(previous)
         self.assertFalse(self.out.exists())
 
+    def test_all_reserved_slugs_reject_aliases_even_while_pilots_are_active(self):
+        page = json.loads((self.source / "lists/destinations-en.json").read_bytes())
+        for n, slug in enumerate(sorted(sync["PILOTS"])):
+            url = page["url"] + "/" + slug
+            self.rows["en"][n][1] = slug
+            self.links[n][0] = url
+            page["rows"][n][0] = url
+            alias = page["url"] + "/" + slug.upper()
+            self.links.append([alias, "2026-10-09"])
+            page["rows"].append([alias, "Another guide", 1700000000, []])
+        self.save("destinations-en", page)
+        self.build()
+        rows = json.loads((self.out / "archive/en.json").read_bytes())["rows"]
+        self.assertEqual(sorted(rows), sorted(self.rows["en"]))
+
     def test_pilot_omission_survives_replayed_source_for_that_locale(self):
         pilot = "cheap-things-to-do-taipei"
         page = json.loads((self.source / "lists/destinations-en.json").read_bytes())
@@ -298,11 +466,16 @@ class FeedTests(unittest.TestCase):
         self.build()
         previous = self.out
         self.links.append([link, "2026-10-09"])
+        for slug in (pilot.upper(), "Tips-Travel-Taiwan-Taipei-101-INFO"):
+            alias = page["url"] + "/" + slug
+            self.links.append([alias, "2026-10-09"])
+            page["rows"].append([alias, "Taipei travel guide", 1700000000, []])
+        self.save("destinations-en", page)
         self.out = self.path / "replay"
         self.build(previous)
         rows = json.loads((self.out / "archive/en.json").read_bytes())["rows"]
         self.assertEqual(len(rows), 62)
-        self.assertNotIn(pilot, {r[1] for r in rows})
+        self.assertNotIn(pilot, {r[1].lower() for r in rows})
 
     def test_new_slug_does_not_allow_ambiguous_or_overlapping_listings(self):
         page = json.loads((self.source / "lists/dining-ja.json").read_bytes())
