@@ -1,4 +1,5 @@
 import {cache} from 'react';
+import {nativePath} from '../../../lib/editorial/copies';
 import {readArchive, type Reading} from '../../../lib/editorial/archive';
 import {activeWorldDirectory} from '../../../lib/places/world';
 import type {WorldPlace} from '../../../lib/places/world-types';
@@ -108,15 +109,20 @@ export function sourceArticles(rows: Reading[], locale: PublicLanguage) {
 export function ReadingList({rows, locale}: {rows: Reading[]; locale: PublicLanguage}) {
   const date = new Intl.DateTimeFormat(locale, {dateStyle: 'medium', timeZone: 'UTC'});
   return <ul className={styles.readings}>
-    {rows.map(row => <li key={row.id}>
-      <a href={row.url} rel="external noreferrer">
+    {rows.map(row => {
+      const local = nativePath(row);
+      return <li key={row.id} className={local ? styles.localReading : undefined}>
+      <a href={local ?? row.url} rel={local ? undefined : 'external noreferrer'}>
         <span>
           <strong><bdi>{row.title}</bdi></strong>
           {row.date && <time dateTime={row.date}>{date.format(new Date(row.date))}</time>}
         </span>
-        <span className={styles.source}>{discoveryCopy[locale].source}<Icon name="external"/></span>
+        {!local && <span className={styles.source}>{discoveryCopy[locale].source}<Icon name="external"/></span>}
       </a>
-    </li>)}
+      {local && <a href={row.url} className={styles.source} rel="external noreferrer">
+        {discoveryCopy[locale].source}<Icon name="external"/>
+      </a>}
+    </li>;})}
   </ul>;
 }
 

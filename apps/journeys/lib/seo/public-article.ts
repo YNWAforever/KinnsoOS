@@ -4,7 +4,7 @@ import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from './public-http.ts';
 import {trialNavigationHref} from '../canonical.ts';
 export type ArticleBlock={id:string;type:string;title:string;subtitle:string;html:string;image:string|null;fields:{label:string;href:string|null}[];images:{url:string;description:string}[]};
-export type PublicArticle={id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
+export type PublicArticle={originalUrl?:string;id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
 const categories:Record<string,string>={destinations:'destination',dining:'dining',shopping:'shopping'};
 const slugPattern=/^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]{0,199}$/u;
 const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +60,13 @@ export async function readPublicArticle(category:string,slug:string,locale:strin
  try{slug=decodeURIComponent(slug);}catch{return null;}
  const authoredLocale=authoredLanguage(locale);
  if(!Object.hasOwn(categories,category)||typeof slug!=='string'||!slugPattern.test(slug)||!authoredLocale)return null;
+ if(env.KINNSO_NATIVE_ARTICLES_ENABLED==='true'){
+   const {copyId}=await import('../editorial/copies.ts');
+   if (copyId(locale,category+'/'+slug)) {
+     const {readCopy}=await import('../editorial/copy.server.ts');
+     return readCopy(category,slug,locale,env,transport,articleBlocks);
+   }
+ }
  const target=backendTarget(env);if(!target)throw new Error('article_unconfigured');const now=new Date().toISOString();
  const url=new URL('/rest/v1/articles',target.origin);
  url.search=new URLSearchParams({select:'id,url,category,thumbnails,published_at,edit_at,authors,article_translations!inner(locale,title,summary,meta_title,meta_description,og_image,content)',url:'eq.'+slug,category:'eq.'+categories[category],'article_translations.locale':'eq.'+authoredLocale,published_at:'lte.'+now,deleted_at:'is.null',or:'(end_at.is.null,end_at.gte.'+now+')',limit:'1'}).toString();

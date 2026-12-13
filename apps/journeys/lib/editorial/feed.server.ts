@@ -106,7 +106,7 @@ const refresh = unstable_cache(async (locale: PublicLanguage) => {
   const validatedAt = Date.now();
   accept(locale, payload, validatedAt);
   return {payload, validatedAt};
-}, ['editorial-v1', bundledDate], {revalidate: 3600});
+}, ['editorial-v2', bundledDate], {revalidate: 3600});
 
 async function load(locale: PublicLanguage) {
   try {

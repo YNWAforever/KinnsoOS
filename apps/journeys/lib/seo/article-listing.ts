@@ -20,6 +20,19 @@ export async function readArticleListing(locale:string,category:string,query:Art
  if(![6,12].includes(perPage))throw Error('article_query');
  const checked=articleListQuery(new URLSearchParams({page:String(query.page),q:query.q??'',region:query.region??'',tag:query.tag??''}));
  const target=backendTarget(env);if(!target)throw Error('article_unconfigured');
+ if(env.KINNSO_NATIVE_ARTICLES_ENABLED==='true'){
+  const {readArchive}=await import('../editorial/archive.ts');
+  const {nativePath}=await import('../editorial/copies.ts');
+  const archive=await readArchive(language,env);
+  if(archive.source==='unavailable')throw Error('article_unavailable');
+  const terms=[checked.q,checked.region,checked.tag].filter(Boolean).join(' ');
+  const matches=archive.search(terms).filter(row=>row.category===category&&nativePath(row,env));
+  const start=(checked.page-1)*perPage;
+  const items=matches.slice(start,start+perPage).map(row=>({
+   slug:row.id.split('/')[1],title:row.title,canOpen:true,summary:'',publishedAt:row.date,image:null,href:nativePath(row,env)!,
+  }));
+  return {items,total:matches.length,page:checked.page,perPage,query:checked};
+ }
  const rows=await articleRows(new URL('/rest/v1/rpc/search_articles',target.origin),target.key,transport,{p_locale:authoredLanguage(language),p_category:articleCategories[category as ArticleCategory],p_q:checked.q,p_region:checked.region,p_tag:checked.tag,p_limit:perPage,p_offset:(checked.page-1)*perPage});
  if(rows.length>perPage)throw Error('article_schema');
  const total=rows.length?count(record(rows[0]).total_count):0,seen=new Set<string>();

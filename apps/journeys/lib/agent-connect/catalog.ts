@@ -5,6 +5,7 @@ import { articleCategories, type ArticleCategory } from '../seo/article-listing.
 import { readingOf, readingsFor } from '../seo/catalogue-readings/server.ts';
 import { CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
 import { articleRows } from '../seo/public-article.ts';
+import { nativePath } from '../editorial/copies.ts';
 import { readPublicGuideSearch } from '../seo/public-guides.ts';
 import { authoredLanguage, type PublicLanguage } from '../seo/public-language.ts';
 import { draftSchema } from './draft.ts';
@@ -229,7 +230,9 @@ async function editorialArticles(
     const labels = cityIds.map(cityId => cities[cityId]?.names[query.locale] ?? cities[cityId]?.names.en);
     const city = [...new Set(labels.filter(Boolean))].join(', ');
     const summary = [date, category, city].filter(Boolean).join(' · ');
-    const item = { id: 'article:' + id, title, city, language, url, sourceUrl: url, summary, attribution: 'Kinnso' };
+    const local = nativePath(reading, env);
+    const item = { id: 'article:' + id, title, city, language,
+      url: local ? CONSOLIDATED_ORIGIN + local : url, sourceUrl: url, summary, attribution: 'Kinnso' };
     if (slug.toLowerCase() === exactSlug) items.splice(exactMatches++, 0, item);
     else items.push(item);
     seen.add(url);

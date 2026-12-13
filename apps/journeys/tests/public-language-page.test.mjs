@@ -4,7 +4,7 @@ const require=createRequire(import.meta.url);
 const {contentLanguage}=await import('../lib/seo/public-language.ts');
 const requests=[];
 const fixture=(locale)=>({id:'11111111-1111-4111-8111-111111111111',slug:'authored',category:'destinations',locale,title:'Authored '+locale,summary:'Summary',metadataTitle:'Authored '+locale,description:'Summary',author:null,publishedAt:'2026-01-01T00:00:00Z',updatedAt:null,coverImage:null,shareImage:null,blocks:[],faqs:[{question:'Question '+locale,answer:'Answer '+locale}]});
-const bundle=await build({entryPoints:[fileURLToPath(new URL('../app/[locale]/[[...route]]/page.tsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',external:['react','react/jsx-runtime','next/navigation'],plugins:[{name:'public-page-isolation',setup(b){
+const bundle=await build({entryPoints:[fileURLToPath(new URL('../app/[locale]/[[...route]]/page.tsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',external:['react','react/jsx-runtime','next/navigation', 'server-only', 'next/cache'],plugins:[{name:'public-page-isolation',setup(b){
  b.onResolve({filter:/travel\/Workbench$/},()=>({path:'fixture-workbench',external:true}));
  b.onResolve({filter:/seo\/public-article$/},()=>({path:'fixture-article',external:true}));
  b.onResolve({filter:/(auth\/actor|supabase\/server)$/},()=>({path:'fixture-private',external:true}));

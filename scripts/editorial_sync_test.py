@@ -148,7 +148,9 @@ class SourceTests(unittest.TestCase):
             record = [listing, "日本便利店美食推介", 1735285200, []]
             source = [(lang, "destinations", [record])]
             links = [[target, "2026-08-26"]]
-            with patch.dict(build.__globals__, {"checked_pages": lambda _: source}):
+            with patch.dict(
+                build.__globals__, {"checked_pages": lambda _, source=source: source}
+            ):
                 rows, _ = build([], links, set(), TODAY)
                 self.assertEqual(
                     [row[:2] for row in rows[locale]],
@@ -157,6 +159,32 @@ class SourceTests(unittest.TestCase):
                 for holds in ({target}, {listing}):
                     self.assertFalse(build([], links, holds, TODAY)[0][locale])
                 self.assertFalse(build([], links * 2, set(), TODAY)[0][locale])
+
+    def test_supplements_need_a_unique_active_sitemap_entry_and_exact_alias(self):
+        build = sync["index"]["build_index"]
+        canonical = ORIGIN + "en/articles/dining/food"
+        alias = canonical.replace("/dining/", "/shopping/")
+        guide = ORIGIN + "en/articles/destinations/walk"
+        title = "Taipei food guide"
+        supplements = {
+            canonical: [title, "2024-12-27", "shopping"],
+            guide: ["Taipei walk", "2024-12-27", ""],
+        }
+        source = [["en", "shopping", [[alias, title, 1735285200, []]]]]
+        links = [[canonical, "2026-08-26"], [guide, "2026-08-26"]]
+        with patch.dict(
+            build.__globals__,
+            {
+                "checked_pages": lambda _: source,
+                "reviewed_editions": lambda: supplements,
+            },
+        ):
+            self.assertEqual(len(build([], links, set(), TODAY)[0]["en"]), 2)
+            self.assertEqual(build([], links * 2, set(), TODAY)[0]["en"], [])
+            self.assertEqual(build([], links, {canonical, guide}, TODAY)[0]["en"], [])
+            self.assertEqual(build([], links, {alias, guide}, TODAY)[0]["en"], [])
+            source[0][2][0][1] = "An entirely different article"
+            self.assertEqual(len(build([], links, set(), TODAY)[0]["en"]), 1)
 
     def test_only_original_city_ids_participate_in_associations(self):
         world = ROOT / "apps/journeys/lib/places/world-data.json"
