@@ -41,7 +41,7 @@ export function DiscoveryDashboard({actorId, locale}: Scope) {
         const body = response.ok ? await response.json() : null;
         if (controller.signal.aborted) return;
         if (response.status === 401 || response.status === 403) return deny();
-        const data = body?.ok === true ? parseReport(body.data, days) : null;
+        const data = body?.ok === true ? parseReport(body.data, days, 'api') : null;
         setState(data ?? 'error');
       } catch {
         if (!controller.signal.aborted) setState('error');

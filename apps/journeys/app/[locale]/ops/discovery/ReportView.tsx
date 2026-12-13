@@ -68,21 +68,36 @@ function Trend({data, labels, t}: {data: Summary; labels: Record<Metric, string>
   </section>;
 }
 
-function Returned({locale, top, event, t}: {
-  locale: Language; top: DiscoveryReport['top']; event: 'api_result' | 'mcp_result'; t: Translate;
+const crawlers = ['search_crawl', 'ai_crawl', 'ai_retrieval'] as const;
+type Ranking = typeof crawlers[number] | 'mcp_result' | 'api_result';
+
+function RankedLinks({top, event, t}: {
+  top: DiscoveryReport['top']; event: Ranking; t: Translate;
 }) {
+  const headings = {
+    search_crawl: t('Search crawl', '搜尋器爬取'), ai_crawl: t('AI crawl', 'AI 爬取'),
+    ai_retrieval: t('AI retrieval', 'AI 擷取'), mcp_result: t('Agents · MCP', '代理程式 · MCP'), api_result: 'API',
+  };
+  const returned = event === 'mcp_result' || event === 'api_result';
   const items = top.filter(item => item.event === event).sort((a, b) => b.count - a.count);
   return <section className={styles.card}>
-    <h3>{event === 'mcp_result' ? t('Agents · MCP', '代理程式 · MCP') : 'API'}</h3>
+    <h3>{headings[event]}</h3>
     {items.length ? <ol className={styles.links}>
-      {items.map(item => <li key={item.surface + item.content}>
-        <a href={resultPath(item, locale) ?? undefined} target="_blank" rel="noopener noreferrer">
-          <span>{item.surface === 'places' ? t('Place', '景點') : t('Article', '文章')}</span>
-          {item.content} ↗
-        </a>
-        <strong>{number(item.count)}</strong>
-      </li>)}
-    </ol> : <p>{t('No eligible public links returned.', '未有傳回合資格的公開連結。')}</p>}
+      {items.map(item => {
+        const href = resultPath(item);
+        if (!href) return null;
+        const kind = item.surface === 'articles' ? t('Article', '文章')
+          : item.surface === 'city' ? t('City', '城市') : t('Place', '景點');
+        return <li key={href}>
+          <a href={href} target="_blank" rel="noopener noreferrer">
+            <span>{kind} · {item.locale}{item.label && ' · ' + item.content}</span>
+            <bdi lang={item.locale}>{item.label ?? item.content}</bdi> ↗
+          </a>
+          <strong>{number(item.count)}</strong>
+        </li>;
+      })}
+    </ol> : <p>{returned ? t('No eligible public links returned.', '未有傳回合資格的公開連結。')
+      : t('No city or place requests recorded.', '未錄得城市或景點頁請求。')}</p>}
   </section>;
 }
 
@@ -150,6 +165,14 @@ export function ReportView({report, locale}: {report: DiscoveryReport; locale: L
         .map(([source, p]) => [brand(source), p.search_crawl, p.ai_crawl, p.ai_retrieval])}
       empty={t('No claimed bot requests recorded.', '未錄得自稱爬蟲的請求。')}/>
     <div className={styles.section}>
+      <h2>{t('Most requested city and place pages', '最多請求的城市及景點頁')}</h2>
+      <p>{t('Up to 30 pages per request type. Each language is counted separately.',
+        '每類請求最多顯示 30 個頁面，各語言版本分開計算。')}</p>
+    </div>
+    <div className={styles.rankings}>
+      {crawlers.map(event => <RankedLinks key={event} event={event} t={t} top={report.top}/>)}
+    </div>
+    <div className={styles.section}>
       <h2>{t('Catalog usage', '目錄使用情況')}</h2>
       <p>{t('MCP initializations', 'MCP 初始化')} {number(data.init)} · {t('Tool lists', '列出工具')} {number(data.list)}</p>
     </div>
@@ -169,12 +192,12 @@ export function ReportView({report, locale}: {report: DiscoveryReport; locale: L
       empty={t('No locale activity recorded.', '未錄得語言地區活動。')}/>
     <div className={styles.section}>
       <h2>{t('Most returned public links', '最常傳回的公開連結')}</h2>
-      <p>{t('Up to 30 links per channel across all languages. Each appearance counts, even without a click. Links open in the dashboard language.',
-        '每個渠道最多顯示 30 條連結，合計所有語言。每次傳回均會計算，毋須點擊。連結以報告語言開啟。')}</p>
+      <p>{t('Up to 30 links per channel, grouped by language. Counts reflect appearances, even without a click.',
+        '每個渠道最多顯示 30 條連結，各語言版本分開計算。每次傳回均會計算，毋須點擊。')}</p>
     </div>
     <div className={styles.columns}>
-      <Returned locale={locale} t={t} top={report.top} event="mcp_result"/>
-      <Returned locale={locale} t={t} top={report.top} event="api_result"/>
+      <RankedLinks t={t} top={report.top} event="mcp_result"/>
+      <RankedLinks t={t} top={report.top} event="api_result"/>
     </div>
   </>;
 }

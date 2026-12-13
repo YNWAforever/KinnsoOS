@@ -1,4 +1,5 @@
 import {apiContext, backendFailure, failure, reply} from '../../../../lib/api/server';
+import {enrichReport} from '../../../../lib/discovery-metrics/enrich.server';
 import {parseReport, parseWindow} from '../../../../lib/discovery-metrics/report';
 
 async function read(request: Request) {
@@ -14,7 +15,7 @@ async function read(request: Request) {
   const {data, error} = await ctx.client.rpc('get_discovery_metrics', {p_days: days});
   if (error) return backendFailure(error);
   const report = parseReport(data, days);
-  return report ? reply({ok: true, data: report}) : failure('UNAVAILABLE', 503);
+  return report ? reply({ok: true, data: await enrichReport(report)}) : failure('UNAVAILABLE', 503);
 }
 
 export async function GET(request: Request) {

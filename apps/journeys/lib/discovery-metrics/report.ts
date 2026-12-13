@@ -2,6 +2,8 @@ import {
   eventNames, locales, outcomes, sources, surfaces,
   type DiscoveryReport, type Locale, type Source, type Surface,
 } from './contracts.ts';
+import {PUBLIC_ORIGIN} from '../seo/migration-policy.ts';
+import {authoredLanguage} from '../seo/public-language.ts';
 
 export const windows = [7, 28, 90] as const;
 export type Days = typeof windows[number];
@@ -20,14 +22,19 @@ function isDate(value: unknown): value is string {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 
-function isResult(event: unknown, surface: unknown, content: unknown) {
-  if ((event !== 'mcp_result' && event !== 'api_result') || typeof content !== 'string') return false;
-  return (surface === 'places' && /^q[1-9][0-9]{0,10}$/.test(content)) ||
-    (surface === 'articles' && /^(destinations|dining|shopping)\/[A-Za-z0-9][A-Za-z0-9_-]{0,115}$/.test(content));
-}
-
-export function resultPath({event, surface, content}: Result, locale: Language) {
-  return isResult(event, surface, content) ? '/' + locale + '/' + surface + '/' + content : null;
+export function resultPath({event, surface, content, locale}: Result) {
+  if (!member(locales, locale) || locale === 'none' || typeof content !== 'string') return null;
+  const returned = event === 'mcp_result' || event === 'api_result';
+  if (returned && surface === 'articles') {
+    if (!/^(destinations|dining|shopping)\/[A-Za-z0-9][A-Za-z0-9_-]{0,115}$/.test(content)) return null;
+    return PUBLIC_ORIGIN + '/' + authoredLanguage(locale) + '/articles/' + content;
+  }
+  if (!/^q[1-9][0-9]{0,10}$/.test(content)) return null;
+  const places = '/' + locale + '/places/';
+  if (returned) return surface === 'places' ? places + content : null;
+  if (!/^(landing|open_article|start_guide|plan_studio|booking_entry|ai_crawl|ai_retrieval|search_crawl)$/.test(event)) return null;
+  if (surface === 'city') return places + 'cities/' + content;
+  return surface === 'place' ? places + content : null;
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -43,7 +50,7 @@ function positive(value: unknown): value is number {
 }
 
 // Project the RPC response field by field. Extra backend fields must never cross the API boundary.
-export function parseReport(value: unknown, days: Days): DiscoveryReport | null {
+export function parseReport(value: unknown, days: Days, origin: 'rpc' | 'api' = 'rpc'): DiscoveryReport | null {
   if (!object(value)) return null;
   const {from, to, started, timezone} = value;
   if (value.days !== days || !windows.includes(days) || timezone !== 'Asia/Hong_Kong' ||
@@ -72,17 +79,17 @@ export function parseReport(value: unknown, days: Days): DiscoveryReport | null 
   const sizes = new Map<string, number>();
   for (const item of value.top) {
     if (!object(item)) return null;
-    const {event, surface, content, count} = item;
-    if (!member(eventNames, event) || !member(surfaces, surface) ||
+    const {event, surface, content, locale, count, label} = item;
+    if (!member(eventNames, event) || !member(surfaces, surface) || !member(locales, locale) ||
         typeof content !== 'string' || !positive(count)) return null;
-    // City/place landing and crawler rankings share this array with search results.
-    const pageKey = (surface === 'city' || surface === 'place') &&
-      /^(landing|open_article|start_guide|plan_studio|booking_entry|ai_crawl|ai_retrieval|search_crawl)$/.test(event) &&
-      /^q[1-9][0-9]{0,10}$/.test(content);
+    const entry: Result = {event, surface, content, locale, count};
     const size = (sizes.get(event) ?? 0) + 1;
-    if (size > 30 || (!pageKey && !isResult(event, surface, content))) return null;
+    if (size > 30 || !resultPath(entry)) return null;
     sizes.set(event, size);
-    top.push({event, surface, content, count});
+    // Labels are added after RPC validation, exclusively by the private API.
+    if (origin === 'api' && surface !== 'articles' && typeof label === 'string' &&
+        label.length <= 200 && label.trim() && !/[\p{Cc}<>]/u.test(label)) entry.label = label;
+    top.push(entry);
   }
   return {days, from, to, started, timezone, rows, top};
 }
