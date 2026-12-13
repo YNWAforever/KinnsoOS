@@ -6,7 +6,8 @@ import type {WorldPlace} from '../../../../lib/places/world-types';
 import {migrationRobots} from '../../../../lib/seo/migration-policy';
 import {publicAccountLanguage, type PublicLanguage} from '../../../../lib/seo/public-language';
 import {labels} from '../labels';
-import {cityPath, Related, relatedReadings} from '../discovery';
+import {archiveRows, cityPath, Related, relatedReadings} from '../discovery';
+import {renderArticleRoutes} from '../ArticleRoutes';
 import {discoveryCopy} from '../discovery-copy';
 import {browseQuery, languageOf, placesPath, type SearchParams} from '../query';
 import {Atlas, Icon, Location, PlacesFrame, Stamp, Unavailable} from '../presentation';
@@ -89,6 +90,7 @@ export default async function PlacePage({params, searchParams}: Props) {
     <main data-testid="place-detail">
       <a className={styles.link} href={'/' + locale + placesPath(query)}><Icon name="back"/>{labels[locale].back}</a>
       {place ? <Place place={place} locale={locale}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
+      {place && await renderArticleRoutes({locale, articles: await archiveRows(locale), placeId: place.id})}
       {place?.cityId && <Related articles={await relatedReadings(locale, place.cityId)} locale={locale} cityId={place.cityId} city={place.city}/>}
     </main>
   </PlacesFrame>;

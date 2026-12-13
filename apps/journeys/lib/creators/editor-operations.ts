@@ -1,5 +1,7 @@
 import type {DraftContent,DraftPayload} from './contracts';
 export { forgetGuide, readGuideRecovery, rememberGuide, sameAuthoredDraft, withoutEditorIds, type GuideRecovery } from './guide-recovery.ts';
+export {sameValue} from '../studio/contracts.ts';
+export {parseGuideStarter, starterDraft, type GuideStarter} from './guide-starter.ts';
 export type PublicationIssue={code:'title'|'city'|'summary'|'days'|'stops'|'stopTitle';day?:number;stop?:number};
 /** Completeness guidance for an editing draft; publication still uses server validation. */
 export function publicationReadiness(payload:DraftPayload):{dayCount:number;stopCount:number;issues:PublicationIssue[]}{

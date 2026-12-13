@@ -138,6 +138,26 @@ class SourceTests(unittest.TestCase):
         self.post["regions"] = []
         self.assertEqual(self.parse()["rows"][0][-1], [])
 
+    def test_reviewed_dining_canonical_is_narrow_and_respects_both_holds(self):
+        slug = "tips-fnb-japan-711-must-buy"
+        build = sync["index"]["build_index"]
+        for lang in ("zh-hk", "zh-tw", "zh-cn"):
+            locale = "zh-HK" if lang == "zh-hk" else lang
+            listing = f"{ORIGIN}{lang}/articles/destinations/{slug}"
+            target = listing.replace("/destinations/", "/dining/")
+            record = [listing, "日本便利店美食推介", 1735285200, []]
+            source = [(lang, "destinations", [record])]
+            links = [[target, "2026-08-26"]]
+            with patch.dict(build.__globals__, {"checked_pages": lambda _: source}):
+                rows, _ = build([], links, set(), TODAY)
+                self.assertEqual(
+                    [row[:2] for row in rows[locale]],
+                    [] if lang == "zh-cn" else [["dining", slug]],
+                )
+                for holds in ({target}, {listing}):
+                    self.assertFalse(build([], links, holds, TODAY)[0][locale])
+                self.assertFalse(build([], links * 2, set(), TODAY)[0][locale])
+
     def test_only_original_city_ids_participate_in_associations(self):
         world = ROOT / "apps/journeys/lib/places/world-data.json"
         data = json.loads(world.read_bytes())

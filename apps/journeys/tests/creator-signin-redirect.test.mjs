@@ -61,6 +61,20 @@ for(const locale of ['en','zh-HK','zh-hk'])test(`password sign-in returns to the
  await assert.rejects(actions.signIn(form),error=>{assert.equal(error.destination,`/${locale==='en'?'en':'zh-HK'}/trips`);return true;});
 });
 
+for(const [locale,lang] of [['en','zh-tw'],['zh-HK','zh-HK'],['en','en']])test(`guide starter keeps ${lang} through ${locale} account sign-in`,async()=>{
+ const query={starter:'tokyo-daiso',lang};
+ const next='/'+locale+'/studio/guides/new?'+new URLSearchParams(query);
+ await assert.rejects(anonymous.default({params:Promise.resolve({locale,route:['studio','guides','new']}),searchParams:Promise.resolve(query)}),error=>{
+  const url=new URL(error.destination,'https://journeys.example');
+  assert.equal(url.pathname,'/'+locale+'/sign-in');
+  assert.equal(url.searchParams.get('next'),next);
+  return true;
+ });
+ const form=new FormData();
+ for(const [key,value] of Object.entries({locale,next,email:'creator@example.test',password:'dummy-value'}))form.set(key,value);
+ await assert.rejects(actions.signIn(form),error=>error.destination===next);
+});
+
 test('failed sign-in keeps the creator destination on the retry form',async()=>{
  const failed=await load('app/[locale]/sign-in/actions.ts',null,{message:'invalid credentials'});
  const form=new FormData();

@@ -15,6 +15,7 @@ export type GuideDraft = { walkSupport?: WalkSupport; canDiscard?: boolean; walk
 export const emptyProfile = (): Profile => ({ bio: '', niches: [], content_pillars: [], tone: [], languages: [] });
 export const emptyDraft = (): DraftPayload => ({ title: '', city: '', summary: '', content: { days: [{ offset: 0, title: '', stops: [{ walkStopId: crypto.randomUUID(), title: '', description: '', placeId: null, startMinuteOfDay: null, durationMinutes: null }] }] } });
 export const creators = {
+ starter: (query: string, actorId: string) => request<import('./guide-starter').GuideStarter>('/api/creator/guide-starter?' + query, 'GET', undefined, undefined, actorId),
  progress: () => request<CreatorProgress>('/api/creator/profile'),
  saveProfile: (input: CreatorProfileInput, requestId: string) => request<CreatorSaveResult>('/api/creator/profile', 'POST', { action: 'save', ...input, requestId }),
  completeSetup: (requestId: string) => request<{ status: 'active'; profilePublished: boolean; handle: string }>('/api/creator/profile', 'POST', { action: 'complete', requestId }),

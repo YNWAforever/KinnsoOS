@@ -1,0 +1,74 @@
+[
+  {
+    "key": "tokyo-daiso",
+    "locale": "zh-tw",
+    "id": "shopping/tips-offer-shopping-japan-daiso-must-buy-info",
+    "original": "日本大創必買2026｜33個Daiso好物推薦！【持續更新】",
+    "title": "日本大創必買清單｜33 款 DAISO 好物，從旅行收納到廚房小物",
+    "route": "東京銀座散步與大創採買",
+    "placeIds": [
+      "1c7ae165-ed5e-5b7b-9cda-c7e55bd0d5ae",
+      "33e11022-8ea7-5aaf-90dd-c97def4f89cf"
+    ]
+  },
+  {
+    "key": "ueno-seven",
+    "locale": "zh-tw",
+    "id": "dining/tips-fnb-japan-711-must-buy",
+    "original": "2026日本7-11必買：26款零食/熱食/甜點/飲料美食推薦【持續更新】",
+    "title": "日本 7-11 必買美食｜26 款飯糰、熟食與甜點怎麼選",
+    "route": "東京上野半日遊與便利商店點心",
+    "placeIds": [
+      "3726b19e-ffe3-55d4-a237-8144bdbe2406",
+      "c48ceb37-1fdd-507f-b315-7a519a4ed9e9"
+    ]
+  },
+  {
+    "key": "osaka-familymart",
+    "locale": "zh-HK",
+    "id": "dining/tips-fnb-travel-japan-familymart-must-buy",
+    "original": "【2026日本超商攻略】全家FamilyMart必買18款美食：零食/飲料/炸物/甜品推薦",
+    "title": "日本 FamilyMart 必買美食｜18 款全家小食、炸雞及甜品推介",
+    "route": "大阪中之島雙館漫遊與全家小食",
+    "placeIds": [
+      "47bca9c7-e45b-5437-98a3-e8e1ccdac629",
+      "9f194a92-9533-5d77-9a50-af85906c1430"
+    ]
+  },
+  {
+    "key": "ueno-seven",
+    "locale": "zh-HK",
+    "id": "dining/tips-fnb-japan-711-must-buy",
+    "original": "2026日本7-11必買：26款零食/熱食/甜點/飲料美食推薦【持續更新】",
+    "title": "日本 7-11 必買推介｜26 款零食、飯糰、熱食及甜品",
+    "route": "東京上野散步與便利店小食",
+    "placeIds": [
+      "3726b19e-ffe3-55d4-a237-8144bdbe2406",
+      "c48ceb37-1fdd-507f-b315-7a519a4ed9e9"
+    ]
+  },
+  {
+    "key": "siam-beauty",
+    "locale": "en",
+    "id": "shopping/tips-offer-thailand-711-must-buy-food",
+    "original": "Top Beauty Buys at 7-Eleven Thailand 2025: Starting from Just 12 Baht! 16 Hair Care, Makeup & Pharma Essentials",
+    "title": "7-Eleven Thailand beauty buys | 16 hair, makeup and skincare picks",
+    "route": "A Siam art walk and a Bangkok beauty stop",
+    "placeIds": [
+      "0bb6a594-3220-5ca7-8dfd-1c3a13ede96c",
+      "3cb4565b-676e-5580-98a2-3f2adc70c3c8"
+    ]
+  },
+  {
+    "key": "tokyo-daiso",
+    "locale": "zh-HK",
+    "id": "shopping/tips-offer-shopping-japan-daiso-must-buy-info",
+    "original": "日本大創必買2026｜33個Daiso好物推薦！【持續更新】",
+    "title": "日本大創 DAISO 必買推介｜33 款家品、廚具及旅行收納好物",
+    "route": "東京銀座散步與大創購物",
+    "placeIds": [
+      "1c7ae165-ed5e-5b7b-9cda-c7e55bd0d5ae",
+      "33e11022-8ea7-5aaf-90dd-c97def4f89cf"
+    ]
+  }
+]

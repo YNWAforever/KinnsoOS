@@ -80,24 +80,28 @@ for(const method of ['pushState','replaceState'])test(`provider ${method} accept
 
 // Match the existing editor tests: run the actual component and command handler,
 // holding only transport acknowledgements and React's rendering scheduler.
-function editor({actorId=null,sessionStorage,get=async()=>({ok:false,code:'NOT_FOUND'})}={}){
+function editor({actorId=null,sessionStorage,starterQuery,starter,path='studio/guides/new',get=async()=>({ok:false,code:'NOT_FOUND'})}={}){
+ const location={pathname:'/en/'+path,search:starterQuery?'?'+starterQuery:''};
+ let invalidate;
  const states=[],refs=[],effects=[],writes=[],historyWrites=[],timers=new Map(),listeners=new Map();let cursor=0,tree,guard,leaving=false;
  const blank=()=>({title:'',city:'',summary:'',content:{days:[{offset:0,title:'',stops:[{title:'',description:'',placeId:null,startMinuteOfDay:null,durationMinutes:null}]}]}});
  const hooks={useId:()=>':editor:',useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useRef(initial){const i=cursor++;return refs[i]??(refs[i]={current:initial});},useEffect(work,deps){const i=cursor++,old=effects[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))effects[i]={work,deps,cleanup:old?.cleanup,pending:true};}};
  const jsx=(type,props)=>({type,props}),module={exports:{}};
  runInContext(compiled.code,createContext({module,exports:module.exports,crypto,
-  window:{sessionStorage,history:{state:{__NA:true,router:{tree:'retained'}},replaceState(...args){historyWrites.push(args);}},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}},
+  URLSearchParams,document:{},CSS:{escape:key=>key},requestAnimationFrame:()=>{},
+  window:{location,sessionStorage,history:{state:{__NA:true,router:{tree:'retained'}},replaceState(...args){historyWrites.push(args);}},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}},
   setTimeout:fn=>{const id=Symbol();timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),require:name=>{
    if(name==='react')return hooks;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
    if(name==='./CreatorContentStatus')return{CreatorContentStatus:()=>null};if(name==='./DraftAttestation')return{DraftAttestation:()=>null};if(name==='./CreatorAvatar')return{CreatorAvatar:()=>null};if(name==='./CreatorPerformance')return{CreatorPerformance:()=>null};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{useRouter:()=>({replace(){}})};
    if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
-   if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:{get,...Object.fromEntries(['save','publish','withdraw'].map(action=>[action,(...args)=>new Promise(resolve=>writes.push({action,args,resolve}))]))}};
+   if(name==='../../lib/creators/contracts')return{emptyDraft:blank,creators:{get,starter,...Object.fromEntries(['save','publish','withdraw'].map(action=>[action,(...args)=>new Promise(resolve=>writes.push({action,args,resolve}))]))}};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:state=>{guard=state;return()=>leaving;}};
    if(name==='../../lib/creators/editor-operations')return operations;
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
-   if(name==='../../lib/trips/local-drafts'||name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
+   if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation(fn){invalidate=fn;return()=>{invalidate=null;};}};
+   if(name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
-    if(name==='./WorldStopPicker')return{};
+    if(name==='./WorldStopPicker')return{suggestedPlace:()=>null};
     if(name==='./WalkScouting')return{WalkScouting:()=>null};
     if(name==='./CreatorWalkRoutes')return{CreatorWalkRoutes:()=>null};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
@@ -105,11 +109,12 @@ function editor({actorId=null,sessionStorage,get=async()=>({ok:false,code:'NOT_F
     if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
     throw Error('Unexpected dependency '+name);
   }}));
- function render(){cursor=0;tree=module.exports.CreatorEditor({path:'studio/guides/new',actorId});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
+ function render(){cursor=0;tree=module.exports.CreatorEditor({path,actorId,starterQuery});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}
  function elements(node){if(arguments.length===0)node=tree;if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(child=>elements(child))];}
  function title(){return elements().find(e=>e.type==='label'&&e.props.children?.[0]==='Guide title').props.children[1];}
  render();render();
- return {render,writes,historyWrites,pagehide(){listeners.get('pagehide')?.();},setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},confirmPublish(){this.click('Publish structured version');this.render();const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');review.props.onChange({target:{checked:true}});this.render();return this.click('Confirm publication now');},
+ return {render,elements,writes,historyWrites,location,invalidate:next=>invalidate(next),
+  navigate(query){starterQuery=query;location.search='?'+query;render();},pagehide(){listeners.get('pagehide')?.();},setLeaving(value){leaving=value;},continueEditing(){leaving=false;guard.onContinueEditing?.();render();},autosave(){const pending=[...timers.values()];timers.clear();for(const fn of pending)fn();},get guard(){return guard;},get title(){return title().props.value;},edit(value){title().props.onChange({target:{value}});render();},click(label){return elements().find(e=>e.type==='button'&&e.props.children===label).props.onClick();},confirmPublish(){this.click('Publish structured version');this.render();const review=elements().find(e=>e.type==='input'&&e.props.type==='checkbox');review.props.onChange({target:{checked:true}});this.render();return this.click('Confirm publication now');},
   ack(index=0,result){const write=writes[index];write.resolve(result??{ok:true,data:{id:write.args[0],revision:index+1,publishedVersion:0,sourceChanged:false,status:'draft',payload:structuredClone(write.args[3])}});},
   unload(){const event={prevented:false,preventDefault(){this.prevented=true;}};listeners.get('beforeunload')?.(event);return event.prevented;},
   unmount(){for(const effect of effects)effect?.cleanup?.();}
@@ -123,6 +128,140 @@ function tabStorage(){
 }
 const creator='11111111-1111-4111-8111-111111111111';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
+
+const starterQuery = 'starter=kyoto&lang=ja';
+const sampleStarter = {
+ route:'京都の寺巡り',
+ article:{title:'京都の散歩',url:'https://www.kinnso.ai/ja/articles/destinations/kyoto'},
+ stops:['清水寺','京都駅'].map(title=>({placeId:crypto.randomUUID(),title,city:'京都'})),
+};
+const starter = async (query, actorId) => {
+ assert.equal(query, starterQuery);
+ assert.equal(actorId, creator);
+ return {ok:true,data:sampleStarter};
+};
+
+test('the article preview is read-only until confirmation, then uses editable manual draft autosave', async()=>{
+ const view=editor({actorId:creator,starterQuery,starter});
+ await settle();view.render();view.autosave();
+ assert.equal(view.title,'');
+ assert.equal(view.writes.length,0);
+ assert.equal(view.guard.dirty,false);
+ assert.ok(view.elements().some(e=>e.type==='a' && e.props.href===sampleStarter.article.url && e.props.children===sampleStarter.article.title));
+ await view.click('Start private draft');view.render();
+ assert.equal(view.title,sampleStarter.route);
+ assert.equal(view.guard.dirty,true);
+ assert.ok(!view.elements().some(e=>e.props.children==='Start private draft'));
+ view.edit('My own guide');view.autosave();
+ assert.equal(view.writes.length,1);
+ const {action,args:[id,revision,,payload,actor]}=view.writes[0];
+ assert.equal(action,'save');assert.equal(revision,0);assert.equal(actor,creator);
+ assert.equal(payload.title,'My own guide');assert.equal(payload.city,'京都');assert.equal(payload.summary,'');
+ assert.equal(payload.content.days.length,1);
+ const {stops}=payload.content.days[0];
+ assert.deepEqual(Array.from(stops,s=>[s.placeId,s.title]),sampleStarter.stops.map(s=>[s.placeId,s.title]));
+ assert.equal(new Set(stops.map(s=>s.walkStopId)).size,2);
+ assert.ok(stops.every(s=>s.description==='' && s.startMinuteOfDay===null && s.durationMinutes===null));
+ assert.ok(!JSON.stringify(payload).includes('https:'));
+ view.ack();await settle();view.render();
+ assert.equal(view.historyWrites[0][2],'/en/studio/guides/'+id+'/edit');
+ assert.equal(view.guard.dirty,false);view.unmount();
+});
+
+async function pendingStarter() {
+ // Only the acceptance read waits. Navigation can start another preview
+ // before this one completes, so it must never replace the pending resolver.
+ const acceptance=Promise.withResolvers();
+ let reads=0;
+ const view=editor({actorId:creator,starterQuery,starter:async()=>
+  ++reads===2 ? acceptance.promise : {ok:true,data:sampleStarter}
+ });
+ await settle();view.render();
+ const accept=view.elements().find(e=>e.props.children==='Start private draft').props.onClick;
+ const attempt=accept();
+ return {view,accept,reads:()=>reads,async complete(result={ok:true,data:structuredClone(sampleStarter)}){
+  acceptance.resolve(result);await attempt;view.render();
+ }};
+}
+
+test('accept verifies once even across a double click and ignores edits made during the check',async()=>{
+ const {view,accept,reads,complete}=await pendingStarter();
+ await accept();view.render();
+ assert.equal(reads(),2);
+ assert.equal(view.elements().find(e=>e.props.children==='Checking route…').props.disabled,true);
+ view.autosave();assert.equal(view.writes.length,0);
+ view.edit('My intervening edit');
+ await complete();view.autosave();
+ assert.equal(view.title,'My intervening edit');
+ assert.equal(view.writes[0].args[3].content.days[0].stops[0].placeId,null);
+ view.unmount();
+});
+
+for(const [label,change] of [
+ ['edition',data=>{data.article.url=data.article.url.replace('/ja/','/en/');}],
+ ['route title',data=>{data.route='New route';}],
+ ['place identity',data=>{data.stops[0].placeId=crypto.randomUUID();}],
+ ['stop order',data=>data.stops.reverse()],
+ ['stop count',data=>data.stops.pop()],
+])test('a change in '+label+' requires fresh review before import',async()=>{
+ const {view,complete}=await pendingStarter();
+ const data=structuredClone(sampleStarter);change(data);
+ await complete({ok:true,data});view.autosave();
+ assert.equal(view.title,'');assert.equal(view.writes.length,0);
+ assert.ok(view.elements().some(e=>e.props.children==='This route changed. Review it again before starting.'));
+ view.unmount();
+});
+
+for(const code of ['AUTH_REQUIRED','NOT_FOUND','UNAVAILABLE'])test('a failed acceptance read keeps the guide untouched for '+code,async()=>{
+ const {view,complete}=await pendingStarter();
+ await complete({ok:false,code});view.autosave();
+ assert.equal(view.title,'');assert.equal(view.writes.length,0);
+ assert.ok(!view.elements().some(e=>e.props.children==='Start private draft'));
+ assert.ok(view.elements().some(e=>e.props.code===code && e.props.returnPath==='/en/studio/guides/new?'+starterQuery));
+ view.unmount();
+});
+
+for(const [label,change] of [
+ ['route change',view=>{view.location.pathname='/en/studio/guides';}],
+ ['starter change',view=>view.navigate('starter=other&lang=ja')],
+ ['session expiry',view=>view.invalidate(null)],
+ ['account switch',view=>view.invalidate(crypto.randomUUID())],
+ ['page exit',view=>view.pagehide()],
+ ['blank choice',view=>view.click('Start blank')],
+])test('a late confirmation cannot seed a draft after '+label,async()=>{
+ const {view,complete}=await pendingStarter();change(view);
+ await complete();view.autosave();
+ assert.equal(view.title,'');assert.equal(view.guard.dirty,false);assert.equal(view.writes.length,0);
+ view.unmount();
+});
+
+test('declining a starter and editing during a slow lookup both keep a manual form',async()=>{
+ const blank=editor({actorId:creator,starterQuery,starter});
+ await settle();blank.render();blank.click('Start blank');blank.render();blank.autosave();
+ assert.equal(blank.title,'');assert.equal(blank.writes.length,0);blank.unmount();
+
+ let finish;
+ const view=editor({actorId:creator,starterQuery,starter:()=>new Promise(resolve=>{finish=resolve;})});
+ view.edit('Before the lookup');finish({ok:true,data:sampleStarter});await settle();view.render();
+ assert.equal(view.title,'Before the lookup');
+ assert.ok(!view.elements().some(e=>e.props.children==='Start private draft'));
+ view.unmount();
+});
+
+test('a starter never competes with same-tab recovery or opens over an existing guide', async()=>{
+ const sessionStorage=tabStorage();
+ const previous=editor({actorId:creator,sessionStorage});
+ previous.edit('Recover me');previous.pagehide();previous.unmount();
+ let reads=0;
+ const options={actorId:creator,sessionStorage,starterQuery,starter:async()=>{reads++;return {ok:true,data:sampleStarter};}};
+ const resumed=editor(options);
+ await settle();resumed.render();
+ resumed.click('Review local edits');resumed.render();await settle();resumed.render();
+ assert.equal(resumed.title,'Recover me');assert.equal(resumed.writes.length,0);
+ resumed.unmount();
+ const existing=editor({...options,path:'studio/guides/'+crypto.randomUUID()+'/edit'});
+ await settle();existing.render();assert.equal(reads,0);existing.unmount();
+});
 
 test('an interrupted first save is recovered only for its actor with the same ID and newer edits intact',async()=>{
  const sessionStorage=tabStorage();

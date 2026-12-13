@@ -40,6 +40,15 @@ export function archiveHolds(value: string | undefined): ReadonlySet<string> {
     const language = parts[2] ? authoredLanguage(parts[2]) : null;
     if (parts[2] && !language) throw new Error('invalid_archive_holds');
     holds.add(language ? parts[1]+':'+language : parts[1]);
+    // The reviewed post 304 listing and canonical use different categories.
+    // Either ID withdraws both aliases without suppressing other languages.
+    if (/^(destinations|dining)\/tips-fnb-japan-711-must-buy$/.test(parts[1])) {
+      for (const edition of ['zh-tw','zh-hk']) {
+        if (language && language !== edition) continue;
+        holds.add('destinations/tips-fnb-japan-711-must-buy:'+edition);
+        holds.add('dining/tips-fnb-japan-711-must-buy:'+edition);
+      }
+    }
   }
   return holds;
 }

@@ -301,6 +301,19 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
                 raise ValueError("invalid region metadata")
             slug = match[3]
             c["listed"] += 1
+            # Post 304 is filed under destinations on the listing, while both
+            # reviewed Chinese editions declare the dining URL as canonical.
+            # Require a unique sitemap match and preserve both withdrawal keys.
+            target_category = category
+            if (
+                lang in ("zh-tw", "zh-hk")
+                and category == "destinations"
+                and slug == "tips-fnb-japan-711-must-buy"
+                and not fresh[url]
+                and url.lower() not in excluded
+            ):
+                target_category = "dining"
+                url = f"https://www.kinnso.ai/{lang}/articles/dining/{slug}"
             if url.lower() in excluded or fresh[url] != 1 or reserved_alias(slug):
                 c["unconfirmed"] += 1
                 continue
@@ -338,7 +351,7 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
             if date.fromisoformat(published) > modified[url]:
                 raise ValueError("sitemap predates publication")
             assigned = assign(title, regions)
-            row = [category, slug, title, published, " ".join(assigned)]
+            row = [target_category, slug, title, published, " ".join(assigned)]
             if url in known[locale]:
                 if known[locale][url] != row:
                     discrepancies.append(url)
