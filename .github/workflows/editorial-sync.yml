@@ -1,0 +1,64 @@
+name: Refresh public editorial links
+
+on:
+  schedule:
+    - cron: '17 2 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editorial-feed
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'YNWAforever/KinnsoOS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Read the initialized public feed without checking out or running its contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin refs/heads/codex/editorial-feed:refs/remotes/origin/codex/editorial-feed
+          mkdir -p "$RUNNER_TEMP/previous/archive"
+          for locale in en zh-HK zh-tw zh-cn ja ko th; do
+            git show "refs/remotes/origin/codex/editorial-feed:archive/$locale.json" > "$RUNNER_TEMP/previous/archive/$locale.json"
+          done
+      - name: Verify all public listings and post sitemaps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I scripts/editorial-sync.py --live --previous "$RUNNER_TEMP/previous" --out "$RUNNER_TEMP/feed"
+      - name: Publish only the seven verified files and the deployment hold
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Refuse stale main reruns. A concurrent feed update rejects the fast-forward push.
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          base=$(git rev-parse refs/remotes/origin/codex/editorial-feed)
+          test "$(git ls-remote --exit-code origin refs/heads/codex/editorial-feed | cut -f1)" = "$base"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/feed-index"
+          export GIT_WORK_TREE="$RUNNER_TEMP/feed"
+          git read-tree --empty
+          git --literal-pathspecs add -- archive/{en,zh-HK,zh-tw,zh-cn,ja,ko,th}.json vercel.json
+          tree=$(git write-tree)
+          if [[ "$tree" == "$(git rev-parse "$base^{tree}")" ]]; then
+            echo "Feed unchanged"
+            exit 0
+          fi
+          commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$tree" -p "$base" -m 'Refresh verified public editorial links')
+          git -c 'credential.helper=!gh auth git-credential' push --atomic origin "$commit:refs/heads/codex/editorial-feed"
