@@ -223,7 +223,7 @@ async function editorialArticles(
     if (reading.locale !== query.locale || !Object.hasOwn(articleCategories, category) ||
         !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(slug) || id !== category + '/' + slug ||
         url !== PUBLIC_ORIGIN + '/' + language + '/articles/' + id || url.length > maxLength ||
-        reserved.has(slug) || seen.has(url)) continue;
+        reserved.has(slug.toLowerCase()) || seen.has(url)) continue;
     const title = plain(reading.title, 200);
     if (!title) continue;
     const labels = cityIds.map(cityId => cities[cityId]?.names[query.locale] ?? cities[cityId]?.names.en);
@@ -304,7 +304,8 @@ async function searchEditorial(
   // membership before matching or limiting results, including in mirror mode.
   const snapshot = env.KINNSO_EDITORIAL_SYNC_ENABLED === 'true'
     ? await (await import('../editorial/archive.ts')).readArchive(locale, env) : undefined;
-  const published = snapshot?.enabled ? new Map(snapshot.search('').map(row => [row.url, row.title])) : undefined;
+  if (snapshot?.source === 'unavailable') return result([], 'unavailable');
+  const published = snapshot?.source === 'feed' ? new Map(snapshot.search('').map(row => [row.url, row.title])) : undefined;
   const active = reviewCurrent ? articles.filter(reference =>
     (!published || published.has(reference.sourceUrl)) && !isReferenceHeld(holds, reference.id, language) &&
     !isReferenceHeld(archive, 'destinations/' + reference.slug, language))

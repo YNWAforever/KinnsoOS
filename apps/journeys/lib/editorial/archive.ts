@@ -61,8 +61,8 @@ export function bundledIndex(locale:PublicLanguage){
 }
 
 export const bundledDate=inventory.checkedOn;
-export function bundledCount(locale:PublicLanguage,category:string) {
-  return languages[locale]?.filter(row=>row[0]===category).length ?? 0;
+export function bundledIds(locale:PublicLanguage,category:string) {
+  return (languages[locale]??[]).filter(row=>row[0]===category).map(row=>category+'/'+row[1]);
 }
 
 function published(locale:PublicLanguage,env:Env,index:Indexed[]):Indexed[]{
@@ -114,7 +114,9 @@ export async function readArchive(locale:PublicLanguage,env:Env=process.env) {
   const enabled=publicLanguages.includes(locale) && env.KINNSO_EDITORIAL_SYNC_ENABLED==='true' &&
     env.NODE_ENV==='production' && (!env.VERCEL_ENV || env.VERCEL_ENV==='production') &&
     (!env.VERCEL_TARGET_ENV || env.VERCEL_TARGET_ENV==='production');
-  const index=enabled ? await (await import('./feed.server.ts')).currentIndex(locale) : bundledIndex(locale);
-  const visible=published(locale,env,index);
-  return {enabled, search:(query:string)=>search(visible,query)};
+  const snapshot=enabled ? await (await import('./feed.server.ts')).currentSnapshot(locale)
+    : {index:bundledIndex(locale),checkedOn:bundledDate};
+  const source=!snapshot ? 'unavailable' : enabled ? 'feed' : 'bundled';
+  const visible=published(locale,env,snapshot?.index??[]);
+  return {source, checkedOn:snapshot?.checkedOn, search:(query:string)=>search(visible,query)} as const;
 }

@@ -22,8 +22,17 @@ export function detailPath(locale: PublicLanguage, place: WorldPlace) {
   return '/' + locale + '/places/' + encodeURIComponent(place.slug);
 }
 
-export const archiveRows = cache(async (locale: PublicLanguage, query = '') =>
-  sourceArticles((await readArchive(locale)).search(query), locale));
+export const archiveResults = cache(async (locale: PublicLanguage, query: string) => {
+  const archive = await readArchive(locale);
+  return {
+    source: archive.source, checkedOn: archive.checkedOn,
+    rows: sourceArticles(archive.search(query), locale),
+  };
+});
+
+export async function archiveRows(locale: PublicLanguage) {
+  return (await archiveResults(locale, '')).rows;
+}
 
 export async function relatedReadings(locale: PublicLanguage, cityId: string) {
   const rows = (await archiveRows(locale)).filter(row => row.cityIds.includes(cityId));
