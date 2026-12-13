@@ -517,6 +517,7 @@
     "lib/editorial/copy-index.json",
     "lib/editorial/copy.server.ts",
     "lib/editorial/feed.server.ts",
+    "lib/editorial/filters.json",
     "lib/editorial/starters.json",
     "lib/editorial/starters.ts",
     "lib/email/config.ts",

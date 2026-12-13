@@ -10,6 +10,7 @@ import {readArchive} from '../lib/editorial/archive.ts';
 import {readArticleListing,articleListQuery} from '../lib/seo/article-listing.ts';
 import {searchCatalog} from '../lib/agent-connect/catalog.ts';
 import {publicLanguages} from '../lib/seo/public-language.ts';
+import filters from '../lib/editorial/filters.json' with {type:'json'};
 import native from '../lib/editorial/copy-index.json' with {type:'json'};
 
 const origin='https://test.supabase.co';
@@ -53,6 +54,27 @@ test('editions are discoverable without replacing their source as canonical',asy
  const result=await searchCatalog('articles',{q:slug,locale,limit:5},env,async()=>{throw Error()});
  assert.equal(result.items[0].sourceUrl,row.url);
  assert.equal(result.items[0].url,'https://kinnso-os.vercel.app'+nativePath(row,env));
+});
+
+test('regional and tag filters use exact publisher codes with independent search, totals and pagination',async()=>{
+ const sources=new Set(Object.values(native).flatMap(index=>Object.values(index)));
+ assert.equal(Object.keys(filters).length,sources.size);
+ for(const source of sources){
+  const [regions,tags]=filters[source];
+  assert.ok(Array.isArray(regions)&&Array.isArray(tags));
+  assert(!tags.some(tag=>tag.startsWith('llm1-')));
+ }
+ const listing=async params=>readArticleListing('en','shopping',articleListQuery(new URLSearchParams(params)),env);
+ const selected={q:slug,region:'jp-tk',tag:'japan'};
+ assert.equal((await listing(selected)).items[0].slug,slug);
+ for(const invalid of [{region:'jp-t'},{region:'JP-TK'},{region:'Tokyo'},{tag:'japa'},{tag:'DAISO'},{tag:'beauty'},{region:'th-bkk'}]){
+  assert.equal((await listing({...selected,...invalid})).total,0);
+ }
+ const expected=(await readArchive('en',env)).search('').filter(r=>r.category==='shopping'&&nativePath(r,env)&&filters[copyId('en',r.id)][0].includes('jp-tk'));
+ const first=await listing({region:'jp-tk'}),second=await listing({region:'jp-tk',page:2});
+ assert.equal(first.total,expected.length);
+ assert.equal(second.total,expected.length);
+ assert.deepEqual([...first.items,...second.items].map(r=>r.slug),expected.slice(0,24).map(r=>r.id.split('/')[1]));
 });
 
 test('one active exact language copy is bounded, re-sanitized and source attributed',async()=>{

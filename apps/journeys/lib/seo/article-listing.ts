@@ -22,11 +22,20 @@ export async function readArticleListing(locale:string,category:string,query:Art
  const target=backendTarget(env);if(!target)throw Error('article_unconfigured');
  if(env.KINNSO_NATIVE_ARTICLES_ENABLED==='true'){
   const {readArchive}=await import('../editorial/archive.ts');
-  const {nativePath}=await import('../editorial/copies.ts');
+  const {nativePath,copyId}=await import('../editorial/copies.ts');
+  const {default:filters}=await import('../editorial/filters.json',{with:{type:'json'}});
+  const metadata:Record<string,string[][]>=filters;
   const archive=await readArchive(language,env);
   if(archive.source==='unavailable')throw Error('article_unavailable');
-  const terms=[checked.q,checked.region,checked.tag].filter(Boolean).join(' ');
-  const matches=archive.search(terms).filter(row=>row.category===category&&nativePath(row,env));
+  // Region codes and topic slugs are exact, independent predicates. Apply both
+  // before counting and slicing so every page has the same filtered total.
+  const matches=archive.search(checked.q??'').filter(row=>{
+   if(row.category!==category||!nativePath(row,env))return false;
+   const source=copyId(row.locale,row.id);
+   if(!source)return false;
+   const [regions,tags]=metadata[String(source)]??[[],[]];
+   return (!checked.region||regions.includes(checked.region))&&(!checked.tag||tags.includes(checked.tag));
+  });
   const start=(checked.page-1)*perPage;
   const items=matches.slice(start,start+perPage).map(row=>({
    slug:row.id.split('/')[1],title:row.title,canOpen:true,summary:'',publishedAt:row.date,image:null,href:nativePath(row,env)!,
