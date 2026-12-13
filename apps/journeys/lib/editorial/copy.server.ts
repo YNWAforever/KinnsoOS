@@ -38,7 +38,7 @@ export function decodeCopy(row: Reading, sourceId: number, record: unknown, pars
   if(new Date(Date.parse(publishedAt)+28800000).toISOString().slice(0,10)!==row.date)throw Error('copy_publication');
   const blocks=parse(data.content);
   if(!blocks.length)throw Error('copy_empty');
-  return {id:String(sourceId),locale:edition,category,slug,originalUrl:row.url,title,metadataTitle:title,description,
+  return {id:String(sourceId),locale:edition,category,slug,originalUrl:row.url,journeysTranslation:data.journeysTranslation===true,title,metadataTitle:title,description,
     summary:'',author:data.author===null ? null : text(data.author,256),publishedAt,
     updatedAt:data.updatedAt ? stamp(data.updatedAt) : null,coverImage:null,shareImage:null,blocks,
     faqs:data.faqs.map((faq:{question:unknown;answer:unknown})=>({

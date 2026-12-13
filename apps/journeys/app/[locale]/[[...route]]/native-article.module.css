@@ -57,7 +57,13 @@
   outline: 1px solid oklch(0 0 0 / .1);
   outline-offset: -1px;
 }
-.hero .cover { width: 100%; border-radius: 0; }
+.hero .cover { display: block; width: 100%; border-radius: 0; }
+.reader .photoCredit { margin: .65rem 0 0; color: var(--picks-muted); font-size: .9rem; line-height: 1.6; text-align: end; }
+.photoCredit a { color: var(--picks-deep); text-decoration: underline; }
+@media(max-width: 700px) {
+  .hero:has(.cover) .heading { padding-right: 24px; }
+  .reader .photoCredit { text-align: start; }
+}
 .hero:has(.cover) .heading { padding-right: clamp(24px, 4.2vw, 56px); }
 @media (min-width: 900px) {
   .hero:has(.cover) { display: grid; grid-template-columns: 3fr 2fr; align-items: center; }

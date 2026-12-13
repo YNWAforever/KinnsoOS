@@ -4,6 +4,7 @@ The reader requires both sources and only writes a new candidate file. No
 network, database, private CMS access, direct publication or article bodies.
 """
 
+import hashlib
 import html
 import json
 import re
@@ -263,6 +264,93 @@ def checked_pages(records):
         raise ValueError("incomplete listing export")
 
 
+def reviewed_repairs():
+    records = json.loads(
+        Path(__file__).with_name("editorial-repairs.json").read_bytes()
+    )
+    for url, row in records.items():
+        hit = article.fullmatch(url)
+        if (
+            not hit
+            or reserved_alias(hit[3])
+            or hit[3] in pilots
+            or len(url) > 180
+            or set(row)
+            != {"sourceId", "title", "published", "alias", "dates", "listingHash"}
+            or type(row["sourceId"]) is not int
+            or row["sourceId"] <= 0
+            or row["sourceId"] == 387
+            or row["alias"] not in (*categories, None)
+            or row["alias"] == hit[2]
+            or not isinstance(row["title"], str)
+            or not 4 <= len(row["title"]) <= 310
+            or not confirm(hit[1], row["title"])
+            or re.search(
+                r"[<>\x00-\x1f\ufffd]|https?://|www\.|[\w.]+@[\w.]+|ignore previous instructions",
+                row["title"],
+                re.IGNORECASE,
+            )
+            or date.fromisoformat(row["published"]).isoformat() != row["published"]
+            or not isinstance(row["dates"], list)
+            or len(row["dates"]) not in (0, 2)
+            or any(date.fromisoformat(d).isoformat() != d for d in row["dates"])
+            or (row["listingHash"] is None and not row["dates"])
+            or (
+                row["listingHash"] is not None
+                and not re.fullmatch("[a-f0-9]{64}", row["listingHash"])
+            )
+        ):
+            raise ValueError("invalid editorial repair")
+    return records
+
+
+def apply_repairs(known, repairs, listed, stamps, excluded):
+    # A review is scoped to one language, slug and source listing. Never infer
+    # authority from a duplicate count or the presence of a translated title.
+    for url, proof in repairs.items():
+        lang, category, slug = article.fullmatch(url).groups()
+        locale = "zh-HK" if lang == "zh-hk" else lang
+        alt = proof["alias"]
+        source = (
+            url if not alt else f"https://www.kinnso.ai/{lang}/articles/{alt}/{slug}"
+        )
+        dates = sorted(stamps.get(url, []))
+        if (
+            url.lower() in excluded
+            or source.lower() in excluded
+            or not dates
+            or (alt and source in stamps)
+            or (dates != proof["dates"] if proof["dates"] else len(dates) != 1)
+            or proof["published"] > dates[-1]
+        ):
+            continue
+        rows = listed.get(source, [])
+        if proof["listingHash"] is None:
+            if rows:
+                continue
+            regions = []
+        else:
+            if len(rows) != 1:
+                continue
+            title, timestamp, regions = rows[0]
+            if not isinstance(title, str) or type(timestamp) is not int:
+                continue
+            if (
+                hashlib.sha256(title.encode()).hexdigest() != proof["listingHash"]
+                or datetime.fromtimestamp(timestamp, tz=hk).date().isoformat()
+                != proof["published"]
+            ):
+                continue
+        assigned = assign(proof["title"], regions)
+        known[locale][url] = [
+            category,
+            slug,
+            proof["title"],
+            proof["published"],
+            " ".join(assigned),
+        ]
+
+
 def reviewed_editions():
     """Public metadata from reviewed, active editions outside the category index."""
     entries = json.loads(
@@ -296,6 +384,9 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
         as_of + timedelta(days=1), time.min, tzinfo=hk
     ).timestamp()
     c = Counter()
+    repairs = reviewed_repairs()
+    listed = defaultdict(list)
+    stamps = defaultdict(list)
     fresh = Counter()
     modified = {}
     if not isinstance(links, list) or not links:
@@ -309,6 +400,7 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
         stamp = date.fromisoformat(lastmod)
         if stamp.isoformat() != lastmod or stamp > as_of:
             raise ValueError("invalid sitemap date")
+        stamps[url].append(lastmod)
         fresh[url] += 1
         modified[url] = stamp
     known = defaultdict(dict)
@@ -336,6 +428,8 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
             ):
                 raise ValueError("invalid region metadata")
             slug = match[3]
+            if live_at is None or (type(stamp) is int and stamp <= live_at):
+                listed[url].append((title, stamp, regions))
             c["listed"] += 1
             # Post 304 is filed under destinations on the listing, while both
             # reviewed Chinese editions declare the dining URL as canonical.
@@ -417,6 +511,7 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
             continue
         row = [category, slug, title, published, " ".join(assign(title, []))]
         known[locale][url] = row
+    apply_repairs(known, repairs, listed, stamps, excluded)
     for url in discrepancies:
         for locale in langs:
             known[locale].pop(url, None)

@@ -29,7 +29,8 @@
       "codex/search-console-sitemap-access": false,
       "codex/discovery-performance": false,
       "codex/editorial-guide-starters": false,
-      "codex/native-article-library": false
+      "codex/native-article-library": false,
+      "codex/primary-publisher-prep": false
     }
   }
 }
