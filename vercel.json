@@ -25,7 +25,8 @@
       "codex/worldwide-places-owners": false,
       "codex/places-and-editorial-archive": false,
       "codex/global-places-editorial-sync": false,
-      "codex/editorial-feed": false
+      "codex/editorial-feed": false,
+      "codex/search-console-sitemap-access": false
     }
   }
 }

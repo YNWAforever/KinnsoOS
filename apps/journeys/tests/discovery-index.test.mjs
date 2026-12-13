@@ -151,7 +151,9 @@ test('robots and sitemap use exactly the same locale-specific inventory with one
   const robots = await api.robots();
   assert.equal(robots.rules.userAgent, '*');
   assert.equal(robots.rules.disallow, '/');
-  assert.deepEqual(robots.rules.allow.sort(), paths.map(path => path+'$').sort());
+  assert.deepEqual(robots.rules.allow.sort(), [...paths.map(path => path+'$'), '/sitemap.xml$'].sort());
+  assert(robots.rules.allow.includes(new URL(robots.sitemap).pathname + '$'));
+  assert(!robots.rules.allow.some(path=>path.startsWith('/sitemap') && path!=='/sitemap.xml$'));
   assert.equal(robots.sitemap, origin+'/sitemap.xml');
   assert.deepEqual(api.calls.directory, ['en','en']);
 });
@@ -168,7 +170,7 @@ test('a Places outage preserves only qualifying localized archives on the canoni
   const languages = {en:origin+'/en/readings', 'zh-HK':origin+'/zh-HK/readings'};
   assert.deepEqual(await api.sitemap(), Object.values(languages).map(url => ({url, alternates:{languages}})));
   assert.deepEqual(await api.robots(), {
-    rules:{userAgent:'*', disallow:'/', allow:['/en/readings$', '/zh-HK/readings$']},
+    rules:{userAgent:'*', disallow:'/', allow:['/sitemap.xml$', '/en/readings$', '/zh-HK/readings$']},
     sitemap:origin+'/sitemap.xml',
   });
   assert.deepEqual(api.calls.directory, ['en','en']);

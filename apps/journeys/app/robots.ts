@@ -9,6 +9,8 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   const rules = {userAgent:'*', disallow:'/'};
   if (!entries.length) return {rules};
   // Anchor every exception so queries, descendants and place details stay blocked.
-  const allow = entries.map(({url}) => new URL(url).pathname + '$');
-  return {rules:{...rules, allow}, sitemap:CONSOLIDATED_ORIGIN + '/sitemap.xml'};
+  const sitemap = new URL('/sitemap.xml', CONSOLIDATED_ORIGIN);
+  // Crawlers also check robots.txt before retrieving the advertised XML.
+  const allow = [sitemap.pathname + '$', ...entries.map(({url}) => new URL(url).pathname + '$')];
+  return {rules:{...rules, allow}, sitemap:sitemap.href};
 }
