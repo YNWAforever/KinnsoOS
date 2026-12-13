@@ -1,3 +1,4 @@
+import reviewedAliases from '../editorial/article-aliases.json' with {type:'json'};
 import { PUBLIC_ORIGIN, publicUrl } from '../seo/migration-policy.ts';
 import { authoredLanguage } from '../seo/public-language.ts';
 
@@ -39,22 +40,22 @@ export function archiveHolds(value: string | undefined): ReadonlySet<string> {
     if (!parts) throw new Error('invalid_archive_holds');
     const language = parts[2] ? authoredLanguage(parts[2]) : null;
     if (parts[2] && !language) throw new Error('invalid_archive_holds');
-    holds.add(language ? parts[1]+':'+language : parts[1]);
-    // The reviewed post 304 listing and canonical use different categories.
-    // Either ID withdraws both aliases without suppressing other languages.
-    if (/^(destinations|dining)\/tips-fnb-japan-711-must-buy$/.test(parts[1])) {
-      for (const edition of ['zh-tw','zh-hk']) {
-        if (language && language !== edition) continue;
-        holds.add('destinations/tips-fnb-japan-711-must-buy:'+edition);
-        holds.add('dining/tips-fnb-japan-711-must-buy:'+edition);
-      }
+    // Some listings and their canonical URLs use different categories.
+    // Expand only reviewed aliases, preserving unrelated stories that share a slug.
+    const key=parts[1].toLowerCase();
+    holds.add(key+(language ? ':'+language : ''));
+    const aliases:Record<string,Record<string,string>> = reviewedAliases;
+    for (const [edition,map] of Object.entries(aliases)) {
+      if (language && language !== edition) continue;
+      if (Object.hasOwn(map,key)) holds.add(map[key]+':'+edition);
     }
   }
   return holds;
 }
 
 export function isReferenceHeld(holds: ReadonlySet<string>, id: number | string, locale: string) {
-  return holds.has(String(id)) || holds.has(id + ':' + locale);
+  const key=String(id).toLowerCase();
+  return holds.has(key) || holds.has(key + ':' + locale);
 }
 
 const articles = {

@@ -28,7 +28,7 @@ import {PublicArticleContent} from '../../../lib/seo/PublicArticleContent';
 import {articleCategories,articleListQuery,readArticleListing,type ArticleCategory} from '../../../lib/seo/article-listing';
 import {PublicArticleListing,PublicArticlesHub} from '../../../lib/seo/PublicArticleListing';
 import {articleLabels} from '../../../lib/seo/article-labels';
-import {articlePageMetadata} from '../../../lib/seo/article-presentation';
+import {articlePageMetadata, isNativeArticle} from '../../../lib/seo/article-presentation';
 import {PublicGuideContent} from '../../../lib/seo/PublicGuideContent';
 import {ContentHonestyBadge} from '../../travel/ContentHonestyBadge';
 import {BookingRequestPanel} from '../../travel/BookingRequestPanel';
@@ -58,14 +58,14 @@ const publishedCreator=cache((handle:string,page=1)=>readPublicCreator(handle,pr
 const publishedArticle=cache((category:string,slug:string,locale:string)=>readPublicArticle(category,slug,locale,process.env));
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, route = [] } = await params;
-  if(readLiveArticles(route,process.env)){
-    const language=publicLanguage(locale);if(!language||(route.length===2&&!Object.hasOwn(articleCategories,route[1])))notFound();
-    const labels=articleLabels[language];return{title:route.length===2?labels.categories[route[1] as ArticleCategory]:labels.title,robots:{index:false,follow:false},alternates:{canonical:`https://kinnso-os.vercel.app/${language}/${route.join('/')}`}};
-  }
   if(route[0]==='articles'&&route.length===3) {
     const article=await publishedArticle(route[1],route[2],locale);
     if(!article)notFound();
     return articlePageMetadata(article);
+  }
+  if(readLiveArticles(route,process.env)){
+    const language=publicLanguage(locale);if(!language||(route.length===2&&!Object.hasOwn(articleCategories,route[1])))notFound();
+    const labels=articleLabels[language];return{title:route.length===2?labels.categories[route[1] as ArticleCategory]:labels.title,robots:{index:false,follow:false},alternates:{canonical:`https://kinnso-os.vercel.app/${language}/${route.join('/')}`}};
   }
   const publicRoute=parsePublicRoute(locale,route,new URLSearchParams());
   const gatedRoute=gatedLegacyRoute(route.join('/'));
@@ -135,6 +135,22 @@ export default async function Page({ params,searchParams }: Props) {
     if (!language) notFound();
     return <PublicEntryFrame locale={language}>{content}</PublicEntryFrame>;
   }
+  if(route[0]==='articles'&&route.length===3){
+    const language=publicLanguage(locale);if(!language)notFound();
+    const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
+    if (isNativeArticle(article)) {
+      // Keep the archive and CSS modules out of standalone legacy page consumers.
+      const {NativeArticle}: typeof import('./NativeArticle') = await import('./'.concat('NativeArticle'));
+      return reading(<NativeArticle article={article} locale={language}/>);
+    }
+    const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
+    const district=article.locale==='zh-hk'?'west-kowloon':article.locale==='zh-tw'?'xinyi':null;
+    const [result,day]=await Promise.all([plan ? resolvedWalk(plan) : null, district && route[1]==='destinations' ? readDistrictDay(district,process.env).catch(()=>null):null]);
+    return reading(<main><PublicArticleContent article={article} locale={language}/>
+      {day && [day.first,day.second].some(w=>w.article===article.slug) && <div className="k-page"><DistrictDayLink day={day}/></div>}
+      {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
+    </main>);
+  }
   if(readLiveArticles(route,process.env)){
     const language=publicLanguage(locale);if(!language)notFound();
     if(route.length===1){
@@ -147,17 +163,6 @@ export default async function Page({ params,searchParams }: Props) {
     let query;try{query=articleListQuery(params);}catch{notFound();}
     const listing=await readArticleListing(language,route[1],query,process.env);if(!listing||(listing.page>1&&!listing.items.length))notFound();
     return reading(<PublicArticleListing locale={language} category={route[1] as ArticleCategory} listing={listing}/>);
-  }
-  if(route[0]==='articles'&&route.length===3){
-    const language=publicLanguage(locale);if(!language)notFound();
-    const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
-    const plan=route[1]==='destinations' ? articlePlan(article.slug,article.locale) : null;
-    const district=article.locale==='zh-hk'?'west-kowloon':article.locale==='zh-tw'?'xinyi':null;
-    const [result,day]=await Promise.all([plan ? resolvedWalk(plan) : null, district && route[1]==='destinations' ? readDistrictDay(district,process.env).catch(()=>null):null]);
-    return reading(<main><PublicArticleContent article={article} locale={language}/>
-      {day && [day.first,day.second].some(w=>w.article===article.slug) && <div className="k-page"><DistrictDayLink day={day}/></div>}
-      {result?.state==='ready' && <div className="k-page"><DestinationWalk plan={result.walk}/></div>}
-    </main>);
   }
   const entryQuery=await searchParams??{};
   const publicQuery=new URLSearchParams();

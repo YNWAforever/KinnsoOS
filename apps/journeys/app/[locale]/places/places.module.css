@@ -294,6 +294,14 @@
 .readings a { padding-block: 20px; }
 .readings strong { font-size: 1.15rem; line-height: 1.45; }
 .readings time { display: block; margin-top: 6px; }
+.readings .localReading { display: flex; align-items: center; gap: 16px; }
+.localReading > a:first-child { flex: 1; min-width: 0; }
+.localReading > a.source { flex: none; color: var(--picks-deep); }
+@media (max-width: 700px) {
+  .readings .localReading { display: block; padding-block: 12px; }
+  .readings .localReading a { padding-block: 5px; min-height: 44px; }
+  .readings .localReading a.source { flex-direction: row; align-items: center; justify-content: start; }
+}
 .source { display: inline-flex; gap: 6px; align-items: center; font-size: .9rem; }
 .source svg { flex: none; }
 

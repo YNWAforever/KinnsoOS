@@ -263,6 +263,34 @@ def checked_pages(records):
         raise ValueError("incomplete listing export")
 
 
+def reviewed_editions():
+    """Public metadata from reviewed, active editions outside the category index."""
+    entries = json.loads(
+        Path(__file__).with_name("editorial-supplement.json").read_bytes()
+    )
+    result = {}
+    for url, (title, published, alias) in entries.items():
+        hit = article.fullmatch(url)
+        if (
+            not hit
+            or reserved_alias(hit[3])
+            or hit[3] in pilots
+            or len(url) > 180
+            or alias not in (*categories, "")
+            or not confirm(hit[1], title)
+            or not 4 <= len(title) <= 310
+            or re.search(
+                r"[<>\x00-\x1f\ufffd]|https?://|www\.|[\w.]+@[\w.]+|ignore previous instructions",
+                title,
+                re.IGNORECASE,
+            )
+            or date.fromisoformat(published).isoformat() != published
+        ):
+            raise ValueError("invalid reviewed edition")
+        result[url] = (title, published, alias)
+    return result
+
+
 def build_index(records, links, excluded, as_of, *, live_at=None):
     cutoff = datetime.combine(
         as_of + timedelta(days=1), time.min, tzinfo=hk
@@ -285,6 +313,14 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
         modified[url] = stamp
     known = defaultdict(dict)
     discrepancies = []
+    supplements = reviewed_editions()
+    aliases = {
+        url.replace(
+            "/articles/" + article.fullmatch(url)[2] + "/", "/articles/" + alias + "/"
+        ): url
+        for url, (_, _, alias) in supplements.items()
+        if alias
+    }
     for lang, category, rows in checked_pages(records):
         locale = "zh-HK" if lang == "zh-hk" else lang
         for item in rows:
@@ -314,6 +350,11 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
             ):
                 target_category = "dining"
                 url = f"https://www.kinnso.ai/{lang}/articles/dining/{slug}"
+            # A category mismatch requires independent edition review. Never move a
+            # listing if its original category has since acquired a sitemap entry.
+            if url in aliases and not fresh[url] and url.lower() not in excluded:
+                url = aliases[url]
+                target_category = article.fullmatch(url)[2]
             if url.lower() in excluded or fresh[url] != 1 or reserved_alias(slug):
                 c["unconfirmed"] += 1
                 continue
@@ -336,6 +377,14 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
             ):
                 c["unsafe title"] += 1
                 continue
+            # A reviewed listing alias must still correspond to the same edition.
+            if (
+                url in supplements
+                and supplements[url][2]
+                and title != supplements[url][0]
+            ):
+                c["changed alias"] += 1
+                continue
             if not confirm(lang, title):
                 c["language"] += 1
                 continue
@@ -357,6 +406,17 @@ def build_index(records, links, excluded, as_of, *, live_at=None):
                     discrepancies.append(url)
                 c["repeated"] += 1
             known[locale][url] = row
+    # Some published stories have no category listing. Their individually
+    # verified public translations still require the exact current sitemap URL.
+    for url, (title, published, alias) in supplements.items():
+        if alias or fresh[url] != 1 or url.lower() in excluded:
+            continue
+        lang, category, slug = article.fullmatch(url).groups()
+        locale = "zh-HK" if lang == "zh-hk" else lang
+        if url in known[locale] or published > modified[url].isoformat():
+            continue
+        row = [category, slug, title, published, " ".join(assign(title, []))]
+        known[locale][url] = row
     for url in discrepancies:
         for locale in langs:
             known[locale].pop(url, None)

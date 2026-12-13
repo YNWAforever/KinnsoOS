@@ -1,4 +1,5 @@
 import type {Metadata} from 'next';
+import {readingLink} from '../../../lib/editorial/copies';
 import {redirect} from 'next/navigation';
 import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
@@ -108,7 +109,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
       {query && page === 1 && await renderArticleRoutes({locale, articles: q || city ? items : rows})}
       <CityList cities={cities} locale={locale}/>
       <CollectionData locale={locale} title={title} description={copy.intro}
-        items={items.map(row => ({name: row.title, url: row.url}))}/>
+        items={items.map(row => ({name: row.title, url: readingLink(row)}))}/>
     </main>
   </PlacesFrame>;
 }

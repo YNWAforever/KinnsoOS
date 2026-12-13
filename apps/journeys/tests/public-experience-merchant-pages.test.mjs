@@ -38,7 +38,7 @@ const bundled = await build({
   platform: 'node',
   format: 'cjs',
   jsx: 'automatic',
-  external: ['react', 'react/jsx-runtime', 'next/navigation'],
+  external: ['react', 'react/jsx-runtime', 'next/navigation', 'server-only', 'next/cache'],
   plugins: [{
     name: 'public-page-fixture',
     setup(build) {

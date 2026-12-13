@@ -214,7 +214,7 @@ test('session routes render before private actor and expose unavailable rather t
     platform: 'node',
     format: 'cjs',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'next/navigation'],
+    external: ['react', 'react/jsx-runtime', 'next/navigation', 'server-only', 'next/cache'],
     plugins: [{
       name: 'session-page-fixture',
       setup(build) {
