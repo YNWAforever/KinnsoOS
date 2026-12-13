@@ -1,10 +1,11 @@
+import {readReleases} from '../newsroom/visibility.ts';
 import sanitizeHtml from 'sanitize-html';
 import {authoredLanguage} from './public-language.ts';
 import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from './public-http.ts';
 import {trialNavigationHref} from '../canonical.ts';
 export type ArticleBlock={id:string;type:string;title:string;subtitle:string;html:string;image:string|null;fields:{label:string;href:string|null}[];images:{url:string;description:string}[]};
-export type PublicArticle={originalUrl?:string;journeysTranslation?:boolean;id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
+export type PublicArticle={newsroom?:boolean;editorialPhoto?:{id:string;source:string;credit:string;license:string;width:number;height:number;alt:string};originalUrl?:string;journeysTranslation?:boolean;id:string;slug:string;category:string;locale:string;title:string;summary:string;metadataTitle:string;description:string;author:string|null;publishedAt:string;updatedAt:string|null;coverImage:string|null;shareImage:string|null;blocks:ArticleBlock[];faqs:{question:string;answer:string}[]};
 const categories:Record<string,string>={destinations:'destination',dining:'dining',shopping:'shopping'};
 const slugPattern=/^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]{0,199}$/u;
 const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +61,14 @@ export async function readPublicArticle(category:string,slug:string,locale:strin
  try{slug=decodeURIComponent(slug);}catch{return null;}
  const authoredLocale=authoredLanguage(locale);
  if(!Object.hasOwn(categories,category)||typeof slug!=='string'||!slugPattern.test(slug)||!authoredLocale)return null;
+ if(readReleases(env) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,115}$/.test(slug)){
+   const {publishedEdition}=await import('../newsroom/public.server.ts');
+   const {copyId}=await import('../editorial/copies.ts');
+   const {publicLanguage}=await import('./public-language.ts');
+   const published=await publishedEdition({locale:publicLanguage(locale)!,category:category as 'destinations'|'shopping'|'dining',slug},env,transport,
+     async()=>(await import('../editorial/copy.server.ts')).readCopy(category,slug,locale,env,transport,articleBlocks),!!copyId(locale,category+'/'+slug));
+   if(published!==undefined)return published;
+ }
  if(env.KINNSO_NATIVE_ARTICLES_ENABLED==='true'){
    const {copyId}=await import('../editorial/copies.ts');
    if (copyId(locale,category+'/'+slug)) {

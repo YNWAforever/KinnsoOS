@@ -18,6 +18,11 @@ export function articleCanonical(article:PublicArticle):string {
 // A licence applies to one reviewed file and one story, across its language editions.
 export function articlePhoto(article:PublicArticle) {
  const locale=publicLanguage(article.locale);
+ if(article.newsroom&&article.editorialPhoto){
+  const {id,credit,license,source,width,height,alt}=article.editorialPhoto;
+  const path='/api/editorial/photos/'+id;
+  return {path,url:CONSOLIDATED_ORIGIN+path,creator:credit,license,source,licenseUrl:'',alt,width,height};
+ }
  if(!locale || !isNativeArticle(article) || !Object.hasOwn(registry,article.id))return null;
  const photo=registry[article.id as keyof typeof registry];
  if(photo.id!==article.category+'/'+article.slug)return null;
@@ -26,7 +31,7 @@ export function articlePhoto(article:PublicArticle) {
 }
 export function articlePageMetadata(article:PublicArticle):Metadata {
  const canonical=articleCanonical(article);
- const native=isNativeArticle(article);
+ const native=isNativeArticle(article)||article.newsroom===true;
  const title=native ? article.title : article.metadataTitle;
  const photo=articlePhoto(article);
  const images=photo ? [{url:photo.url,alt:photo.alt,width:photo.width,height:photo.height}]
@@ -39,10 +44,11 @@ export function articlePageMetadata(article:PublicArticle):Metadata {
 export function articleStructuredData(article:PublicArticle):string {
  const photo=articlePhoto(article);
  const image=photo ? [{'@type':'ImageObject',contentUrl:photo.url,caption:photo.alt,
-   creditText:photo.creator,license:photo.licenseUrl,isBasedOn:photo.source,width:photo.width,height:photo.height}]
+   creditText:photo.creator,license:photo.licenseUrl||undefined,
+   isBasedOn:photo.source.startsWith('https://')?photo.source:undefined,width:photo.width,height:photo.height}]
   : article.coverImage ? [article.coverImage] : undefined;
  const data={'@context':'https://schema.org','@type':'Article',url:articleCanonical(article),headline:article.title,description:article.description,inLanguage:article.locale,datePublished:article.publishedAt,
-  ...(article.updatedAt?{dateModified:article.updatedAt}:{}),...(article.author?{creditText:article.author}:{}),image,
+  ...(article.updatedAt?{dateModified:article.updatedAt}:{}),...(article.author?{creditText:article.author,author:{'@type':/^Kinnso( |$)/i.test(article.author)?'Organization':'Person',name:article.author}}:{}),image,
  };
  return JSON.stringify(data).replace(/[<>&\u2028\u2029]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'));
 }

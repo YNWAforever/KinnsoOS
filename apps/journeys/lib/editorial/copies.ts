@@ -1,3 +1,4 @@
+import {readReleases} from '../newsroom/visibility.ts';
 import index from './copy-index.json' with {type:'json'};
 import {authoredLanguage} from '../seo/public-language.ts';
 import {heldArticle} from '../agent-connect/references.ts';
@@ -16,6 +17,7 @@ export function copyId(locale: string, id: string): number | null {
 
 const release = new Map<string, Map<string,Reading>>();
 export function nativePath(row: Reading, env: Env = process.env) {
+  if (row.newsroom && readReleases(env))return '/'+row.locale+'/articles/'+row.id;
   if (env.KINNSO_NATIVE_ARTICLES_ENABLED !== 'true' || !copyId(row.locale, row.id)) return null;
   // A changed feed row must go to the source until its new body passes review.
   let titles = release.get(row.locale);

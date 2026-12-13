@@ -138,7 +138,7 @@ export default async function Page({ params,searchParams }: Props) {
   if(route[0]==='articles'&&route.length===3){
     const language=publicLanguage(locale);if(!language)notFound();
     const article=await publishedArticle(route[1],route[2],locale);if(!article)notFound();
-    if (isNativeArticle(article)) {
+    if (isNativeArticle(article) || article.newsroom) {
       // Keep the archive and CSS modules out of standalone legacy page consumers.
       const {NativeArticle}: typeof import('./NativeArticle') = await import('./'.concat('NativeArticle'));
       return reading(<NativeArticle article={article} locale={language}/>);

@@ -1,7 +1,7 @@
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {backendTarget, type Environment} from '../contracts/capabilities.ts';
-import {readArchive, type Reading} from './archive.ts';
+import {readSourceArchive, type Reading} from './archive.ts';
 import {copyId,nativePath} from './copies.ts';
 import {authoredLanguage, publicLanguage} from '../seo/public-language.ts';
 import {readPublicRows} from '../seo/public-http.ts';
@@ -52,7 +52,7 @@ export async function readCopy(category:string, slug:string, locale:string, env:
   const id=category+'/'+slug;
   const sourceId=copyId(locale,id);
   if(!language || !sourceId || env.KINNSO_NATIVE_ARTICLES_ENABLED!=='true')return null;
-  const snapshot=await readArchive(language,env);
+  const snapshot=await readSourceArchive(language,env);
   const article=snapshot.search(slug).find(r=>r.id===id);
   if(!article || !nativePath(article,env))return null;
   const target=backendTarget(env);

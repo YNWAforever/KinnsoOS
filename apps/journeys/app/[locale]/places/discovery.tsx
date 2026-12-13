@@ -103,7 +103,8 @@ export function CollectionData({locale, title, description, items, city}: {
 // The archive validates individual posts. Only render links on the original publication's locale path.
 export function sourceArticles(rows: Reading[], locale: PublicLanguage) {
   const prefix = PUBLIC_ORIGIN + '/' + authoredLanguage(locale) + '/articles/';
-  return rows.filter(row => row.locale === locale && row.url === prefix + row.id);
+  return rows.filter(row => row.locale === locale &&
+    row.url === (row.newsroom==='original' ? CONSOLIDATED_ORIGIN+'/'+locale+'/articles/' : prefix)+row.id);
 }
 
 export function ReadingList({rows, locale}: {rows: Reading[]; locale: PublicLanguage}) {
@@ -119,7 +120,7 @@ export function ReadingList({rows, locale}: {rows: Reading[]; locale: PublicLang
         </span>
         {!local && <span className={styles.source}>{discoveryCopy[locale].source}<Icon name="external"/></span>}
       </a>
-      {local && <a href={row.url} className={styles.source} rel="external noreferrer">
+      {local && row.newsroom!=='original' && <a href={row.url} className={styles.source} rel="external noreferrer">
         {discoveryCopy[locale].source}<Icon name="external"/>
       </a>}
     </li>;})}
