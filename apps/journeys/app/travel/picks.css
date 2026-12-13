@@ -314,7 +314,7 @@
 .picks-byline > span { display: grid; place-items: center; min-width: 26px; min-height: 26px; font-size: .8rem; color: var(--picks-deep); background: var(--picks-peach); border-radius: 50%; }
 .picks-guide-link:hover h3 { color: var(--picks-deep); }
 .picks-home .k-record-banner { background-color: var(--picks-peach); color: var(--picks-ink); }
-.picks-home .k-record-banner p { color: var(--picks-muted); }
+.k-app .picks-home .k-record-banner p { color: var(--picks-muted); }
 .picks-home .k-record-banner .k-banner-icon { background-color: white; color: var(--picks-deep); }
 .picks-home .k-record-banner .k-btn { background-color: white; color: var(--picks-ink); }
 @media (prefers-reduced-motion: no-preference) {
