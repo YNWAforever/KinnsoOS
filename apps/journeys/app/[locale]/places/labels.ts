@@ -12,7 +12,7 @@ type Labels = {
 };
 
 const traditional: Labels = {
-  title: '世界景點庫', intro: '按名稱、城市或國家搜尋景點，加入你的旅遊攻略。',
+  title: '世界景點庫', intro: '按城市或地區搵景點，從地標、博物館到自然景觀，查看位置和附近景點，編排你的旅遊攻略。',
   keyword: '景點、城市或國家', search: '搜尋', region: '地區', allRegions: '所有地區', category: '類別', allCategories: '所有類別',
   regions: {asia: '亞洲', europe: '歐洲', africa: '非洲', 'north-america': '北美洲', 'south-america': '南美洲', oceania: '大洋洲'},
   categories: {landmark: '地標', museum: '博物館', nature: '自然景觀', historic: '歷史古蹟', culture: '文化景點', viewpoint: '觀景點'},
@@ -24,7 +24,7 @@ const traditional: Labels = {
 
 export const labels: Record<PublicLanguage, Labels> = {
   en: {
-    title: 'Places Library', intro: 'Find a landmark by name, city or country and start a travel guide.',
+    title: 'Places Library', intro: 'Find landmarks, museums and parks by city or country. Check locations, compare nearby sights and start a travel guide.',
     keyword: 'Place, city or country', search: 'Search', region: 'Region', allRegions: 'All regions', category: 'Category', allCategories: 'All categories',
     regions: {asia: 'Asia', europe: 'Europe', africa: 'Africa', 'north-america': 'North America', 'south-america': 'South America', oceania: 'Oceania'},
     categories: {landmark: 'Landmark', museum: 'Museum', nature: 'Nature', historic: 'Historic site', culture: 'Culture', viewpoint: 'Viewpoint'},
@@ -35,11 +35,11 @@ export const labels: Record<PublicLanguage, Labels> = {
   },
   'zh-HK': traditional,
   'zh-tw': {
-    ...traditional, intro: '用名稱、城市或國家搜尋景點，加入你的旅遊指南。',
+    ...traditional, intro: '依城市、國家或景點名稱搜尋世界各地的地標、博物館與自然景觀。查看位置、比較附近景點，規劃自己的旅遊指南。',
     guide: '用這個景點建立指南', account: '需登入 Kinnso 帳號。編輯器將以英文開啟。',
   },
   'zh-cn': {
-    title: '世界景点库', intro: '按名称、城市或国家搜索景点，加入你的旅行攻略。',
+    title: '世界景点库', intro: '按城市、国家或景点名称查找地标、博物馆和自然景观。查看位置，比较附近的景点，规划自己的旅行攻略。',
     keyword: '景点、城市或国家', search: '搜索', region: '地区', allRegions: '所有地区', category: '类别', allCategories: '所有类别',
     regions: {asia: '亚洲', europe: '欧洲', africa: '非洲', 'north-america': '北美洲', 'south-america': '南美洲', oceania: '大洋洲'},
     categories: {landmark: '地标', museum: '博物馆', nature: '自然景观', historic: '历史古迹', culture: '文化景点', viewpoint: '观景点'},
@@ -49,7 +49,7 @@ export const labels: Record<PublicLanguage, Labels> = {
     guide: '用这个景点创建攻略', account: '需要登录 Kinnso 账号。编辑器将以英语打开。',
   },
   ja: {
-    title: '世界の観光スポット', intro: 'スポット名、都市名、国名で検索して、旅のガイドを作成できます。',
+    title: '世界の観光スポット', intro: '都市名や国名から世界の名所、美術館、公園を探せます。地図上の位置や周辺の見どころを確認して、自分だけの旅行ガイドを作りましょう。',
     keyword: 'スポット名・都市名・国名', search: '検索', region: '地域', allRegions: 'すべての地域', category: 'カテゴリ', allCategories: 'すべてのカテゴリ',
     regions: {asia: 'アジア', europe: 'ヨーロッパ', africa: 'アフリカ', 'north-america': '北アメリカ', 'south-america': '南アメリカ', oceania: 'オセアニア'},
     categories: {landmark: 'ランドマーク', museum: '博物館', nature: '自然', historic: '史跡', culture: '文化施設', viewpoint: '展望スポット'},
@@ -59,7 +59,7 @@ export const labels: Record<PublicLanguage, Labels> = {
     guide: 'このスポットでガイドを作成', account: 'Kinnso アカウントが必要です。編集画面は英語で開きます。',
   },
   ko: {
-    title: '세계 명소 찾기', intro: '명소, 도시 또는 국가 이름으로 검색하고 여행 가이드를 만들어 보세요.',
+    title: '세계 명소 찾기', intro: '도시나 국가별로 명소와 박물관, 공원을 찾아보세요. 위치와 주변 볼거리를 확인하고 나만의 여행 가이드를 만들 수 있어요.',
     keyword: '명소, 도시 또는 국가', search: '검색', region: '지역', allRegions: '모든 지역', category: '유형', allCategories: '모든 유형',
     regions: {asia: '아시아', europe: '유럽', africa: '아프리카', 'north-america': '북아메리카', 'south-america': '남아메리카', oceania: '오세아니아'},
     categories: {landmark: '랜드마크', museum: '박물관', nature: '자연', historic: '유적지', culture: '문화 명소', viewpoint: '전망 명소'},
@@ -69,7 +69,7 @@ export const labels: Record<PublicLanguage, Labels> = {
     guide: '이 명소로 새 가이드 만들기', account: 'Kinnso 계정이 필요합니다. 편집기는 영어로 열립니다.',
   },
   th: {
-    title: 'คลังสถานที่ทั่วโลก', intro: 'ค้นหาด้วยชื่อสถานที่ เมือง หรือประเทศเพื่อเริ่มสร้างคู่มือท่องเที่ยว',
+    title: 'คลังสถานที่ทั่วโลก', intro: 'ค้นหาสถานที่สำคัญ พิพิธภัณฑ์ และสวนสาธารณะตามเมืองหรือประเทศ ดูตำแหน่งและสถานที่ใกล้เคียงเพื่อจัดทำคู่มือท่องเที่ยวของคุณ',
     keyword: 'สถานที่ เมือง หรือประเทศ', search: 'ค้นหา', region: 'ภูมิภาค', allRegions: 'ทุกภูมิภาค', category: 'ประเภท', allCategories: 'ทุกประเภท',
     regions: {asia: 'เอเชีย', europe: 'ยุโรป', africa: 'แอฟริกา', 'north-america': 'อเมริกาเหนือ', 'south-america': 'อเมริกาใต้', oceania: 'โอเชียเนีย'},
     categories: {landmark: 'สถานที่สำคัญ', museum: 'พิพิธภัณฑ์', nature: 'ธรรมชาติ', historic: 'แหล่งประวัติศาสตร์', culture: 'แหล่งวัฒนธรรม', viewpoint: 'จุดชมวิว'},

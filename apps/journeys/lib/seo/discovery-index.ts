@@ -72,6 +72,9 @@ export async function discoveryMetadata({locale, path, title, description, eligi
   }
   return {
     title, description, robots:{index:true, follow:true},
+    openGraph:{type:'website', siteName:'Kinnso', title, description, url:canonical(locale, path),
+      locale:({'zh-HK':'zh_HK','zh-tw':'zh_TW','zh-cn':'zh_CN',en:'en_US',ko:'ko_KR',ja:'ja_JP',th:'th_TH'})[locale]},
+    twitter:{card:'summary', title, description},
     alternates:{canonical:canonical(locale, path), ...alternates(path, [locale, ...(Array.isArray(languages) ? languages : [])])},
   };
 }

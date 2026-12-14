@@ -1,6 +1,7 @@
 import type {Metadata} from 'next';
 import {redirect} from 'next/navigation';
 import {searchWorldPlaces} from '../../../lib/places/world';
+import {publicLanguages} from '../../../lib/seo/public-language';
 import {categories, regions, type WorldQuery, type WorldResult} from '../../../lib/places/world-types';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
 import {archiveRows, CityList, cityLinks, CollectionData, directory, Pagination} from './discovery';
@@ -17,7 +18,7 @@ export async function generateMetadata({params, searchParams}: Props): Promise<M
   const text = labels[locale];
   const clean = Object.keys(await searchParams).length === 0;
   const eligible = clean && ((await directory(locale))?.length ?? 0) >= 12;
-  return discoveryMetadata({locale, path: '/places', title: text.title, description: text.intro, eligible});
+  return discoveryMetadata({locale, path: '/places', languages: [...publicLanguages], title: text.title, description: text.intro, eligible});
 }
 
 function Search({query, hasCities}: {query: WorldQuery; hasCities: boolean}) {
@@ -86,8 +87,9 @@ function Results({result, query}: {result: WorldResult; query: WorldQuery}) {
       </li>)}
     </ul>}
     <Pagination page={page} hasMore={hasMore} href={pageHref} locale={locale}/>
-    <CollectionData locale={locale} title={text.title} description={text.intro}
-      items={items.map(place => ({name: place.title, url: base + placesPath(query, place.slug)}))}/>
+    <CollectionData locale={locale} title={text.title}
+      directoryPath={!query.q && !query.region && !query.category && page === 1 ? '/places' : undefined} description={text.intro}
+      items={items.map(place => ({name: place.title, url: base + placesPath(query, place.slug), place}))}/>
   </section>;
 }
 

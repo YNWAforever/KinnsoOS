@@ -83,6 +83,8 @@ test('default, preview, alternate hosts and ambiguous forwarding all stay closed
     const meta = await api.discoveryMetadata(input);
     assert.deepEqual(meta.robots, closed);
     assert.equal(meta.alternates, undefined);
+    assert.equal(meta.openGraph, undefined);
+    assert.equal(meta.twitter, undefined);
     assert.deepEqual(api.calls, {directory:[], archive:[]});
   }
 });
@@ -92,6 +94,9 @@ test('only clean eligible discovery routes get canonical URLs and supplied local
   assert.equal(await api.discoveryEnabled(), true);
   for (const locale of publicLanguages) {
     const meta = await api.discoveryMetadata({...input, locale});
+    assert.equal(meta.openGraph.url, origin + '/' + locale + '/places');
+    assert.equal(meta.openGraph.title, input.title);
+    assert.equal(meta.twitter.description, input.description);
     assert.equal(meta.title, input.title);
     assert.equal(meta.description, input.description);
     assert.deepEqual(meta.robots, {index:true, follow:true});

@@ -1,6 +1,7 @@
 import type {Metadata} from 'next';
 import {readingLink} from '../../../lib/editorial/copies';
 import {redirect} from 'next/navigation';
+import {PlanningNotes, planningNotes} from '../places/PlanningNotes';
 import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
@@ -69,6 +70,8 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   const places = !unavailable && (city || showCities) ? await directory(locale) : null;
   const location = city && places?.find(place => place.cityId === city.toUpperCase());
   const cities = showCities ? cityLinks(places ?? [], locale, rows) : [];
+  const clean = Object.keys(fields).length === 0;
+  const notes = clean ? planningNotes(locale, rows, new Set(cities.map(c => c.id))) : [];
   const title = location ? copy.related(location.city) : copy.archive;
   // The target language may have fewer matches, so switch languages on the first page.
   return <PlacesFrame locale={locale} path={archivePath(q, city, 1)}>
@@ -92,6 +95,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
           <button type="submit" className={styles.primary}>{text.search}</button>
         </form>
       </header>
+      <PlanningNotes items={notes}/>
       <section aria-labelledby="reading-results">
         <div className={styles.summary}>
           <h2 id="reading-results">{!query ? text.invalid : unavailable ? copy.unavailable : items.length
@@ -108,7 +112,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
       </section>
       {query && page === 1 && await renderArticleRoutes({locale, articles: q || city ? items : rows})}
       <CityList cities={cities} locale={locale}/>
-      <CollectionData locale={locale} title={title} description={copy.intro}
+      <CollectionData directoryPath={clean ? '/readings' : undefined} notes={notes} locale={locale} title={title} description={copy.intro}
         items={items.map(row => ({name: row.title, url: readingLink(row)}))}/>
     </main>
   </PlacesFrame>;
