@@ -5,17 +5,19 @@ import {useApp} from '../travel/ui';
 import {templateById} from '../../lib/studio/templates';
 import type {TemplateId} from '../../lib/studio/contracts';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
+import {peekGuestTripIntent} from '../../lib/studio/guest-draft';
 import {useStudioQuestion} from './useStudioQuestion';
 import {TripDraftHandoff} from './TripDraftHandoff';
 
 /** Manual intake only. Persisted actions still happen in the original workflow. */
 export function TaskStarter({templateId,actorId}:{templateId:TemplateId;actorId:string|null}){
  const {t,href}=useApp(),task=templateById(templateId);
+ const [tripIntent,setTripIntent]=useState(()=>peekGuestTripIntent(actorId,templateId));
  const [question,setQuestion]=useStudioQuestion(actorId,templateId);
  const [notes,setNotes]=useState(''),[prepared,setPrepared]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(''),[valid,setValid]=useState(true);
  const [tripDraft,setTripDraft]=useState(false);
  useEffect(()=>subscribeAccountInvalidation(next=>{
-  if(next!==actorId){setNotes('');setPrepared(false);setStatus('');setError('');setValid(false);}
+  if(next!==actorId){setTripIntent(undefined);setNotes('');setPrepared(false);setStatus('');setError('');setValid(false);}
  }),[actorId]);
  const brief=[t(task.en,task.title),question.trim(),notes.trim()].filter(Boolean).join('\n\n');
  function edit(){setPrepared(false);setStatus('');setError('');}
@@ -25,7 +27,7 @@ export function TaskStarter({templateId,actorId}:{templateId:TemplateId;actorId:
   catch{setError(t('Could not copy. Select and copy the prepared text below.','未能複製，請選取下方 brief 文字再手動複製。'));}
  }
  if(!valid)return <p role="alert">{t('Your account changed. Start a new task.','帳戶已變更，請重新開始任務。')}</p>;
- if(tripDraft&&templateId==='T1')return <TripDraftHandoff key={actorId??'guest'} actorId={actorId} initialNote={brief}/>;
+ if(tripDraft&&templateId==='T1')return <TripDraftHandoff key={actorId??'guest'} actorId={actorId} initialNote={brief} tripIntent={tripIntent}/>;
  return <section className="cs-card cs-task-starter">
   <h1>{t(task.en,task.title)}</h1>
   <label>{t('Question','問題')}<textarea rows={3} maxLength={8000} value={question} onChange={event=>{setQuestion(event.target.value);edit();}}/></label>

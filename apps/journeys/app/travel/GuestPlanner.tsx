@@ -153,10 +153,10 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    // A readback acknowledges this snapshot, not edits made while reading it.
    if(editRevision.current===savingRevision){
     const stored=rows.find(row=>row.id===next.id&&row.ownerId===next.ownerId);
-    if(!sameValue(stored,snapshot))throw Error('READBACK');
+    if(!stored||!sameValue(stored,snapshot))throw Error('READBACK');
     setDirty(false);
     setMessage(t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'));
-    if(notifyParent)onSaved?.(snapshot);
+    if(notifyParent)onSaved?.(stored);
     return true;
    }else{
     setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));

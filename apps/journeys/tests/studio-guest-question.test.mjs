@@ -41,3 +41,25 @@ test('leaving the intake routes discards a pending question, while audience filt
  draft.retainGuestQuestionForRoute('workroom/templates','actor-B');
  assert.equal(draft.peekGuestQuestion('actor-A','M3'),'');
 });
+
+test('the explicit trip task can receive a selection before the traveller writes a question',()=>{
+ const tripIntent={planSource:'city',cityId:'Q1490',destinationId:null,locale:'en'};
+ try{
+  draft.stageGuestQuestion('',{actorId:'actor-A',templateId:'T1',tripIntent});
+  assert.deepEqual(draft.peekGuestTripIntent('actor-A','T1'),tripIntent);
+  assert.equal(draft.peekGuestQuestion('actor-A','T1'),'');
+  assert.equal(draft.peekGuestTripIntent('actor-B','T1'),undefined);
+  assert.equal(draft.peekGuestTripIntent('actor-A','C1'),undefined);
+ }finally{draft.clearGuestQuestion();}
+});
+
+test('the template picker carries a selected destination only into the trip task',()=>{
+ const tripIntent={planSource:'city',cityId:'Q1490',destinationId:null,locale:'en'};
+ try{
+  draft.stageGuestQuestion('A weekend away',{actorId:null,tripIntent});
+  draft.retainGuestQuestionForRoute('workroom/templates',null);
+  assert.deepEqual(draft.peekGuestTripIntent(null,'T1'),tripIntent);
+  assert.equal(draft.peekGuestTripIntent(null,'T3'),undefined);
+  assert.equal(draft.peekGuestTripIntent(null,'C1'),undefined);
+ }finally{draft.clearGuestQuestion();}
+});

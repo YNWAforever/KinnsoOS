@@ -1,4 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
+import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../../lib/telemetry/events';
+import {journeyTrackingKeys} from '../../lib/journey-flow/consent';
 
 async function openPlanner(page:Page,locale='en'){
  await page.goto('/'+locale);
@@ -569,4 +571,79 @@ for(const width of [320,390,768,1280])test(`trip draft preview fits ${width}px`,
  await page.getByRole('button',{name:'Review itinerary',exact:true}).click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  await page.screenshot({path:testInfo.outputPath(`trip-preview-${width}.png`),fullPage:true});
+});
+
+const placeIntentPath='/en/workroom/plan?planSource=place&cityId=Q1490&placeId=Q615183';
+
+test('a place selection stages editable text only on request and can be cleared at 320px',async({page})=>{
+ await page.setViewportSize({width:320,height:850});
+ const writes:string[]=[];
+ page.on('request',request=>{if(request.method()==='POST')writes.push(new URL(request.url()).pathname);});
+ await page.goto(placeIntentPath);
+ const question=page.getByRole('textbox',{name:'What would you like to work on?'});
+ await expect(page.getByText('Sensō-ji · Tokyo',{exact:true})).toBeVisible();
+ await expect(question).toBeEmpty();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.getByRole('button',{name:'Start with this place',exact:true}).click();
+ await expect(question).toHaveValue(/Sensō-ji.*Tokyo/);
+ await expect(question).toBeFocused();
+ expect(writes).toEqual([]);
+ await page.getByRole('button',{name:'Change destination',exact:true}).click();
+ await expect(page.getByText('Sensō-ji · Tokyo',{exact:true})).toHaveCount(0);
+ await expect(question).toBeEmpty();
+ await expect(page).toHaveURL(/\/en\/workroom\/plan$/);
+ await page.reload();
+ await expect(page.getByText('Sensō-ji · Tokyo',{exact:true})).toHaveCount(0);
+});
+
+test('a selected place is retained on device through recovery and another save',async({page})=>{
+ await page.goto(placeIntentPath);
+ await page.getByRole('button',{name:'Start with this place',exact:true}).click();
+ await page.getByRole('button',{name:'Start a conversation'}).click();
+ await page.getByRole('button',{name:'Review brief',exact:true}).click();
+ await page.getByRole('button',{name:'Prepare a trip draft',exact:true}).click();
+ await fillPlanner(page);
+ await page.getByRole('checkbox',{name:'I want to save this itinerary and its notes on this device.',exact:true}).check();
+ await page.getByRole('button',{name:'Save itinerary on this device',exact:true}).click();
+ await expect(page.getByRole('status',{name:'Device draft status',exact:true})).toContainText('Device draft saved');
+ const selected={planSource:'place',cityId:'Q1490',placeId:'Q615183',destinationId:null,locale:'en'};
+ expect((await stored(page))[0].tripIntent).toEqual(selected);
+ await page.goto('/en/trips');
+ await page.getByRole('button',{name:'Preview device-only drafts',exact:true}).click();
+ await page.getByRole('button',{name:'Harbour weekend',exact:true}).click();
+ await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await page.getByRole('textbox',{name:'Draft stop title',exact:true}).first().fill('Revised harbour');
+ await page.getByRole('button',{name:'Save device draft',exact:true}).click();
+ await expect(page.getByText('Device draft saved. Review it before confirming account import.',{exact:true})).toBeVisible();
+ expect((await stored(page))[0]).toMatchObject({tripIntent:selected,days:[{stops:[{title:'Revised harbour'},{title:'Coffee'}]}]});
+});
+
+test('Studio emits planner_opened once for a consented selection and keeps rendering if the writer is unavailable',async({page})=>{
+ const posts:Record<string,unknown>[]=[];
+ await page.route('**/api/journey-flow',async route=>{
+  posts.push(route.request().postDataJSON());
+  await route.fulfill({status:503});
+ });
+ await page.goto('/en/workroom/plan');
+ const selected={planSource:'place',cityId:'Q1490',placeId:'Q615183',destinationId:null,locale:'en'};
+ const flowId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ await page.evaluate(({selected,flowId,keys})=>{
+  const expiresAt=Date.now()+600_000;
+  localStorage.setItem(keys.decision,'accepted');
+  localStorage.setItem(keys.version,'v2:'+expiresAt);
+  localStorage.setItem(keys.flow,JSON.stringify({id:flowId,context:{...selected,destinationId:'22222222-2222-4222-8222-222222222222'},source:'unknown',createdAt:new Date().toISOString(),expiresAt}));
+ },{selected,flowId,keys:{version:analyticsConsentVersionKey,decision:analyticsConsentDecisionKey,flow:journeyTrackingKeys[0]}});
+ await page.goto(placeIntentPath+'&cityId=Q1490');
+ await expect(page.getByRole('textbox',{name:'What would you like to work on?'})).toBeVisible();
+ await expect(page.getByText('Sensō-ji · Tokyo',{exact:true})).toHaveCount(0);
+ expect(posts).toEqual([]);
+ await page.goto(placeIntentPath);
+ await expect(page.getByText('Sensō-ji · Tokyo',{exact:true})).toBeVisible();
+ await expect.poll(()=>posts).toEqual([{flowId,stage:'planner_opened',context:selected,source:'unknown'}]);
+ await page.reload();
+ await page.getByRole('button',{name:'Start with this place',exact:true}).click();
+ await expect(page.getByRole('textbox',{name:'What would you like to work on?'})).toHaveValue(/Sensō-ji/);
+ expect(posts).toHaveLength(1);
+ await page.getByRole('button',{name:'Change destination',exact:true}).click();
+ await expect.poll(()=>page.evaluate(key=>localStorage.getItem(key),journeyTrackingKeys[0])).toBeNull();
 });

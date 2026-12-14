@@ -284,6 +284,8 @@ export function Workbench({
   publicEntryContent,
   initialCatalog,
   publicEntryLanguages,
+  studioTripIntent = null,
+  journeyFlowEnabled = false,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
@@ -299,6 +301,8 @@ export function Workbench({
   publicEntryContent?:ReactNode;
   initialCatalog?:import('../../lib/catalog').CatalogResult;
   publicEntryLanguages?:ReactNode;
+  studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
+  journeyFlowEnabled?:boolean;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
@@ -685,7 +689,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={studioTripIntent} journeyFlowEnabled={journeyFlowEnabled}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;

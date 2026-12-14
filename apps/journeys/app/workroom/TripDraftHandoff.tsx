@@ -8,8 +8,9 @@ import {readGuestTrips,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {prepareManualTripDraft} from '../../lib/studio/manual-trip';
 import {sameValue} from '../../lib/studio/contracts';
+import type {TripIntentContext} from '../../lib/journey-flow/contracts';
 
-type Props={actorId:string|null;initialNote:string};
+type Props={actorId:string|null;initialNote:string;tripIntent?:TripIntentContext};
 type FormDay={key:string;title:string;stops:string};
 const errors:Record<string,readonly[string,string]>={
  TITLE:['Enter a trip title of up to 200 characters.','請填寫二百字以內的行程標題。'],
@@ -25,18 +26,18 @@ const errors:Record<string,readonly[string,string]>={
 export function TripDraftHandoff(props:Props){
  return <AccountTripDraftHandoff key={props.actorId??'guest'} {...props}/>;
 }
-function AccountTripDraftHandoff({actorId,initialNote}:Props){
+function AccountTripDraftHandoff({actorId,initialNote,tripIntent}:Props){
  const {t,href}=useApp(),[saved,setSaved]=useState<GuestTrip|null>(null),[valid,setValid]=useState(true);
  useEffect(()=>subscribeAccountInvalidation(next=>{if(next!==actorId){setSaved(null);setValid(false);}}),[actorId]);
  if(!valid)return <p role="alert">{t('Your account changed. Start a new task.','帳戶已變更，請重新開始任務。')}</p>;
  return <section className="cs-card cs-trip-handoff">
   <h1>{t('Plan my trip','規劃我的行程')}</h1>
-  {saved?<GuestPlanner initialDraft={saved} actorId={actorId} onSaved={setSaved} onDeleted={()=>setSaved(null)}/>:<TripDraftForm actorId={actorId} initialNote={initialNote} onSaved={setSaved}/>}
+  {saved?<GuestPlanner initialDraft={saved} actorId={actorId} onSaved={setSaved} onDeleted={()=>setSaved(null)}/>:<TripDraftForm actorId={actorId} initialNote={initialNote} tripIntent={tripIntent} onSaved={setSaved}/>}
   <div className="cs-actions"><Link className="k-btn" href={href('trips')}>{t('View saved device trips','查看已保存的裝置行程')}</Link></div>
  </section>;
 }
 
-function TripDraftForm({actorId,initialNote,onSaved}:Props&{onSaved:(trip:GuestTrip)=>void}){
+function TripDraftForm({actorId,initialNote,tripIntent,onSaved}:Props&{onSaved:(trip:GuestTrip)=>void}){
  const {t}=useApp();
  const [identity]=useState(()=>({id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()}));
  const [title,setTitle]=useState(''),[timezone,setTimezone]=useState('UTC'),[date,setDate]=useState(''),[note,setNote]=useState(initialNote);
@@ -74,7 +75,7 @@ function TripDraftForm({actorId,initialNote,onSaved}:Props&{onSaved:(trip:GuestT
  function review(){
   if(locked.current)return;
   setError('');setConfirmed(false);setPreview(null);
-  try{setPreview(prepareManualTripDraft({title,timezone,startDate:date,days:days.map(day=>({title:day.title,stops:day.stops.split('\n').map(value=>value.trim()).filter(Boolean)})),note},identity));}
+  try{setPreview(prepareManualTripDraft({title,timezone,startDate:date,days:days.map(day=>({title:day.title,stops:day.stops.split('\n').map(value=>value.trim()).filter(Boolean)})),note,tripIntent,destinationId:tripIntent?.destinationId},identity));}
   catch(error){const key=error instanceof Error?error.message:'';const message=errors[key];setError(message?t(...message):t('Check the itinerary details. Your input is kept.','請核對行程資料，你的輸入已保留。'));}
  }
  async function save():Promise<boolean>{

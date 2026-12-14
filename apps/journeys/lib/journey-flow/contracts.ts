@@ -48,6 +48,24 @@ export function parseTripIntentContext(value: URLSearchParams, locale: PublicLan
   };
 }
 
+/** Revalidate the same bounded shape when reading serialized browser state. */
+export function readTripIntentContext(value: unknown): TripIntentContext | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const {locale, destinationId, ...fields} = value as Record<string, unknown>;
+  if (typeof locale !== 'string' || (destinationId !== null && typeof destinationId !== 'string')) return null;
+  const params = new URLSearchParams();
+  if (destinationId !== null) params.set('destinationId', destinationId);
+  for (const [key, field] of Object.entries(fields)) {
+    if (typeof field !== 'string') return null;
+    params.set(key, field);
+  }
+  return parseTripIntentContext(params, locale as PublicLanguage);
+}
+
+export function sameTripIntentSelection(a: TripIntentContext, b: TripIntentContext): boolean {
+  return a.planSource === b.planSource && a.cityId === b.cityId && a.placeId === b.placeId && a.topic === b.topic;
+}
+
 export function makeTripIntentHref(locale: PublicLanguage, context: TripIntentContext): string {
   const path = '/' + publicAccountLanguage(locale) + '/workroom/plan';
   const {planSource, cityId, destinationId, placeId, topic} = context;

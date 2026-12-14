@@ -255,11 +255,15 @@ export default async function Page({ params,searchParams }: Props) {
   if (catalogTarget) redirect(catalogTarget);
   // Render the first public listing with the document. Filtered searches and
   // pagination stay client-driven so an in-progress search remains responsive.
-  const [actor, initialCatalog] = await Promise.all([
+  const [actor, initialCatalog, studioTripIntent] = await Promise.all([
     demo ? null : currentActor(),
     !demo && path === 'explore' && !publicQuery.size
       ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
       : undefined,
+    path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
+      ? import('../../../lib/journey-flow/studio-context').then(({readStudioTripIntent}) =>
+        readStudioTripIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
+      : null,
   ]);
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
@@ -295,6 +299,8 @@ export default async function Page({ params,searchParams }: Props) {
         publicEntryContent={entry !== null && entry !== '' && entry !== 'explore' &&
           (!['creators','merchants'].includes(entry) || capabilities(process.env).catalog.mode === 'connected')
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
+        studioTripIntent={studioTripIntent}
+        journeyFlowEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}

@@ -1,8 +1,17 @@
 import type {GuideSnapshot} from '../contracts/trips';
 import {tripScheduleIssue} from './input-validation.ts';
+import {readTripIntentContext, type TripIntentContext} from '../journey-flow/contracts.ts';
 type DraftSource={guideId:string;version:number};
-export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';title:string;timezone:string;startDate:string|null;source?:DraftSource;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
+export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
 export function guideDraft(guide:GuideSnapshot,id:string,ownerId:string,timezone:string):GuestTrip{return{id,ownerId,purpose:'personal',title:guide.title,timezone,startDate:null,source:{guideId:guide.id,version:guide.version},pendingPhotos:[],days:guide.days.map(day=>({offset:day.offset,title:day.title,stops:day.stops.map(stop=>({title:stop.title,travellerNote:'',startMinuteOfDay:stop.startMinuteOfDay,durationMinutes:stop.durationMinutes,source:{guideId:guide.id,version:guide.version}}))}))}}
+
+/** The destination link and the selected context must agree. */
+export function tripIntentDraftFields(value:unknown, destinationId:unknown):Pick<GuestTrip,'tripIntent'|'destinationId'> {
+ const tripIntent=readTripIntentContext(value);
+ if(!tripIntent)return{};
+ if(tripIntent.destinationId&&tripIntent.destinationId===destinationId)return{tripIntent,destinationId:tripIntent.destinationId};
+ return{tripIntent:{...tripIntent,destinationId:null}};
+}
 
 // Device records are untrusted. A source tag identifies a local copy only;
 // account import still removes these claims and verifies attribution on server.
@@ -39,7 +48,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }
