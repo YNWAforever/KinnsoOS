@@ -157,7 +157,7 @@ Every result must:
 - be published at the time of the read;
 - belong to an active creator with a public profile;
 - pass the existing synthetic/demo and `synthetic` exclusions;
-- retain the guide's original language and creator attribution;
+- retain creator attribution and never infer missing language;
 - exclude withdrawn, future-dated or malformed rows.
 
 Results are sorted by exact destination match, recent publication date, then stable guide ID. The UI must not substitute popular unrelated guides to fill an empty shelf.
@@ -174,7 +174,7 @@ When a guide exposes the existing booking-request panel, the guide card can say 
 
 ### 8.1 Planning-flow identity
 
-A planning flow is a random UUID kept in `sessionStorage`, not a database user ID. It is created only when the traveller has accepted first-party analytics consent and clicks a qualifying Plan action.
+A planning flow is a random UUID kept in browser storage, not a database user ID. It is created only when the traveller has accepted the v2 analytics consent and clicks a qualifying Plan action.
 
 The browser holds no more than:
 
@@ -318,7 +318,7 @@ GET  /api/ops/discovery/trip-intent
 
 `GET /api/trips/:id/matched-guides` authenticates the trip owner, validates the trip ID, reads the destination and returns at most three public guide cards.
 
-`GET /api/ops/discovery/trip-intent` requires an active Ops role and returns aggregate stage counts for the selected 7/28/90-day window.
+`GET /api/ops/discovery/trip-intent` requires an active Ops role and returns aggregate stage counts for the selected 7-day or 28-day window.
 
 ## 10. UI changes
 
