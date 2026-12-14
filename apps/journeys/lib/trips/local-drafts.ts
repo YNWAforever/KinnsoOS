@@ -1,5 +1,6 @@
 import type {TripSnapshot,TripCommand} from '../contracts/trips';
-import {clearJourneyTracking} from '../journey-flow/consent.ts';
+import {readJourneyConsent} from '../telemetry/events.ts';
+import {invalidateJourneyAccount} from '../journey-flow/consent.ts';
 const database='kinnso_account_cache_v1';
 type Draft={ownerId:string;tripId:string;baseRevision:number;requestId:string;command:TripCommand};
 function open():Promise<IDBDatabase>{
@@ -23,7 +24,7 @@ function accountChannel(){
 }
 
 export function invalidateAccountViews(ownerId:string|null){
- try{clearJourneyTracking(window.localStorage)}catch{/* Account cleanup must proceed without storage. */}
+ try{invalidateJourneyAccount(window.localStorage,readJourneyConsent(window.localStorage))}catch{/* Account cleanup must proceed without storage. */}
  window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId}}));
  const channel=accountChannel();
  if(channel){

@@ -1,7 +1,7 @@
 import {sources, type Source} from '../discovery-metrics/contracts';
 import {analyticsConsentVersionKey, readJourneyConsent, uuid} from '../telemetry/events';
 import {publicAccountLanguage} from '../seo/public-language';
-import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentWithdrawalKey, journeyTrackingKeys} from './consent';
+import {accountGenerationKey, analyticsConsentMaxAge, clearJourneyTracking, journeyConsentWithdrawalKey, journeyTrackingKeys} from './consent';
 import {readTripIntentContext, sameTripIntentSelection, type JourneyStage, type TripIntentContext} from './contracts';
 
 type JourneyFlow = {
@@ -11,10 +11,25 @@ type JourneyFlow = {
   createdAt: string;
   expiresAt: number;
   plannerOpened?: true;
-  creationRequestId?: string;
+  generation?: string;
 };
 
 const [flowKey, tripsKey, returnsKey] = journeyTrackingKeys;
+
+const generation = () => localStorage.getItem(accountGenerationKey) ?? undefined;
+
+// Fence synchronous navigation hooks as well as locked mutations. A tab may
+// invalidate the account between any two localStorage operations.
+function persist(key: string, value: {generation?: string; expiresAt: number}) {
+  const current = () => hasJourneyConsent() && generation() === value.generation &&
+    value.expiresAt === Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
+  if (!current()) return false;
+  const encoded = JSON.stringify(value);
+  localStorage.setItem(key, encoded);
+  if (current()) return true;
+  if (localStorage.getItem(key) === encoded) localStorage.removeItem(key);
+  return false;
+}
 
 export function hasJourneyConsent(): boolean {
   try {
@@ -24,15 +39,15 @@ export function hasJourneyConsent(): boolean {
   return false;
 }
 
-function postStage(flow: JourneyFlow, stage: JourneyStage, subject?: {subjectId:string} | {guideId:string}) {
+function postStage(flow: JourneyFlow, stage: JourneyStage | 'shelf_observed', subject?: {subjectId:string;outcome?:'empty'|'ready'} | {guideId:string}) {
   void fetch('/api/journey-flow', {
     method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     referrerPolicy: 'no-referrer', keepalive: true, headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({flowId: flow.id, stage, context: flow.context, source: flow.source, ...subject}),
+    body: JSON.stringify({flowId: flow.id, stage, context: flow.context, source: stage === 'plan_started' ? flow.source : 'unknown', ...subject}),
   }).catch(() => {});
 }
 
-export async function startJourneyFlow(context: TripIntentContext, source: Source) {
+export async function startJourneyFlow(context: TripIntentContext, referral: Source | (() => Source)) {
   try {
     // Let public navigation proceed if a consent change already owns the lock.
     await navigator.locks.request(journeyConsentWithdrawalKey, {ifAvailable: true}, lock => {
@@ -40,8 +55,9 @@ export async function startJourneyFlow(context: TripIntentContext, source: Sourc
       const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
       const now = Date.now();
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) return;
-      const flow = {id: crypto.randomUUID(), context, source, createdAt: new Date(now).toISOString(), expiresAt};
-      localStorage.setItem(flowKey, JSON.stringify(flow));
+      const source = typeof referral === 'function' ? referral() : referral;
+      const flow = {id: crypto.randomUUID(), context, source, generation:generation(), createdAt: new Date(now).toISOString(), expiresAt};
+      if (!persist(flowKey, flow)) return;
       postStage(flow, 'plan_started');
     });
   } catch { /* Measurement is optional. */ }
@@ -55,7 +71,7 @@ function readActiveFlow(): JourneyFlow | null {
 }
 
 function validFlow(flow?: Partial<JourneyFlow> | null): JourneyFlow | null {
-  if (!flow) return null;
+  if (!flow || flow.generation !== generation()) return null;
   const now = Date.now();
   const expiresAt = flow.expiresAt;
   const createdAt = typeof flow.createdAt === 'string' ? Date.parse(flow.createdAt) : NaN;
@@ -68,7 +84,7 @@ function validFlow(flow?: Partial<JourneyFlow> | null): JourneyFlow | null {
   const context = readTripIntentContext(flow.context);
   if (!context || typeof flow.id !== 'string' || !uuid.test(flow.id) || !flow.source || !sources.includes(flow.source)) return null;
   return {id: flow.id, context, source: flow.source, createdAt: new Date(createdAt).toISOString(), expiresAt,
-    ...(typeof flow.creationRequestId === 'string' && uuid.test(flow.creationRequestId) ? {creationRequestId:flow.creationRequestId} : {}),
+    generation:flow.generation,
     ...(flow.plannerOpened === true ? {plannerOpened: true} : {})};
 }
 
@@ -95,7 +111,7 @@ export function recordPlannerOpened(context: TripIntentContext) {
   return withSelectedFlow(context, flow => {
     if (flow.plannerOpened) return;
     const opened: JourneyFlow = {...flow, plannerOpened: true, context: {...context, locale: flow.context.locale}};
-    localStorage.setItem(flowKey, JSON.stringify(opened));
+    if (!persist(flowKey, opened)) return;
     postStage(opened, 'planner_opened');
   });
 }
@@ -111,8 +127,10 @@ type GuideRequestAttribution =
 // Keep previous trips independent of the most recent Plan click. All entries
 // expire with the original grant.
 type TripBindings = {
+  generation?: string;
   expiresAt: number;
   trips: Record<string, JourneyFlow>;
+  observedShelves?: Record<string,true>;
   openedGuides: Record<string, true>;
   guideSelections: Record<string, {guideId: string; tripId: string}>;
   guideRequests: Record<string, GuideRequestAttribution>;
@@ -120,19 +138,18 @@ type TripBindings = {
 
 function bindings(): TripBindings {
   const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
+  const epoch = generation();
   const saved: TripBindings | null = JSON.parse(localStorage.getItem(tripsKey) ?? 'null');
-  if (saved?.expiresAt === expiresAt && saved.trips) return {
-    expiresAt, trips: saved.trips, openedGuides: saved.openedGuides ?? {},
+  if (saved?.expiresAt === expiresAt && saved.generation === epoch && saved.trips) return {
+    generation:epoch, expiresAt, trips: saved.trips, observedShelves:saved.observedShelves, openedGuides: saved.openedGuides ?? {},
     guideSelections: saved.guideSelections ?? {}, guideRequests: saved.guideRequests ?? {},
   };
   if (saved) localStorage.removeItem(tripsKey);
-  return {expiresAt, trips:{}, openedGuides:{}, guideSelections:{}, guideRequests:{}};
+  return {generation:epoch, expiresAt, trips:{}, openedGuides:{}, guideSelections:{}, guideRequests:{}};
 }
 
 function saveBindings(value: TripBindings) {
-  if (hasJourneyConsent() && value.expiresAt === Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1])) {
-    localStorage.setItem(tripsKey, JSON.stringify(value));
-  }
+  return persist(tripsKey, value);
 }
 
 function selectedFlow(id: string, saved: TripBindings) {
@@ -141,38 +158,15 @@ function selectedFlow(id: string, saved: TripBindings) {
   return flow?.plannerOpened ? flow : null;
 }
 
-// A recovered command may only reuse the flow captured on its first attempt.
-export function creationJourney(requestId: string, retry: boolean): string | null {
-  try {
-    if (!hasJourneyConsent() || !uuid.test(requestId)) return null;
-    const flow = readActiveFlow();
-    if (!flow?.plannerOpened) return null;
-    if (retry || flow.creationRequestId) return flow.creationRequestId === requestId ? flow.id : null;
-    if (Object.values(bindings().trips).some(item => item.id === flow.id)) return null;
-    localStorage.setItem(flowKey, JSON.stringify({...flow, creationRequestId:requestId}));
-    return flow.id;
-  } catch { return null; }
-}
-
-export function releaseRejectedJourney(requestId: string): void {
-  try {
-    if (!hasJourneyConsent()) return;
-    const flow = readActiveFlow();
-    if (flow && flow.creationRequestId === requestId) {
-      delete flow.creationRequestId;
-      localStorage.setItem(flowKey, JSON.stringify(flow));
-    }
-  } catch { /* The corrected command can proceed without attribution. */ }
-}
-
-export function bindTripFlow(tripId: string, flowId: string): void {
+export function bindTripFlow(tripId: string, flowId: string) {
   try {
     if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(flowId)) return;
     const saved = bindings();
     const flow = selectedFlow(flowId, saved);
-    if (!flow || saved.trips[tripId]) return;
+    if (!flow) return false;
+    if (saved.trips[tripId]) return saved.trips[tripId].id === flow.id;
     saved.trips[tripId] = flow;
-    saveBindings(saved);
+    return saveBindings(saved);
   } catch { /* A failed binding cannot change the save receipt. */ }
 }
 
@@ -199,9 +193,22 @@ export function journeyFlowHeaders(flowId?: string): Record<string,string> {
 export function recordDeviceTripSaved(context: TripIntentContext, tripId: string) {
   return withSelectedFlow(context, flow => {
     if (!flow.plannerOpened || !uuid.test(tripId)) return;
-    bindTripFlow(tripId, flow.id);
+    if (!bindTripFlow(tripId, flow.id)) return;
     postStage(flow, 'device_trip_saved', {subjectId:tripId});
   });
+}
+
+// One definitive, successfully rendered outcome per saved trip, even on reload.
+// Partial/unavailable reads are not evidence of an empty destination.
+export function recordShelf(tripId: string, status: string) {
+  try {
+    if ((status !== 'empty' && status !== 'ready') || !uuid.test(tripId) || !hasJourneyConsent()) return;
+    const saved = bindings();
+    const flow = validFlow(saved.trips[tripId]);
+    if (!flow?.plannerOpened || saved.observedShelves?.[tripId]) return;
+    saved.observedShelves = {...saved.observedShelves,[tripId]:true};
+    if (saveBindings(saved)) postStage(flow, 'shelf_observed', {subjectId:tripId,outcome:status});
+  } catch { /* A shelf remains usable without measurement. */ }
 }
 
 // Only the approved shelf navigation receives a fragment. Its random reference
@@ -225,7 +232,7 @@ export function recordMatchedGuideOpened(tripId: string, guideId: string): strin
     const key = flow.id + ':' + guideId;
     const alreadyOpened = saved.openedGuides[key];
     saved.openedGuides[key] = true;
-    saveBindings(saved);
+    if (!saveBindings(saved)) return '';
     if (!alreadyOpened) postStage(flow, 'matched_guide_opened', {guideId});
     return guideJourneyPrefix + selectionId;
   } catch { return ''; }
@@ -298,12 +305,14 @@ export async function recordTripReturn(tripId: string, actorId: string, createdA
       // Only this locked path writes daily claims. A stale trip or guide write
       // from another tab can never overwrite them.
       const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
-      const claims: {expiresAt:number; days:Record<string,string>} | null = JSON.parse(localStorage.getItem(returnsKey) ?? 'null');
-      const days = claims?.expiresAt === expiresAt ? claims.days : {};
+      const epoch = generation();
+      const claims: {generation?:string; expiresAt:number; days:Record<string,string>} | null = JSON.parse(localStorage.getItem(returnsKey) ?? 'null');
+      const days = claims?.expiresAt === expiresAt && claims.generation === epoch ? claims.days : {};
       const day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
       if (days[tripId] === day) return;
       days[tripId] = day;
-      localStorage.setItem(returnsKey, JSON.stringify({expiresAt, days}));
+      const claim = {generation:epoch, expiresAt, days};
+      if (!persist(returnsKey, claim)) return;
       const headers = journeyFlowHeaders(readTripFlow(tripId) ?? undefined);
       void fetch('/api/return-visit', {
         method:'POST', mode:'same-origin', redirect:'error', credentials:'same-origin', referrerPolicy:'no-referrer',

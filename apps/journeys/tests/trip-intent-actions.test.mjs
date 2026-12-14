@@ -121,17 +121,17 @@ async function clickAction({
   return {event, calls, entries, flow: JSON.parse(entries.get(flowKey) ?? 'null'), expiry};
 }
 
-test('a consented click starts the flow with bounded referral attribution before navigating', async () => {
+test('v2 alone starts the flow without reading a referral source before navigating', async () => {
   const {event, calls, flow, expiry} = await clickAction({version: 'v2'});
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(calls.map(call => call[0]), ['post', 'navigate']);
   assert.equal(calls[0][1], '/api/journey-flow');
   assert.equal(calls[0][2].keepalive, true);
   const request = JSON.parse(calls[0][2].body);
-  assert.deepEqual(request, {flowId: flow.id, stage: 'plan_started', context, source: 'google'});
+  assert.deepEqual(request, {flowId: flow.id, stage: 'plan_started', context, source: 'unknown'});
   assert.match(flow.id, /^[a-f0-9-]{36}$/);
   assert.deepEqual(flow.context, context);
-  assert.equal(flow.source, 'google');
+  assert.equal(flow.source, 'unknown');
   assert.equal(flow.expiresAt, expiry);
   assert.ok(Number.isFinite(Date.parse(flow.createdAt)));
   assert.deepEqual(calls[1], ['navigate', href]);

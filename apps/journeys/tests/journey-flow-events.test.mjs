@@ -15,9 +15,9 @@ const bundle = await build({stdin:{contents:`
 const day=86400000;
 const header='X-Kinnso-Journey-Flow';
 
-async function browser({consented=true}={}){
+async function browser({consented=true,shared}={}){
   const clock={now:Date.parse('2026-12-12T15:59:59Z')};
-  const storage=new Map();
+  const storage=shared??new Map();
   const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
   const navigator={locks:{request:async (_, ...args)=>args.at(-1)({})}};
   const calls=[];
@@ -105,23 +105,12 @@ test('return waits 24 hours, claims once per Hong Kong day and omits flow for a 
 test('repository can only attach journey headers to exact same-origin write routes',async()=>{
   const {api,id,calls}=await browser();
   const headers=api.journeyFlowHeaders(id);
-  for (const url of ['/api/trips','//other.example/api/trips','https://other.example/api/trips','/api/other']) {
+  for (const url of ['/api/trips/import','//other.example/api/trips','https://other.example/api/trips','/api/other']) {
     await api.request(url,'POST',{requestId},undefined,actor,headers);
   }
   assert.deepEqual(calls.map(c=>c.headers[header]),[id,undefined,undefined,undefined]);
   assert.equal(calls[0].mode,'same-origin');
   assert.equal(calls[0].redirect,'error');
-});
-
-test('creation retries never pick up the next planner flow',async()=>{
-  const {api,id}=await browser();
-  assert.equal(api.creationJourney(requestId,false),id);
-  assert.equal(api.creationJourney(requestId,true),id);
-  await api.startJourneyFlow(context,'unknown');
-  await api.recordPlannerOpened(context);
-  assert.equal(api.creationJourney(requestId,true),null);
-  api.bindTripFlow(tripId,id);
-  assert.equal(api.readTripFlow(tripId),null);
 });
 
 test('corrupt mapping storage cannot block a product action or leak a token',async()=>{
@@ -171,19 +160,39 @@ test('overlapping account and device guide entries keep their own attribution, i
   assert.deepEqual(calls.filter(call=>call.body.stage==='matched_guide_opened').map(call=>call.body.flowId),[id,deviceFlow]);
 });
 
-test('receipt recovery sends the journey only to the authorized creation lookup',async()=>{
+test('generic creation and receipt recovery cannot inherit a planner header',async()=>{
   const {api,id,calls}=await browser();
   await api.request('/api/trips/creation?requestId='+requestId,'GET',undefined,undefined,actor,api.journeyFlowHeaders(id));
-  assert.equal(calls[0].headers[header],id);
-  assert.equal(calls[0].mode,'same-origin');
+  await api.request('/api/trips','POST',{requestId},undefined,actor,api.journeyFlowHeaders(id));
+  assert.deepEqual(calls.map(c=>c.headers[header]),[undefined,undefined]);
 });
 
-test('an explicit rejection releases the creation flow for a corrected command',async()=>{
-  const {api,id}=await browser();
-  assert.equal(api.creationJourney(requestId,false),id);
-  api.releaseRejectedJourney(requestId);
-  assert.equal(api.creationJourney(guideId,false),id);
-});
+for (const operation of ['bind','open','planner']) {
+  test('another tab invalidating the account during '+operation+' cannot resurrect tracking',async()=>{
+    const {api,localStorage,id,calls,openGuide,storage}=await browser();
+    if(operation==='open')api.bindTripFlow(tripId,id);
+    if(operation==='planner')await api.startJourneyFlow(context,'unknown');
+    calls.length=0;
+    const otherTab=await browser({consented:false,shared:storage});
+    const write=localStorage.setItem;
+    let interleaved=false;
+    localStorage.setItem=(key,value)=>{
+      localStorage.setItem=write;
+      otherTab.api.invalidateAccountViews(null);
+      interleaved=true;
+      write(key,value);
+    };
+    if(operation==='bind')api.bindTripFlow(tripId,id);
+    if(operation==='open')openGuide(tripId,guideId);
+    if(operation==='planner')await api.recordPlannerOpened(context);
+    assert.ok(interleaved);
+    assert.equal(api.readTripFlow(tripId),null);
+    assert.equal(api.flowIdForWithdrawal(),undefined);
+    assert.deepEqual(api.guideJourneyHeaders(guideId),{});
+    assert.deepEqual(calls,[]);
+    assert.ok(journeyTrackingKeys.every(key=>!storage.has(key)));
+  });
+}
 
 for (const surface of ['PublicGuideActions','GuideWorkspace']) {
   test(surface+' bookmarks an overlapping account, device, and direct guide entry independently',async()=>{
@@ -391,4 +400,31 @@ test('public bookmark retry after an unavailable cache check cannot gain attribu
   view.elements().find(node=>node.type==='button').props.onClick();
   await view.settle();
   assert.deepEqual(writes.map(args=>[args[2],args[4]?.[header]]),[[requestId,undefined],[requestId,undefined]]);
+});
+
+test('only the first conclusive shelf for a consented, bound trip is observed',async()=>{
+  const {api,id,calls,storage}=await browser();
+  api.bindTripFlow(tripId,id);
+  for (const status of ['partial','unavailable','empty','ready']) api.recordShelf?.(tripId,status);
+  api.recordShelf?.(guideId,'ready');
+  assert.deepEqual(calls.map(({body})=>[body.stage,body.subjectId,body.outcome]),[['shelf_observed',tripId,'empty']]);
+  storage.set(analyticsConsentDecisionKey,'denied');
+  api.recordShelf?.(tripId,'ready');
+  assert.equal(calls.length,1);
+});
+
+test('invalidation fences even the first Plan mutation in a fresh grant',async()=>{
+  const {api,localStorage,storage,clock,calls}=await browser({consented:false});
+  const other=await browser({consented:false,shared:storage});
+  storage.set(analyticsConsentDecisionKey,'accepted');
+  storage.set(analyticsConsentVersionKey,'v2:'+(clock.now+7*day));
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{
+    localStorage.setItem=write;
+    other.api.invalidateAccountViews(null);
+    write(key,value);
+  };
+  await api.startJourneyFlow(context,'unknown');
+  assert.equal(other.api.flowIdForWithdrawal(),undefined);
+  assert.deepEqual(calls,[]);
 });

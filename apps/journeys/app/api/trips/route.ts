@@ -1,4 +1,3 @@
-import {confirmedJourney,confirmedTripId} from '../../../lib/journey-flow/write';
 import {successEvent,timedRpc} from '../../../lib/telemetry/server';
 import { apiContext,backendFailure,boundedBody,failure,reply } from '../../../lib/api/server';
 import { object,uuid } from '../../../lib/api/validation';
@@ -36,6 +35,5 @@ export async function POST(request: Request) {
   try{await successEvent(ctx.actor,'trip_created',command.requestId)}catch{
     // Optional measurement cannot discard a known durable acknowledgement.
   }
-  const measurement=await confirmedJourney(request,'account_trip_saved',confirmedTripId(result.data));
-  return reply({ok:true,data:result.data,...measurement},201);
+  return reply({ok:true,data:result.data},201);
 }

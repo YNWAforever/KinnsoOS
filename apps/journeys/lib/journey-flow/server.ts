@@ -7,7 +7,8 @@ import {reviewedTripIntentSelection} from './studio-context';
 
 export type WriteJourneyStage = {
   flowId: string;
-  stage: JourneyStage;
+  stage: JourneyStage | 'shelf_observed';
+  outcome?: 'ready' | 'empty';
   context: TripIntentContext;
   source?: Source;
   subjectId?: string;
@@ -27,19 +28,31 @@ const guideStages: JourneyStage[] = ['matched_guide_opened','matched_guide_bookm
 const validId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 
 export function parseJourneyStage(value: unknown, browser: boolean): WriteJourneyStage {
-  const body = object(value, ['flowId','stage','context','source','subjectId','guideId']);
+  const body = object(value, ['flowId','stage','context','source','subjectId','guideId','outcome']);
   const {flowId, subjectId, guideId} = body;
   const context = readTripIntentContext(body.context);
-  const stage = JOURNEY_STAGES.find(item => item === body.stage);
+  const stage = body.stage === 'shelf_observed' ? body.stage : JOURNEY_STAGES.find(item => item === body.stage);
   const source = sources.find(item => item === body.source);
   if (!stage || !validId(flowId) || !context || !reviewedTripIntentSelection(context) ||
-      (browser && (!browserStages.includes(stage) || !source)) ||
+      (browser && ((stage !== 'shelf_observed' && !browserStages.includes(stage)) || !source)) ||
       (body.source !== undefined && !source)) throw Error('INVALID');
 
+  if (stage === 'shelf_observed') {
+    const {outcome} = body;
+    if ((outcome !== 'empty' && outcome !== 'ready') || guideId !== undefined ||
+        !validId(subjectId) || subjectId.toLowerCase() === flowId.toLowerCase()) throw Error('INVALID');
+    return {flowId,stage,context,source,subjectId,outcome};
+  }
+  if (body.outcome !== undefined) throw Error('INVALID');
   const event = {flowId, stage, context, source};
   if (stage === 'plan_started' || stage === 'planner_opened') {
     if (subjectId !== undefined || guideId !== undefined) throw Error('INVALID');
     return event;
+  }
+  if (stage === 'booking_interest') {
+    if (!validId(subjectId) || !validId(guideId) ||
+        new Set([flowId,subjectId,guideId].map(id=>id.toLowerCase())).size !== 3) throw Error('INVALID');
+    return {...event,guideId,subjectId};
   }
   if (guideStages.includes(stage)) {
     if (!validId(guideId) || guideId.toLowerCase() === flowId.toLowerCase() ||

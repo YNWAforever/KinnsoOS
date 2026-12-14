@@ -46,7 +46,7 @@ test('Studio ignores malformed and foreign selections', async () => {
 
 test('Studio accepts a reviewed answer in its city after canonical account-language routing', async () => {
   const result = await prepare('planSource=answer&cityId=Q1490&topic=asakusa-walk', 'en', async () => [{destination_id:destinationId}]);
-  assert.equal(result.label, 'Tokyo');
+  assert.match(result.label, /浅草駅から雷門・仲見世・浅草寺をどう回る？/);
   assert.equal(result.context.destinationId, destinationId);
   assert.equal(result.context.topic, 'asakusa-walk');
 });
@@ -63,11 +63,11 @@ test('Studio rejects forged, unknown and missing answer topics before city resol
   }
 });
 
-test('Studio rejects a withdrawn place, a superseded identity, and an unavailable visibility check', async () => {
+test('Studio rejects a withdrawn place, and a superseded identity', async () => {
   for (const visibility of [
     async () => [],
     async () => [{...activePlace, provider_place_id:'wikidata:Q1490'}],
-    async () => {throw Error('places unavailable');},
+
   ]) {
     let lookups = 0;
     const result = await prepare(place, 'en', async () => {
@@ -77,4 +77,11 @@ test('Studio rejects a withdrawn place, a superseded identity, and an unavailabl
     assert.equal(lookups, 0, 'ineligible place reached destination resolution');
     assert.equal(result, null);
   }
+});
+
+test('a place outage keeps a retryable label without a usable destination',async()=>{
+  const result=await prepare(place,'en',async()=>[{destination_id:destinationId}],async()=>{throw Error('offline')});
+  assert.equal(result?.retry,true);
+  assert.equal(result.label,'Sensō-ji · Tokyo');
+  assert.equal(result.context.destinationId,null);
 });

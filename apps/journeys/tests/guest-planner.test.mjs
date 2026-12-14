@@ -54,12 +54,13 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
 }
 
 const manualCopy=()=>({id:'manual-details',ownerId:'guest-manual',origin:'manual',purpose:'personal',title:'Original trip',timezone:'UTC',startDate:'2026-11-07',pendingPhotos:[],days:[{offset:0,title:'First day',stops:[{title:'Harbour',travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]});
-test('a confirmed device draft supplies only its saved destination and device identity to guide matching',()=>{
+test('a confirmed device draft supplies its city for server revalidation without sending the itinerary',()=>{
  const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
   destinationId:'22222222-2222-4222-8222-222222222222'};
+ copy.tripIntent={cityId:'Q1490',planSource:'city',locale:'zh-HK',destinationId:copy.destinationId};
  const shelf=p=>p.elements().find(node=>node.type===TripIntentGuides)?.props;
  assert.deepEqual({...shelf(planner(null,copy,()=>{},'zh-HK',undefined,true))},{
-  tripId:copy.id,destinationId:copy.destinationId,locale:'zh-HK',deviceOnly:true,
+  tripId:copy.id,cityId:'Q1490',destinationId:copy.destinationId,locale:'zh-HK',deviceOnly:true,
  });
  assert.equal(shelf(planner(null,copy,()=>{})),undefined);
  assert.equal(shelf(planner(null,manualCopy(),()=>{},'en',undefined,true)),undefined);

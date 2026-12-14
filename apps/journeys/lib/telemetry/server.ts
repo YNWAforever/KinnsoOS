@@ -7,11 +7,11 @@ import {recordEvent,recordPerformance} from './repository';
 import {uuid,type EventName} from './events';
 import {analyticsConsentCookie,readAggregateConsent} from '../journey-flow/consent';
 type Actor={id:string;roles:string[]};
-export function telemetryService(env=process.env){
+export function telemetryService(env=process.env, deadline?:AbortSignal){
  const target=backendTarget(env),key=env.KINNSO_SUPABASE_SECRET_KEY;
  if(!target||!key||capabilities(env).telemetry.mode!=='connected')return null;
  if(!key.startsWith('sb_secret_'))try{if(JSON.parse(Buffer.from(key.split('.')[1]??'','base64url').toString()).role!=='service_role')return null;}catch{return null;}
- return createClient(target.origin,key,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(3000)})}});
+ return createClient(target.origin,key,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(url,options)=>fetch(url,{...options,signal:deadline ?? AbortSignal.timeout(3000)})}});
 }
 export async function telemetryContext(actor:Actor|null){
  const accepted=readAggregateConsent((await cookies()).get(analyticsConsentCookie)?.value)&&(await headers()).get('x-kinnso-analytics-consent')==='accepted';

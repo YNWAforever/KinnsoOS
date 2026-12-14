@@ -9,7 +9,7 @@ import {flowIdForWithdrawal} from '../../lib/journey-flow/client';
 import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion, journeyConsentWithdrawalKey} from '../../lib/journey-flow/consent';
 
 type Withdrawal = 'withdrawing' | 'withdrawal-failed';
-type Decision = 'unavailable' | 'unknown' | 'accepted' | 'denied' | Withdrawal;
+type Decision = 'legacy' | 'unavailable' | 'unknown' | 'accepted' | 'denied' | Withdrawal;
 const requestTimeout = 5000;
 
 let withdrawal: {status: Withdrawal; markerStored: boolean} | null = null;
@@ -49,6 +49,10 @@ function clearLocalConsent() {
 async function choose(accepted: boolean) {
   if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal() !== false))) return;
 
+  let existingGrant = false;
+  try {
+    existingGrant = !accepted && (!!readPendingWithdrawal() || readConsent(localStorage).consent === 'accepted');
+  } catch { /* Withdrawal can still proceed through the lock. */ }
   const flowId = accepted ? undefined : flowIdForWithdrawal();
   if (!accepted) {
     withdrawal = {status: 'withdrawing', markerStored: storePendingWithdrawal()};
@@ -58,7 +62,7 @@ async function choose(accepted: boolean) {
 
   try {
     // Keep every v2 write under the same exclusive lock across tabs and remounts.
-    await navigator.locks?.request(journeyConsentWithdrawalKey, async () => {
+    const applyChoice = async () => {
       if (accepted) {
         if (withdrawal || readPendingWithdrawal() !== false || readJourneyConsent(localStorage)) return;
       } else {
@@ -85,7 +89,18 @@ async function choose(accepted: boolean) {
         localStorage.setItem(analyticsConsentVersionKey, journeyConsentVersion + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
         localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
       }
-    });
+    };
+    if (navigator.locks) {
+      let entered = false;
+      try {
+        await navigator.locks.request(journeyConsentWithdrawalKey, () => {
+          entered = true;
+          return applyChoice();
+        });
+      } catch {
+        if (!entered && existingGrant) await applyChoice();
+      }
+    } else if (existingGrant) await applyChoice();
   } catch { /* An unavailable lock, storage or network leaves consent unconfirmed. */ }
   if (!accepted && withdrawal) withdrawal.status = 'withdrawal-failed';
   notify();
@@ -136,8 +151,10 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
             localStorage.removeItem(analyticsConsentVersionKey);
           }
         }
-        setDecision(navigator.locks ? pending ?? (accepted ? 'accepted' : stored === 'denied' ? 'denied' : 'unknown') :
-          accepted ? 'accepted' : 'unavailable');
+        const legacy = version === 'v1' && readConsent(localStorage,now).consent === 'accepted';
+        const current = accepted ? 'accepted' : legacy ? (navigator.locks ? 'legacy' : 'accepted') :
+          !navigator.locks ? 'unavailable' : stored === 'denied' ? 'denied' : 'unknown';
+        setDecision(pending ?? current);
       } catch { setDecision(pending ?? 'unknown'); }
     }
     const restore = () => sync();
@@ -157,12 +174,12 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
   const pending = decision === 'withdrawing' || decision === 'withdrawal-failed';
   return <aside className="k-card" aria-label={t('Measurement preference', '量測選擇')}>
     <p>{t(
-      'With your permission, we collect anonymous activity counts and performance measurements. We also use a pseudonymous identifier to count planning steps across public pages and your signed-in session for up to seven days. Private trip text and messages are excluded. You can withdraw permission at any time.',
-      '經你同意後，我們會匿名統計活動次數及量測效能，並使用假名識別碼統計你在公開頁面及登入後的行程規劃步驟，最長七天。不包括私人行程文字及訊息。你可隨時撤回同意。',
+      'With your permission, we collect anonymous activity counts and performance measurements. We also use a pseudonymous identifier to count planning steps across public pages and your signed-in session for up to seven days. If you also allow referral counts, we include the search engine or AI service that referred you. Private trip text and messages are excluded. You can withdraw permission at any time.',
+      '經你同意後，我們會匿名統計活動次數及量測效能，並使用假名識別碼統計你在公開頁面及登入後的行程規劃步驟，最長七天。如你亦允許統計流量來源，我們會記錄引薦你的搜尋引擎或 AI 服務。不包括私人行程文字及訊息。你可隨時撤回同意。',
     )}</p>
     {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose(true)}>{t('Allow measurement', '允許量測')}</button>}
     {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose(false)}>
-      {decision === 'accepted' ? t('Withdraw permission', '撤回同意') : t('Decline measurement', '拒絕量測')}
+      {decision === 'accepted' || decision === 'legacy' ? t('Withdraw permission', '撤回同意') : t('Decline measurement', '拒絕量測')}
     </button>}
     {decision === 'withdrawing' && <p role="status">{t('Withdrawing measurement permission…', '正在撤回量測同意…')}</p>}
     {decision === 'withdrawal-failed' && <>

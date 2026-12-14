@@ -5,13 +5,15 @@ import {resolveDestinationIdForCity} from '../seo/public-destinations.ts';
 import type {PublicLanguage} from '../seo/public-language.ts';
 import {parseTripIntentContext, type TripIntentContext} from './contracts.ts';
 
-export type StudioTripIntent = {context: TripIntentContext; label: string};
+export type StudioTripIntent = {context: TripIntentContext; label: string; retry?: true};
 
 export function reviewedTripIntentSelection(context: TripIntentContext) {
   const {planSource, cityId, placeId, topic, locale} = context;
-  if (planSource === 'answer' && (!topic || !reviewedPlanningTopic(cityId, topic))) return null;
+  const answer = topic && reviewedPlanningTopic(cityId, topic);
+  if (planSource === 'answer' && !answer) return null;
   if (planSource === 'place' && !placeId) return null;
-  return worldPlanningSelection(cityId, placeId, locale);
+  const selection = worldPlanningSelection(cityId, placeId, locale);
+  return selection && answer ? {...selection, label:answer.question + ' · ' + selection.label} : selection;
 }
 
 export async function readStudioTripIntent(
@@ -27,7 +29,7 @@ export async function readStudioTripIntent(
       const activePlace = await readWorldPlace(reviewed.place.qid.toLowerCase(), locale, env, transport);
       if (!activePlace) return null;
     } catch {
-      return null;
+      return {context:{...selected,destinationId:null}, label:reviewed.label, retry:true};
     }
   }
 

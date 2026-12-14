@@ -2,7 +2,7 @@
 
 import {useEffect, useId, useState} from 'react';
 import {uuid} from '../../lib/api/validation';
-import {recordMatchedGuideOpened} from '../../lib/journey-flow/client';
+import {recordMatchedGuideOpened,recordShelf} from '../../lib/journey-flow/client';
 import type {PublicLanguage} from '../../lib/seo/public-language';
 import type {TripGuideShelf} from '../../lib/seo/trip-guide-matches';
 import {useDraftNavigation} from './UnsavedDraftGuard';
@@ -12,6 +12,7 @@ type Props = {
   tripId: string;
   locale: PublicLanguage;
   deviceOnly: boolean;
+  cityId?: string;
   destinationId?: string | null;
   actorId?: string;
 };
@@ -36,8 +37,9 @@ const unavailable: TripGuideShelf = {status: 'unavailable', items: []};
 function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null): TripGuideShelf {
   const data = payload?.data;
   if (payload?.ok !== true || !data) return unavailable;
-  if (data.status === 'empty') return {status: 'empty', items: []};
+  if (data.status === 'empty') return Array.isArray(data.items) && !data.items.length ? {status: 'empty', items: []} : unavailable;
   if ((data.status !== 'ready' && data.status !== 'partial') || !Array.isArray(data.items)) return unavailable;
+  if (!data.items.length) return unavailable;
   const candidates = data.items.slice(0, 3);
   const items = candidates.filter(item => item && uuid(item.id) && typeof item.title === 'string' &&
     typeof item.summary === 'string' && typeof item.creatorHandle === 'string' && item.creatorHandle.trim());
@@ -45,10 +47,10 @@ function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null): TripG
 }
 
 export function TripIntentGuides(props: Props) {
-  const {tripId, destinationId, deviceOnly, actorId} = props;
-  if (!uuid(tripId) || (deviceOnly && !uuid(destinationId))) return null;
+  const {tripId, cityId, destinationId, deviceOnly, actorId} = props;
+  if (!uuid(tripId) || (deviceOnly && (!uuid(destinationId) || !cityId || !/^Q[1-9]\d{0,10}$/.test(cityId)))) return null;
   const endpoint = deviceOnly
-    ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!)
+    ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!) + '&cityId=' + cityId
     : '/api/trips/' + encodeURIComponent(tripId) + '/matched-guides';
   return <GuideShelf key={endpoint + ':' + (actorId ?? '') + ':' + (destinationId ?? '')} {...props} endpoint={endpoint}/>;
 }
@@ -78,6 +80,9 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {en
   const shelf = result?.shelf;
   const status = shelf?.status ?? 'loading';
   const loading = result?.attempt !== attempt;
+  useEffect(() => {
+    if (!loading) recordShelf(tripId,status);
+  }, [loading,tripId,status]);
 
   return <section className={styles.shelf} aria-labelledby={heading}>
     <h2 id={heading}>{deviceOnly ? labels.device : labels.account}</h2>
@@ -95,6 +100,7 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {en
         return <li key={guide.id} className={styles.card}>
           <h3 id={titleId}>{guide.title}</h3>
           <p>{labels.by + ' @' + guide.creatorHandle}</p>
+          <p>{locale === 'zh-HK' ? '未記錄語言' : 'Language not recorded'}</p>
           {guide.summary && <p>{guide.summary}</p>}
           <a href={href} className={styles.link} aria-label={labels.open} aria-describedby={titleId}
             data-draft-navigation="link" onClick={event => {

@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect, type MouseEvent} from 'react';
-import {referralSource} from '../../lib/discovery-metrics/referral';
+import {planningSource} from '../../lib/discovery-metrics/referral';
 import {hasJourneyConsent, startJourneyFlow} from '../../lib/journey-flow/client';
 import {makeTripIntentHref, type TripIntentContext} from '../../lib/journey-flow/contracts';
 
@@ -30,7 +30,7 @@ export function TripIntentAction({context, label, className, measurementEnabled 
         event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 
     event.preventDefault();
-    await startJourneyFlow(context, referralSource(document.referrer) ?? 'unknown');
+    await startJourneyFlow(context, planningSource);
     window.location.assign(href);
   }
 

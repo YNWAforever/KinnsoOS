@@ -52,7 +52,7 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
     const publicContent = ({surface,locale,content}: JourneyFlowReport['byContent'][number]) => {
       const qid = content.toLowerCase();
       const label = content + ' · ' + locale;
-      if (surface === 'answer') return label;
+      if (surface === 'answer') return <a href={'/' + locale + '/readings#answer-' + content}>{label}</a>;
       const path = '/' + locale + '/places/' + (surface === 'city' ? 'cities/' : '') + qid;
       return <a href={path}>{label}</a>;
     };
@@ -62,8 +62,9 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
     content = <>
       {!weekly && !monthly && <p role="status">{unavailable}</p>}
       {(weekly || monthly) && <>
-        <p>{t('The ledger keeps observations for seven days. Counts reflect the data still available when this report is opened.',
-          '量測記錄保留七天。次數以開啟報告時仍保留的資料為準。')}</p>
+        <p>{t('Raw observations expire after seven days. The weekly cohort counts distinct flows per stage. The 28-day report counts recorded events, including separate requests.',
+          '原始記錄保留七天。每週群組按階段統計不同流程，28 天報告統計已記錄事件，包括每項獨立請求。')}</p>
+        {weekly && <p>{t('Recorded booking requests in this cohort','此群組已記錄的預訂請求')} {weekly.bookingRequests}</p>}
         {weekly && rates ?
           <Breakdown heading="h3" title={weeklyTitle} labels={[...labels,t('Conversion rate','轉換率')]} empty={empty}
             note={<p>{t('Each included flow started at least seven days before the report end.', '每個納入的流程均於報告結束前至少七天開始。')}
@@ -76,7 +77,7 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
             })}/>
           : <section className={styles.card}><h3>{weeklyTitle}</h3><p role="status">{unavailable}</p></section>}
         {monthly ? <>
-          <Breakdown heading="h3" title={monthlyTitle} labels={labels} empty={empty}
+          <Breakdown heading="h3" title={monthlyTitle} labels={[labels[0],t('Events','事件次數')]} empty={empty}
             note={<p>{t('Incomplete 28-day lookahead. Conversion rates are unavailable.', '28 天觀察期尚未完成，暫無轉換率。')}
               {' '}<time>{monthly.from}</time> → <time>{monthly.to}</time> UTC</p>}
             rows={monthly.stages.map(({stage,flows}) => [stages[stage],flows])}/>
@@ -86,6 +87,13 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
             rows={breakdownRows(monthly.bySurface,row => row.surface,row => surfaces[row.surface])}/>
           <Breakdown heading="h3" title={t('By locale','按語言地區')} labels={monthlyLabels} empty={empty}
             rows={breakdownRows(monthly.byLocale,row => row.locale,row => row.locale)}/>
+          <Breakdown heading="h3" title={t('By destination city','按目的地城市')} labels={monthlyLabels} empty={empty}
+            rows={breakdownRows(monthly.byCity,row=>row.cityId,row=>row.cityId)}/>
+          <Breakdown heading="h3" title={t('Guide shelves by city and locale','按城市及語言地區統計攻略列表')} empty={empty}
+            labels={[t('City','城市'),t('Locale','語言地區'),t('Observed shelves','已觀察列表'),t('Empty','空白'),t('Empty rate','空白比率')]}
+            rows={monthly.shelves.map(({cityId,locale,observations,empty})=>({
+              key:cityId+'|'+locale,cells:[cityId,locale,observations,empty,percent.format(empty/observations)],
+            }))}/>
           <Breakdown heading="h3" title={t('By city page','按城市頁')} labels={monthlyLabels} empty={empty}
             rows={breakdownRows(monthly.byContent.filter(row => row.surface === 'city'),contentKey,publicContent)}/>
           <Breakdown heading="h3" title={t('By place page or travel answer','按景點頁或旅遊解答')} labels={monthlyLabels} empty={empty}

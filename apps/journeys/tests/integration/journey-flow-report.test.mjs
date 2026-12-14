@@ -1,26 +1,13 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
-import {migrationUrl} from '../packaged-source.mjs';
+import {journeySchema} from './journey-flow-fixture.mjs';
 
 test('the Ops RPC counts mature distinct flows, observed events and public guide activity', async () => {
   const {identity} = verifyTestTarget();
-  const migration = name => readFileSync(migrationUrl(name, new URL('../', import.meta.url)), 'utf8');
-  const ledger = migration('20261214150000_kinnso_journey_flow.sql');
-  const reportMigration = migration('20261215100000_kinnso_journey_flow_report.sql');
-  const contentRankMigration = migration('20261215101000_kinnso_journey_flow_content_rank.sql');
   const sql = String.raw`begin;
-select to_regclass('kinnso_internal.journey_flow_events') is null as install_ledger \gset
-\if :install_ledger
-${ledger}
-\endif
-select to_regprocedure('public.get_kinnso_journey_flow_report(integer,date)') is null as install_report \gset
-\if :install_report
-${reportMigration}
-\endif
-${contentRankMigration}
+${journeySchema}
 set local timezone to 'Asia/Hong_Kong';
 
 do $checks$
@@ -59,6 +46,7 @@ begin
       (mature,'matched_guide_opened',repeat('2',64),guide_two,'2001-01-10 00:00Z','google','city','zh-HK','Q1490'),
       (mature,'matched_guide_bookmarked',repeat('1',64),guide_one,'2001-01-11 00:00Z','google','city','zh-HK','Q1490'),
       (mature,'booking_interest',repeat('1',64),guide_one,'2001-01-14 23:59Z','google','city','zh-HK','Q1490'),
+      (mature,'booking_interest',repeat('3',64),guide_one,'2001-01-14 23:59Z','google','city','zh-HK','Q1490'),
       (mature,'trip_returned',repeat('1',64),null,'2001-01-15 00:00Z','google','city','zh-HK','Q1490'),
       (recent,'plan_started',repeat('0',64),null,'2001-01-08 00:01Z','bing','answer','en','tokyo-food'),
       (recent,'device_trip_saved',repeat('0',64),null,'2001-01-09 00:00Z','bing','answer','en','tokyo-food'),
@@ -66,6 +54,11 @@ begin
       (old,'plan_started',repeat('0',64),null,'2001-01-01 00:00Z','google','city','zh-HK','Q1490'),
       (old,'account_trip_saved',repeat('0',64),null,'2001-01-08 00:01Z','google','city','zh-HK','Q1490');
 
+  update kinnso_internal.journey_flow_events set city_id='Q1490' where flow_digest in (mature,recent,orphan,old);
+  insert into kinnso_internal.journey_flow_events
+    (flow_digest,stage,subject_digest,recorded_at,source,surface,locale,content,city_id,outcome)
+  values (recent,'shelf_observed',repeat('0',64),'2001-01-09 00:01Z','bing','answer','en','tokyo-food','Q1490','empty'),
+    (mature,'shelf_observed',repeat('0',64),'2001-01-10 00:01Z','google','city','zh-HK','Q1490','Q1490','ready');
   perform set_config('request.jwt.claims',jsonb_build_object('sub',traveler,'session_id',traveler,'role','authenticated')::text,true);
   set local role authenticated;
   begin
@@ -98,8 +91,26 @@ begin
   select lpad((4000+n)::text,64,'0'),'plan_started',repeat('0',64),
     '2002-01-09 00:00Z','google','city','en','Q'||n
   from generate_series(1,31) n;
-  delete from kinnso_internal.journey_flow_events where flow_digest=mature and stage='plan_started';
+  update kinnso_internal.journey_flow_events set city_id=content
+    where recorded_at='2002-01-09 00:00Z' and surface='city';
+  -- A real writer path, backdated only to simulate the passage of seven days.
+  perform public.record_kinnso_journey_flow(trip,'plan_started','google','city','en','Q1490');
+  perform public.record_kinnso_journey_flow(trip,'planner_opened',null,'city','en','Q1490');
+  perform public.record_kinnso_journey_flow(trip,'device_trip_saved',null,'city','en','Q1490',guide_one);
+  update kinnso_internal.journey_flow_events set recorded_at=timestamptz '2003-01-07 12:00Z' +
+    case stage when 'plan_started' then interval '0' when 'planner_opened' then interval '1 hour' else interval '6 days' end
+    where flow_digest=kinnso_internal.request_digest(trip::text);
+  perform public.prune_kinnso_journey_flow();
+  if exists(select from kinnso_internal.journey_flow_events where recorded_at<=statement_timestamp()-interval '168 hours')
+    then raise exception 'expired raw data survived'; end if;
+  perform public.prune_kinnso_journey_flow();
+  if exists(select from kinnso_internal.journey_daily_counts c where to_jsonb(c)::text ~
+    ('[a-f0-9]{64}|digest|actor_id|subject_id|flow_id|'||trip::text||'|'||operator::text))
+    then raise exception 'identifying aggregate'; end if;
   set local role authenticated;
+  if not public.get_kinnso_journey_flow_report(7,'2003-01-15')->'stages' @>
+    '[{"stage":"plan_started","flows":1},{"stage":"planner_opened","flows":1},{"stage":"device_trip_saved","flows":1}]'
+    then raise exception 'lost or duplicated completed cohort after pruning'; end if;
   raise notice 'funnel:%',jsonb_build_array(weekly,events,
     public.get_kinnso_journey_flow_report(28,'2002-01-15'),
     public.get_kinnso_journey_flow_report(7,'2001-01-15'),
@@ -124,6 +135,9 @@ rollback;`;
   assert.ok(parseJourneyFlowReport(weekly));
   assert.ok(parseJourneyFlowReport(events));
   assert.equal(weekly.cohortComplete, true);
+  assert.deepEqual(events.byCity.find(r=>r.stage==='account_trip_saved'),{cityId:'Q1490',stage:'account_trip_saved',flows:3});
+  assert.deepEqual(events.shelves,[{cityId:'Q1490',locale:'en',observations:1,empty:1},
+    {cityId:'Q1490',locale:'zh-HK',observations:1,empty:0}]);
   assert.equal(events.cohortComplete, false);
   const counts = report => Object.fromEntries(report.stages.map(({stage,flows}) => [stage,flows]));
   assert.deepEqual(counts(weekly), {
@@ -135,7 +149,7 @@ rollback;`;
   assert.equal(counts(events).device_trip_saved, 1);
   assert.ok(Object.values(journeyFlowRates(events)).every(rate => rate === null));
   assert.deepEqual(weekly.topGuides.map(({opens,bookmarks,bookingRequests}) => [opens,bookmarks,bookingRequests]),
-    [[1,1,1],[1,0,0]]);
+    [[1,1,2],[1,0,0]]);
   assert.notEqual(weekly.topGuides[0].guideId, weekly.topGuides[1].guideId);
   assert.deepEqual(weekly.byContent.find(row => row.stage === 'matched_guide_opened'),
     {surface:'city',locale:'zh-HK',content:'Q1490',stage:'matched_guide_opened',flows:1});
@@ -143,10 +157,14 @@ rollback;`;
   assert.ok(events.byContent.some(row => row.content === 'tokyo-food'));
   assert.equal(ranked.byContent.filter(row => row.surface === 'city').length, 30);
   assert.equal(ranked.byContent.filter(row => row.surface !== 'city').length, 30);
+  assert.equal(ranked.byCity.length,31,'city breakdown is independent of the top content ranking');
   assert.ok(parseJourneyFlowReport(ranked));
   assert.ok(parseJourneyFlowReport(prunedWeekly));
-  assert.ok(prunedWeekly.stages.every(row => row.flows === 0));
-  assert.ok(Object.values(journeyFlowRates(prunedWeekly)).every(rate => rate === null));
+  assert.deepEqual(prunedWeekly,weekly);
+  assert.deepEqual(prunedEvents,events);
+  assert.equal(weekly.bookingRequests,2);
+  assert.equal(counts(events).matched_guide_opened,2);
+  assert.equal(counts(events).booking_interest,2);
   assert.equal(counts(prunedEvents).account_trip_saved, 3);
   assert.doesNotMatch(JSON.stringify([weekly,events,ranked,prunedWeekly,prunedEvents]), /[a-f0-9]{64}|digest|actorId|tripId|flowId/i);
 });

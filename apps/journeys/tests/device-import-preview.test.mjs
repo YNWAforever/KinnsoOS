@@ -1,3 +1,4 @@
+import * as validation from '../lib/api/validation.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -13,6 +14,7 @@ function surface(rows,actorId=null){
  const editor=()=>null;
  const jsx=(type,props,key)=>({type,props:{...props,...(key===undefined?{}:{key})}}),module={exports:{}};
  runInContext(compiled.code,createContext({module,exports:module.exports,crypto,require:name=>{
+  if(name==='../../lib/api/validation')return validation;
   if(name==='react')return{useState:initial=>{const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value}]},useRef:initial=>{const i=cursor++;return refs[i]??(refs[i]={current:initial})},useLayoutEffect:(run,deps)=>{const i=cursor++,old=effects[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects[i]={run,deps,cleanup:old?.cleanup,pending:true}}};
   if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
   if(name==='next/link')return{__esModule:true,default:'a'};
@@ -90,4 +92,18 @@ test('a completed account import cannot report the previous actor receipt after 
  assert.equal(view.actors[0],'account-A','bind the import to the actor who confirmed the preview');
  view.actor('account-B');view.responses[0]({ok:true,data:{pendingPhotos:[]}});await pending;view.render();assert.equal(view.nodes().some(el=>el.props?.role==='status'&&/imported to your account/.test(el.props.children)),false,'late A receipt cannot appear in B');assert.equal(button('Confirm import to this account'),undefined,'new actor must make a new explicit selection');
  await button('Preview device-only drafts').props.onClick();view.render();button(row.title).props.onClick();view.render();const next=button('Confirm import to this account').props.onClick();assert.equal(view.actors[1],'account-B');assert.notEqual(view.bodies[0].requestId,view.bodies[1].requestId);view.responses[1]({ok:true,data:{pendingPhotos:[]}});await next;
+});
+
+test('only a confirmed receipt links to the owned trip and the link clears on switch',async()=>{
+ const row=draft(),view=surface([row],'account-A'),id='391e64b1-943d-491a-b411-a8456fd39ff3';
+ const button=name=>view.nodes().find(node=>node.type==='button'&&node.props.children===name);
+ const link=()=>view.nodes().find(node=>node.type==='a'&&node.props.children==='Open saved trip');
+ await button('Preview device-only drafts').props.onClick();view.render();
+ button(row.title).props.onClick();view.render();
+ const save=button('Confirm import to this account').props.onClick();view.render();
+ assert.equal(link(),undefined);
+ view.responses[0]({ok:true,data:{id,revision:1,pendingPhotos:[]}});await save;view.render();
+ assert.equal(link()?.props.href,'/en/trips/'+id);
+ view.actor('account-B');
+ assert.equal(link(),undefined);
 });

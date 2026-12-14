@@ -10,6 +10,7 @@ const response = {
     'matched_guide_opened','matched_guide_bookmarked','trip_returned','booking_interest']
     .map(stage => ({stage, flows: 1})),
   bySource: [], bySurface: [], byLocale: [], byContent: [],
+  bookingRequests:1, byCity:[], shelves:[],
   topGuides: [{guideId: 'a1111111-1111-4111-8111-111111111111', opens: 1, bookmarks: 1, bookingRequests: 1}],
 };
 

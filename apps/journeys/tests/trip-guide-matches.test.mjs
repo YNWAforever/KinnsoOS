@@ -39,6 +39,10 @@ function backend(rows, creators = [{ id: author }]) {
       if (rows instanceof Response) return rows;
       return Response.json(typeof rows === 'function' ? rows(url.searchParams) : rows);
     }
+    if (url.pathname === '/rest/v1/rpc/kinnso_guide') {
+      const {p_guide_id:key}=JSON.parse(options.body);
+      return Response.json({kind:'summary',id:key,title:'A weekend walk',summary:'',destinationId:null});
+    }
     assert.equal(url.pathname, '/rest/v1/creators');
     assert.equal(url.searchParams.get('status'), 'eq.active');
     assert.equal(url.searchParams.get('public_profile'), 'not.is.null');
@@ -189,4 +193,16 @@ test('matching has its own disabled-by-default flag', async () => {
     ...env, KINNSO_TRIP_GUIDE_MATCHING_ENABLED: undefined, KINNSO_TRIP_INTENT_LOOP_ENABLED: 'true',
   }, db.fetch), { status: 'unavailable', items: [] });
   assert.equal(db.calls.length, 0);
+});
+
+test('the same public reader rejects malformed itineraries while valid matches survive',async()=>{
+  const {readPublicGuide}=await import('../lib/seo/public-guide.ts');
+  const db=backend([guide(1),guide(2),guide(3,{creator_handle:null})]);
+  const transport=(url,options)=>url.pathname.endsWith('/kinnso_guide') && JSON.parse(options.body).p_guide_id===id(1)
+    ? Response.json({kind:'itinerary',id:id(1),title:'Broken',destinationId:destination,content:{}})
+    : db.fetch(url,options);
+  await assert.rejects(readPublicGuide(id(1),env,transport),/guide_schema/);
+  const shelf=await readTripGuideMatches(destination,null,env,transport);
+  assert.deepEqual(shelf.items.map(item=>item.id),[id(2)]);
+  assert.equal(shelf.status,'partial');
 });

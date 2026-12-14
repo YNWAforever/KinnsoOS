@@ -96,7 +96,7 @@ test('the browser posts only approved dimensions and client stages, with failure
     assert.equal(await response.text(), '');
   }
   assert.deepEqual(api.calls[0], ['record_kinnso_journey_flow', {
-    p_flow_id:flowId,p_stage:'plan_started',p_source:'google',p_surface:'place',p_locale:'ja',
+    p_flow_id:flowId,p_stage:'plan_started',p_source:'unknown',p_city_id:'Q1490',p_surface:'place',p_locale:'ja',
     p_content:'Q615183',p_subject_id:null,p_guide_id:null,
   }]);
   assert.equal(api.calls[2][1].p_subject_id, subjectId);
@@ -124,13 +124,13 @@ test('server writer checks consent and subjects independently of browser stage r
   assert.equal(await api.writeJourneyStage({...saved,subjectId:undefined}), false);
   assert.equal(await api.writeJourneyStage({...saved,subjectId:'private'}), false);
   assert.equal(await api.writeJourneyStage({...saved,guideId:subjectId}), false);
-  assert.equal(await api.writeJourneyStage({...saved,stage:'booking_interest',guideId:subjectId}), true);
-  assert.equal(api.calls.length, 2);
+  assert.equal(await api.writeJourneyStage({...saved,stage:'booking_interest',guideId:subjectId}), false);
+  assert.equal(api.calls.length, 1);
   api.env.fail = 'record_kinnso_journey_flow';
   assert.equal(await api.writeJourneyStage(saved), false);
   api.env.KINNSO_JOURNEY_FLOW_ENABLED = 'false';
   assert.equal(await api.writeJourneyStage(saved), false);
-  assert.equal(api.calls.length, 3);
+  assert.equal(api.calls.length, 2);
 });
 
 test('denial attempts deletion even with recording disabled and survives unavailable storage', async () => {
@@ -155,4 +155,23 @@ test('authenticated retention tracks both prunes even with measurement disabled'
   api.env.fail = 'prune_kinnso_journey_flow';
   assert.equal((await run()).status, 503);
   assert.equal(api.calls.at(-1)[1].p_successful, false);
+});
+
+test('v2 never overrides missing or denied referral consent, GPC or DNT', async () => {
+  const api=await load(route);
+  const grant=cookie+'; __Host-kinnso-discovery=v1:accepted:'+((Math.floor(Date.now()/3600000)+1)*3600000);
+  for(const extra of [{},{cookie:cookie+'; __Host-kinnso-discovery=v1:denied'},
+    {cookie:grant,dnt:'1'},{cookie:grant,'sec-gpc':'1'},{cookie:grant}]) {
+    assert.equal((await api.post(event,extra)).status,204);
+  }
+  assert.deepEqual(api.calls.map(([,args])=>args.p_source),['unknown','unknown','unknown','unknown','google']);
+});
+
+test('shelf observations allow only an exact trip and a conclusive outcome',async()=>{
+  const api=await load(route);
+  const shelf={...event,stage:'shelf_observed',outcome:'empty',subjectId};
+  for (const patch of [{outcome:'partial'},{outcome:'unavailable'},{outcome:undefined},{subjectId:undefined},
+    {guideId:subjectId},{stage:'device_trip_saved'}])assert.equal((await api.post({...shelf,...patch})).status,400);
+  assert.equal((await api.post(shelf)).status,204);
+  assert.equal(api.calls[0][1].p_outcome,'empty');
 });

@@ -461,7 +461,7 @@ test('original travel answers appear in the matching eligible city and archive w
       const markup = await html(page, locale, {}, cityId);
       const section = markup.match(/<section[^>]*data-testid="planning-notes"[^>]*>[\s\S]*?<\/section>/)?.[0];
       assert.ok(section?.includes(question), cityId);
-      assert.equal((section.match(/<article>/g) ?? []).length, 1);
+      assert.equal((section.match(/<article id="answer-[a-z0-9_-]+">/g) ?? []).length, 1);
       assert.deepEqual(
         [...section.matchAll(/<a href="([^"]+)" rel="external noreferrer">([^<]+)<\/a>/g)]
           .map(([, url, name]) => ({'@type': 'WebPage', name, url})),

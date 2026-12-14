@@ -4,7 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import {usePathname, useSearchParams} from 'next/navigation';
 import {analyticsConsentDecisionKey, readConsent} from '../../lib/telemetry/events';
 import {
-  allowsAction, clickAction, excludedQuery, expiresAt, publicEntry, referralSource, type preference,
+  registerReferralVisit, allowsAction, clickAction, excludedQuery, expiresAt, publicEntry, referralSource, type preference,
 } from '../../lib/discovery-metrics/referral';
 
 const copy = {
@@ -122,6 +122,8 @@ export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
       ended.current = true;
       setOffer(false);
     }
+    const unregister = registerReferralVisit(() =>
+      typeof decision === 'number' && decision > Date.now() ? eligible() || null : null);
     update();
     window.addEventListener('pagehide',leave);
     window.addEventListener('popstate',leave);
@@ -130,6 +132,7 @@ export function DiscoveryReferral({initial, blocked, generalEnabled}: Props) {
     document.addEventListener('visibilitychange',update);
     if (!blocked && !ended.current && typeof decision === 'number') document.addEventListener('click',click,true);
     return () => {
+      unregister();
       window.removeEventListener('pagehide',leave);
       window.removeEventListener('popstate',leave);
       window.removeEventListener('storage',update);

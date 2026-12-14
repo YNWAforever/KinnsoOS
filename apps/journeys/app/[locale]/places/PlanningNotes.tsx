@@ -51,7 +51,7 @@ export async function renderPlanningNotes({items, locale, cityPlan}: {
   return <section aria-labelledby="planning-heading" data-testid="planning-notes">
     <div className={styles.summary}><h2 id="planning-heading">{text.heading}</h2></div>
     <div className={styles.notes}>
-      {items.map(note => <article key={note.slug}>
+      {items.map(note => <article key={note.slug} id={'answer-'+note.slug}>
         <h3>{note.question}</h3>
         <p>{note.answer}</p>
         {note.reading && <a className={styles.link} href={note.reading.href}>{note.reading.title}</a>}

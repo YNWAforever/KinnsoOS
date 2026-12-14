@@ -443,3 +443,41 @@ test('the telemetry consent route sets a seven-day v2 decision and expires track
     }
   }
 });
+
+test('a legacy grant can be withdrawn without Web Locks but cannot be upgraded',async t=>{
+  const entries=browserGrant(Date.now()+60000);
+  entries.set(analyticsConsentVersionKey,'v1:'+(Date.now()+60000));
+  const posts=[];
+  const view=consentBrowser(entries,accepted=>{posts.push(accepted);return new Response()},{}).mount();
+  t.after(view.unmount);
+  assert.equal(view.button('Allow measurement'),undefined);
+  view.click('Withdraw permission');
+  await nextTurn();
+  assert.deepEqual(posts,[false]);
+  assert.equal(entries.get(analyticsConsentDecisionKey),'denied');
+});
+
+test('legacy withdrawal still reaches the server if the lock API rejects access',async t=>{
+  const entries=browserGrant(Date.now()+60000);
+  entries.set(analyticsConsentVersionKey,'v1:'+(Date.now()+60000));
+  const posts=[];
+  const view=consentBrowser(entries,accepted=>{posts.push(accepted);return new Response()},
+    {locks:{request:async()=>{throw Error('disabled')}}}).mount();
+  t.after(view.unmount);
+  view.click('Withdraw permission');
+  await nextTurn();
+  assert.deepEqual(posts,[false]);
+});
+
+test('an aggregate-only grant can be upgraded explicitly when locking works',async t=>{
+  const entries=browserGrant(Date.now()+60000);
+  entries.set(analyticsConsentVersionKey,'v1:'+(Date.now()+60000));
+  const posts=[];
+  const view=consentBrowser(entries,accepted=>{posts.push(accepted);return new Response()}).mount();
+  t.after(view.unmount);
+  assert.ok(view.button('Withdraw permission'));
+  view.click('Allow measurement');
+  await nextTurn();
+  assert.deepEqual(posts,[true]);
+  assert.equal(readJourneyConsent({getItem:key=>entries.get(key)??null}),true);
+});

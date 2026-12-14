@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {transform} from 'esbuild';
 import {createContext,runInContext} from 'node:vm';
+import * as telemetry from '../lib/telemetry/events.ts';
 import * as consent from '../lib/journey-flow/consent.ts';
 import {webcrypto} from 'node:crypto';
 
@@ -16,7 +17,11 @@ async function storage(){
  }};
  const indexedDB={open(){const r={result:db};queueMicrotask(()=>{r.onupgradeneeded?.();r.onsuccess?.();});return r;}};
  const source=await transform(await readFile(new URL('../lib/trips/local-drafts.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs'}),module={exports:{}};
- runInContext(source.code,createContext({module,exports:module.exports,require:name=>{assert.equal(name,'../journey-flow/consent.ts');return consent},indexedDB,crypto:webcrypto,TextEncoder,window:{dispatchEvent(){}},CustomEvent:class{},structuredClone}));return module.exports;
+ runInContext(source.code,createContext({module,exports:module.exports,require:name=>{
+  if(name==='../telemetry/events.ts')return telemetry;
+  assert.equal(name,'../journey-flow/consent.ts');
+  return consent;
+ },indexedDB,crypto:webcrypto,TextEncoder,window:{dispatchEvent(){}},CustomEvent:class{},structuredClone}));return module.exports;
 }
 const uuid='11111111-1111-4111-8111-111111111111';
 test('published legacy guide identifiers can read an empty creation journal without weakening request validation',async()=>{

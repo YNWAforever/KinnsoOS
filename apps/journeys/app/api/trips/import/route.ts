@@ -21,7 +21,7 @@ export async function POST(request:Request) {
   const result=await timedRpc(ctx.client,'import_local_trip',{p_request_id:body.requestId,p_source_id:body.sourceId,p_payload:payload},ctx.actor);
   if(result.error)return backendFailure(result.error);
   try{await successEvent(ctx.actor,'trip_imported',body.requestId)}catch{/* Import already succeeded. */}
-  const measurement=context ? await confirmedJourney(request,'account_trip_saved',confirmedTripId(result.data),context) : {};
+  const measurement=context ? await confirmedJourney(request,'account_trip_saved',confirmedTripId(result.data),{selection:context}) : {};
   return reply({ok:true,data:result.data,...measurement});
  }catch{return failure('INVALID',400)}
 }

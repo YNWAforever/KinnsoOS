@@ -73,7 +73,7 @@ export function allowsAction({surface,locale}: NonNullable<ReturnType<typeof pub
     case 'landing': return true;
     case 'open_article': return surface === 'readings' || surface === 'city' || surface === 'place';
     case 'start_guide': return surface === 'place';
-    case 'plan_studio': return surface === 'home' && (locale === 'en' || locale === 'zh-HK');
+    case 'plan_studio': return surface === 'readings' || surface === 'city' || surface === 'place' || surface === 'home' && (locale === 'en' || locale === 'zh-HK');
     case 'booking_entry': return surface === 'guide';
   }
 }
@@ -149,4 +149,21 @@ export function preference(headers: Headers, now = Date.now()) {
     result = expiry;
   }
   return result;
+}
+
+// The landing component owns the HttpOnly-backed decision. Recheck local
+// denials, privacy signals and visit eligibility at the instant of a Plan click.
+let currentVisit: (() => Source | null) | undefined;
+export function registerReferralVisit(read: () => Source | null) {
+  currentVisit = read;
+  return () => { if (currentVisit === read) currentVisit = undefined; };
+}
+
+export function planningSource(): Source {
+  try { return currentVisit?.() ?? 'unknown'; }
+  catch { return 'unknown'; }
+}
+
+export function allowsReferral(headers: Headers) {
+  return !excludedHeaders(headers) && typeof preference(headers) === 'number';
 }

@@ -65,8 +65,8 @@ test('only explicit public links qualify, even inside the booking panel', () => 
 
 test('only public actions available on the landing surface can reach the observer', () => {
   const allowed = {
-    home:['plan_studio'], places:[], city:['open_article'], place:['open_article','start_guide'],
-    readings:['open_article'], guide:['booking_entry'], explore:[], connect:[],
+    home:['plan_studio'], places:[], city:['open_article','plan_studio'], place:['open_article','start_guide','plan_studio'],
+    readings:['open_article','plan_studio'], guide:['booking_entry'], explore:[], connect:[],
   };
   for (const [surface,actions] of Object.entries(allowed)) {
     for (const event of ['landing','open_article','start_guide','plan_studio','booking_entry']) {
@@ -328,5 +328,21 @@ test('no transfer of attribution across navigation or storage, privacy and other
   assert.equal(visit({referrer:''}).render(),null);
   for (const lang of ['en','zh-HK','zh-cn','zh-tw','ja','ko','th']) {
     assert.equal(visit({path:'/'+lang+'/readings'}).render().props.lang,lang);
+  }
+});
+
+test('Plan attribution shares the landing decision and rechecks browser privacy before a send',()=>{
+  const storage=new Map();
+  const visitOptions={path:'/en/places/q243',initial:referral.expiresAt(),storage};
+  const {browser}=visit(visitOptions);
+  assert.equal(referral.planningSource(),'google');
+  browser.navigator.globalPrivacyControl=true;
+  assert.equal(referral.planningSource(),'unknown');
+  browser.navigator.globalPrivacyControl=false;
+  storage.set('kinnso.discovery.denial.v1','denied:'+referral.expiresAt());
+  assert.equal(referral.planningSource(),'unknown');
+  for(const initial of ['denied','unknown',Date.now()-1]){
+    visit({...visitOptions,initial,storage:new Map()});
+    assert.equal(referral.planningSource(),'unknown');
   }
 });

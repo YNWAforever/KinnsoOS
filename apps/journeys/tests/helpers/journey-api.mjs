@@ -31,7 +31,7 @@ export async function route(path, data) {
     },
     from:() => {
       const filters = {};
-      return {select(){return this}, eq(key,value){filters[key]=value;return this}, async maybeSingle(){
+      return {select(){return this},abortSignal(){return this}, eq(key,value){filters[key]=value;return this}, async maybeSingle(){
         return {data:filters.id===tripId && filters.owner_user_id===state.owner
           ? {id:tripId,created_at:state.createdAt ?? '2020-01-01T00:00:00.000Z'} : null};
       }};
@@ -44,6 +44,7 @@ export async function route(path, data) {
   const transport = async (url, options) => {
     calls.push(new URL(url).pathname.split('/').pop());
     events.push(JSON.parse(options.body));
+    if(state.stall){state.signal=options.signal;return new Promise(()=>{});}
     return state.down ? Response.json({}, {status:503}) : Response.json({accepted:true});
   };
   new Function('require','module','exports','process','fetch',bundle.outputFiles[0].text)(

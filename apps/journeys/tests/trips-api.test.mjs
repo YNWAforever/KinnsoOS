@@ -1,18 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {route,context,requestId,tripId,flowId,guideId} from './helpers/journey-api.mjs';
+import {route,context,requestId,tripId,guideId} from './helpers/journey-api.mjs';
 
 const create = {requestId,input:{title:'private',timezone:'UTC'}};
 const receipt = {id:tripId,revision:1};
 
-test('confirmed trip retries have one ledger identity and no private fields', async () => {
-  const api = await route('trips',receipt);
-  for (let i=0;i<2;i++) assert.equal((await api.post(create)).status,201);
-  assert.deepEqual(api.calls.slice(0,2),['create_trip_v2','record_kinnso_journey_flow']);
-  assert.deepEqual([...new Set(api.events.map(e=>JSON.stringify(e)))].map(s=>JSON.parse(s)),[{
-    p_flow_id:flowId,p_stage:'account_trip_saved',p_subject_id:tripId,p_guide_id:null,
-    p_surface:'city',p_content:'Q1490',p_locale:'en',p_source:null,
-  }]);
+test('generic trip creation ignores abandoned journey headers even on a replay',async()=>{
+  const api=await route('trips',receipt);
+  for(let i=0;i<2;i++) assert.equal((await api.post(create)).status,201);
+  assert.deepEqual(api.calls,['create_trip_v2','create_trip_v2']);
+  assert.deepEqual(api.events,[]);
 });
 
 test('account import measures its new account receipt, never the device ID', async () => {
@@ -50,10 +47,10 @@ test('missing or expired grant, disabled flag and malformed flow headers preserv
 });
 
 test('writer 503 reports measurementUnavailable without failing the trip', async () => {
-  const api = await route('trips',receipt);
+  const api = await route('trips/import',receipt);
   api.state.down=true;
-  const response=await api.post(create);
-  assert.equal(response.status,201);
+  const response=await api.post({requestId,sourceId:'local:guest:'+guideId,payload:{...create.input,tripIntent:context}});
+  assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{ok:true,data:receipt,measurementUnavailable:true});
 });
 
@@ -80,11 +77,11 @@ test('only an accepted return of an owned trip can link', async () => {
   assert.deepEqual(api.events.map(e=>[e.p_stage,e.p_subject_id]),[['trip_returned',tripId]]);
 });
 
-test('lost acknowledgement recovery only links a nonempty authoritative creation receipt',async()=>{
+test('ordinary receipt recovery ignores unrelated journey headers',async()=>{
   const api=await route('trips/creation',{tripId:null});
   const query='?requestId='+requestId;
   assert.equal((await api.post(null,{},query)).status,200);
   api.state.data={tripId};
   assert.equal((await api.post(null,{},query)).status,200);
-  assert.deepEqual(api.events.map(e=>[e.p_stage,e.p_subject_id]),[['account_trip_saved',tripId]]);
+  assert.deepEqual(api.events,[]);
 });

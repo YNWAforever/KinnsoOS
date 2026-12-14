@@ -1,5 +1,5 @@
 'use client';
-import {bindTripFlow,creationJourney,journeyFlowHeaders,recordTripReturn,releaseRejectedJourney} from '../../lib/journey-flow/client';
+import {recordTripReturn} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {Fragment,useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -209,9 +209,8 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
     creation.current=current;setCreationState(current);
    }
    let tripId=intent.tripId;
-   const journey=!intent.guideId && !current.fromGuide && !tripId ? creationJourney(intent.requestId,!!previous) : null;
    if(previous&&!tripId){
-    const receipt=await trips.creation(intent.requestId,actorId,...journey ? [journeyFlowHeaders(journey)] : []);
+    const receipt=await trips.creation(intent.requestId,actorId);
     if(generation!==epoch.current)return;
     if(!receipt.ok){setMessage(t('The original creation could not be checked. Its request is kept; retry this check.','未能核對原建立操作，原請求已保留，請重試核對。'));if(receipt.code==='AUTH_REQUIRED')invalidateAccountViews(null);return}
     tripId=receipt.data.tripId;
@@ -233,11 +232,10 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
       if(error instanceof Error&&error.message==='ORIGINAL_INPUT_MISMATCH'){setMessage(t('These fields do not match the original request. Nothing was submitted; check the original title, date and time zone.','欄位與原請求不符，尚未提交；請核對原本的名稱、日期及時區。'));return}throw error;
      }
     }
-    const result=await trips.create(current.input!,intent.requestId,actorId,...journey ? [journeyFlowHeaders(journey)] : []);
+    const result=await trips.create(current.input!,intent.requestId,actorId);
     if(generation!==epoch.current)return;
     if(!result.ok){
      if(!previous&&result.code==='INVALID'&&!result.retryable){
-      if(journey)releaseRejectedJourney(intent.requestId);
       await clearRejectedCreation(actorId,intent.guideId,intent.requestId,current.input!);
       if(generation!==epoch.current)return;
       creation.current=null;setCreationState(null);
@@ -247,7 +245,6 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
     }
     tripId=result.data.id;confirmedTitle=result.data.title;
    }
-   if(journey)bindTripFlow(tripId,journey);
    await recordCreatedTrip(actorId,intent.guideId,intent.requestId,tripId);
    if(generation!==epoch.current)return;
    const saved={...current,intent:{...intent,tripId},input:null};creation.current=saved;setCreationState(saved);

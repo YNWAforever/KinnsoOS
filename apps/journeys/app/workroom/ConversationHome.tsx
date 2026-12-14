@@ -28,8 +28,10 @@ function AccountConversationHome({discoveryEnabled=false,actorId=null,tripIntent
  // Use the URL only to tie the card to the current navigation. Labels and
  // destination links always come from the server-verified selection.
  const selected=tripIntent&&tripIntent!==cleared&&urlSelection&&sameTripIntentSelection(tripIntent.context,urlSelection)?tripIntent:null;
- const context=selected?.context;
- const starter=selected?t(`Help me plan a trip around ${selected.label}.`,`請幫我規劃以 ${selected.label} 為主的行程。`):'';
+ const context=selected?.retry?undefined:selected?.context;
+ const starter=selected?.context.planSource==='answer'
+  ? t(`Help me plan a trip.\n${selected.label}`,`請幫我規劃行程。\n${selected.label}`)
+  : selected?t(`Help me plan a trip around ${selected.label}.`,`請幫我規劃以 ${selected.label} 為主的行程。`):'';
  useEffect(()=>{
   function checkFlow(){
    if(context&&journeyFlowEnabled)void recordPlannerOpened(context);
@@ -64,7 +66,12 @@ function AccountConversationHome({discoveryEnabled=false,actorId=null,tripIntent
   <p className="cs-eyebrow">{t('Explore, plan and record your journey','探索、規劃及記錄旅程')}</p>
   <h1 id="conversation-heading">{t('Your next journey starts with a question.','下一段旅程，從一個問題開始。')}</h1>
   <p className="cs-intro">{t('A place to go, a story to tell, a little shop to share. Start here.','想去的地方、想寫的故事、想分享的小店，都可以從這裏開始。')}</p>
-  {selected&&<TripIntentContextCard context={selected.context} label={selected.label} onStart={startWithSelection} onClear={clearSelection}/>}
+  {selected?.retry?<section className="cs-card cs-trip-intent">
+   <h2>{selected.label}</h2>
+   <p role="status">{t('We couldn’t check this place.','暫時未能核實此地點。')}</p>
+   <button type="button" className="k-btn" onClick={()=>router.refresh()}>{t('Retry place check','重試核實地點')}</button>
+   <button type="button" className="k-btn" onClick={clearSelection}>{t('Change destination','更改目的地')}</button>
+  </section>:selected&&<TripIntentContextCard context={selected.context} label={selected.label} onStart={startWithSelection} onClear={clearSelection}/>}
   <form className="cs-question" onSubmit={event=>{event.preventDefault();if(!question.trim())return;const result=suggestTemplates(question);if(result.needsClarification)setChoices(result.ids);else start(result.ids[0]);}}>
    <label htmlFor="studio-question">{t('What would you like to work on?','想去哪裏、寫甚麼，或讓旅客找到你的店？')}</label>
    <textarea ref={textarea} id="studio-question" maxLength={8000} rows={3} value={question} onChange={event=>{setQuestion(event.target.value);setChoices([]);}} placeholder={t('Help me turn my own notes into a guide brief…','幫我把自己的散步筆記，整理成一份 guide brief…')}/>

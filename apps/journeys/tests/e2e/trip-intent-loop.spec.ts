@@ -47,7 +47,7 @@ test.beforeAll(async () => {
       createRoot(document.getElementById('root')).render(
         <AppContext.Provider value={app}><UnsavedDraftNavigationProvider>{type === 'g'
           ? <BookingRequestPanel guideId="${guideId}" locale={locale} matchingHandoff/>
-          : deviceOnly ? <TripIntentGuides tripId={selectedTrip} destinationId="${destinationId}" locale={locale} deviceOnly/>
+          : deviceOnly ? <TripIntentGuides tripId={selectedTrip} cityId="Q1490" destinationId="${destinationId}" locale={locale} deviceOnly/>
           : <TripWorkspace id="${tripId}" actorId="${actorId}"/>}</UnsavedDraftNavigationProvider></AppContext.Provider>);
     `},
     bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', outdir: 'trip-intent-fixture',
@@ -195,7 +195,7 @@ for (const [width, locale, deviceOnly] of [[320, 'en', true], [390, 'zh-HK', tru
 
     await expect(guideLink).toHaveAttribute('href', guidePath);
     expect(new Set(requests)).toEqual(new Set([deviceOnly
-      ? '/api/public-guides/matched?destinationId=' + destinationId : '/api/trips/' + tripId + '/matched-guides']));
+      ? '/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490' : '/api/trips/' + tripId + '/matched-guides']));
     await noOverflow();
     await focusGuide();
     await page.keyboard.press('Enter');
@@ -427,7 +427,7 @@ test.describe('whole-flow local release fixture', () => {
         return ok({accepted: true});
       }
       bookings.set(key, write);
-      if (!failMeasurement) record({stage: 'booking_interest', flowId: flow, guideId: String(body.guideId)});
+      if (!failMeasurement) record({stage: 'booking_interest', subjectId: releaseIds.booking, flowId: flow, guideId: String(body.guideId)});
       return disconnect.delete(path) ? route.abort() : route.fulfill({status: 201, json: {
         ok: true, data: {id: releaseIds.booking}, ...(failMeasurement ? {measurementUnavailable: true} : {}),
       }});
@@ -441,15 +441,16 @@ test.describe('whole-flow local release fixture', () => {
     const button = (name: string) => page.getByRole('button', {name, exact: true});
     await page.getByRole('link', {name: text('Plan with Studio', '用 Studio 規劃行程'), exact: true}).click();
     const handoff = locale === 'en'
-      ? {planSource: 'answer', cityId: 'Q35765', topic: 'osaka-castle-approaches'}
+      ? {planSource: 'answer', cityId: 'Q334', topic: 'gardens-by-the-bay-visit'}
       : {planSource: 'place', cityId: 'Q1490', placeId: 'Q615183'};
     await expect(page).toHaveURL(url => url.pathname === '/' + locale + '/workroom/plan');
     const handedOff = new URL(page.url()).searchParams;
     expect([...handedOff.entries()].sort()).toEqual(Object.entries({...handoff, destinationId: releaseIds.destination}).sort());
     const question = page.locator('#studio-question');
     await expect(question).toBeEmpty();
+    if (locale==='en') await expect(page.getByRole('heading',{name:/Which MRT exit should I use for Gardens by the Bay/})).toBeVisible();
     await button(text('Start with this question', '以這個地點開始')).click();
-    await expect(question).toHaveValue(locale === 'en' ? /Osaka Castle/ : /淺草寺/);
+    await expect(question).toHaveValue(locale === 'en' ? /Which MRT exit should I use for Gardens by the Bay/ : /淺草寺/);
     await button(text('Start a conversation', '開始聊聊')).click();
     await button(text('Review brief', '檢視 brief')).click();
     await button(text('Prepare a trip draft', '整理成行程草稿')).click();
@@ -460,6 +461,7 @@ test.describe('whole-flow local release fixture', () => {
     await page.getByRole('checkbox', {name: text('I want to save this itinerary and its notes on this device.',
       '我確認將此行程及筆記保存於這部裝置。'), exact: true}).check();
     await button(text('Save itinerary on this device', '保存行程至此裝置')).click();
+    await expect(page.getByRole('link',{name:text('Open matching guide','開啟相符攻略')})).toBeVisible();
     await expect(page.getByText(locale === 'en' ? /Device draft saved/ : /裝置草稿已保存/).first()).toBeVisible();
   }
 
@@ -474,7 +476,8 @@ test.describe('whole-flow local release fixture', () => {
     }
     await confirm.click();
     await expect(page.getByRole('status', {name: 'Local import status'})).toHaveText('Trip imported to your account.');
-    await page.goto(origin + releasePath);
+    await page.getByRole('link',{name:'Open saved trip',exact:true}).click();
+    await expect(page).toHaveURL(origin+releasePath);
     await expect(page.getByRole('heading', {name: 'Owned fixture itinerary', exact: true})).toBeVisible();
   }
 
@@ -533,7 +536,7 @@ test.describe('whole-flow local release fixture', () => {
       expect(returns()).toHaveLength(1);
 
       await expect.poll(() => state.stages.map(stage => stage.stage)).toEqual([
-        'plan_started', 'planner_opened', 'device_trip_saved', 'matched_guide_opened',
+        'plan_started', 'planner_opened', 'device_trip_saved', 'shelf_observed', 'shelf_observed', 'matched_guide_opened',
       ]);
       const flowId = state.stages[0].flowId;
       expect(flowId).toMatch(/^[a-f0-9-]{36}$/);
@@ -544,13 +547,13 @@ test.describe('whole-flow local release fixture', () => {
       expect(returns()[0].body).toEqual({tripId: releaseIds.trip});
       expect([...state.ledger.values()].map(stage => stage.stage).sort()).toEqual([
         'account_trip_saved', ...(retry ? [] : ['booking_interest']), 'device_trip_saved', 'matched_guide_bookmarked',
-        'matched_guide_opened', 'plan_started', 'planner_opened', 'trip_returned',
+        'matched_guide_opened', 'plan_started', 'planner_opened', 'shelf_observed', 'shelf_observed', 'trip_returned',
       ]);
       expect(state.imports.size).toBe(1);
       const [imported] = state.imports.values();
       expect(imported.body).toMatchObject({payload: {
         title: 'Owned fixture itinerary',
-        tripIntent: {planSource: 'answer', cityId: 'Q35765', topic: 'osaka-castle-approaches',
+        tripIntent: {planSource: 'answer', cityId: 'Q334', topic: 'gardens-by-the-bay-visit',
           destinationId: releaseIds.destination, locale: 'en'},
         days: [{stops: [{title: 'Fixture walking stop', travellerNote: 'PRIVATE_FIXTURE_NOTE'}]}],
       }});
@@ -597,14 +600,14 @@ test.describe('whole-flow local release fixture', () => {
       const link = page.getByRole('link', {name: '開啟相符攻略', exact: true});
       await expect(link).toHaveAttribute('href', '/zh-HK/g/' + releaseIds.guide);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-      expect(state.reads).toEqual(['/api/public-guides/matched?destinationId=' + releaseIds.destination]);
+      expect(state.reads).toEqual(['/api/public-guides/matched?destinationId=' + releaseIds.destination + '&cityId=Q1490']);
       expect(state.writes).toEqual([]);
       await link.press('Enter');
       await expect(page.getByRole('link', {name: '查看日期並申請此行程', exact: true})).toBeVisible();
       if (consent === 'accepted') {
         await expect(page).toHaveURL(url => /^#guide-match-/.test(url.hash));
         await expect.poll(() => state.stages.map(stage => stage.stage)).toEqual([
-          'plan_started', 'planner_opened', 'device_trip_saved', 'matched_guide_opened',
+          'plan_started', 'planner_opened', 'device_trip_saved', 'shelf_observed', 'matched_guide_opened',
         ]);
         expect(new Set(state.stages.map(stage => stage.flowId)).size).toBe(1);
       } else {
@@ -676,7 +679,7 @@ test.describe('whole-flow local release fixture', () => {
       {actor: releaseIds.otherAccount, flow: undefined, body: {guideId: releaseIds.guide}},
     ]);
     expect([...state.ledger.values()].map(stage => stage.stage).sort()).toEqual([
-      'booking_interest', 'device_trip_saved', 'matched_guide_opened', 'plan_started', 'planner_opened',
+      'booking_interest', 'device_trip_saved', 'matched_guide_opened', 'plan_started', 'planner_opened', 'shelf_observed',
     ]);
     expect(state.browserErrors).toEqual([]);
   });

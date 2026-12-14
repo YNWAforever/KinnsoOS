@@ -1167,6 +1167,7 @@
     "tests/integration/guide-contract.test.mjs",
     "tests/integration/guide-publication.test.mjs",
     "tests/integration/inbox-support.test.mjs",
+    "tests/integration/journey-flow-fixture.mjs",
     "tests/integration/journey-flow-report.test.mjs",
     "tests/integration/journey-flow.test.mjs",
     "tests/integration/local-fixtures.mjs",
@@ -1618,7 +1619,8 @@
     "tests/contracts/20261214151000_kinnso_trip_guide_match_fields.sql": "supabase/migrations/20261214151000_kinnso_trip_guide_match_fields.sql",
     "tests/contracts/20261214152000_kinnso_trip_guide_discovery_visibility.sql": "supabase/migrations/20261214152000_kinnso_trip_guide_discovery_visibility.sql",
     "tests/contracts/20261215100000_kinnso_journey_flow_report.sql": "supabase/migrations/20261215100000_kinnso_journey_flow_report.sql",
-    "tests/contracts/20261215101000_kinnso_journey_flow_content_rank.sql": "supabase/migrations/20261215101000_kinnso_journey_flow_content_rank.sql"
+    "tests/contracts/20261215101000_kinnso_journey_flow_content_rank.sql": "supabase/migrations/20261215101000_kinnso_journey_flow_content_rank.sql",
+    "tests/contracts/20261215120000_kinnso_journey_finalization.sql": "supabase/migrations/20261215120000_kinnso_journey_finalization.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",

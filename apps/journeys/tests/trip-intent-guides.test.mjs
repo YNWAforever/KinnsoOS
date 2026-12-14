@@ -27,7 +27,7 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
       const response = responses.shift();
       if (response instanceof Error) throw response;
       return Response.json({ok: true, data: response});
-    }}, {tripId, deviceOnly, destinationId: destination, locale});
+    }}, {tripId, deviceOnly, destinationId: destination, cityId:'Q1490', locale});
     return {view, calls};
   }
 
@@ -40,6 +40,7 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.deepEqual(links.map(link => link.props.href), guides.slice(0, 3).map(guide => '/' + locale + '/g/' + guide.id));
     for (const guide of guides.slice(0, 3)) assert.match(view.text(), new RegExp('@' + guide.creatorHandle));
     assert.doesNotMatch(view.text(), /creator-3/);
+    assert.match(view.text(),locale==='en'?/Language not recorded/:/未記錄語言/);
   });
 
   test(locale + ' preserves attribution when a match is missing a creator handle', async () => {
@@ -54,7 +55,7 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.ok(view.find('h2', device));
     assert.equal(view.find('h2', account), undefined);
     assert.ok(view.find('p', empty));
-    assert.deepEqual(calls, ['/api/public-guides/matched?destinationId=' + destinationId]);
+    assert.deepEqual(calls, ['/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490']);
     const unresolved = await mount([], true, null);
     assert.deepEqual(unresolved.calls, []);
     assert.equal(unresolved.view.find('h2', device), undefined);

@@ -6,17 +6,19 @@ import {previewLocalImport,type ImportPreview as Preview} from '../../lib/trips/
 import {request} from '../../lib/trips/repository';import type {TripSnapshot} from '../../lib/contracts/trips';
 import {readGuestTrips,restorableDeviceDrafts,type GuestTrip} from '../../lib/trips/guest-drafts';
 import {GuestPlanner} from './GuestPlanner';
+import {uuid} from '../../lib/api/validation';
 import {tripScheduleErrors} from '../../lib/trips/input-validation';
 export function ImportPreview({actorId}:{actorId:string|null}) {
  const {t,href}=useApp(),[guests,setGuests]=useState<GuestTrip[]>([]),[candidates,setCandidates]=useState<demo.Trip[]>([]),[owner,setOwner]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const intent=useRef<{key:string;requestId:string;sourceId:string;payload:Extract<Preview,{ok:true}>['payload']}|null>(null),writeLock=useRef(false);
+ const [confirmed,setConfirmed]=useState<string|null>(null);
  const [readFailed,setReadFailed]=useState(false);
  const [selectedDevice,setSelectedDevice]=useState<GuestTrip|null>(null),[editing,setEditing]=useState<GuestTrip|null>(null),[reading,setReading]=useState(false);
  const [editorActor,setEditorActor]=useState<string|null>(actorId),epoch=useRef(0),currentActor=useRef(actorId);
  useLayoutEffect(()=>{
   const invalidate=()=>{epoch.current++;currentActor.current=null;intent.current=null;};
   invalidate();currentActor.current=actorId;writeLock.current=false;readLock.current=false;
-  setReading(false);setReadFailed(false);setBusy(false);setGuests([]);setCandidates([]);setOwner('');setPreview(null);setSelectedDevice(null);setMessage('');
+  setConfirmed(null);setReading(false);setReadFailed(false);setBusy(false);setGuests([]);setCandidates([]);setOwner('');setPreview(null);setSelectedDevice(null);setMessage('');
   return invalidate;
  },[actorId]);
  const needsResume=editing!==null&&editorActor!==actorId;
@@ -45,18 +47,23 @@ export function ImportPreview({actorId}:{actorId:string|null}) {
  {preview?.ok&&<div><p>{t('Local identity','本機身份')}: {preview.localOwnerId} · {preview.payload.title}</p><p>{preview.payload.days.length} {t('days','日')} · {preview.payload.pendingPhotos.length} {t('photos pending separate upload','張照片待另行上載')}</p><p>{t('Source credits will be unverified. The signed-in server account becomes the owner.','來源標識將視為未驗證。擁有人由已登入 server 帳戶決定。')}</p>
  {actorId?<button className="k-btn primary" disabled={blocked||readFailed} onClick={async()=>{
   if(blocked||readFailed||writeLock.current||currentActor.current!==actorId)return;
-  const generation=epoch.current;writeLock.current=true;setBusy(true);
+  const generation=epoch.current;writeLock.current=true;setBusy(true);setConfirmed(null);
   if(!intent.current)intent.current={key:JSON.stringify(preview.payload),requestId:crypto.randomUUID(),sourceId:preview.sourceId,payload:preview.payload};
   const command=intent.current;
   const journey=selectedDevice && command.payload.tripIntent ? readTripFlow(selectedDevice.id) : null;
   const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId,journey ? journeyFlowHeaders(journey) : undefined);
   if(generation!==epoch.current)return;
-  if(result.ok && journey)bindTripFlow(result.data.id,journey);
+  if(result.ok && uuid(result.data.id) && Number.isSafeInteger(result.data.revision) && result.data.revision>0){
+   if(journey)bindTripFlow(result.data.id,journey);
+   setConfirmed(result.data.id);
+  }
   if(result.ok){setMessage(result.data.pendingPhotos.length?t('Trip imported; photos are still pending. Original files are kept.','行程已匯入；照片仍待處理，原檔保留。'):t('Trip imported to your account.','行程已匯入你的帳戶。'));intent.current=null;}
   else if(result.code==='INVALID'&&!result.retryable){intent.current=null;setMessage(t('Check this local trip, including its date and time zone. Import was rejected; original data is kept.','請檢查此本機行程，包括日期及時區。匯入未獲接納，原資料已保留。'));}
   else if(result.code==='CONFLICT'&&!result.retryable){intent.current=null;setMessage(t('This source changed. Keep the original and review before retrying.','來源內容已有變更，請保留原資料並核對後重試。'));}
   else setMessage(t('Import was not confirmed. Retry the same import; original data is kept.','未確認匯入完成，請重試同一匯入，原資料已保留。'));
   writeLock.current=false;setBusy(false);
  }}>{t('Confirm import to this account','確認匯入此帳戶')}</button>:<Link className="k-btn primary" href={href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{t('Sign in and return to preview','登入後返回預覽')}</Link>}</div>}
- {preview&&!preview.ok&&<p role="alert">{preview.reason==='date'||preview.reason==='timezone'?t(...tripScheduleErrors[preview.reason]):preview.reason==='too_large'?t('This draft exceeds the account import limit. Shorten the notes before importing; the original device copy is kept.','此草稿超出帳戶匯入上限。請先縮短筆記再匯入，原裝置副本已保留。'):t('This local trip needs editing before it can be imported safely. Original data is kept.','此本機行程須先修改，才可安全匯入，原資料已保留。')}</p>}</>}<p role="status" aria-label={t('Local import status','本機匯入狀態')}>{message}</p></section>
+ {preview&&!preview.ok&&<p role="alert">{preview.reason==='date'||preview.reason==='timezone'?t(...tripScheduleErrors[preview.reason]):preview.reason==='too_large'?t('This draft exceeds the account import limit. Shorten the notes before importing; the original device copy is kept.','此草稿超出帳戶匯入上限。請先縮短筆記再匯入，原裝置副本已保留。'):t('This local trip needs editing before it can be imported safely. Original data is kept.','此本機行程須先修改，才可安全匯入，原資料已保留。')}</p>}</>}<p role="status" aria-label={t('Local import status','本機匯入狀態')}>{message}</p>
+ {confirmed&&actorId&&<Link className="k-btn" href={href('trips/'+confirmed)}>{t('Open saved trip','開啟已儲存的行程')}</Link>}
+ </section>
 }

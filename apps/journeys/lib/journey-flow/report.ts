@@ -1,3 +1,4 @@
+import {maxWorldCities} from '../places/world-types.ts';
 import {sources, type Source} from '../discovery-metrics/contracts.ts';
 import {publicLanguages, type PublicLanguage} from '../seo/public-language.ts';
 import {uuid} from '../telemetry/events.ts';
@@ -15,6 +16,9 @@ export type JourneyFlowReport = {
   bySurface: (StageCount & {surface: TripIntentSurface})[];
   byLocale: (StageCount & {locale: PublicLanguage})[];
   byContent: (StageCount & {surface: TripIntentSurface; locale: PublicLanguage; content: string})[];
+  byCity: (StageCount & {cityId:string})[];
+  shelves: {cityId:string; locale:PublicLanguage; observations:number; empty:number}[];
+  bookingRequests: number;
   topGuides: GuideCount[];
 };
 
@@ -83,7 +87,7 @@ const answerSlug = /^[a-z][a-z0-9_-]{0,115}$/;
 const privateToken = /[0-9a-f]{64}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
 
 export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null {
-  if (!exactRecord(value,['from','to','cohortComplete','stages','bySource','bySurface','byLocale','byContent','topGuides'])) return null;
+  if (!exactRecord(value,['from','to','cohortComplete','stages','bySource','bySurface','byLocale','byContent','byCity','shelves','bookingRequests','topGuides'])) return null;
   const {from,to,cohortComplete} = value;
   if (!isJourneyReportDay(from) || !isJourneyReportDay(to) || typeof cohortComplete !== 'boolean' ||
       Date.parse(to) - Date.parse(from) !== (cohortComplete ? 14 : 28) * dayMs) return null;
@@ -101,6 +105,18 @@ export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null
         typeof content !== 'string' || !(surface === 'answer' ? answerSlug.test(content) && !privateToken.test(content) : qid.test(content))) return null;
     return {...stage,surface,locale,content};
   }, row => [row.surface,row.locale,row.content,row.stage].join('|'));
+  const byCity = uniqueRows(value.byCity, maxWorldCities * ranks, item => {
+    if (!exactRecord(item,[...stageKeys,'cityId']) || typeof item.cityId !== 'string' || !qid.test(item.cityId)) return null;
+    const stage = stageCount(item);
+    return stage?.flows ? {...stage,cityId:item.cityId} : null;
+  }, row => row.cityId + '|' + row.stage);
+  const shelves = uniqueRows(value.shelves, maxWorldCities * publicLanguages.length, item => {
+    if (!exactRecord(item,['cityId','locale','observations','empty'])) return null;
+    const {cityId,locale,observations,empty} = item;
+    if (typeof cityId !== 'string' || !qid.test(cityId) || !member(publicLanguages,locale) ||
+        !count(observations) || !observations || !count(empty) || empty > observations) return null;
+    return {cityId,locale,observations,empty};
+  }, row => row.cityId + '|' + row.locale);
   const topGuides = uniqueRows(value.topGuides, rankingLimit, item => {
     if (!exactRecord(item,['guideId','opens','bookmarks','bookingRequests'])) return null;
     const {guideId,opens,bookmarks,bookingRequests} = item;
@@ -110,6 +126,8 @@ export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null
   }, row => row.guideId);
 
   if (!stages || stages.length !== ranks || !bySource || !bySurface || !byLocale || !byContent || !topGuides) return null;
+  if (!byCity || new Set(byCity.map(row=>row.cityId)).size > maxWorldCities || !shelves || !count(value.bookingRequests)) return null;
+  const requests = value.bookingRequests;
   const cities = new Set<string>();
   const otherContent = new Set<string>();
   for (const {surface,locale,content} of byContent) {
@@ -119,13 +137,15 @@ export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null
   }
 
   const totals = new Map(stages.map(row => [row.stage,row.flows]));
-  if (![bySource,bySurface,byLocale,byContent].every(rows => withinStageTotals(totals,rows))) return null;
+  if (![bySource,bySurface,byLocale,byContent,byCity].every(rows => withinStageTotals(totals,rows))) return null;
+  const interested = totals.get('booking_interest') ?? 0;
+  if (requests < interested || (!interested && requests) || (!cohortComplete && requests !== interested) ||
+      topGuides.reduce((sum,row)=>sum+row.bookingRequests,0) > requests) return null;
   // One flow may interact with multiple guides. The stage total bounds each guide's counts.
-  if (topGuides.some(({opens,bookmarks,bookingRequests}) =>
+  if (topGuides.some(({opens,bookmarks}) =>
     opens > (totals.get('matched_guide_opened') ?? 0) ||
-    bookmarks > (totals.get('matched_guide_bookmarked') ?? 0) ||
-    bookingRequests > (totals.get('booking_interest') ?? 0))) return null;
-  return {from,to,cohortComplete,stages,bySource,bySurface,byLocale,byContent,topGuides};
+    bookmarks > (totals.get('matched_guide_bookmarked') ?? 0))) return null;
+  return {from,to,cohortComplete,stages,bySource,bySurface,byLocale,byContent,byCity,shelves,bookingRequests:requests,topGuides};
 }
 
 export const journeyRateBase = {

@@ -59,7 +59,7 @@ export async function POST(request: Request) {
     const guideId = uuid(receipt?.id) && uuid(receipt.guideId) && statuses.includes(receipt.status)
       && receipt.guideId.toLowerCase() === body.guideId.toLowerCase()
       ? receipt.guideId : undefined;
-    const measurement = await confirmedJourney(request, 'booking_interest', guideId);
+    const measurement = await confirmedJourney(request, 'booking_interest', guideId ? receipt.id : undefined, {bookingGuideId:guideId});
     return reply({ ok: true, data: receipt, ...measurement }, 201);
   } catch (error) {
     return mapError(error instanceof Error ? error.message : '');

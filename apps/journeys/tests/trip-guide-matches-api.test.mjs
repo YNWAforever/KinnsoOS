@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
 import { build } from 'esbuild';
+import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
 
 const origin = 'http://127.0.0.1:49999';
 const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -56,6 +57,11 @@ async function route(bundleRoute, options = {}) {
   const fetch = async (url, init) => {
     assert.equal(init.headers.Authorization, undefined);
     requests.push(new URL(url));
+    if (url.pathname.endsWith('/kinnso_guide')) return Response.json({kind:'summary',id:guide,title:'Public guide',summary:'',destinationId:destination});
+    if (url.pathname.endsWith('/kinnso_trip_destination_approvals')) {
+      assert.equal(url.searchParams.get('city_qid'),'eq.Q8646');
+      return Response.json(options.approvals ?? [{destination_id:destination}]);
+    }
     if (url.pathname === '/rest/v1/creators') return Response.json([{ id: owner }]);
     assert.equal(url.pathname, '/rest/v1/guides');
     if (options.unavailable) return new Response(null, { status: 503 });
@@ -126,9 +132,9 @@ test('a malformed or mismatched owner snapshot cannot select a destination', asy
   }
 });
 
-test('the public endpoint needs only the exact UUID and exposes only public card fields', async () => {
+test('the device endpoint confirms the public city mapping before reading cards', async () => {
   const h = await route(publicRoute, { anonymous: true });
-  const response = await h.get(publicPath + '?destinationId=' + destination);
+  const response = await h.get(publicPath + '?destinationId=' + destination + '&cityId=Q8646');
   assert.equal(response.status, 200);
   assert.match(response.headers.get('cache-control'), /no-store/);
   assert.deepEqual(await response.json(), {
@@ -139,14 +145,15 @@ test('the public endpoint needs only the exact UUID and exposes only public card
     }] },
   });
   assert.equal(h.sessions(), 0);
-  assert.equal(h.requests[0].searchParams.get('destination_id'), 'eq.' + destination);
-  assert.equal(h.requests[0].searchParams.has('trip_match_city'), false);
+  assert.equal(h.requests[0].searchParams.get('city_qid'),'eq.Q8646');
+  assert.equal(h.requests[1].searchParams.get('destination_id'), 'eq.' + destination);
+  assert.equal(h.requests[1].searchParams.has('trip_match_city'), false);
 });
 
 test('the public endpoint rejects ambiguous, missing and invalid inputs without reading guides', async () => {
   const h = await route(publicRoute);
   for (const query of [
-    '', '?destinationId=', '?destinationId=Q8646', '?destinationId=' + 'a'.repeat(1000),
+    '', '?destinationId=' + destination, '?destinationId=' + destination + '&cityId=Q0', '?destinationId=', '?destinationId=Q8646', '?destinationId=' + 'a'.repeat(1000),
     '?destinationId=' + destination + '&destinationId=' + destination,
     '?destinationId=' + destination + '&cityLabel=Hong+Kong',
   ]) {
@@ -157,12 +164,29 @@ test('the public endpoint rejects ambiguous, missing and invalid inputs without 
 });
 
 test('both endpoints expose unavailable shelves when the reader is disabled or unavailable', async () => {
-  for (const [buildRoute, path] of [[ownerRoute, ownerPath], [publicRoute, publicPath + '?destinationId=' + destination]]) {
+  for (const [buildRoute, path] of [[ownerRoute, ownerPath], [publicRoute, publicPath + '?destinationId=' + destination + '&cityId=Q8646']]) {
     for (const options of [{ disabled: true }, { unavailable: true }]) {
       const h = await route(buildRoute, options);
       const response = await h.get(path);
       assert.deepEqual((await response.json()).data, { status: 'unavailable', items: [] });
-      assert.equal(h.requests.length, options.disabled ? 0 : 1);
+      assert.equal(h.requests.length, options.disabled ? 0 : buildRoute===publicRoute ? 2 : 1);
     }
+  }
+});
+
+test('consistent forged and revoked device destinations never reach recommendation reads', async()=>{
+  for(const approvals of [[],[{destination_id:otherDestination}]]) {
+    const h=await route(publicRoute,{approvals});
+    const [restored]=restorableDeviceDrafts([{
+      id:trip,ownerId:'guest-test',purpose:'personal',origin:'manual',title:'My itinerary',timezone:'UTC',
+      startDate:null,days:[{offset:0,title:'First day',stops:[]}],pendingPhotos:[],
+      tripIntent:{planSource:'city',locale:'en',cityId:'Q8646',destinationId:destination},destinationId:destination,
+    }]);
+    assert.equal(restored.days[0].title,'First day');
+    const response=await h.get(publicPath+'?destinationId='+restored.destinationId+'&cityId='+restored.tripIntent.cityId);
+    assert.equal(response.status,200);
+    assert.deepEqual((await response.json()).data,{status:'unavailable',items:[]});
+    assert.equal(h.requests.length,1);
+    assert.ok(h.requests[0].pathname.endsWith('/kinnso_trip_destination_approvals'));
   }
 });

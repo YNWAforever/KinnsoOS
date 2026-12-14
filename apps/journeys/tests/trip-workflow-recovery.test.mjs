@@ -1,3 +1,4 @@
+import * as validation from '../lib/api/validation.ts';
 import * as tripContracts from '../lib/contracts/trips.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,6 +32,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   clearRejectedCreation:async(owner,guide,requestId,input)=>{const key=creationKey(owner,guide),row=creationRows.get(key);if(row?.intent.requestId!==requestId||row.intent.tripId||JSON.stringify(row.input)!==JSON.stringify(input))throw Error('PENDING_DRAFT');creationRows.delete(key);},
   synchronizeAccountCache:async()=>{},readLocalSnapshot:async()=>null,saveLocalSnapshot:async()=>{},readLocalDraft:async()=>null,saveLocalDraft:async(...args)=>localWrites.push(clone(args)),clearLocalDraft:async()=>{},...ports.drafts,subscribeAccountInvalidation(fn){invalidators.add(fn);return()=>invalidators.delete(fn);},invalidateAccountViews(owner){for(const fn of invalidators)fn(owner);}};
  runInContext((name==='ImportPreview'?compiledImport:compiled).code,createContext({module,exports:module.exports,Error,crypto,Intl,URLSearchParams,confirm:()=>true,navigator:{onLine:true},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},fetch:()=>{throw Error('Unexpected network');},require(path){
+  if(path==='../../lib/api/validation')return validation;
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
   if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p})};
   if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};

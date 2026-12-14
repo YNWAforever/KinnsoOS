@@ -5,6 +5,7 @@ import {
   isNonDemoGuide, projectPublicGuideCard, publicGuideCardFields, publicGuidePublicationFilters,
   publicGuideRecentFirst, readActiveCreatorIds, type PublicGuideCard,
 } from './public-guides.ts';
+import { readPublicGuide } from './public-guide.ts';
 import { readPublicRows } from './public-http.ts';
 
 export type TripGuideShelf =
@@ -65,6 +66,7 @@ export async function readTripGuideMatches(
         if (destination !== null && row.destination_id?.toLowerCase() !== destination) continue;
 
         const card = projectPublicGuideCard(row);
+        if (!card.creatorHandle) throw new Error('guide_schema');
         if (destination === null && normalizePlannerText(card.city) !== city) continue;
         if (!uuid(row.creator_id)) throw new Error('guide_schema');
         const timestamp = row.published_at as string;
@@ -82,12 +84,24 @@ export async function readTripGuideMatches(
       right.subMillisecond - left.subMillisecond || left.card.id.localeCompare(right.card.id));
     const seen = new Set<string>();
     const items: PublicGuideCard[] = [];
-    for (const { card, creatorId } of candidates) {
+    // Check the actual anonymous reader in small batches. Never return its
+    // itinerary payload or let a malformed version crowd out a valid card.
+    const eligible = candidates.filter(({card,creatorId}) => {
       const id = card.id.toLowerCase();
-      if (!active.has(creatorId) || seen.has(id)) continue;
+      if (!active.has(creatorId) || seen.has(id)) return false;
       seen.add(id);
-      items.push(card);
-      if (items.length === shelfLimit) break;
+      return true;
+    });
+    for (let i = 0; i < eligible.length && items.length < shelfLimit; i += shelfLimit) {
+      const batch = eligible.slice(i, i + shelfLimit);
+      const results = await Promise.allSettled(batch.map(({card}) => readPublicGuide(card.id,env,transport)));
+      for (const [index,result] of results.entries()) {
+        if (result.status === 'rejected') { malformed = true; continue; }
+        if (!result.value) continue;
+        if (result.value.kind === 'itinerary' && Date.parse(result.value.publishedAt) > now.getTime()) continue;
+        items.push(batch[index].card);
+        if (items.length === shelfLimit) break;
+      }
     }
 
     if (items.length) return { status: malformed ? 'partial' : 'ready', items };

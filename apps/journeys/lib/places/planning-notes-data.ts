@@ -127,8 +127,9 @@ export const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
 const reviewedTopics = new Map([
   ...taiwanNotes,
   ...Object.values(originalNotes).flat().filter(note => note.sources.length > 0),
-].map(note => [note.slug, note.city]));
+].map(note => [note.slug, note]));
 
-export function reviewedPlanningTopic(cityId: string, topic: string): boolean {
-  return reviewedTopics.get(topic) === cityId;
+export function reviewedPlanningTopic(cityId: string, topic: string) {
+  const note = reviewedTopics.get(topic);
+  return note?.city === cityId ? note : null;
 }

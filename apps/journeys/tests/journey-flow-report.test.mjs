@@ -14,6 +14,8 @@ export const weekly = {
   bySurface: [{surface: 'city', stage: 'plan_started', flows: 4}],
   byLocale: [{locale: 'zh-HK', stage: 'plan_started', flows: 4}],
   byContent: [{surface: 'city', locale: 'zh-HK', content: 'Q1490', stage: 'plan_started', flows: 4}],
+  bookingRequests:0, byCity:[{cityId:'Q1490',stage:'plan_started',flows:4}],
+  shelves:[{cityId:'Q1490',locale:'zh-HK',observations:5,empty:2}],
   topGuides: [{guideId, opens: 1, bookmarks: 0, bookingRequests: 0}],
 };
 export const events = {...weekly, from: '2026-11-17', cohortComplete: false};
@@ -126,11 +128,14 @@ test('both Ops languages show cohort rates, event counts, public links and measu
   new Function('module','exports','require',result.outputFiles.find(file => file.path.endsWith(".js")).text)(module,module.exports,createRequire(import.meta.url));
   const render = props => renderToStaticMarkup(createElement(module.exports.TripIntentReport,props));
   for (const locale of ['en','zh-HK']) {
-    const monthly = {...events, stages:events.stages.map(row => ({...row,flows:row.flows * 2}))};
+    const monthly = {...events, byContent:[...events.byContent,
+      {surface:'answer',locale:'ja',content:'asakusa-walk',stage:'plan_started',flows:1}], stages:events.stages.map(row => ({...row,flows:row.flows * 2}))};
     const html = render({locale, reports:{weekly,monthly}});
     assert.match(html, locale === 'en' ? /Consent coverage unknown/ : /同意追蹤的覆蓋率不明/);
     assert.match(html, locale === 'en' ? /Incomplete 28-day lookahead/ : /28 天觀察期尚未完成/);
     assert.match(html, /75%/);
+    assert.match(html, /40%/);
+    assert.ok(html.includes('href="/ja/readings#answer-asakusa-walk"'));
     assert.match(html, />0% <small/);
     assert.match(html, />8<\/td>/);
     assert.ok(html.includes('href="/zh-HK/places/cities/q1490"'));
@@ -148,4 +153,22 @@ test('both Ops languages show cohort rates, event counts, public links and measu
     assert.match(unavailable, locale === 'en' ? /Measurement unavailable/ : /暫無量測資料/);
     assert.doesNotMatch(unavailable, /<table/);
   }
+});
+
+test('interested flows and confirmed requests have independent bounds',async()=>{
+  const {parseJourneyFlowReport}=await report();
+  const value={...weekly,stages:weekly.stages.map(row=>row.stage==='booking_interest'?{...row,flows:1}:row),
+    bookingRequests:2,topGuides:[{...weekly.topGuides[0],bookingRequests:2}]};
+  assert.deepEqual(parseJourneyFlowReport(value),value);
+  for(const patch of [{bookingRequests:1},{bookingRequests:-1},{byCity:[{...value.byCity[0],flows:5}]},
+    {shelves:[{...value.shelves[0],empty:6}]},{shelves:[{...value.shelves[0],cityId:'private'}]},
+    {shelves:[{...value.shelves[0],tripId:guideId}]}])assert.equal(parseJourneyFlowReport({...value,...patch}),null);
+});
+
+test('destination coverage includes cities and locales beyond top content slots',async()=>{
+  const {parseJourneyFlowReport}=await report();
+  const byCity=Array.from({length:31},(_,i)=>({stage:'plan_started',cityId:'Q'+(i+1),flows:1}));
+  const shelves=byCity.flatMap(({cityId})=>['en','zh-HK','zh-tw','zh-cn','ja','ko','th'].map(locale=>
+    ({cityId,locale,observations:1,empty:0})));
+  assert.ok(parseJourneyFlowReport({...weekly,stages:weekly.stages.map(row=>row.stage==='plan_started'?{...row,flows:31}:row),byCity,shelves}));
 });

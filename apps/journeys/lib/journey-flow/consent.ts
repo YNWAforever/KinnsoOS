@@ -15,8 +15,24 @@ export function readAggregateConsent(value: string | null | undefined): boolean 
 }
 
 export function clearJourneyTracking(storage: Pick<Storage, 'removeItem'>): void {
-  for (const key of journeyTrackingKeys) {
+  for (const key of [...journeyTrackingKeys, accountGenerationKey]) {
     try { storage.removeItem(key); }
     catch { /* Attempt every removal even if storage fails. */ }
+  }
+}
+
+// A generation is local to the consent grant and never sent to a server.
+export const accountGenerationKey = 'kinnso.trip-intent.generation';
+export function invalidateJourneyAccount(storage: Storage, granted: boolean) {
+  if (!granted) return clearJourneyTracking(storage);
+  try {
+    // A local counter, independent of any identity. Rotate it even if another
+    // tab is just about to persist the very first Plan click for this grant.
+    const current = Number(storage.getItem(accountGenerationKey)) || 0;
+    storage.setItem(accountGenerationKey, String(current + 1));
+  } finally {
+    for (const key of journeyTrackingKeys) {
+      try { storage.removeItem(key); } catch { /* Continue invalidating the other bindings. */ }
+    }
   }
 }
