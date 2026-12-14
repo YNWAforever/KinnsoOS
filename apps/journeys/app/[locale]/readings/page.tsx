@@ -71,7 +71,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   const location = city && places?.find(place => place.cityId === city.toUpperCase());
   const cities = showCities ? cityLinks(places ?? [], locale, rows) : [];
   const clean = Object.keys(fields).length === 0;
-  const notes = clean ? planningNotes(locale, rows, new Set(cities.map(c => c.id))) : [];
+  const notes = clean && rows.length >= limit ? planningNotes(locale, rows, new Set(cities.map(c => c.id))) : [];
   const title = location ? copy.related(location.city) : copy.archive;
   // The target language may have fewer matches, so switch languages on the first page.
   return <PlacesFrame locale={locale} path={archivePath(q, city, 1)}>
@@ -95,7 +95,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
           <button type="submit" className={styles.primary}>{text.search}</button>
         </form>
       </header>
-      <PlanningNotes items={notes}/>
+      <PlanningNotes items={notes} locale={locale}/>
       <section aria-labelledby="reading-results">
         <div className={styles.summary}>
           <h2 id="reading-results">{!query ? text.invalid : unavailable ? copy.unavailable : items.length

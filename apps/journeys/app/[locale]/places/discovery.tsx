@@ -94,6 +94,9 @@ export function CollectionData({locale, title, description, items, city, notes, 
   const origin = CONSOLIDATED_ORIGIN + '/' + locale;
   const location = city && /^Q[1-9][0-9]*$/.test(city) ? items[0].place : undefined;
   const url = city ? origin + cityPath(city) : directoryPath ? origin + directoryPath : undefined;
+  const citations = notes?.flatMap(note => note.sources.map(source =>
+    ({'@type':'WebPage', name:source.label, url:source.url})));
+  const readingLinks = notes?.flatMap(note => note.reading ? [CONSOLIDATED_ORIGIN + note.reading.href] : []);
   const data = {
     '@context': 'https://schema.org', '@type': 'CollectionPage',
     name: title, description, inLanguage: contentLanguage(locale), url,
@@ -101,8 +104,8 @@ export function CollectionData({locale, title, description, items, city, notes, 
       '@type':'City', name:location.city, sameAs:'https://www.wikidata.org/wiki/' + city,
       containedInPlace:{'@type':'Country', name:location.country},
     } : undefined,
-    citation: notes?.length ? notes.map(note => ({'@type':'WebPage', name:note.label, url:note.source})) : undefined,
-    relatedLink: notes?.length ? notes.map(note => CONSOLIDATED_ORIGIN + note.href) : undefined,
+    citation: citations?.length ? citations : undefined,
+    relatedLink: readingLinks?.length ? readingLinks : undefined,
     mainEntity: {
       '@type': 'ItemList', numberOfItems: items.length,
       itemListElement: items.map(({name, url, place}, index) => {
