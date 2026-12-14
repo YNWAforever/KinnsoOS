@@ -192,7 +192,7 @@ Place detail gets a primary **Plan this trip** action. City pages get **Plan a t
 Run the Step 2 command, then:
 
 ```powershell
-npm test -- --test-name-pattern="planning answers|city pages|place names"
+node --experimental-strip-types --test --test-name-pattern="planning answers|city pages|place names" tests/world-ui.test.mjs
 ```
 
 Expected: both commands PASS.
@@ -334,7 +334,7 @@ The API route validates same-origin, v2 consent cookie, payload size and the fix
 Run the Step 2 command, then the owned-database integration command:
 
 ```powershell
-node --experimental-strip-types --test tests/integration/journey-flow.test.mjs
+npm run test:integration
 ```
 
 Expected: PASS with all fixture rows cleaned.
@@ -614,7 +614,7 @@ The UI renders:
 Run Step 2, then:
 
 ```powershell
-node --experimental-strip-types --test tests/integration/journey-flow-report.test.mjs
+npm run test:integration
 ```
 
 Expected: PASS.
@@ -661,7 +661,7 @@ Run:
 Set-Location apps/journeys
 npm test
 npm run typecheck
-npx eslint .
+npm run lint
 npm run build
 ```
 
