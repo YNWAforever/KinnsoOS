@@ -66,7 +66,7 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
     {
       city: 'Q334', slug: 'gardens-by-the-bay-visit',
       question: 'Which MRT exit should I use for Gardens by the Bay, and what can I see for free?',
-      answer: 'Take Exit B at Bayfront MRT and follow the underground linkway. Cross Dragonfly Bridge or Meadow Bridge into the gardens. For a free visit, plan a walk through Supertree Grove at ground level and the Heritage Gardens. Get admission tickets if you want to go inside Flower Dome or Cloud Forest.',
+      answer: 'Take Exit B at Bayfront MRT and follow the underground linkway. Cross Dragonfly Bridge or Meadow Bridge into the gardens. The Heritage Gardens and ground-level Supertree Grove are normally free. Check the official access notices before you go, since ticketed events can restrict entry to the Grove. Flower Dome and Cloud Forest require paid admission.',
       sources: [
         {label: 'Gardens by the Bay directions', url: 'https://www.gardensbythebay.com.sg/en/plan-your-visit/getting-here.html'},
         {label: 'Gardens by the Bay attractions', url: 'https://www.gardensbythebay.com.sg/en/things-to-do/attractions.html'},
