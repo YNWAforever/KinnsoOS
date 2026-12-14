@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {makeTripIntentHref} from '../lib/journey-flow/contracts.ts';
+import {contentMetadata, publicMappingUrl, publicUrl} from '../lib/seo/migration-policy.ts';
 import {
   approvedTarget, assess, capture, compareFields, documentEvidence, expectedRows,
   legalSections, productionOrigin, regionalCheck, sourceOrigin, verifyFamily,
@@ -179,4 +181,32 @@ test('a successful document response still fails for a home fallback or untransl
   assert.ok(failed(checked).includes('localized substantive public copy'));
   const missing=page('en','<h1>Content unavailable</h1>');
   assert.ok(failed(verifyFamily(rowFor('en','about'),missing,'mapped',good)).includes('visible page heading'));
+});
+
+test('contextual Studio links preserve legacy canonical URLs and never become legacy index targets', () => {
+  const aliases = {'zh-hk':'zh-HK', 'zh-tw':'zh-tw', 'zh-cn':'zh-cn', en:'en', ja:'ja', ko:'ko', th:'th'};
+  const article = 'articles/destinations/fixture-reading';
+  const canonical = 'https://www.kinnso.ai/en/' + article;
+  const languages = Object.fromEntries(Object.keys(aliases).map(locale => [
+    locale, 'https://www.kinnso.ai/' + locale + '/' + article,
+  ]));
+  const metadata = contentMetadata({
+    id:'fixture-reading', kind:'article', title:'Fixture reading', description:'A local acceptance fixture.',
+    canonicalUrl:canonical, locales:languages,
+  });
+  assert.deepEqual(metadata.alternates, {canonical, languages:{...languages, 'x-default':canonical}});
+  assert.deepEqual(metadata.robots, {index:false, follow:false});
+
+  for (const [locale, mapped] of Object.entries(aliases)) {
+    const context = {planSource:'place', cityId:'Q1490', placeId:'Q615183', destinationId:null, locale:mapped};
+    const path = makeTripIntentHref(mapped, context);
+    const planner = new URL(path, fixture);
+    assert.equal(planner.pathname, '/' + (mapped === 'zh-HK' ? 'zh-HK' : 'en') + '/workroom/plan');
+    assert.deepEqual(Object.fromEntries(planner.searchParams), {planSource:'place', cityId:'Q1490', placeId:'Q615183'});
+    assert.equal(new URL(rowFor(locale,'').original).pathname, '/' + locale);
+    assert.throws(() => publicMappingUrl('https://kinnso-os.vercel.app' + planner.pathname), /Invalid public content URL/);
+    assert.throws(() => publicMappingUrl('https://kinnso-os.vercel.app' + path), /Invalid public content URL/);
+    assert.equal(publicUrl(sourceOrigin + '/' + locale + '/' + article), sourceOrigin + '/' + locale + '/' + article);
+    assert.ok(rows.filter(row => row.locale === locale).every(row => !new URL(row.mapped).pathname.includes('/workroom')));
+  }
 });
