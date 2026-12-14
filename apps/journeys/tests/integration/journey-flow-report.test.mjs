@@ -10,6 +10,7 @@ test('the Ops RPC counts mature distinct flows, observed events and public guide
   const migration = name => readFileSync(migrationUrl(name, new URL('../', import.meta.url)), 'utf8');
   const ledger = migration('20261214150000_kinnso_journey_flow.sql');
   const reportMigration = migration('20261215100000_kinnso_journey_flow_report.sql');
+  const contentRankMigration = migration('20261215101000_kinnso_journey_flow_content_rank.sql');
   const sql = String.raw`begin;
 select to_regclass('kinnso_internal.journey_flow_events') is null as install_ledger \gset
 \if :install_ledger
@@ -19,6 +20,7 @@ select to_regprocedure('public.get_kinnso_journey_flow_report(integer,date)') is
 \if :install_report
 ${reportMigration}
 \endif
+${contentRankMigration}
 set local timezone to 'Asia/Hong_Kong';
 
 do $checks$
@@ -82,7 +84,26 @@ begin
   then raise exception 'start on a shared cohort boundary must appear in the earlier cohort'; end if;
   weekly := public.get_kinnso_journey_flow_report(7,'2001-01-15');
   events := public.get_kinnso_journey_flow_report(28,'2001-01-15');
-  raise notice 'funnel:%',jsonb_build_array(weekly,events)::text;
+  reset role;
+  -- A busy place/answer ranking must leave space for city pages, even when
+  -- every non-city entry has more flows than any city entry.
+  insert into kinnso_internal.journey_flow_events
+    (flow_digest,stage,subject_digest,recorded_at,source,surface,locale,content)
+  select lpad((100*n+visit)::text,64,'0'),'plan_started',repeat('0',64),
+    '2002-01-09 00:00Z','bing',case when n%2=0 then 'place' else 'answer' end,'en',
+    case when n%2=0 then 'Q'||n else 'answer-'||n end
+  from generate_series(1,31) n cross join generate_series(1,2) visit;
+  insert into kinnso_internal.journey_flow_events
+    (flow_digest,stage,subject_digest,recorded_at,source,surface,locale,content)
+  select lpad((4000+n)::text,64,'0'),'plan_started',repeat('0',64),
+    '2002-01-09 00:00Z','google','city','en','Q'||n
+  from generate_series(1,31) n;
+  delete from kinnso_internal.journey_flow_events where flow_digest=mature and stage='plan_started';
+  set local role authenticated;
+  raise notice 'funnel:%',jsonb_build_array(weekly,events,
+    public.get_kinnso_journey_flow_report(28,'2002-01-15'),
+    public.get_kinnso_journey_flow_report(7,'2001-01-15'),
+    public.get_kinnso_journey_flow_report(28,'2001-01-15'))::text;
 
   reset role;
   update public.kinnso_ops_members set status='paused' where user_id=operator;
@@ -98,7 +119,7 @@ rollback;`;
   const result = spawnSync('docker',['exec','-i',identity.dbId,'psql','-U','postgres','-Xq','-v','ON_ERROR_STOP=1'],
     {input:sql,encoding:'utf8',windowsHide:true});
   assert.equal(result.status, 0, result.stderr || result.error?.message);
-  const [weekly, events] = JSON.parse(result.stderr.match(/funnel:(\[.+\])/)[1]);
+  const [weekly,events,ranked,prunedWeekly,prunedEvents] = JSON.parse(result.stderr.match(/funnel:(\[.+\])/)[1]);
   const {parseJourneyFlowReport, journeyFlowRates} = await import('../../lib/journey-flow/report.ts');
   assert.ok(parseJourneyFlowReport(weekly));
   assert.ok(parseJourneyFlowReport(events));
@@ -120,5 +141,12 @@ rollback;`;
     {surface:'city',locale:'zh-HK',content:'Q1490',stage:'matched_guide_opened',flows:1});
   assert.ok(events.bySource.some(row => row.source === 'bing' && row.stage === 'device_trip_saved' && row.flows === 1));
   assert.ok(events.byContent.some(row => row.content === 'tokyo-food'));
-  assert.doesNotMatch(JSON.stringify([weekly,events]), /[a-f0-9]{64}|digest|actorId|tripId|flowId/i);
+  assert.equal(ranked.byContent.filter(row => row.surface === 'city').length, 30);
+  assert.equal(ranked.byContent.filter(row => row.surface !== 'city').length, 30);
+  assert.ok(parseJourneyFlowReport(ranked));
+  assert.ok(parseJourneyFlowReport(prunedWeekly));
+  assert.ok(prunedWeekly.stages.every(row => row.flows === 0));
+  assert.ok(Object.values(journeyFlowRates(prunedWeekly)).every(rate => rate === null));
+  assert.equal(counts(prunedEvents).account_trip_saved, 3);
+  assert.doesNotMatch(JSON.stringify([weekly,events,ranked,prunedWeekly,prunedEvents]), /[a-f0-9]{64}|digest|actorId|tripId|flowId/i);
 });

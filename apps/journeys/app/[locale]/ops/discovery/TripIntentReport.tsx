@@ -44,7 +44,9 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
   if (reports === 'loading') {
     content = <p role="status">{t('Loading trip-intent measurement…','正在載入行程意向量測…')}</p>;
   } else {
-    const {weekly,monthly} = reports;
+    const {monthly} = reports;
+    const weekly = reports.weekly?.stages.some(({stage,flows}) => stage === 'plan_started' && flows > 0)
+      ? reports.weekly : null;
     const rates = weekly && journeyFlowRates(weekly);
     const monthlyLabels = [t('Group','分組'),...JOURNEY_STAGES.map(stage => stages[stage])];
     const publicContent = ({surface,locale,content}: JourneyFlowReport['byContent'][number]) => {
@@ -64,11 +66,8 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
           '量測記錄保留七天。次數以開啟報告時仍保留的資料為準。')}</p>
         {weekly && rates ?
           <Breakdown heading="h3" title={weeklyTitle} labels={[...labels,t('Conversion rate','轉換率')]} empty={empty}
-            note={<>
-              <p>{t('Each included flow started at least seven days before the report end.', '每個納入的流程均於報告結束前至少七天開始。')}
-                {' '}{t('Report end (UTC)','報告結束日（UTC）')} <time>{weekly.to}</time></p>
-              {weekly.stages.every(row => row.flows === 0) && <p>{empty}</p>}
-            </>}
+            note={<p>{t('Each included flow started at least seven days before the report end.', '每個納入的流程均於報告結束前至少七天開始。')}
+              {' '}{t('Report end (UTC)','報告結束日（UTC）')} <time>{weekly.to}</time></p>}
             rows={weekly.stages.map(({stage,flows}) => {
               const rate = rates[stage];
               const base = journeyRateBase[stage];

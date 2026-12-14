@@ -68,6 +68,16 @@ function dimensionRows<K extends string,V extends string>(value: unknown, field:
   }, row => row.stage + '|' + row[field]);
 }
 
+function withinStageTotals(totals: ReadonlyMap<JourneyStage, number>, rows: readonly StageCount[]): boolean {
+  const remaining = new Map(totals);
+  for (const {stage,flows} of rows) {
+    const available = remaining.get(stage) ?? 0;
+    if (flows > available) return false;
+    remaining.set(stage,available - flows);
+  }
+  return true;
+}
+
 const qid = /^Q[1-9][0-9]{0,10}$/;
 const answerSlug = /^[a-z][a-z0-9_-]{0,115}$/;
 const privateToken = /[0-9a-f]{64}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
@@ -83,7 +93,7 @@ export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null
   const bySource = dimensionRows(value.bySource,'source',sources);
   const bySurface = dimensionRows(value.bySurface,'surface',TRIP_INTENT_SURFACES);
   const byLocale = dimensionRows(value.byLocale,'locale',publicLanguages);
-  const byContent = uniqueRows(value.byContent, rankingLimit * ranks, item => {
+  const byContent = uniqueRows(value.byContent, 2 * rankingLimit * ranks, item => {
     if (!exactRecord(item,[...stageKeys,'surface','locale','content'])) return null;
     const {surface,locale,content} = item;
     const stage = stageCount(item);
@@ -100,8 +110,21 @@ export function parseJourneyFlowReport(value: unknown): JourneyFlowReport | null
   }, row => row.guideId);
 
   if (!stages || stages.length !== ranks || !bySource || !bySurface || !byLocale || !byContent || !topGuides) return null;
+  const cities = new Set<string>();
+  const otherContent = new Set<string>();
+  for (const {surface,locale,content} of byContent) {
+    const group = surface === 'city' ? cities : otherContent;
+    group.add([surface,locale,content].join('|'));
+    if (group.size > rankingLimit) return null;
+  }
+
   const totals = new Map(stages.map(row => [row.stage,row.flows]));
-  if ([...bySource,...bySurface,...byLocale,...byContent].some(row => row.flows > totals.get(row.stage)!)) return null;
+  if (![bySource,bySurface,byLocale,byContent].every(rows => withinStageTotals(totals,rows))) return null;
+  // One flow may interact with multiple guides. The stage total bounds each guide's counts.
+  if (topGuides.some(({opens,bookmarks,bookingRequests}) =>
+    opens > (totals.get('matched_guide_opened') ?? 0) ||
+    bookmarks > (totals.get('matched_guide_bookmarked') ?? 0) ||
+    bookingRequests > (totals.get('booking_interest') ?? 0))) return null;
   return {from,to,cohortComplete,stages,bySource,bySurface,byLocale,byContent,topGuides};
 }
 

@@ -60,6 +60,46 @@ test('the aggregate boundary rejects malformed, duplicate, unsupported and priva
   ]) assert.equal(parseJourneyFlowReport(value), null, JSON.stringify(value));
 });
 
+test('single-valued dimension totals cannot exceed distinct flows at a stage', async () => {
+  const {parseJourneyFlowReport} = await report();
+  for (const [field,key,first,second] of [
+    ['bySource','source','google','bing'],
+    ['bySurface','surface','city','place'],
+    ['byLocale','locale','en','zh-HK'],
+    ['byContent','content','Q1490','Q90'],
+  ]) {
+    const dimensions = field === 'byContent' ? {surface:'city',locale:'en'} : {};
+    const rows = [first,second].map(label => ({...dimensions,[key]:label,stage:'plan_started',flows:3}));
+    assert.equal(parseJourneyFlowReport({...weekly,[field]:rows}), null, field);
+    rows[1].flows = 1;
+    assert.ok(parseJourneyFlowReport({...weekly,[field]:rows}), field);
+  }
+});
+
+test('each guide count is bounded by its stage while multiple guides may share one flow', async () => {
+  const {parseJourneyFlowReport} = await report();
+  const guide = weekly.topGuides[0];
+  for (const [field,flows] of [['opens',2],['bookmarks',1],['bookingRequests',1]]) {
+    assert.equal(parseJourneyFlowReport({...weekly,topGuides:[{...guide,[field]:flows}]}), null, field);
+  }
+  assert.ok(parseJourneyFlowReport({...weekly,topGuides:[
+    guide,{...guide,guideId:'b1111111-1111-4111-8111-111111111111'},
+  ]}));
+});
+
+test('city and other content each have a separate 30-entry ranking', async () => {
+  const {parseJourneyFlowReport} = await report();
+  const ranked = {...events, stages:events.stages.map(row => row.stage === 'plan_started' ? {...row,flows:62} : row)};
+  const rows = surface => Array.from({length:31}, (_,i) => ({
+    surface, locale:'en', content:'Q' + (i+1), stage:'plan_started', flows:1,
+  }));
+  const cities = rows('city');
+  const places = rows('place');
+  assert.ok(parseJourneyFlowReport({...ranked,byContent:[...cities.slice(0,30),...places.slice(0,30)]}));
+  assert.equal(parseJourneyFlowReport({...ranked,byContent:[...cities,...places.slice(0,30)]}), null);
+  assert.equal(parseJourneyFlowReport({...ranked,byContent:[...cities.slice(0,30),...places]}), null);
+});
+
 test('the report client validates the request and reads a private, matching report', async () => {
   const {getJourneyFlowReport} = await report();
   const request = async (path, options) => {
@@ -91,9 +131,19 @@ test('both Ops languages show cohort rates, event counts, public links and measu
     assert.match(html, locale === 'en' ? /Consent coverage unknown/ : /同意追蹤的覆蓋率不明/);
     assert.match(html, locale === 'en' ? /Incomplete 28-day lookahead/ : /28 天觀察期尚未完成/);
     assert.match(html, /75%/);
+    assert.match(html, />0% <small/);
     assert.match(html, />8<\/td>/);
     assert.ok(html.includes('href="/zh-HK/places/cities/q1490"'));
     assert.ok(html.includes('href="/' + locale + '/g/' + guideId + '"'));
+    const zeroWeekly = {...weekly, stages:weekly.stages.map(row => ({...row,flows:0})),
+      bySource:[], bySurface:[], byLocale:[], byContent:[], topGuides:[]};
+    const pruned = render({locale,reports:{weekly:zeroWeekly,monthly}});
+    const weeklyLabel = locale === 'en' ? 'Seven-day completed cohort' : '已完成觀察的七天群組';
+    assert.ok(pruned.includes('<h3>' + weeklyLabel + '</h3>'));
+    assert.ok(!pruned.includes('aria-label="' + weeklyLabel + '"'));
+    assert.match(pruned, locale === 'en' ? /Measurement unavailable/ : /暫無量測資料/);
+    assert.match(pruned, />8<\/td>/);
+    assert.doesNotMatch(render({locale,reports:{weekly:zeroWeekly,monthly:null}}), /<table/);
     const unavailable = render({locale,reports:{weekly:null,monthly:null}});
     assert.match(unavailable, locale === 'en' ? /Measurement unavailable/ : /暫無量測資料/);
     assert.doesNotMatch(unavailable, /<table/);
