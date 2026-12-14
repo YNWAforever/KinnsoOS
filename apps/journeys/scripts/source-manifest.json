@@ -623,6 +623,7 @@
     "lib/places/contracts.ts",
     "lib/places/world-data.json",
     "lib/places/world-types.ts",
+    "lib/places/planning-notes-data.ts",
     "lib/places/world.ts",
     "lib/public-actions/PublicAction.tsx",
     "lib/public-actions/PublicActionForm.tsx",
@@ -1409,6 +1410,7 @@
     "tests/studio-creator-tasks.test.mjs",
     "tests/studio-evidence.test.mjs",
     "tests/studio-fixture/entry.tsx",
+    "tests/studio-fixture/places.mjs",
     "tests/studio-fixture/server.mjs",
     "tests/studio-guest-question.test.mjs",
     "tests/studio-guide-editor.test.mjs",
@@ -1584,7 +1586,8 @@
     "tests/contracts/20261213170000_editorial_copies.sql": "supabase/migrations/20261213170000_editorial_copies.sql",
     "tests/contracts/20261214090000_newsroom_photos.sql": "supabase/migrations/20261214090000_newsroom_photos.sql",
     "tests/contracts/20261214091000_newsroom.sql": "supabase/migrations/20261214091000_newsroom.sql",
-    "tests/contracts/20261214092000_newsroom_ai.sql": "supabase/migrations/20261214092000_newsroom_ai.sql"
+    "tests/contracts/20261214092000_newsroom_ai.sql": "supabase/migrations/20261214092000_newsroom_ai.sql",
+    "tests/contracts/20261214144000_kinnso_trip_import_destination.sql": "supabase/migrations/20261214144000_kinnso_trip_import_destination.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",

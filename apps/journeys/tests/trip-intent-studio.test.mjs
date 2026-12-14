@@ -8,10 +8,16 @@ const place = 'planSource=place&cityId=Q1490&placeId=Q615183';
 const env = {KINNSO_ENVIRONMENT:'local', KINNSO_SUPABASE_URL:'http://127.0.0.1:3496',
   KINNSO_APPROVED_SUPABASE_ORIGIN:'http://127.0.0.1:3496', KINNSO_LEGACY_AUTH_ORIGIN:'http://127.0.0.1:3496',
   KINNSO_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture'};
-const prepare = (query, locale, lookup = async () => []) => {
+const activePlace = {id:'edade34e-75b1-5aba-a31b-da600c8789c4', provider_place_id:'wikidata:Q615183', status:'active'};
+const prepare = (query, locale, lookup = async () => [], visibility = async () => [activePlace]) => {
   return readStudioTripIntent(new URLSearchParams(query), locale, env, async url => {
     const request = new URL(url);
     assert.equal(request.pathname, '/rest/v1/places');
+    if (request.searchParams.has('id')) {
+      assert.equal(request.searchParams.get('id'), 'in.(' + activePlace.id + ')');
+      assert.equal(request.searchParams.get('status'), 'eq.active');
+      return Response.json(await visibility());
+    }
     assert.equal(request.searchParams.get('provider_place_id'), 'eq.wikidata:Q1490');
     assert.equal(request.searchParams.get('status'), 'eq.active');
     return Response.json(await lookup());
@@ -36,5 +42,40 @@ test('Studio ignores malformed and foreign selections', async () => {
     let lookedUp = false;
     assert.equal(await prepare(query, 'en', async () => {lookedUp = true; return [];}), null);
     assert.equal(lookedUp, false, 'invalid context reached the resolver');
+  }
+});
+
+test('Studio accepts a reviewed answer in its city after canonical account-language routing', async () => {
+  const result = await prepare('planSource=answer&cityId=Q1490&topic=asakusa-walk', 'en', async () => [{destination_id:destinationId}]);
+  assert.equal(result.label, 'Tokyo');
+  assert.equal(result.context.destinationId, destinationId);
+  assert.equal(result.context.topic, 'asakusa-walk');
+});
+
+test('Studio rejects forged, unknown and missing answer topics before city resolution', async () => {
+  for (const topic of ['&topic=osaka-castle-approaches', '&topic=unreviewed-trip', '']) {
+    let lookups = 0;
+    const result = await prepare('planSource=answer&cityId=Q1490' + topic, 'en', async () => {
+      lookups++;
+      return [{destination_id:destinationId}];
+    });
+    assert.equal(lookups, 0, 'ineligible answer reached destination resolution');
+    assert.equal(result, null);
+  }
+});
+
+test('Studio rejects a withdrawn place, a superseded identity, and an unavailable visibility check', async () => {
+  for (const visibility of [
+    async () => [],
+    async () => [{...activePlace, provider_place_id:'wikidata:Q1490'}],
+    async () => {throw Error('places unavailable');},
+  ]) {
+    let lookups = 0;
+    const result = await prepare(place, 'en', async () => {
+      lookups++;
+      return [{destination_id:destinationId}];
+    }, visibility);
+    assert.equal(lookups, 0, 'ineligible place reached destination resolution');
+    assert.equal(result, null);
   }
 });

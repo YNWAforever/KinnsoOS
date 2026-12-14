@@ -31,7 +31,7 @@ test('city resolution makes one bounded anonymous read for an active manual Wiki
   assert.equal(url.pathname, '/rest/v1/places');
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     provider: 'eq.manual', provider_place_id: 'eq.wikidata:Q90', status: 'eq.active',
-    destination_id: 'not.is.null', select: 'destination_id', limit: '2',
+    created_by_user_id: 'is.null', destination_id: 'not.is.null', select: 'destination_id', limit: '2',
   });
   assert.deepEqual(Object.fromEntries(new Headers(options.headers)), {apikey: env.KINNSO_SUPABASE_PUBLISHABLE_KEY});
   assert.equal(options.method, 'GET');

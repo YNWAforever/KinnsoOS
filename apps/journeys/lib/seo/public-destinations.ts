@@ -62,7 +62,7 @@ export async function resolveDestinationIdForCity(
   const url = new URL('/rest/v1/places', target.origin);
   url.search = new URLSearchParams({
     provider: 'eq.manual', provider_place_id: 'eq.wikidata:' + cityId,
-    status: 'eq.active', destination_id: 'not.is.null', select: 'destination_id', limit: '2',
+    status: 'eq.active', created_by_user_id: 'is.null', destination_id: 'not.is.null', select: 'destination_id', limit: '2',
   }).toString();
   try {
     const rows = await readPublicRows(url, target.key, transport, undefined, {maxBytes: 1024});
