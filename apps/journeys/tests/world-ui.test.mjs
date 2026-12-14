@@ -216,6 +216,15 @@ test('city collections and detail links use active city, language, source, disti
     assert.doesNotMatch(markup, /Other |London|post-13"/);
     assert.ok(markup.includes('href="/' + locale + '/places/q243"'));
     assert.ok(markup.includes('href="/' + locale + '/readings?city=q90"'));
+    const collection = schema(markup);
+    assert.equal(collection.about.name, 'Paris');
+    assert.equal(collection.about.sameAs, 'https://www.wikidata.org/wiki/Q90');
+    assert.equal(collection.about.containedInPlace.name, 'France');
+    assert.equal(collection.mainEntity.itemListElement[0].item.sameAs, place.sourceUrl);
+    assert.equal(collection.mainEntity.itemListElement[0].item.geo.latitude, place.lat);
+    assert.equal(collection.mainEntity.itemListElement[1].item.sameAs, undefined);
+    assert.ok(markup.includes('Europe/Paris'));
+    assert.ok(markup.includes('https://www.wikidata.org/wiki/Q90'));
     assert.equal(schema(markup).mainEntity.itemListElement.length, 5);
     assert.equal(schema(markup).breadcrumb.itemListElement.length, 2);
     const item = await html(detail(data), locale);
@@ -381,5 +390,37 @@ test('large directories retain every eligible city link in bounded native groups
     });
     assert.deepEqual(ids, cities);
     assert.doesNotMatch(markup, /"cityIds"|"originalName"/);
+  }
+});
+
+test('Taiwan planning answers require a visible released edition and stay out of filtered archive results', async () => {
+  const archive = await load('../readings/page.tsx');
+  const city = await load('cities/[city]/page.tsx');
+  const original = process.env.KINNSO_EDITORIAL_RELEASES_ENABLED;
+  process.env.KINNSO_EDITORIAL_RELEASES_ENABLED = 'true';
+  try {
+    const id = 'destinations/taipei-city-mall-guide';
+    const route = '/zh-tw/articles/' + id;
+    const story = {locale:'zh-tw', id, category:'destinations', title:'北車路線', date:'2026-01-01',
+      cityIds:['Q1867'], newsroom:'imported', url:'https://www.kinnso.ai' + route};
+    const data = {
+      activeWorldDirectory: async () => paris.map(p => ({...p, cityId:'Q1867', city:'臺北市'})),
+      readings: [story, ...readings('zh-tw').map(r => ({...r,cityIds:['Q1867']}))],
+    };
+    for (const page of [await html(archive(data),'zh-tw'),await html(city(data),'zh-tw',{},'q1867')]) {
+      assert.match(page,/台北車站轉車/);
+      assert.ok(page.includes('href="' + route + '"'));
+      assert.equal(schema(page).citation.length,1);
+      assert.ok(schema(page).citation[0].url.startsWith('https://www.metro.taipei/'));
+      assert.deepEqual(schema(page).relatedLink,['https://kinnso-os.vercel.app'+route]);
+    }
+    assert.doesNotMatch(await html(archive(data),'zh-tw',{q:'北車'}), /planning-notes/);
+    for (const row of [null, {...story, newsroom:undefined}, {...story,locale:'zh-HK'}, {...story,url:'https://other.example/'}]) {
+      const options = {...data, readings:[...(row ? [row] : []), ...data.readings.slice(1)]};
+      assert.doesNotMatch(await html(city(options),'zh-tw',{},'q1867'), /planning-notes|metro\.taipei/);
+    }
+  } finally {
+    if (original === undefined) delete process.env.KINNSO_EDITORIAL_RELEASES_ENABLED;
+    else process.env.KINNSO_EDITORIAL_RELEASES_ENABLED = original;
   }
 });

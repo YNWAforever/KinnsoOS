@@ -4,7 +4,9 @@ import {cache} from 'react';
 import {categories, type WorldPlace} from '../../../../../lib/places/world-types';
 import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../../../lib/seo/public-language';
-import {cityPath, CollectionData, detailPath, directory, Related, relatedReadings} from '../../discovery';
+import {citySummary} from '../../city-summary';
+import {PlanningNotes, planningNotes} from '../../PlanningNotes';
+import {archiveRows, cityPath, CollectionData, detailPath, directory, Related, relatedReadings} from '../../discovery';
 import {discoveryCopy} from '../../discovery-copy';
 import {labels} from '../../labels';
 import {Atlas, Icon, PlacesFrame, Stamp, Unavailable} from '../../presentation';
@@ -22,10 +24,15 @@ const collection = cache(async (locale: PublicLanguage, city: string) => {
   const copy = discoveryCopy[locale];
   const examples = [...new Set(places.map(place => place.title))].slice(0, 3);
   const names = new Intl.ListFormat(locale).format(examples);
-  const title = copy.collection(places[0].city);
-  const description = copy.summary(places.length.toLocaleString(locale), names);
+  const first = places[0];
+  const title = copy.collection(first.city) + (first.country && first.city !== first.country ? ' · ' + first.country : '');
   const articles = await relatedReadings(locale, id);
-  return {id, places, title, description, articles};
+  const count = places.length.toLocaleString(locale);
+  const description = articles.total && places.length > 1
+    ? citySummary[locale](first.city, count, names) : copy.summary(count, names);
+  const notes = locale === 'zh-tw' && articles.total && places.length >= 5
+    ? planningNotes(locale, await archiveRows(locale), new Set([id])) : [];
+  return {id, places, title, description, articles, notes};
 });
 
 export async function generateMetadata({params, searchParams}: Props): Promise<Metadata> {
@@ -106,6 +113,12 @@ export default async function CityPage({params}: Props) {
           <div className={styles.heading}>
             <h1>{data.title}</h1>
             <p>{data.description}</p>
+            <p className={styles.facts}>
+              <span>{text.timezone} <bdi>{data.places[0].timezone}</bdi></span>
+              <a href={'https://www.wikidata.org/wiki/' + data.id} rel="external noreferrer">
+                <bdi>{data.places[0].city}</bdi> · Wikidata
+              </a>
+            </p>
           </div>
           <nav className={styles.links} aria-label={text.category}>
             {groups.map(({category, members}) => <a key={category} className={styles.link} href={'#' + category}>
@@ -114,6 +127,7 @@ export default async function CityPage({params}: Props) {
           </nav>
         </header>
         <Nearby places={data.places} locale={locale}/>
+        <PlanningNotes items={data.notes}/>
         <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>
           <div className={styles.summary}>
@@ -125,8 +139,8 @@ export default async function CityPage({params}: Props) {
             </li>)}
           </ul>
         </section>)}
-        <CollectionData locale={locale} title={data.title} description={data.description} city={data.id}
-          items={groups.flatMap(group => group.members.map(place => ({name: place.title, url: detailPath(locale, place)})))}/>
+        <CollectionData locale={locale} title={data.title} description={data.description} city={data.id} notes={data.notes}
+          items={groups.flatMap(group => group.members.map(place => ({name: place.title, url: detailPath(locale, place), place})))}/>
       </>}
     </main>
   </PlacesFrame>;

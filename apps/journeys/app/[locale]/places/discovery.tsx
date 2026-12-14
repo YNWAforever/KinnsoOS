@@ -1,4 +1,5 @@
 import {cache} from 'react';
+import type {Notes} from './PlanningNotes';
 import {nativePath} from '../../../lib/editorial/copies';
 import {readArchive, type Reading} from '../../../lib/editorial/archive';
 import {activeWorldDirectory} from '../../../lib/places/world';
@@ -73,21 +74,41 @@ export function CityList({cities, locale}: {cities: ReturnType<typeof cityLinks>
   </section>;
 }
 
-type Item = {name: string; url: string};
+type Item = {name: string; url: string; place?: WorldPlace};
 
-export function CollectionData({locale, title, description, items, city}: {
-  locale: PublicLanguage; title: string; description: string; items: Item[]; city?: string;
+function placeEntity(place: WorldPlace | undefined, url: string) {
+  if (!place) return undefined;
+  const {title, slug, lat, lng, sourceUrl} = place;
+  const sameAs = /^q[1-9][0-9]*$/.test(slug) &&
+    sourceUrl === 'https://www.wikidata.org/wiki/' + slug.toUpperCase() ? sourceUrl : undefined;
+  const geo = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+    ? {'@type':'GeoCoordinates', latitude:lat, longitude:lng} : undefined;
+  return {'@type':'Place', name:title, url, sameAs, geo};
+}
+
+export function CollectionData({locale, title, description, items, city, notes, directoryPath}: {
+  locale: PublicLanguage; title: string; description: string; items: Item[]; city?: string; notes?: Notes;
+  directoryPath?: '/places' | '/readings';
 }) {
   if (!items.length) return null;
   const origin = CONSOLIDATED_ORIGIN + '/' + locale;
+  const location = city && /^Q[1-9][0-9]*$/.test(city) ? items[0].place : undefined;
+  const url = city ? origin + cityPath(city) : directoryPath ? origin + directoryPath : undefined;
   const data = {
     '@context': 'https://schema.org', '@type': 'CollectionPage',
-    name: title, description, inLanguage: contentLanguage(locale),
+    name: title, description, inLanguage: contentLanguage(locale), url,
+    about: location ? {
+      '@type':'City', name:location.city, sameAs:'https://www.wikidata.org/wiki/' + city,
+      containedInPlace:{'@type':'Country', name:location.country},
+    } : undefined,
+    citation: notes?.length ? notes.map(note => ({'@type':'WebPage', name:note.label, url:note.source})) : undefined,
+    relatedLink: notes?.length ? notes.map(note => CONSOLIDATED_ORIGIN + note.href) : undefined,
     mainEntity: {
       '@type': 'ItemList', numberOfItems: items.length,
-      itemListElement: items.map(({name, url}, index) => ({
-        '@type': 'ListItem', position: index + 1, name, url: new URL(url, CONSOLIDATED_ORIGIN).href,
-      })),
+      itemListElement: items.map(({name, url, place}, index) => {
+        const href = new URL(url, CONSOLIDATED_ORIGIN).href;
+        return {'@type': 'ListItem', position: index + 1, name, url: href, item: placeEntity(place, href)};
+      }),
     },
     breadcrumb: city ? {
       '@type': 'BreadcrumbList',
