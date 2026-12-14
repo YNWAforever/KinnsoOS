@@ -1,9 +1,9 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
-import {guideJourneyHeaders} from '../journey-flow/client';
+import {guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../journey-flow/client';
 import {uuid} from '../api/validation';
-import {subscribeAccountInvalidation} from '../trips/local-drafts';
+import {subscribeAccountInvalidation,synchronizeAccountCache} from '../trips/local-drafts';
 import {bookmarks} from '../bookmarks/repository.ts';
 import {publicAccountLanguage} from './public-language.ts';
 import {publicLabels} from './public-labels.ts';
@@ -45,10 +45,18 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
  async function change(desired:boolean,requestId?:string){
   const actorId=owner.current,scope=generation.current;
   if(busy.current||!actorId)return;
+  const retry=!!intent.current;
   intent.current??={id:requestId??crypto.randomUUID(),desired};
   const pending=intent.current;
   busy.current=true;readTicket.current++;setSaving(true);setState('ready');
-  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId,pending.desired ? guideJourneyHeaders(guideId,pending.id) : undefined);
+  let journey;
+  if(pending.desired && hasJourneyConsent()){
+   const synced=await synchronizeAccountCache(actorId).then(()=>true,()=>false);
+   if(scope!==generation.current||owner.current!==actorId)return;
+   if(synced)journey=guideJourneyHeaders(guideId,pending.id,retry);
+   else rememberUnlinkedGuideRequest(guideId,pending.id);
+  }
+  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId,journey);
   if(scope!==generation.current||owner.current!==actorId)return;
   if(result.ok){
    setSaved(result.data.saved);intent.current=null;setState('ready');

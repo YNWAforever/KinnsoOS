@@ -1,5 +1,5 @@
 'use client';
-import {guideJourneyHeaders} from '../../lib/journey-flow/client';
+import {guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -24,6 +24,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  const [preview,setPreview]=useState<ReturnType<typeof adoptionPreview>>(null),[accountValid,setAccountValid]=useState(!!actorId),[next,setNext]=useState<string|null>(null);
  const [previewDays,setPreviewDays]=useState<PublicDay[]>([]);
   const [createdTrip,setCreatedTrip]=useState<PendingCreation|null>(null);
+ const accountSync=useRef<Promise<void>|null>(null);
  const [bookmarkStatus,setBookmarkStatus]=useState<'loading'|'ready'|'error'>('loading'),bookmarkRead=useRef({ticket:0,loading:false});
  const adoption=useRef<PendingAdoption|null>(null),[recovered,setRecovered]=useState<PendingAdoption|null>(null),[adoptionReady,setAdoptionReady]=useState(false),[flowId,setFlowId]=useState(''),autoReviewed=useRef('');
  const returnIntent=parseAdoptionPath(href('g/'+id)+'?'+query.toString(),locale);
@@ -64,7 +65,10 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  useEffect(()=>{
   if(!actorId)return;let active=true;const generation=epoch.current;
   void (async()=>{try{
-   await synchronizeAccountCache(actorId);
+   const sync=synchronizeAccountCache(actorId);
+   accountSync.current=sync;
+   await sync;
+   if(!active||generation!==epoch.current)return;
    const stored=await readPendingAdoption(actorId,id);
    if(!active||generation!==epoch.current)return;
     const creation=await readPendingCreation(actorId,id);
@@ -99,8 +103,19 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  async function toggle(desired:boolean,requestId?:string) {
   if(lock.current)return;
   if(!actorId||!accountValid){const next=href('g/'+id)+'?bookmark=1&requestId='+crypto.randomUUID();requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return}
-  const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
-  const result=await bookmarks.toggle(id,desired,intent.current.id,actorId,desired ? guideJourneyHeaders(id,intent.current.id) : undefined);if(generation!==epoch.current)return;
+  const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);
+  const retry=intent.current?.desired===desired;
+  if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
+  const pending=intent.current;
+  let journey;
+  if(desired && hasJourneyConsent()){
+   // The automatic sign-in return can run before adoption recovery finishes.
+   const synced=await accountSync.current?.then(()=>true,()=>false);
+   if(generation!==epoch.current)return;
+   if(synced)journey=guideJourneyHeaders(id,pending.id,retry);
+   else rememberUnlinkedGuideRequest(id,pending.id);
+  }
+  const result=await bookmarks.toggle(id,desired,pending.id,actorId,journey);if(generation!==epoch.current)return;
   if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace(returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))}
   else{setMessage(t('Bookmark was not confirmed. Retry.','未確認收藏結果，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
   setBusy(false);lock.current=false;

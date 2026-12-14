@@ -14,7 +14,7 @@ type JourneyFlow = {
   creationRequestId?: string;
 };
 
-const [flowKey, tripsKey] = journeyTrackingKeys;
+const [flowKey, tripsKey, returnsKey] = journeyTrackingKeys;
 
 export function hasJourneyConsent(): boolean {
   try {
@@ -105,20 +105,19 @@ export function discardJourneySelection(context: TripIntentContext) {
 }
 
 // Keep previous trips independent of the most recent Plan click. All entries
-// expire with the original grant, including aggregate-only return day markers.
+// expire with the original grant.
 type TripBindings = {
   expiresAt: number;
   trips: Record<string, JourneyFlow>;
-  guides: Record<string, string>;
-  returns: Record<string, string>;
+  guides: Record<string, string | null>;
 };
 
 function bindings(): TripBindings {
   const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
   const saved: TripBindings | null = JSON.parse(localStorage.getItem(tripsKey) ?? 'null');
-  if (saved?.expiresAt === expiresAt && saved.trips && saved.guides && saved.returns) return saved;
+  if (saved?.expiresAt === expiresAt && saved.trips && saved.guides) return saved;
   if (saved) localStorage.removeItem(tripsKey);
-  return {expiresAt, trips:{}, guides:{}, returns:{}};
+  return {expiresAt, trips:{}, guides:{}};
 }
 
 function saveBindings(value: TripBindings) {
@@ -209,16 +208,30 @@ export function recordMatchedGuideOpened(tripId: string, guideId: string) {
   } catch { /* Never interfere with navigation. */ }
 }
 
-export function guideJourneyHeaders(guideId: string, requestId?: string): Record<string,string> {
+// A failed cache check must still pin the unmeasured decision for a replay
+// of the same sign-in return URL. Never resolve a trip for an unchecked actor.
+export function rememberUnlinkedGuideRequest(guideId: string, requestId: string) {
+  try {
+    if (!hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
+    const saved = bindings();
+    const key = guideId + ':' + requestId;
+    if (key in saved.guides) return;
+    saved.guides[key] = null;
+    saveBindings(saved);
+  } catch { /* A storage failure must not prevent the bookmark. */ }
+}
+
+export function guideJourneyHeaders(guideId: string, requestId?: string, retry = false): Record<string,string> {
   try {
     if (hasJourneyConsent() && uuid.test(guideId)) {
       const saved = bindings();
       let tripId = saved.guides[guideId];
       if (requestId && uuid.test(requestId)) {
-        // A retried command must not follow a more recent click from another trip.
+        // Null pins an unlinked first attempt. A recovered request whose original
+        // decision is missing (e.g. after withdrawal) cannot claim a later click.
         const key = guideId + ':' + requestId;
-        if (!(key in saved.guides) && tripId) {
-          saved.guides[key] = tripId;
+        if (!(key in saved.guides)) {
+          saved.guides[key] = !retry && tripId && validFlow(saved.trips[tripId])?.plannerOpened ? tripId : null;
           saveBindings(saved);
         }
         tripId = saved.guides[key];
@@ -235,11 +248,15 @@ export async function recordTripReturn(tripId: string, actorId: string, createdA
         !createdAt || !(Date.parse(createdAt) <= Date.now() - 86400000)) return;
     await navigator.locks.request(journeyConsentWithdrawalKey, () => {
       if (!hasJourneyConsent()) return;
-      const saved = bindings();
+      // Only this locked path writes daily claims. A stale trip or guide write
+      // from another tab can never overwrite them.
+      const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
+      const claims: {expiresAt:number; days:Record<string,string>} | null = JSON.parse(localStorage.getItem(returnsKey) ?? 'null');
+      const days = claims?.expiresAt === expiresAt ? claims.days : {};
       const day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
-      if (saved.returns[tripId] === day) return;
-      saved.returns[tripId] = day;
-      saveBindings(saved);
+      if (days[tripId] === day) return;
+      days[tripId] = day;
+      localStorage.setItem(returnsKey, JSON.stringify({expiresAt, days}));
       const headers = journeyFlowHeaders(readTripFlow(tripId) ?? undefined);
       void fetch('/api/return-visit', {
         method:'POST', mode:'same-origin', redirect:'error', credentials:'same-origin', referrerPolicy:'no-referrer',

@@ -81,7 +81,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
       }
       const response = await fetch('/api/booking-requests', {
         method: 'POST', mode: 'same-origin', redirect: 'error',
-        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId, ...guideJourneyHeaders(guideId, action.id) },
+        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId, ...guideJourneyHeaders(guideId, action.id, !!pending) },
         body: JSON.stringify({ ...action.command, requestId: action.id }),
       });
       if (own !== generation.current) return;

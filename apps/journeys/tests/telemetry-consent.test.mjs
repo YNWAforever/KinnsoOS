@@ -14,7 +14,7 @@ import {
 
 const origin = 'https://journeys.example';
 const lifetime = 604800;
-const trackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1'];
+const trackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1', 'kinnso.trip-intent.returns.v1'];
 const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 
 test('journey flow requires an explicit v2 acceptance', () => {
@@ -63,7 +63,7 @@ test('discovery retains its own v1 grant and respects general choices in both ve
   }
 });
 
-test('browser withdrawal removes both tracking entries and preserves other storage', () => {
+test('browser withdrawal removes all tracking entries and preserves other storage', () => {
   const storage = new Map([...trackingKeys.map(key => [key, 'tracking']), ['draft', 'keep']]);
   clearJourneyTracking({removeItem: key => storage.delete(key)});
   assert.deepEqual([...storage], [['draft', 'keep']]);

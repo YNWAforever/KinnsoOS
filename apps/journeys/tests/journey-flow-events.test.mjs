@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
+import {mount} from './helpers/guide-workspace-harness.mjs';
+import {createWebLocks} from './helpers/web-locks.mjs';
 import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../lib/telemetry/events.ts';
 import {journeyTrackingKeys} from '../lib/journey-flow/consent.ts';
 import {actor,context,tripId,guideId,requestId} from './helpers/journey-api.mjs';
@@ -21,14 +23,15 @@ async function browser(){
   const calls=[];
   const fetch=async (url,init)=>{calls.push({url,...init,body:init.body && JSON.parse(init.body)});return Response.json({ok:true})};
   const module={exports:{}};
+  const BrowserDate=class extends Date{static now(){return clock.now}};
   new Function('module','exports','localStorage','navigator','fetch','window','Date','BroadcastChannel',bundle.outputFiles[0].text)(
-    module,module.exports,localStorage,navigator,fetch,{localStorage,dispatchEvent(){}},class extends Date{static now(){return clock.now}},undefined);
+    module,module.exports,localStorage,navigator,fetch,{localStorage,dispatchEvent(){}},BrowserDate,undefined);
   const api=module.exports;
   await api.startJourneyFlow(context,'google');
   await api.recordPlannerOpened(context);
   const id=calls[0].body.flowId;
   calls.length=0;
-  return {api,storage,clock,calls,id,navigator};
+  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate};
 }
 
 test('device readback binds only the selected flow and never emits an account stage',async()=>{
@@ -55,10 +58,11 @@ test('a matched click uses the bound trip even after another Plan and scopes lat
   assert.ok(calls.every(call=>call.mode==='same-origin' && call.redirect==='error'));
 });
 
-test('denial, expiry, lost locks and account invalidation erase both keys and reject late bindings',async()=>{
+test('denial, expiry, lost locks and account invalidation erase all tracking keys and reject late bindings',async()=>{
   for(const reason of ['denied','expired','locks','account']){
     const {api,id,clock,storage,navigator}=await browser();
     api.bindTripFlow(tripId,id);
+    await api.recordTripReturn(tripId,actor,new Date(clock.now-day).toISOString());
     assert.equal(api.journeyFlowHeaders(id)[header],id);
     if(reason==='denied')storage.set(analyticsConsentDecisionKey,'denied');
     if(reason==='expired')clock.now+=7*day;
@@ -146,4 +150,107 @@ test('an explicit rejection releases the creation flow for a corrected command',
   assert.equal(api.creationJourney(requestId,false),id);
   api.releaseRejectedJourney(requestId);
   assert.equal(api.creationJourney(guideId,false),id);
+});
+
+for (const surface of ['PublicGuideActions','GuideWorkspace']) {
+  for (const outcome of ['switched','unavailable','same','invalidated']) {
+    test(surface+' waits for account synchronization before automatic bookmark, '+outcome,async()=>{
+      const {api,id,localStorage,navigator,BrowserDate}=await browser();
+      api.bindTripFlow(tripId,id);
+      api.recordMatchedGuideOpened(tripId,guideId);
+      const writes=[];
+      const gate=Promise.withResolvers();
+      let invalidate;
+      const view=await mount(surface,{id:guideId,guideId,actorId:actor,locale:'en'},{
+        guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
+        bookmarksList:async()=>({ok:true,data:{items:[]}}),
+        bookmarksToggle:async(...args)=>{writes.push(args);return {ok:true,data:{saved:true}}},
+        subscribeInvalidation:listener=>{invalidate=listener;return ()=>{}},
+        syncAccount:async owner=>{
+          await gate.promise;
+          if(outcome==='unavailable')throw Error('IndexedDB unavailable');
+          if(outcome==='switched' && owner===actor)api.invalidateAccountViews(actor);
+        },
+      },'?bookmark=1&requestId='+requestId,{browser:{
+        Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}}),
+      }});
+      assert.equal(writes.length,0,'must not send before checking the prior account');
+      if(outcome==='invalidated')invalidate(null);
+      gate.resolve();
+      await view.settle();
+      if(outcome==='invalidated')return assert.equal(writes.length,0);
+      assert.equal(writes.length,1);
+      assert.deepEqual(writes[0].slice(0,4),[guideId,true,requestId,actor]);
+      assert.equal(writes[0][4]?.[header],outcome==='same'?id:undefined);
+    });
+  }
+}
+
+test('an initially unlinked guide request stays unlinked after a matched click',async()=>{
+  const {api,id}=await browser();
+  api.bindTripFlow(tripId,id);
+  assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
+  api.recordMatchedGuideOpened(tripId,guideId);
+  assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
+  assert.equal(api.guideJourneyHeaders(guideId,tripId)[header],id);
+});
+
+test('a stale guide write cannot erase a simultaneous daily return claim',async()=>{
+  const {api,id,clock,calls,localStorage}=await browser();
+  api.bindTripFlow(tripId,id);
+  const old=new Date(clock.now-day).toISOString();
+  const write=localStorage.setItem;
+  let claim;
+  localStorage.setItem=(key,value)=>{
+    // The other tab claims the day between this tab reading and writing its binding.
+    localStorage.setItem=write;
+    claim=api.recordTripReturn(tripId,actor,old);
+    write(key,value);
+  };
+  api.recordMatchedGuideOpened(tripId,guideId);
+  assert.ok(claim);
+  await claim;
+  await api.recordTripReturn(tripId,actor,old);
+  assert.equal(calls.filter(c=>c.url==='/api/return-visit').length,1);
+  assert.equal(api.guideJourneyHeaders(guideId)[header],id);
+});
+
+test('concurrent tabs share a daily claim and withdrawal removes it',async()=>{
+  const {api,id,clock,calls,storage,navigator}=await browser();
+  navigator.locks=createWebLocks();
+  api.bindTripFlow(tripId,id);
+  const old=new Date(clock.now-day).toISOString();
+  await Promise.all([api.recordTripReturn(tripId,actor,old),api.recordTripReturn(tripId,actor,old)]);
+  assert.equal(calls.length,1);
+  storage.set(analyticsConsentDecisionKey,'denied');
+  await api.recordTripReturn(tripId,actor,old);
+  assert.deepEqual([...storage.keys()],[analyticsConsentDecisionKey,analyticsConsentVersionKey]);
+});
+
+test('a restored request without its original consent decision cannot adopt a fresh match',async()=>{
+  const {api,id}=await browser();
+  api.bindTripFlow(tripId,id);
+  api.recordMatchedGuideOpened(tripId,guideId);
+  assert.deepEqual(api.guideJourneyHeaders(guideId,requestId,true),{});
+  assert.equal(api.guideJourneyHeaders(guideId,tripId,false)[header],id);
+  assert.equal(api.guideJourneyHeaders(guideId,tripId,true)[header],id);
+});
+
+test('public bookmark retry after an unavailable cache check cannot gain attribution',async()=>{
+  const {api,id,localStorage,navigator,BrowserDate}=await browser();
+  api.bindTripFlow(tripId,id);
+  api.recordMatchedGuideOpened(tripId,guideId);
+  const writes=[];
+  const view=await mount('PublicGuideActions',{guideId,locale:'en'},{
+    bookmarksList:async()=>({ok:true,data:{items:[]}}),
+    bookmarksToggle:async(...args)=>{writes.push(args);return {ok:false,code:'UNAVAILABLE'}},
+    syncAccount:async()=>{if(!writes.length)throw Error('IndexedDB unavailable')},
+  },'?bookmark=1&requestId='+requestId,{browser:{
+    Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}}),
+  }});
+  // A reload on the sign-in return URL may replay this ID without React state.
+  assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
+  view.elements().find(node=>node.type==='button').props.onClick();
+  await view.settle();
+  assert.deepEqual(writes.map(args=>[args[2],args[4]?.[header]]),[[requestId,undefined],[requestId,undefined]]);
 });
