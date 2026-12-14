@@ -3,11 +3,13 @@ import type {WorldCategory, WorldPlace} from '../../../lib/places/world-types';
 import {contentLanguage, type PublicLanguage} from '../../../lib/seo/public-language';
 import {PublicEntryFrame} from '../../integration/LocalizedEntryPage';
 import {PublicEntryLanguages} from '../../integration/PublicEntryLanguages';
+import {TripIntentTrackingCleanup} from '../../travel/TripIntentAction';
 import {labels} from './labels';
 import styles from './places.module.css';
 
 export function PlacesFrame({locale, path, children}: {locale: PublicLanguage; path: string; children: ReactNode}) {
   return <PublicEntryFrame locale={locale}>
+    <TripIntentTrackingCleanup key={path}/>
     <div lang={contentLanguage(locale)} className={styles.places}>
       {children}
       <PublicEntryLanguages locale={locale} path="" suffix={path}/>

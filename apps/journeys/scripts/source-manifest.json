@@ -1119,6 +1119,7 @@
     "tests/helpers/share-facts-harness.mjs",
     "tests/helpers/studio-load.mjs",
     "tests/helpers/target-runtime.mjs",
+    "tests/helpers/web-locks.mjs",
     "tests/helpers/worker.mjs",
     "tests/helpers/workspace-harness.mjs",
     "tests/home-redesign.test.mjs",

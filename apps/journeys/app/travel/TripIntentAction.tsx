@@ -1,8 +1,8 @@
 'use client';
 
-import type {MouseEvent} from 'react';
+import {useEffect, type MouseEvent} from 'react';
 import {referralSource} from '../../lib/discovery-metrics/referral';
-import {journeyConsentWithdrawalKey, journeyTrackingKeys} from '../../lib/journey-flow/consent';
+import {clearJourneyTracking, journeyConsentWithdrawalKey, journeyTrackingKeys} from '../../lib/journey-flow/consent';
 import {makeTripIntentHref, type TripIntentContext} from '../../lib/journey-flow/contracts';
 import {analyticsConsentVersionKey, readJourneyConsent} from '../../lib/telemetry/events';
 
@@ -15,10 +15,21 @@ type Props = {
 
 function mayStartFlow() {
   try {
-    return localStorage.getItem(journeyConsentWithdrawalKey) === null && readJourneyConsent(localStorage);
+    if (localStorage.getItem(journeyConsentWithdrawalKey) === null && readJourneyConsent(localStorage)) return true;
+    clearJourneyTracking(localStorage);
+    return false;
   } catch {
     return false;
   }
+}
+
+export function TripIntentTrackingCleanup() {
+  useEffect(() => {
+    mayStartFlow();
+    window.addEventListener('pageshow', mayStartFlow);
+    return () => window.removeEventListener('pageshow', mayStartFlow);
+  }, []);
+  return null;
 }
 
 export function TripIntentAction({context, label, className, measurementEnabled = false}: Props) {
@@ -26,9 +37,8 @@ export function TripIntentAction({context, label, className, measurementEnabled 
   if (!href.includes('?')) return null;
 
   async function startFlow(event: MouseEvent<HTMLAnchorElement>) {
-    if (!measurementEnabled || event.defaultPrevented || event.button !== 0 ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        !navigator.locks || !mayStartFlow()) return;
+    if (!mayStartFlow() || !measurementEnabled || !navigator.locks || event.defaultPrevented ||
+        event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 
     event.preventDefault();
     try {

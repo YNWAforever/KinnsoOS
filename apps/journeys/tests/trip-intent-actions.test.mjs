@@ -3,6 +3,7 @@ import {createRequire} from 'node:module';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {createWebLocks} from './helpers/web-locks.mjs';
 import * as destinations from '../lib/seo/public-destinations.ts';
 import {
   analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey,
@@ -59,11 +60,13 @@ test('city resolution does not query for a title, UUID, unbounded QID or an unap
 const context = {planSource: 'place', cityId: 'Q90', destinationId, placeId: 'Q243', locale: 'en'};
 const href = '/en/workroom/plan?planSource=place&cityId=Q90&destinationId=11111111-1111-4111-8111-111111111111&placeId=Q243';
 const flowKey = 'kinnso.trip-intent.flow.v1';
+const tripsKey = 'kinnso.trip-intent.trips.v1';
 const require = createRequire(import.meta.url);
 let bundle;
 
 async function clickAction({
-  version, locks = globalThis.navigator.locks, measurementEnabled = true, modifiers = {}, blockStorage = false, withdrawing = false,
+  version, locks = createWebLocks(), measurementEnabled = true, modifiers = {},
+  blockStorage = false, withdrawing = false, tracking = false, initialize = false,
 } = {}) {
   bundle ??= await build({
     entryPoints: [fileURLToPath(new URL('../app/travel/TripIntentAction.tsx', import.meta.url))],
@@ -76,24 +79,33 @@ async function clickAction({
     entries.set(analyticsConsentSessionKey, destinationId);
     entries.set(analyticsConsentVersionKey, (version === 'expired' ? 'v2:' + (Date.now() - 1) : version + ':' + expiry));
   }
+  if (tracking) {
+    const expiresAt = version === 'expired' ? Date.now() - 1 : expiry;
+    entries.set(flowKey, JSON.stringify({id: destinationId, expiresAt}));
+    entries.set(tripsKey, JSON.stringify({trip: {flowId: destinationId, expiresAt}}));
+    entries.set('draft', 'keep');
+  }
   if (withdrawing) entries.set('kinnso.analytics.withdrawal-pending', '1');
   const storage = {
     getItem: key => entries.get(key) ?? null,
+    removeItem: key => entries.delete(key),
     setItem: (key, value) => {
       if (blockStorage) throw new DOMException('Storage blocked', 'SecurityError');
       entries.set(key, value);
     },
   };
   const calls = [];
-  const window = {location: {assign: path => calls.push(['navigate', path])}};
+  const window = Object.assign(new EventTarget(), {location: {assign: path => calls.push(['navigate', path])}});
   const document = {referrer: 'https://www.google.com/search?q=private'};
   const fetch = async (path, options) => {
     calls.push(['post', path, options]);
     throw Error('network unavailable');
   };
   const module = {exports: {}};
+  let effect;
+  const browserRequire = name => name === 'react' ? {useEffect: callback => { effect = callback; }} : require(name);
   new Function('require', 'module', 'exports', 'window', 'document', 'navigator', 'localStorage', 'fetch',
-    bundle.outputFiles[0].text)(require, module, module.exports, window, document, {locks}, storage, fetch);
+    bundle.outputFiles[0].text)(browserRequire, module, module.exports, window, document, {locks}, storage, fetch);
   const anchor = module.exports.TripIntentAction({context, label: 'Plan this trip', measurementEnabled});
   assert.equal(anchor.type, 'a');
   assert.equal(anchor.props.href, href);
@@ -102,8 +114,14 @@ async function clickAction({
     button: 0, defaultPrevented: false, ...modifiers,
     preventDefault() { this.defaultPrevented = true; },
   };
-  await anchor.props.onClick?.(event);
-  return {event, calls, flow: JSON.parse(entries.get(flowKey) ?? 'null'), expiry};
+  if (initialize) {
+    module.exports.TripIntentTrackingCleanup();
+    const stop = effect();
+    stop?.();
+  } else {
+    await anchor.props.onClick?.(event);
+  }
+  return {event, calls, entries, flow: JSON.parse(entries.get(flowKey) ?? 'null'), expiry};
 }
 
 test('a consented click starts the flow with bounded referral attribution before navigating', async () => {
@@ -141,15 +159,34 @@ test('blocked storage or an unusable lock skips the flow and still opens Studio'
 });
 
 test('a pending withdrawal or busy consent lock prevents flow creation', async () => {
-  const locks = {request: async (_name, options, callback) => {
-    assert.equal(options.ifAvailable, true);
-    return callback(null);
-  }};
-  const result = await clickAction({version: 'v2', locks});
+  const locks = createWebLocks();
+  const result = await locks.request('kinnso.analytics.withdrawal-pending', () => clickAction({version: 'v2', locks}));
   assert.deepEqual(result.calls, [['navigate', href]]);
   assert.equal(result.flow, null);
   const pending = await clickAction({version: 'v2', withdrawing: true});
   assert.equal(pending.event.defaultPrevented, false);
   assert.deepEqual(pending.calls, []);
   assert.equal(pending.flow, null);
+});
+
+test('public initialization removes expired tracking before any click and preserves active tracking', async () => {
+  const expired = await clickAction({version: 'expired', tracking: true, initialize: true});
+  assert.equal(expired.entries.has(flowKey), false);
+  assert.equal(expired.entries.has(tripsKey), false);
+  assert.equal(expired.entries.get('draft'), 'keep');
+  assert.deepEqual(expired.calls, []);
+
+  const active = await clickAction({version: 'v2', tracking: true, initialize: true});
+  assert.equal(active.entries.has(flowKey), true);
+  assert.equal(active.entries.has(tripsKey), true);
+  assert.deepEqual(active.calls, []);
+});
+
+test('an expired grant clears existing tracking on click and leaves navigation native', async () => {
+  const {event, calls, entries} = await clickAction({version: 'expired', tracking: true});
+  assert.equal(entries.has(flowKey), false);
+  assert.equal(entries.has(tripsKey), false);
+  assert.equal(entries.get('draft'), 'keep');
+  assert.equal(event.defaultPrevented, false);
+  assert.deepEqual(calls, []);
 });

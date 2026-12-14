@@ -3,6 +3,7 @@ import {createRequire} from 'node:module';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {createWebLocks} from './helpers/web-locks.mjs';
 import {clearJourneyTracking, journeyConsentVersion, readConsent} from '../lib/journey-flow/consent.ts';
 
 import {expiresAt, preference, preferenceCookie} from '../lib/discovery-metrics/referral.ts';
@@ -83,7 +84,7 @@ function findButton(node, name) {
   }
 }
 
-function consentBrowser(entries, post, navigator = globalThis.navigator) {
+function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
   const require = createRequire(import.meta.url);
   const window = new EventTarget();
   const localStorage = {
@@ -233,8 +234,9 @@ test('an older Allow, a cross-tab withdrawal and a new Allow are serialized', as
     cookie = accepted ? 'v2:accepted' : 'v2:denied';
     return new Response(null, {status: 200});
   };
-  const firstBrowser = consentBrowser(entries, accepted => post('first', accepted));
-  const secondBrowser = consentBrowser(entries, accepted => post('second', accepted));
+  const browser = {locks: createWebLocks()};
+  const firstBrowser = consentBrowser(entries, accepted => post('first', accepted), browser);
+  const secondBrowser = consentBrowser(entries, accepted => post('second', accepted), browser);
   const first = firstBrowser.mount();
   const second = secondBrowser.mount();
   t.after(() => {
@@ -278,14 +280,15 @@ test('a queued retry in another tab sees the confirmed denial and skips its POST
   const entries = browserGrant(Date.now() + 1000 * lifetime);
   const firstResponse = Promise.withResolvers();
   const requests = [];
+  const browser = {locks: createWebLocks()};
   const first = consentBrowser(entries, accepted => {
     requests.push(['first', accepted]);
     return firstResponse.promise;
-  }).mount();
+  }, browser).mount();
   const second = consentBrowser(entries, accepted => {
     requests.push(['second', accepted]);
     return new Response(null, {status: 200});
-  });
+  }, browser);
   const secondNotice = second.mount();
   t.after(() => {
     firstResponse.resolve(new Response(null, {status: 200}));
