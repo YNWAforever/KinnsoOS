@@ -1,4 +1,5 @@
 'use client';
+import {readTripFlow,bindTripFlow,journeyFlowHeaders} from '../../lib/journey-flow/client';
 import {useLayoutEffect,useRef,useState} from 'react';import Link from 'next/link';
 import * as demo from './model';import {useApp} from './ui';
 import {previewLocalImport,type ImportPreview as Preview} from '../../lib/trips/import';
@@ -47,8 +48,10 @@ export function ImportPreview({actorId}:{actorId:string|null}) {
   const generation=epoch.current;writeLock.current=true;setBusy(true);
   if(!intent.current)intent.current={key:JSON.stringify(preview.payload),requestId:crypto.randomUUID(),sourceId:preview.sourceId,payload:preview.payload};
   const command=intent.current;
-  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId);
+  const journey=selectedDevice && command.payload.tripIntent ? readTripFlow(selectedDevice.id) : null;
+  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId,journey ? journeyFlowHeaders(journey) : undefined);
   if(generation!==epoch.current)return;
+  if(result.ok && journey)bindTripFlow(result.data.id,journey);
   if(result.ok){setMessage(result.data.pendingPhotos.length?t('Trip imported; photos are still pending. Original files are kept.','行程已匯入；照片仍待處理，原檔保留。'):t('Trip imported to your account.','行程已匯入你的帳戶。'));intent.current=null;}
   else if(result.code==='INVALID'&&!result.retryable){intent.current=null;setMessage(t('Check this local trip, including its date and time zone. Import was rejected; original data is kept.','請檢查此本機行程，包括日期及時區。匯入未獲接納，原資料已保留。'));}
   else if(result.code==='CONFLICT'&&!result.retryable){intent.current=null;setMessage(t('This source changed. Keep the original and review before retrying.','來源內容已有變更，請保留原資料並核對後重試。'));}

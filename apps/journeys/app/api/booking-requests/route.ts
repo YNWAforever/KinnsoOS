@@ -1,3 +1,4 @@
+import {confirmedJourney} from '../../../lib/journey-flow/write';
 import { bookingPage } from '../../../lib/bookings/request-page';
 import { apiContext, boundedBody, failure, reply } from '../../../lib/api/server';
 import { uuid } from '../../../lib/api/validation';
@@ -52,7 +53,14 @@ export async function POST(request: Request) {
       ? await ctx.client.rpc('kinnso_request_booking_once', { ...args, p_request_id: requestId })
       : await ctx.client.rpc('kinnso_request_booking', args);
     if (response.error) throw new Error(response.error.message);
-    return reply({ ok: true, data: response.data }, 201);
+    const receipt = response.data;
+    // The replay RPC can return a later lifecycle state for the same request.
+    const statuses = ['requested','accepted','declined','withdrawn','completed','awaiting_payment','paid','payment_expired','refunded'];
+    const guideId = uuid(receipt?.id) && uuid(receipt.guideId) && statuses.includes(receipt.status)
+      && receipt.guideId.toLowerCase() === body.guideId.toLowerCase()
+      ? receipt.guideId : undefined;
+    const measurement = await confirmedJourney(request, 'booking_interest', guideId);
+    return reply({ ok: true, data: receipt, ...measurement }, 201);
   } catch (error) {
     return mapError(error instanceof Error ? error.message : '');
   }

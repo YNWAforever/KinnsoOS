@@ -1,4 +1,5 @@
 'use client';
+import {bindTripFlow,creationJourney,journeyFlowHeaders,recordTripReturn,releaseRejectedJourney} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {Fragment,useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -78,7 +79,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
   const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;epoch.current++;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setMessage(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'));setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));setAccountValid(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;lock.current=false;setBusy(false);router.refresh()};
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)}
  },[actorId,id,router,returnIntent?.guideId,returnIntent?.version]);
  useEffect(()=>{
@@ -105,7 +106,9 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  },[actorId,id,returnIntent?.guideId,returnIntent?.version]);
  useEffect(()=>{setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')},[]);
  useEffect(()=>{if(!actorId)return;let active=true;const generation=epoch.current,version=++readVersion.current;setMessage(t('Loading…','載入中…'));const load=(async()=>{await synchronizeAccountCache(actorId).catch(()=>{});return id?await trips.get(id,actorId):await trips.list(undefined,actorId)})();void load.then(async result=>{if(!active||generation!==epoch.current||version!==readVersion.current)return;if(!result.ok){if(id&&!navigator.onLine){const cached=await readLocalSnapshot(actorId,id);if(!active||generation!==epoch.current||version!==readVersion.current)return;if(cached){setTrip(cached);if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(cached.title);setDate(cached.startDate??'');setTimezone(cached.timezone)}setMessage(t('Offline — downloaded account copy','離線 — 已下載的帳戶副本'));return}}setMessage(result.code==='NOT_FOUND'?t('Trip not found.','找不到行程。'):result.code==='AUTH_REQUIRED'?t('Sign in to load your trip.','請登入以載入行程。'):t('Connection failed. Your input is kept.','連線失敗，你的輸入已保留。'));return}
- if(id){const data=result.data as TripSnapshot;setTrip(data);void saveLocalSnapshot(actorId,data).catch(()=>{});if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(data.title);setDate(data.startDate??'');setTimezone(data.timezone)}preserveInputs.current=false;if(conflicted.current){reapply.current=true;conflicted.current=false}}else{const data=result.data as {items:{id:string;title:string}[];nextCursor:string|null};setList(data.items);setNext(data.nextCursor)}setMessage('')});return()=>{active=false}},[id,actorId,retry]);
+ if(id){const data=result.data as TripSnapshot;
+   if(data.id===id && data.createdAt)void recordTripReturn(id,actorId,data.createdAt);
+   setTrip(data);void saveLocalSnapshot(actorId,data).catch(()=>{});if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(data.title);setDate(data.startDate??'');setTimezone(data.timezone)}preserveInputs.current=false;if(conflicted.current){reapply.current=true;conflicted.current=false}}else{const data=result.data as {items:{id:string;title:string}[];nextCursor:string|null};setList(data.items);setNext(data.nextCursor)}setMessage('')});return()=>{active=false}},[id,actorId,retry]);
  async function apply(command:TripCommand) {
   if(!trip||!accountValid||lock.current)return false;
   const generation=epoch.current,key=JSON.stringify(command);lock.current=true;setBusy(true);
@@ -166,8 +169,9 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
     creation.current=current;setCreationState(current);
    }
    let tripId=intent.tripId;
+   const journey=!intent.guideId && !current.fromGuide && !tripId ? creationJourney(intent.requestId,!!previous) : null;
    if(previous&&!tripId){
-    const receipt=await trips.creation(intent.requestId,actorId);
+    const receipt=await trips.creation(intent.requestId,actorId,...journey ? [journeyFlowHeaders(journey)] : []);
     if(generation!==epoch.current)return;
     if(!receipt.ok){setMessage(t('The original creation could not be checked. Its request is kept; retry this check.','未能核對原建立操作，原請求已保留，請重試核對。'));if(receipt.code==='AUTH_REQUIRED')invalidateAccountViews(null);return}
     tripId=receipt.data.tripId;
@@ -189,10 +193,11 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
       if(error instanceof Error&&error.message==='ORIGINAL_INPUT_MISMATCH'){setMessage(t('These fields do not match the original request. Nothing was submitted; check the original title, date and time zone.','欄位與原請求不符，尚未提交；請核對原本的名稱、日期及時區。'));return}throw error;
      }
     }
-    const result=await trips.create(current.input!,intent.requestId,actorId);
+    const result=await trips.create(current.input!,intent.requestId,actorId,...journey ? [journeyFlowHeaders(journey)] : []);
     if(generation!==epoch.current)return;
     if(!result.ok){
      if(!previous&&result.code==='INVALID'&&!result.retryable){
+      if(journey)releaseRejectedJourney(intent.requestId);
       await clearRejectedCreation(actorId,intent.guideId,intent.requestId,current.input!);
       if(generation!==epoch.current)return;
       creation.current=null;setCreationState(null);
@@ -202,6 +207,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
     }
     tripId=result.data.id;confirmedTitle=result.data.title;
    }
+   if(journey)bindTripFlow(tripId,journey);
    await recordCreatedTrip(actorId,intent.guideId,intent.requestId,tripId);
    if(generation!==epoch.current)return;
    const saved={...current,intent:{...intent,tripId},input:null};creation.current=saved;setCreationState(saved);

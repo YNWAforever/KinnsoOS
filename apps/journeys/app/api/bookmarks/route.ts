@@ -1,3 +1,4 @@
+import {confirmedJourney} from '../../../lib/journey-flow/write';
 import {successEvent,timedRpc} from '../../../lib/telemetry/server';
 import { apiContext,backendFailure,boundedBody,failure,reply } from '../../../lib/api/server';
 import { object,uuid } from '../../../lib/api/validation';
@@ -30,8 +31,11 @@ export async function POST(request:Request) {
     // The write may have committed before its acknowledgement was lost.
     return failure('UNAVAILABLE',503);
   }
-  if(!result.error&&command.desiredState===true){
+  if(result.error)return backendFailure(result.error);
+  if(command.desiredState && result.data?.saved===true){
     try{await successEvent(ctx.actor,'bookmark_saved',command.requestId)}catch{/* Optional measurement cannot change an acknowledged bookmark result. */}
+    const measurement=await confirmedJourney(request,'matched_guide_bookmarked',command.guideId);
+    return reply({ok:true,data:result.data,...measurement});
   }
-  return result.error ? backendFailure(result.error) : reply({ok:true,data:result.data});
+  return reply({ok:true,data:result.data});
 }

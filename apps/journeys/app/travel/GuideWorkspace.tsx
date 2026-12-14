@@ -1,4 +1,5 @@
 'use client';
+import {guideJourneyHeaders} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -43,7 +44,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
    router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
   document.addEventListener('visibilitychange',check);
   return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[id,actorId,router]);
@@ -99,7 +100,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   if(lock.current)return;
   if(!actorId||!accountValid){const next=href('g/'+id)+'?bookmark=1&requestId='+crypto.randomUUID();requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return}
   const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
-  const result=await bookmarks.toggle(id,desired,intent.current.id,actorId);if(generation!==epoch.current)return;
+  const result=await bookmarks.toggle(id,desired,intent.current.id,actorId,desired ? guideJourneyHeaders(id,intent.current.id) : undefined);if(generation!==epoch.current)return;
   if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace(returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))}
   else{setMessage(t('Bookmark was not confirmed. Retry.','未確認收藏結果，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
   setBusy(false);lock.current=false;
@@ -195,7 +196,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
    if(nextOwner!==null)router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[actorId,router]);
  async function loadPage(cursor:BookmarkCursor|null){

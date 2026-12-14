@@ -1,5 +1,6 @@
 import { apiContext,backendFailure,boundedBody,failure,reply } from '../../../../lib/api/server';
 import { object,uuid } from '../../../../lib/api/validation';
+import {journeyTripCreatedAt} from '../../../../lib/journey-flow/write';
 import {pilotEvent} from '../../../../lib/telemetry/pilot-server';
 type Context = { params: Promise<{id:string}> };
 export async function GET(request: Request, context: Context) {
@@ -12,7 +13,9 @@ export async function GET(request: Request, context: Context) {
     await pilotEvent(ctx.actor,{phase:'read',tripId:id,requestId,revision:result.data.revision});
     await pilotEvent(ctx.actor,{phase:'reopened',tripId:id,requestId,revision:result.data.revision});
   }
-  return result.error ? backendFailure(result.error) : reply({ok:true,data:result.data});
+  if(result.error)return backendFailure(result.error);
+  const createdAt=await journeyTripCreatedAt(request,ctx.client,ctx.actor.id,id);
+  return reply({ok:true,data:createdAt ? {...result.data,createdAt} : result.data});
 }
 export async function DELETE(request: Request, context: Context) {
   const ctx = await apiContext(request,'trips',true); if (ctx.response) return ctx.response;

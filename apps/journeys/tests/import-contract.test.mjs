@@ -29,9 +29,10 @@ test('a recovered device trip carries its bounded selection through the account 
   entryPoints:[fileURLToPath(new URL('../app/api/trips/import/route.ts',import.meta.url))],
   bundle:true,write:false,platform:'node',format:'cjs',
   plugins:[{name:'import-rpc-boundary',setup(builder){
+   builder.onResolve({filter:/journey-flow\/write$/},()=>({path:'journey',namespace:'import-test'}));
    builder.onResolve({filter:/lib\/api\/server$/},()=>({path:'api',namespace:'import-test'}));
    builder.onResolve({filter:/lib\/telemetry\/server$/},()=>({path:'telemetry',namespace:'import-test'}));
-   builder.onLoad({filter:/.*/,namespace:'import-test'},({path})=>({contents:path==='api'?`
+   builder.onLoad({filter:/.*/,namespace:'import-test'},({path})=>({contents:path==='journey'?'export const confirmedJourney=async()=>({}),confirmedTripId=()=>undefined':path==='api'?`
     export const apiContext=async()=>({client:{rpc:globalThis.__tripImportRpc},actor:{id:'account'}});
     export const boundedBody=request=>request.json();
     export const reply=body=>Response.json(body);

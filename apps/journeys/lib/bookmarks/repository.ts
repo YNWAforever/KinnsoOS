@@ -11,5 +11,5 @@ export const bookmarks = {
     const result=await request<BookmarkRow[]>('/api/bookmarks'+(params.size?'?'+params:''),'GET',undefined,undefined,actorId) as ApiResult<BookmarkRow[]> & {nextCursor?:BookmarkCursor|null};
     return result.ok?{ok:true,data:{items:result.data,nextCursor:result.nextCursor??null}}:result;
   },
-  toggle: async(guideId:string,desiredState:boolean,requestId:string,actorId:string):Promise<ApiResult<{saved:boolean}>> => uuid(actorId)?request<{saved:boolean}>('/api/bookmarks','POST',{guideId,desiredState,requestId},undefined,actorId):missingActor(),
+  toggle: async(guideId:string,desiredState:boolean,requestId:string,actorId:string,journey?:Record<string,string>):Promise<ApiResult<{saved:boolean}>> => uuid(actorId)?request<{saved:boolean}>('/api/bookmarks','POST',{guideId,desiredState,requestId},undefined,actorId,journey):missingActor(),
 };

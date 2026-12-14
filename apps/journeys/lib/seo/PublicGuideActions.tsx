@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
+import {guideJourneyHeaders} from '../journey-flow/client';
 import {uuid} from '../api/validation';
 import {subscribeAccountInvalidation} from '../trips/local-drafts';
 import {bookmarks} from '../bookmarks/repository.ts';
@@ -47,7 +48,7 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
   intent.current??={id:requestId??crypto.randomUUID(),desired};
   const pending=intent.current;
   busy.current=true;readTicket.current++;setSaving(true);setState('ready');
-  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId);
+  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId,pending.desired ? guideJourneyHeaders(guideId,pending.id) : undefined);
   if(scope!==generation.current||owner.current!==actorId)return;
   if(result.ok){
    setSaved(result.data.saved);intent.current=null;setState('ready');

@@ -1,4 +1,5 @@
 'use client';
+import {guideJourneyHeaders} from '../../lib/journey-flow/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uuid } from '../../lib/api/validation';
 import { bookingLabels, bookingStatus, type BookingLabels } from '../../lib/seo/booking-labels.ts';
@@ -79,7 +80,8 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
         setPending(action);
       }
       const response = await fetch('/api/booking-requests', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId },
+        method: 'POST', mode: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId, ...guideJourneyHeaders(guideId, action.id) },
         body: JSON.stringify({ ...action.command, requestId: action.id }),
       });
       if (own !== generation.current) return;

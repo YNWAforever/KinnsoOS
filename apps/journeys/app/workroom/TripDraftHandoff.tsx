@@ -1,4 +1,5 @@
 'use client';
+import {recordDeviceTripSaved} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useApp,Modal} from '../travel/ui';
@@ -89,6 +90,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,onSaved}:Props&{onSaved:(
    const rows=await readGuestTrips();if(!active())return false;
    const copy=rows.find(row=>row.id===preview.id&&row.ownerId===preview.ownerId);
    if(!sameValue(copy,preview))throw Error('READBACK');
+   if(copy?.tripIntent)void recordDeviceTripSaved(copy.tripIntent,copy.id);
    onSaved(copy!);return true;
   }catch{
    if(active())setError(t('Could not confirm the device save. Your input is kept; retry saves the same copy.','未能確認裝置保存結果。輸入已保留，重試會沿用同一副本。'));
