@@ -25,6 +25,8 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
       raise exception 'invalid event accepted';
     exception when invalid_parameter_value then null; end;`;
     const start = record('plan_started');
+    const changed = {source:'bing', content:'Q90'};
+    const restart = record('plan_started',changed);
     const saved = record('account_trip_saved',{subject:trip});
     const opened = id => record('matched_guide_opened',{subject:id,guideId:id});
     // Exercise the migration even on a verified but older local test stack. No schema changes persist.
@@ -102,6 +104,30 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
         perform public.prune_kinnso_journey_flow();
         if exists(select from kinnso_internal.journey_flow_events where flow_digest=kinnso_internal.request_digest('${second}'))
           then raise exception 'retention'; end if;
+
+        -- A pruned start must not let a new attribution inherit surviving stages.
+        perform ${start};
+        perform ${record('planner_opened')};
+        perform ${saved};
+        perform ${opened(guide)};
+        update kinnso_internal.journey_flow_events set recorded_at=now()-case stage
+          when 'plan_started' then interval '8 days'
+          when 'planner_opened' then interval '6 days'
+          when 'account_trip_saved' then interval '5 days'
+          else interval '1 day' end
+          where flow_digest=digest;
+        perform public.prune_kinnso_journey_flow();
+        if exists(select from kinnso_internal.journey_flow_events where flow_digest=digest and stage='plan_started')
+          or (select count(*) from kinnso_internal.journey_flow_events where flow_digest=digest) <> 3
+          then raise exception 'expected only the start to expire'; end if;
+        ${reject(restart)}
+        ${reject(start)}
+        update kinnso_internal.journey_flow_events set recorded_at=now()-interval '8 days'
+          where flow_digest=digest;
+        perform public.prune_kinnso_journey_flow();
+        if ${restart} <> '{"accepted":true,"replayed":false}'::jsonb
+          then raise exception 'digest remained blocked after full expiry'; end if;
+        ${reject(record('account_trip_saved',{...changed,subject:trip}))}
       end $checks$;
       rollback;`;
     execFileSync('docker',['exec','-i',identity.dbId,'psql','-U','postgres','-Xq','-v','ON_ERROR_STOP=1'],

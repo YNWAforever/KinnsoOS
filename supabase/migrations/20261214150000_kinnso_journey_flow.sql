@@ -49,7 +49,10 @@ begin
       or initial.surface is distinct from p_surface or initial.locale is distinct from p_locale
       or initial.content is distinct from p_content
     then raise exception 'invalid_journey_context' using errcode='22023'; end if;
-  elsif p_stage <> 'plan_started' then
+  -- Retention can remove the start before later stages. Never rebind those rows.
+  elsif p_stage <> 'plan_started' or exists(
+    select from kinnso_internal.journey_flow_events where flow_digest=flow_key
+  ) then
     raise exception 'invalid_journey_start' using errcode='22023';
   end if;
 
