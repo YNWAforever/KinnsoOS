@@ -45,7 +45,8 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
  async function change(desired:boolean,requestId?:string){
   const actorId=owner.current,scope=generation.current;
   if(busy.current||!actorId)return;
-  const retry=!!intent.current;
+  // A sign-in return can replay the same request after React state is gone.
+  const retry=requestId!==undefined || !!intent.current;
   intent.current??={id:requestId??crypto.randomUUID(),desired};
   const pending=intent.current;
   busy.current=true;readTicket.current++;setSaving(true);setState('ready');

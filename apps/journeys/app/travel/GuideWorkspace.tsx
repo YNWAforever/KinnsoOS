@@ -104,7 +104,8 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   if(lock.current)return;
   if(!actorId||!accountValid){const next=href('g/'+id)+'?bookmark=1&requestId='+crypto.randomUUID();requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return}
   const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);
-  const retry=intent.current?.desired===desired;
+  // A sign-in return can replay the same request after React state is gone.
+  const retry=requestId!==undefined || intent.current?.desired===desired;
   if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
   const pending=intent.current;
   let journey;

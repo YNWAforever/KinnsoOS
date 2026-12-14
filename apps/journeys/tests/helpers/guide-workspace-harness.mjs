@@ -164,6 +164,7 @@ export async function mount(name, props, ports, search = '', options = {}) {
   await settle();
   return {
     render, settle, elements: () => elements(), text: () => text(),
+    unmount(){for(const effect of effects)effect?.cleanup?.();},
     button: label => elements().find(node => node.type === 'button' && text(node).includes(label)),
     listen: (type, fn) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
   };

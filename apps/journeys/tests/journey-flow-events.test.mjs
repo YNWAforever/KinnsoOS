@@ -15,9 +15,9 @@ const bundle = await build({stdin:{contents:`
 const day=86400000;
 const header='X-Kinnso-Journey-Flow';
 
-async function browser(){
+async function browser({consented=true}={}){
   const clock={now:Date.parse('2026-12-12T15:59:59Z')};
-  const storage=new Map([[analyticsConsentDecisionKey,'accepted'],[analyticsConsentVersionKey,'v2:'+(clock.now+7*day)]]);
+  const storage=new Map();
   const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
   const navigator={locks:{request:async (_, ...args)=>args.at(-1)({})}};
   const calls=[];
@@ -27,11 +27,17 @@ async function browser(){
   new Function('module','exports','localStorage','navigator','fetch','window','Date','BroadcastChannel',bundle.outputFiles[0].text)(
     module,module.exports,localStorage,navigator,fetch,{localStorage,dispatchEvent(){}},BrowserDate,undefined);
   const api=module.exports;
-  await api.startJourneyFlow(context,'google');
-  await api.recordPlannerOpened(context);
-  const id=calls[0].body.flowId;
-  calls.length=0;
-  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate};
+  async function grantAndPlan(){
+    storage.set(analyticsConsentDecisionKey,'accepted');
+    storage.set(analyticsConsentVersionKey,'v2:'+(clock.now+7*day));
+    await api.startJourneyFlow(context,'google');
+    await api.recordPlannerOpened(context);
+    const id=calls[0].body.flowId;
+    calls.length=0;
+    return id;
+  }
+  const id=consented ? await grantAndPlan() : null;
+  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate,grantAndPlan};
 }
 
 test('device readback binds only the selected flow and never emits an account stage',async()=>{
@@ -153,11 +159,45 @@ test('an explicit rejection releases the creation flow for a corrected command',
 });
 
 for (const surface of ['PublicGuideActions','GuideWorkspace']) {
+  test(surface+' keeps a remounted bookmark unlinked after consent and a later match',async()=>{
+    const {api,storage,localStorage,navigator,BrowserDate,grantAndPlan}=await browser({consented:false});
+    const writes=[];
+    const open=search=>mount(surface,{id:guideId,guideId,actorId:actor,locale:'en'},{
+      guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
+      bookmarksList:async()=>({ok:true,data:{items:[]}}),
+      bookmarksToggle:async(...args)=>{
+        writes.push(args);
+        return writes.length===1 ? {ok:false,code:'UNAVAILABLE'} : {ok:true,data:{saved:true}};
+      },
+    },search,{browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
+    const original='?bookmark=1&requestId='+requestId;
+    const first=await open(original);
+    assert.equal(writes.length,1);
+    first.unmount();
+    assert.equal(storage.size,0,'no attribution decision before consent');
+
+    const flow=await grantAndPlan();
+    api.bindTripFlow(tripId,flow);
+    api.recordMatchedGuideOpened(tripId,guideId);
+    const replay=await open(original);
+    replay.unmount();
+    assert.deepEqual(writes.map(args=>args.slice(0,4)),Array(2).fill([guideId,true,requestId,actor]));
+    assert.deepEqual(writes.map(args=>args[4]?.[header]),[undefined,undefined]);
+
+    // A fresh automatic bookmark with a locally generated ID can still use the match.
+    const fresh=await open('?bookmark=1');
+    assert.notEqual(writes[2][2],requestId);
+    assert.equal(writes[2][4]?.[header],flow);
+    fresh.unmount();
+  });
+
   for (const outcome of ['switched','unavailable','same','invalidated']) {
     test(surface+' waits for account synchronization before automatic bookmark, '+outcome,async()=>{
       const {api,id,localStorage,navigator,BrowserDate}=await browser();
       api.bindTripFlow(tripId,id);
       api.recordMatchedGuideOpened(tripId,guideId);
+      // This URL request already had an attribution decision before the remount.
+      assert.equal(api.guideJourneyHeaders(guideId,requestId)[header],id);
       const writes=[];
       const gate=Promise.withResolvers();
       let invalidate;
