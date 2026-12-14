@@ -5,30 +5,29 @@ import {useApp} from './ui';
 import {
   analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey, readConsent, readJourneyConsent,
 } from '../../lib/telemetry/events';
-import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion} from '../../lib/journey-flow/consent';
+import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion, journeyConsentWithdrawalKey} from '../../lib/journey-flow/consent';
 
 type Withdrawal = 'withdrawing' | 'withdrawal-failed';
 type Decision = 'unavailable' | 'unknown' | 'accepted' | 'denied' | Withdrawal;
-const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 const requestTimeout = 5000;
 
 let withdrawal: {status: Withdrawal; markerStored: boolean} | null = null;
 const listeners = new Set<() => void>();
 
 function readPendingWithdrawal() {
-  try { return localStorage.getItem(withdrawalPendingKey) !== null; }
+  try { return localStorage.getItem(journeyConsentWithdrawalKey) !== null; }
   catch { return undefined; }
 }
 
 function storePendingWithdrawal() {
   try {
-    localStorage.setItem(withdrawalPendingKey, '1');
+    localStorage.setItem(journeyConsentWithdrawalKey, '1');
     return true;
   } catch { return false; }
 }
 
 function clearPendingWithdrawal() {
-  try { localStorage.removeItem(withdrawalPendingKey); }
+  try { localStorage.removeItem(journeyConsentWithdrawalKey); }
   catch { /* The server has confirmed the decision. */ }
 }
 
@@ -57,7 +56,7 @@ async function choose(accepted: boolean) {
 
   try {
     // Keep every v2 write under the same exclusive lock across tabs and remounts.
-    await navigator.locks?.request(withdrawalPendingKey, async () => {
+    await navigator.locks?.request(journeyConsentWithdrawalKey, async () => {
       if (accepted) {
         if (withdrawal || readPendingWithdrawal() !== false || readJourneyConsent(localStorage)) return;
       } else {
@@ -113,7 +112,7 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     function sync(event?: StorageEvent) {
       if (event?.key && ![analyticsConsentDecisionKey, analyticsConsentSessionKey,
-        analyticsConsentVersionKey, withdrawalPendingKey].includes(event.key)) return;
+        analyticsConsentVersionKey, journeyConsentWithdrawalKey].includes(event.key)) return;
       clearTimeout(expiryTimer);
       const sharedPending = readPendingWithdrawal();
       // Another document can confirm a shared withdrawal while our request is in flight.

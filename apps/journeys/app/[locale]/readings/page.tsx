@@ -1,7 +1,7 @@
 import type {Metadata} from 'next';
 import {readingLink} from '../../../lib/editorial/copies';
 import {redirect} from 'next/navigation';
-import {PlanningNotes, planningNotes} from '../places/PlanningNotes';
+import {planningNotes, renderPlanningNotes} from '../places/PlanningNotes';
 import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
@@ -95,7 +95,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
           <button type="submit" className={styles.primary}>{text.search}</button>
         </form>
       </header>
-      <PlanningNotes items={notes} locale={locale}/>
+      {await renderPlanningNotes({items: notes, locale})}
       <section aria-labelledby="reading-results">
         <div className={styles.summary}>
           <h2 id="reading-results">{!query ? text.invalid : unavailable ? copy.unavailable : items.length

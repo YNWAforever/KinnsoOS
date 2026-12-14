@@ -35,7 +35,7 @@ async function load(path) {
   });
   return (world = {}) => {
     const module = {exports: {}};
-    new Function('require', 'module', 'exports', outputFiles[0].text)(name => {
+    new Function('require', 'module', 'exports', 'process', 'fetch', outputFiles[0].text)(name => {
       const rows = world.readings ?? readings();
       if (name === 'world') return world;
       if (name === 'archive') return {
@@ -50,7 +50,7 @@ async function load(path) {
       if (name === 'frame') return {PublicEntryFrame: ({children}) => children};
       if (name === 'next/navigation') return {notFound() {throw Error('404');}, redirect(path) {throw Error(path);}};
       return require(name);
-    }, module, module.exports);
+    }, module, module.exports, world.env ? {env: {...process.env, ...world.env}} : process, world.fetch ?? fetch);
     return module.exports;
   };
 }
@@ -481,4 +481,80 @@ test('original travel answers appear in the matching eligible city and archive w
     assert.doesNotMatch(await html(archive(shortArchive), locale), /planning-notes/);
     assert.doesNotMatch(await html(city({...options, readings: []}), locale, {}, cityId), /planning-notes/);
   }
+});
+
+const tripIntentEnv = {
+  KINNSO_TRIP_INTENT_LOOP_ENABLED: 'true',
+  KINNSO_JOURNEY_FLOW_ENABLED: 'false',
+  KINNSO_SUPABASE_URL: 'https://approved.supabase.co',
+  KINNSO_APPROVED_SUPABASE_ORIGIN: 'https://approved.supabase.co',
+  KINNSO_LEGACY_AUTH_ORIGIN: 'https://approved.supabase.co',
+  KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+};
+const tripDestination = '11111111-1111-4111-8111-111111111111';
+
+test('place names and trip actions use the Wikidata IDs and retain the creator action', async () => {
+  const calls = [];
+  const options = {
+    ...routes, env: tripIntentEnv,
+    fetch: async url => {
+      calls.push(new URL(url).searchParams.get('provider_place_id'));
+      return Response.json([{destination_id: tripDestination}]);
+    },
+  };
+  const markup = await html(detail(options));
+  assert.ok(markup.includes('href="/en/workroom/plan?planSource=place&amp;cityId=Q90&amp;destinationId=11111111-1111-4111-8111-111111111111&amp;placeId=Q243"'));
+  assert.match(markup, /Plan this trip/);
+  assert.match(markup, /data-testid="place-guide"/);
+  assert.deepEqual(calls, ['eq.wikidata:Q90']);
+
+  const before = calls.length;
+  const filtered = await html(detail(options), 'en', {page: '2'});
+  assert.doesNotMatch(filtered, /Plan this trip|Plan around this question|workroom\/plan/);
+  assert.doesNotMatch(await html(detail({...options, readWorldPlace: async () => {throw Error('offline');}})), /workroom\/plan/);
+  await assert.rejects(html(detail(options), 'fr'), /404/);
+  assert.doesNotMatch(await html(detail({...options, env: {...tripIntentEnv, KINNSO_TRIP_INTENT_LOOP_ENABLED: 'false'}})), /workroom\/plan/);
+  assert.equal(calls.length, before);
+  assert.match(await html(detail({...options, fetch: async () => Response.json([])})),
+    /href="\/en\/workroom\/plan\?planSource=place&amp;cityId=Q90&amp;placeId=Q243"/);
+  assert.match(await html(detail(options), 'zh-HK'), /href="\/zh-HK\/workroom\/plan\?/);
+  for (const locale of publicLanguages.filter(value => value !== 'zh-HK')) {
+    assert.match(await html(detail(options), locale), /href="\/en\/workroom\/plan\?/);
+  }
+});
+
+test('city pages and planning answers share a city resolution and keep filtered or thin views free of actions', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  const archive = await load('../readings/page.tsx');
+  const places = paris.map(candidate => ({...candidate, cityId: 'Q334', city: 'Singapore', country: 'Singapore'}));
+  const calls = [];
+  const options = {
+    env: tripIntentEnv,
+    activeWorldDirectory: async () => places,
+    readings: readings().map(row => ({...row, cityIds: ['Q334']})),
+    fetch: async url => {
+      calls.push(new URL(url).searchParams.get('provider_place_id'));
+      return Response.json([{destination_id: tripDestination}]);
+    },
+  };
+  const action = /href="\/en\/workroom\/plan\?planSource=answer&amp;cityId=Q334&amp;destinationId=11111111-1111-4111-8111-111111111111&amp;topic=gardens-by-the-bay-visit"/;
+  const cityPage = await html(city(options), 'en', {}, 'q334');
+  assert.match(cityPage, /Plan a trip to Singapore/);
+  assert.match(cityPage, /href="\/en\/workroom\/plan\?planSource=city&amp;cityId=Q334&amp;destinationId=11111111-1111-4111-8111-111111111111"/);
+  assert.match(cityPage, action);
+  assert.match(cityPage, /Plan around this question/);
+  const archivePage = await html(archive(options));
+  assert.match(archivePage, action);
+  assert.match(archivePage, /Plan around this question/);
+  assert.deepEqual(calls, ['eq.wikidata:Q334', 'eq.wikidata:Q334']);
+
+  const thin = {...options, activeWorldDirectory: async () => places.slice(0, 4)};
+  for (const filtered of [await html(city(options), 'en', {extra: '1'}, 'q334'),
+    await html(archive(options), 'en', {q: 'Paris'}), await html(city(thin), 'en', {}, 'q334'),
+    await html(city({...options, activeWorldDirectory: async () => {throw Error('offline');}}), 'en', {}, 'q334')]) {
+    assert.doesNotMatch(filtered, /Plan this trip|Plan around this question/);
+    assert.doesNotMatch(filtered, /workroom\/plan/);
+  }
+  await assert.rejects(html(city(options), 'fr', {}, 'q334'), /404/);
+  assert.equal(calls.length, 2);
 });

@@ -1,5 +1,6 @@
 import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from './public-http.ts';
+import {uuid} from '../telemetry/events.ts';
 import type {Metadata} from 'next';
 import {publicLabels} from './public-labels.ts';
 import {publicContentMetadata} from './public-presentation.ts';
@@ -48,6 +49,30 @@ export async function readPublicDestination(slug:string,env:Environment,transpor
  const rows=await read({slug:'eq.'+slug,limit:'2'},env,transport);
  if(rows.length>1||rows.length===1&&rows[0].slug!==slug)throw Error('destination_schema');
  return rows[0]??null;
+}
+
+/** Resolve a public Wikidata city to an unambiguous, active destination mapping. */
+export async function resolveDestinationIdForCity(
+  cityId: string, env: Environment, transport: typeof fetch = fetch,
+): Promise<string | null> {
+  if (!/^Q[1-9][0-9]{0,10}$/.test(cityId)) return null;
+  const target = backendTarget(env);
+  if (!target) return null;
+
+  const url = new URL('/rest/v1/places', target.origin);
+  url.search = new URLSearchParams({
+    provider: 'eq.manual', provider_place_id: 'eq.wikidata:' + cityId,
+    status: 'eq.active', destination_id: 'not.is.null', select: 'destination_id', limit: '2',
+  }).toString();
+  try {
+    const rows = await readPublicRows(url, target.key, transport, undefined, {maxBytes: 1024});
+    if (rows.length !== 1) return null;
+    const [row] = rows;
+    const id = row && typeof row === 'object' && 'destination_id' in row ? row.destination_id : null;
+    return typeof id === 'string' && uuid.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 export function destinationIndexMetadata(locale:string):Metadata {

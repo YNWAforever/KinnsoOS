@@ -196,8 +196,18 @@
 .identity h1 { margin: 18px 0 12px; }
 .identity p { color: var(--picks-muted); }
 .identity .location { font-size: 1.15rem; margin-top: 12px; color: var(--picks-ink); }
-.action { border-top: 1px solid var(--picks-line); padding-top: 26px; margin-top: 28px; }
-.action p { margin-top: 8px; font-size: .9rem; }
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  border-top: 1px solid var(--picks-line);
+  padding-top: 26px;
+  margin-top: 28px;
+}
+.action p { flex-basis: 100%; margin-top: 4px; font-size: .9rem; }
+.action .primary, .heading .primary, .notes .link { max-width: 100%; overflow-wrap: anywhere; }
+.heading .primary { margin-top: 12px; }
 .facts { min-width: 0; background: #fff6ec; border-radius: 20px; padding: clamp(18px, 2.4vw, 32px); }
 .facts dl { margin: 16px 0; }
 .facts dl div {

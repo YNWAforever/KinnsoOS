@@ -3,9 +3,12 @@ import {notFound} from 'next/navigation';
 import {cache} from 'react';
 import {categories, type WorldPlace} from '../../../../../lib/places/world-types';
 import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib/seo/discovery-index';
+import type {TripIntentContext} from '../../../../../lib/journey-flow/contracts';
+import {resolveDestinationIdForCity} from '../../../../../lib/seo/public-destinations';
+import {TripIntentAction} from '../../../../travel/TripIntentAction';
 import type {PublicLanguage} from '../../../../../lib/seo/public-language';
 import {citySummary} from '../../city-summary';
-import {PlanningNotes, planningNotes} from '../../PlanningNotes';
+import {planningNotes, renderPlanningNotes} from '../../PlanningNotes';
 import {archiveRows, cityPath, CollectionData, detailPath, directory, Related, relatedReadings} from '../../discovery';
 import {discoveryCopy} from '../../discovery-copy';
 import {labels} from '../../labels';
@@ -95,6 +98,11 @@ export default async function CityPage({params, searchParams}: Props) {
   const locale = languageOf(value);
   const data = await collection(locale, city);
   const clean = Object.keys(await searchParams).length === 0;
+  const plan: TripIntentContext | null = clean && data?.eligible &&
+    process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true' ? {
+      planSource: 'city', cityId: data.id, locale,
+      destinationId: await resolveDestinationIdForCity(data.id, process.env),
+    } : null;
   const notes = clean && data?.eligible
     ? planningNotes(locale, locale === 'zh-tw' ? await archiveRows(locale) : [], new Set([data.id]))
     : [];
@@ -121,6 +129,8 @@ export default async function CityPage({params, searchParams}: Props) {
                 <bdi>{data.places[0].city}</bdi> · Wikidata
               </a>
             </p>
+            {plan && <TripIntentAction context={plan} label={discoveryCopy[locale].planCity(data.places[0].city)}
+              className={styles.primary} measurementEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}/>}
           </div>
           <nav className={styles.links} aria-label={text.category}>
             {groups.map(({category, members}) => <a key={category} className={styles.link} href={'#' + category}>
@@ -129,7 +139,7 @@ export default async function CityPage({params, searchParams}: Props) {
           </nav>
         </header>
         <Nearby places={data.places} locale={locale}/>
-        <PlanningNotes items={notes} locale={locale}/>
+        {await renderPlanningNotes({items: notes, locale, cityPlan: plan})}
         <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>
           <div className={styles.summary}>

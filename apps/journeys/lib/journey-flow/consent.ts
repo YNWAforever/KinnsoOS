@@ -1,5 +1,6 @@
 export const journeyConsentVersion = 'v2';
 export const analyticsConsentCookie = 'kinnso-analytics-consent';
+export const journeyConsentWithdrawalKey = 'kinnso.analytics.withdrawal-pending';
 export const analyticsConsentMaxAge = 7 * 86400;
 export const journeyTrackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1'] as const;
 

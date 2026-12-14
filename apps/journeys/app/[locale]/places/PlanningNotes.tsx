@@ -1,6 +1,9 @@
 import type {Reading} from '../../../lib/editorial/archive';
 import {nativePath} from '../../../lib/editorial/copies';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
+import type {TripIntentContext} from '../../../lib/journey-flow/contracts';
+import {resolveDestinationIdForCity} from '../../../lib/seo/public-destinations';
+import {TripIntentAction} from '../../travel/TripIntentAction';
 import styles from './places.module.css';
 
 // Editorial associations only. Never add a city or a story to the index from this list.
@@ -127,14 +130,14 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
   ],
 };
 
-const copy: Record<PublicLanguage, {heading: string; sources: string}> = {
-  en: {heading: 'Trip planning questions', sources: 'Sources'},
-  'zh-HK': {heading: '行程快問快答', sources: '資料來源'},
-  'zh-tw': {heading: '台灣行程快問快答', sources: '資料來源'},
-  'zh-cn': {heading: '行程问答', sources: '资料来源'},
-  ja: {heading: '旅の計画Q&A', sources: '参照先'},
-  ko: {heading: '여행 준비 질문과 답변', sources: '출처'},
-  th: {heading: 'ถามตอบเรื่องวางแผนเที่ยว', sources: 'แหล่งข้อมูล'},
+const copy: Record<PublicLanguage, {heading: string; sources: string; plan: string}> = {
+  en: {heading: 'Trip planning questions', sources: 'Sources', plan: 'Plan around this question'},
+  'zh-HK': {heading: '行程快問快答', sources: '資料來源', plan: '以這個問題規劃行程'},
+  'zh-tw': {heading: '台灣行程快問快答', sources: '資料來源', plan: '依這個問題規劃行程'},
+  'zh-cn': {heading: '行程问答', sources: '资料来源', plan: '围绕这个问题规划行程'},
+  ja: {heading: '旅の計画Q&A', sources: '参照先', plan: 'この質問から旅を計画する'},
+  ko: {heading: '여행 준비 질문과 답변', sources: '출처', plan: '이 질문을 바탕으로 여행 계획하기'},
+  th: {heading: 'ถามตอบเรื่องวางแผนเที่ยว', sources: 'แหล่งข้อมูล', plan: 'วางแผนเที่ยวจากคำถามนี้'},
 };
 
 export function planningNotes(locale: PublicLanguage, rows: Reading[], cities: ReadonlySet<string>): Note[] {
@@ -152,8 +155,21 @@ export function planningNotes(locale: PublicLanguage, rows: Reading[], cities: R
 
 export type Notes = ReturnType<typeof planningNotes>;
 
-export function PlanningNotes({items, locale}: {items: Notes; locale: PublicLanguage}) {
+export async function renderPlanningNotes({items, locale, cityPlan}: {
+  items: Notes;
+  locale: PublicLanguage;
+  cityPlan?: Pick<TripIntentContext, 'cityId' | 'destinationId'> | null;
+}) {
   if (!items.length) return null;
+  const destinations = new Map<string, string | null>();
+  if (process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true') {
+    if (cityPlan) destinations.set(cityPlan.cityId, cityPlan.destinationId);
+    const cities = [...new Set(items.map(note => note.city))].filter(city => !destinations.has(city));
+    await Promise.all(cities.map(async city => {
+      destinations.set(city, await resolveDestinationIdForCity(city, process.env));
+    }));
+  }
+  const measurementEnabled = process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true';
   const text = copy[locale];
   return <section aria-labelledby="planning-heading" data-testid="planning-notes">
     <div className={styles.summary}><h2 id="planning-heading">{text.heading}</h2></div>
@@ -165,6 +181,10 @@ export function PlanningNotes({items, locale}: {items: Notes; locale: PublicLang
         {note.sources.map(source => <small key={source.url}>
           {text.sources}{' '}<a href={source.url} rel="external noreferrer">{source.label}</a>
         </small>)}
+        {destinations.has(note.city) && note.sources.length > 0 && <TripIntentAction
+          context={{planSource: 'answer', cityId: note.city, destinationId: destinations.get(note.city) ?? null,
+            locale, topic: note.slug}}
+          label={text.plan} className={styles.link} measurementEnabled={measurementEnabled}/>}
       </article>)}
     </div>
   </section>;
