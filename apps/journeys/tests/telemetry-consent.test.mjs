@@ -15,6 +15,7 @@ const origin = 'https://journeys.example';
 const lifetime = 604800;
 const trackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1'];
 const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
+const allowPendingKey = 'kinnso.analytics.allow-pending';
 
 test('journey flow requires an explicit v2 acceptance', () => {
   assert.equal(journeyConsentVersion, 'v2');
@@ -83,7 +84,7 @@ function findButton(node, name) {
   }
 }
 
-function consentBrowser(entries, post) {
+function consentBrowser(entries, post, navigator = globalThis.navigator) {
   const require = createRequire(import.meta.url);
   const window = new EventTarget();
   const localStorage = {
@@ -109,8 +110,8 @@ function consentBrowser(entries, post) {
     return require(name);
   };
   const module = {exports: {}};
-  new Function('require', 'module', 'exports', 'localStorage', 'window', 'fetch', noticeBundle.outputFiles[0].text)(
-    stubbedRequire, module, module.exports, localStorage, window,
+  new Function('require', 'module', 'exports', 'localStorage', 'window', 'navigator', 'fetch', noticeBundle.outputFiles[0].text)(
+    stubbedRequire, module, module.exports, localStorage, window, navigator,
     async (url, options) => {
       assert.equal(url, '/api/telemetry/consent');
       const {accepted, version} = JSON.parse(options.body);
@@ -327,56 +328,88 @@ test('a denial from another tab supersedes an in-flight Allow', async t => {
 });
 
 test('a queued denial respects a newer explicit Allow in another tab', async t => {
-  for (const newerFirst of [true, false]) {
-    await t.test(newerFirst ? 'new grant confirmed before old Allow settles' : 'new grant still pending when old Allow settles',
-      {skip: !newerFirst && !globalThis.navigator?.locks}, async t => {
-        const entries = new Map();
-        const oldAllow = Promise.withResolvers();
-        const newAllow = Promise.withResolvers();
-        const requests = [];
-        let cookie;
-        const post = async (tab, accepted) => {
-          requests.push([tab, accepted]);
-          if (accepted) await (tab === 'B' ? oldAllow : newAllow).promise;
-          cookie = accepted ? 'v2:accepted' : 'v2:denied';
-          return new Response(null, {status: 200});
-        };
-        const a = consentBrowser(entries, accepted => post('A', accepted)).mount();
-        const tabB = consentBrowser(entries, accepted => post('B', accepted));
-        const b = tabB.mount();
-        t.after(a.unmount);
-        t.after(b.unmount);
+  const rejected = {locks: {request: async () => { throw new DOMException('Lock unavailable', 'SecurityError'); }}};
+  for (const {name, newerFirst, navigator, failed, missedEvent, abandoned} of [
+    {name: 'new grant confirmed before old Allow settles', newerFirst: true},
+    {name: 'new grant still pending when old Allow settles'},
+    {name: 'new grant pending without Web Locks', navigator: {}},
+    {name: 'new grant pending when lock acquisition rejects', navigator: rejected},
+    {name: 'failed Allow still requires the corrective denial without Web Locks', navigator: {}, failed: true},
+    {name: 'recheck the grant if the cleanup event is lost', navigator: {}, missedEvent: true},
+    {name: 'resume withdrawal if the newer tab closes during Allow', navigator: {}, abandoned: true},
+  ]) {
+    await t.test(name, async t => {
+      if (missedEvent || abandoned) t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now()});
+      const entries = new Map();
+      const oldAllow = Promise.withResolvers();
+      const newAllow = Promise.withResolvers();
+      const lateDenial = Promise.withResolvers();
+      const requests = [];
+      let cookie;
+      const post = async (tab, accepted) => {
+        requests.push([tab, accepted]);
+        if (accepted) await (tab === 'B' ? oldAllow : newAllow).promise;
+        if (tab === 'A' && accepted && failed) return new Response(null, {status: 503});
+        if (tab === 'B' && !accepted) await lateDenial.promise;
+        cookie = accepted ? 'v2:accepted' : 'v2:denied';
+        return new Response(null, {status: 200});
+      };
+      const a = consentBrowser(entries, accepted => post('A', accepted), navigator).mount();
+      const tabB = consentBrowser(entries, accepted => post('B', accepted), navigator);
+      const b = tabB.mount();
+      t.after(a.unmount);
+      t.after(b.unmount);
 
-        b.click('Allow measurement');
-        await nextTurn();
-        a.click('Decline measurement');
-        tabB.storageEvent(analyticsConsentDecisionKey, 'denied');
-        await nextTurn();
-        assert.equal(cookie, 'v2:denied');
-        assert.equal(entries.has(withdrawalPendingKey), false);
-        a.click('Allow measurement');
-        await nextTurn();
-        assert.deepEqual(requests, [['B', true], ['A', false], ['A', true]]);
+      b.click('Allow measurement');
+      await nextTurn();
+      a.click('Decline measurement');
+      tabB.storageEvent(analyticsConsentDecisionKey, 'denied');
+      await nextTurn();
+      assert.equal(cookie, 'v2:denied');
+      assert.equal(entries.has(withdrawalPendingKey), false);
+      a.click('Allow measurement');
+      await nextTurn();
+      assert.deepEqual(requests, [['B', true], ['A', false], ['A', true]]);
 
-        // Withhold the acceptance event so B has to check the shared decision itself.
-        if (!newerFirst) {
-          oldAllow.resolve();
-          await nextTurn();
-        }
-        newAllow.resolve();
+      // Withhold the acceptance event so B has to check the shared decision itself.
+      if (!newerFirst) {
+        oldAllow.resolve();
         await nextTurn();
-        assert.ok(a.button('Withdraw permission'));
-        const grant = new Map(entries);
-        if (newerFirst) {
-          oldAllow.resolve();
-          await nextTurn();
-        }
-        assert.deepEqual(requests, [['B', true], ['A', false], ['A', true]]);
-        assert.equal(cookie, 'v2:accepted');
-        assert.equal(entries.has(withdrawalPendingKey), false);
-        assert.deepEqual(entries, grant);
-        assert.ok(b.button('Withdraw permission'));
-      });
+      }
+      const pendingRequests = [...requests];
+      assert.equal(entries.has(withdrawalPendingKey), false);
+      assert.equal(entries.has(analyticsConsentSessionKey), false);
+      assert.equal(entries.has(analyticsConsentVersionKey), false);
+      if (!abandoned) newAllow.resolve();
+      await nextTurn();
+      const grant = new Map(entries);
+      // Withhold all events on timeout, otherwise deliver only the pending marker's removal.
+      if (missedEvent || abandoned) t.mock.timers.tick(15000);
+      else tabB.storageEvent(allowPendingKey, null);
+      await nextTurn();
+      if (newerFirst) {
+        oldAllow.resolve();
+        await nextTurn();
+      }
+      // If B raced A, its denial response arrives last and overwrites the cookie.
+      lateDenial.resolve();
+      await nextTurn();
+      assert.equal(cookie, failed || abandoned ? 'v2:denied' : 'v2:accepted');
+      assert.deepEqual(pendingRequests, [['B', true], ['A', false], ['A', true]]);
+      if (failed || abandoned) {
+        assert.deepEqual(requests, [...pendingRequests, ['B', false]]);
+        assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
+        assert.ok(b.button('Allow measurement'));
+        return;
+      }
+      assert.deepEqual(requests, pendingRequests);
+      assert.ok(a.button('Withdraw permission'));
+      assert.equal(readJourneyConsent({getItem: key => entries.get(key) ?? null}), true);
+      assert.equal(entries.has(withdrawalPendingKey), false);
+      assert.equal(entries.has(allowPendingKey), false);
+      assert.deepEqual(entries, grant);
+      assert.ok(b.button('Withdraw permission'));
+    });
   }
 });
 

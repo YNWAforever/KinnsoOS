@@ -10,6 +10,8 @@ import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion} fro
 type Withdrawal = 'withdrawing' | 'withdrawal-failed';
 type Decision = 'unknown' | 'accepted' | 'denied' | Withdrawal;
 const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
+const allowPendingKey = 'kinnso.analytics.allow-pending';
+const requestTimeout = 5000;
 
 // Keep consent writes in order even when navigation replaces the notice.
 let writes = Promise.resolve();
@@ -28,6 +30,44 @@ function storePendingWithdrawal() {
     localStorage.setItem(withdrawalPendingKey, '1');
     return true;
   } catch { return false; }
+}
+
+// Only an Allow after denial can supersede a corrective POST. Publish its
+// deadline even with Web Locks, since the other tab may fail to acquire one.
+function pendingAllowTime() {
+  try {
+    const deadline = localStorage.getItem(allowPendingKey);
+    const remaining = Number(deadline) - Date.now();
+    if (remaining > 0 && remaining <= 2 * requestTimeout) return remaining;
+    if (deadline) localStorage.removeItem(allowPendingKey);
+  } catch { /* No shared storage. */ }
+  return 0;
+}
+
+async function waitForPendingAllow() {
+  while (true) {
+    const remaining = pendingAllowTime();
+    if (!remaining) return;
+    await new Promise<void>(resolve => {
+      // A closed tab may never signal completion. Wait beyond the fetch timeout.
+      const timer = setTimeout(done, remaining);
+      function done() {
+        clearTimeout(timer);
+        window.removeEventListener('storage', changed);
+        resolve();
+      }
+      function changed(event: StorageEvent) {
+        if (event.key === allowPendingKey || event.key === null) done();
+      }
+      window.addEventListener('storage', changed);
+      if (!pendingAllowTime()) done();
+    });
+  }
+}
+
+function clearPendingWithdrawal() {
+  try { localStorage.removeItem(withdrawalPendingKey); }
+  catch { /* The server has confirmed the decision. */ }
 }
 
 function notify() {
@@ -58,42 +98,81 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
   const write = async () => {
     if (own !== intent) return;
     if (followsAllow && withdrawal) {
-      // A fresh grant can supersede this denial before its storage event arrives.
-      if (withdrawal.markerStored && readPendingWithdrawal() === false && readJourneyConsent(localStorage)) {
+      await waitForPendingAllow();
+      const canRegrant = withdrawal.markerStored && readPendingWithdrawal() === false;
+      if (canRegrant && readJourneyConsent(localStorage)) {
         withdrawal = null;
         notify();
         return;
       }
-      // The older Allow response can overwrite the cookie after another tab confirms denial.
+      // Claim withdrawal before the final check. An Allow that raced this
+      // claim either published its deadline first or will see our marker.
       withdrawal.markerStored = storePendingWithdrawal();
+      if (canRegrant) {
+        await waitForPendingAllow();
+        if (readJourneyConsent(localStorage)) {
+          clearPendingWithdrawal();
+          withdrawal = null;
+          notify();
+          return;
+        }
+      }
+    }
+
+    let deadline: string | undefined;
+    if (accepted) {
+      try {
+        if (localStorage.getItem(analyticsConsentDecisionKey) === 'denied') {
+          if (pendingAllowTime()) return;
+          deadline = String(Date.now() + 2 * requestTimeout);
+          localStorage.setItem(allowPendingKey, deadline);
+        }
+      } catch {
+        // Do not send a re-grant if the other tab cannot see its deadline.
+        if (deadline) return;
+      }
+    }
+    function releaseAllow() {
+      try {
+        if (deadline && localStorage.getItem(allowPendingKey) === deadline) localStorage.removeItem(allowPendingKey);
+      } catch { /* Other tabs ignore expired deadlines. */ }
+    }
+    if (accepted && readPendingWithdrawal()) {
+      releaseAllow();
+      notify();
+      return;
     }
     let confirmed = false;
     allowInFlight = accepted;
     try {
       const response = await fetch('/api/telemetry/consent', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion}),
-        keepalive:true, signal:AbortSignal.timeout(5000),
+        keepalive:true, signal:AbortSignal.timeout(requestTimeout),
       });
       confirmed = response.ok;
     } catch { /* A failed request leaves the server decision unconfirmed. */ }
     allowInFlight = false;
-    if (own !== intent) return;
+    if (own !== intent) {
+      releaseAllow();
+      return;
+    }
 
     if (!accepted) {
       if (confirmed) {
         withdrawal = null;
-        try { localStorage.removeItem(withdrawalPendingKey); }
-        catch { /* The server has confirmed withdrawal. */ }
+        clearPendingWithdrawal();
       } else if (withdrawal) {
         withdrawal.status = 'withdrawal-failed';
       }
     } else if (confirmed) {
       try {
+        if (deadline && localStorage.getItem(allowPendingKey) !== deadline) return;
         localStorage.setItem(analyticsConsentSessionKey, crypto.randomUUID());
         localStorage.setItem(analyticsConsentVersionKey, journeyConsentVersion + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
         localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
       } catch { /* A browser without usable storage cannot join planning steps. */ }
     }
+    releaseAllow();
     notify();
   };
 
