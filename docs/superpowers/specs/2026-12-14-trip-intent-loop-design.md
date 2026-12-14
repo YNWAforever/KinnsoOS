@@ -208,7 +208,7 @@ Server writers replace the raw flow UUID with a deterministic digest. Private ta
 | `trip_returned` | A saved account trip was opened at least 24 hours after creation |
 | `booking_interest` | The existing request-only booking RPC succeeded |
 
-Stage events are idempotent by `(flow_digest, stage)`. Retries and reloads must not inflate them.
+Stage events are idempotent by `(flow_digest, stage, subject_digest)`. Retries and reloads must not inflate them. Guide stages retain the public guide ID as a bounded subject so Operations can identify which guides influence outcomes. Trip stages use a digest of the trip ID and never expose the raw trip ID in the aggregate report.
 
 ### 8.3 Data model
 
@@ -218,22 +218,41 @@ Add one private append-only table:
 kinnso_internal.journey_flow_events
   flow_digest text
   stage text
+  subject_digest text
+  guide_id uuid nullable
   recorded_at timestamptz
   source text
   surface text
   locale text
   content text
   outcome text
-  primary key (flow_digest, stage)
+  primary key (flow_digest, stage, subject_digest)
 ```
 
 `flow_digest` is 64 lowercase hexadecimal characters. `content` is limited to the existing bounded city/place IDs or safe answer slug. No free text is accepted.
 
 The server enforces allowed fields and stage transitions. The table is inaccessible to `anon`, `authenticated` and `service_role` directly. A service-role RPC performs writes. A separate Ops-only authenticated RPC returns aggregates and removes the digest from its response.
 
-Rows expire after 90 days with the existing telemetry-retention job.
+Rows expire after seven days with the existing telemetry-retention job. Seven days is sufficient to measure the first return action while matching the current consent horizon.
 
-### 8.4 Counting rules
+The replay key is `(flow_digest, stage, subject_digest)`. Opening several guides can produce several `matched_guide_opened` rows, while funnel denominators count distinct flow digests. Successful booking requests are reported both as distinct flows and as guide-level request counts.
+
+### 8.4 Consent
+
+This phase requires a new `v2` analytics-consent notice because it links actions across the public site and a signed-in session. Consent remains optional, lasts seven days and can be withdrawn at any time.
+
+On acceptance, the browser stores the opaque planning flow in `localStorage` rather than `sessionStorage` so a same-browser return after 24 hours remains attributable. A per-trip local mapping expires with the same seven-day consent horizon.
+
+On withdrawal:
+
+- new journey-flow events stop immediately;
+- local flow and tab-to-flow mappings are deleted;
+- the client attempts deletion of the current flow digest through the consent route;
+- server records not attributable to the current flow remain only until the seven-day retention boundary.
+
+The release cannot start until the bilingual consent copy and privacy disclosure are approved.
+
+### 8.5 Counting rules
 
 Operations reports distinct flows per stage, not total event requests.
 
@@ -252,6 +271,8 @@ Incorrect language:
 - “AI citations.”
 
 When consent is absent, the traveller experience still works and only the existing privacy-preserving aggregate counters may be used.
+
+The primary funnel is a `plan_started` cohort. A seven-day report includes only flows started at least seven days before the report end, so every flow had a complete chance to reach a later stage. Later 28-day reporting may show event counts, but stage-to-stage ratios remain disabled until those cohorts have had a complete 28-day lookahead.
 
 ## 9. Architecture
 
@@ -279,6 +300,7 @@ flowchart TD
 - Public context is parsed by an allowlist and capped by length and enum values.
 - The existing discovery referral writer remains responsible for anonymous aggregate counts.
 - The journey-flow writer is server-only and accepts a bounded event contract.
+- Studio resolves the public Wikidata QID to the approved public destination UUID before creating a trip. If no UUID resolves, Studio keeps the visible context but creates no destination-linked trip and shows no matched-guide shelf.
 - Trip and bookmark APIs emit their flow stage only after the durable command succeeds.
 - Booking interest is emitted only after a successful request RPC.
 - Guide matching uses the anonymous public guide reader and never exposes draft data.
@@ -317,7 +339,7 @@ GET  /api/ops/discovery/trip-intent
 ### Trip
 
 - A matching-guide shelf after the confirmed trip exists.
-- Clear attribution, original guide language and up to three results.
+- Clear creator attribution and up to three results.
 - Empty and failure states use the same localized layout.
 - Return tracking runs once per Hong Kong calendar day after a successful trip read.
 
@@ -392,6 +414,8 @@ Production checks:
 5. Enable account-backed stage measurement after confirming consent and retention.
 6. Enable the Ops report after role and aggregate tests pass.
 
+The seven-day Ops cohort is the first valid comparison. A 28-day cohort is not declared complete before its full lookahead.
+
 No payments, paid scans, automatic publishing, SEO migration or legacy redirects are part of the rollout.
 
 ## 14. Success measures
@@ -417,4 +441,6 @@ No target percentages are set before baseline data exists. The initial goal is c
 - Guide matching is recommendation-only and capped at three.
 - Booking interest uses the existing request-only booking path.
 - Cross-device returns remain aggregate, not attributed to one flow.
+- Public Wikidata QIDs resolve to destination UUIDs before trip creation.
+- Guide language is never inferred. Existing unknown language remains visibly unknown.
 - Creator demand reporting is deferred until this loop produces reliable destination and interest data.
