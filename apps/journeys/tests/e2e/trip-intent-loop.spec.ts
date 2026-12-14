@@ -346,7 +346,9 @@ test.describe('whole-flow local release fixture', () => {
       }
       if (path === '/release.js') return route.fulfill({contentType: 'text/javascript', body: releaseScript});
       const ok = (data: unknown) => route.fulfill({json: {ok: true, data}});
-      const reject = (status: number) => route.fulfill({status, json: {ok: false, code: status === 401 ? 'AUTH_REQUIRED' : 'NOT_FOUND'}});
+      const reject = (status: 400 | 401 | 404) => route.fulfill({status, json: {
+        ok: false, code: {400: 'INVALID', 401: 'AUTH_REQUIRED', 404: 'NOT_FOUND'}[status],
+      }});
       const isWrite = request.method() === 'POST';
       const headers = request.headers();
       const flow = headers[flowHeader];
@@ -380,16 +382,17 @@ test.describe('whole-flow local release fixture', () => {
       }
       if (path === '/api/trips/' + releaseIds.trip) {
         reads.push(path);
+        if (!actor || headers['x-kinnso-intent-actor'] !== actor) return reject(401);
         return actor === releaseIds.account && imports.size ? ok(accountTrip) : reject(404);
       }
       if (path === '/api/trips' && !isWrite) return ok({items: actor === releaseIds.account && imports.size ? [accountTrip] : [], nextCursor: null});
       if (path === '/api/bookmarks' && !isWrite) {
         return actor ? ok([...bookmarks.values()].filter(write => write.actor === actor)
-          .map(() => ({guide_id: releaseIds.guide, guides: {...releaseGuide, slug: 'fixture-guide'}}))) : reject(401);
+          .map(write => ({guide_id: write.body.guideId, guides: {...releaseGuide, slug: 'fixture-guide'}}))) : reject(401);
       }
       if (path === '/api/booking-requests' && !isWrite) {
         return actor ? ok({actorId: actor, items: [...bookings.values()].filter(write => write.actor === actor)
-          .map(write => ({id: releaseIds.booking, guideId: releaseIds.guide, guideTitle: releaseGuide.title,
+          .map(write => ({id: releaseIds.booking, guideId: write.body.guideId, guideTitle: releaseGuide.title,
             startsOn: write.body.startsOn, endsOn: write.body.endsOn, partySize: write.body.partySize, status: 'requested'}))}) : reject(401);
       }
       if (!isWrite || !['/api/trips/import', '/api/bookmarks', '/api/booking-requests', '/api/return-visit'].includes(path)) {
@@ -398,6 +401,14 @@ test.describe('whole-flow local release fixture', () => {
       }
       if (!actor || actor !== headers['x-kinnso-intent-actor']) return reject(401);
       const body = request.postDataJSON() as Record<string, unknown>;
+      if ((path === '/api/bookmarks' || path === '/api/booking-requests') && body.guideId !== releaseIds.guide) {
+        browserErrors.push(Error('Wrong guide ID in ' + path + ': ' + String(body.guideId)));
+        return reject(400);
+      }
+      if (path === '/api/bookmarks' && body.desiredState !== true) {
+        browserErrors.push(Error('Expected a save operation in the bookmark request'));
+        return reject(400);
+      }
       const write = {path, actor, flow, body};
       writes.push(write);
       const key = actor + ':' + body.requestId;
@@ -408,7 +419,7 @@ test.describe('whole-flow local release fixture', () => {
       }
       if (path === '/api/bookmarks') {
         bookmarks.set(key, write);
-        record({stage: 'matched_guide_bookmarked', flowId: flow, guideId: releaseIds.guide});
+        record({stage: 'matched_guide_bookmarked', flowId: flow, guideId: String(body.guideId)});
         return disconnect.delete(path) ? route.abort() : ok({saved: true});
       }
       if (path === '/api/return-visit') {
@@ -416,7 +427,7 @@ test.describe('whole-flow local release fixture', () => {
         return ok({accepted: true});
       }
       bookings.set(key, write);
-      if (!failMeasurement) record({stage: 'booking_interest', flowId: flow, guideId: releaseIds.guide});
+      if (!failMeasurement) record({stage: 'booking_interest', flowId: flow, guideId: String(body.guideId)});
       return disconnect.delete(path) ? route.abort() : route.fulfill({status: 201, json: {
         ok: true, data: {id: releaseIds.booking}, ...(failMeasurement ? {measurementUnavailable: true} : {}),
       }});
@@ -429,8 +440,12 @@ test.describe('whole-flow local release fixture', () => {
     const text = (en: string, zh: string) => locale === 'en' ? en : zh;
     const button = (name: string) => page.getByRole('button', {name, exact: true});
     await page.getByRole('link', {name: text('Plan with Studio', '用 Studio 規劃行程'), exact: true}).click();
-    await expect(page).toHaveURL(url => url.pathname === '/' + locale + '/workroom/plan' &&
-      url.searchParams.get('destinationId') === releaseIds.destination && url.searchParams.get('planSource') === text('answer', 'place'));
+    const handoff = locale === 'en'
+      ? {planSource: 'answer', cityId: 'Q35765', topic: 'osaka-castle-approaches'}
+      : {planSource: 'place', cityId: 'Q1490', placeId: 'Q615183'};
+    await expect(page).toHaveURL(url => url.pathname === '/' + locale + '/workroom/plan');
+    const handedOff = new URL(page.url()).searchParams;
+    expect([...handedOff.entries()].sort()).toEqual(Object.entries({...handoff, destinationId: releaseIds.destination}).sort());
     const question = page.locator('#studio-question');
     await expect(question).toBeEmpty();
     await button(text('Start with this question', '以這個地點開始')).click();
@@ -544,7 +559,11 @@ test.describe('whole-flow local release fixture', () => {
       for (const path of ['/api/trips/import', '/api/bookmarks', '/api/booking-requests']) {
         const attempts = state.writes.filter(write => write.path === path);
         expect(attempts).toHaveLength(retry ? 2 : 1);
-        expect(attempts[0].body.requestId).toMatch(/^[a-f0-9-]{36}$/);
+        for (const attempt of attempts) {
+          expect(attempt.body.requestId).toMatch(/^[a-f0-9-]{36}$/);
+          if (path === '/api/bookmarks') expect(attempt.body).toMatchObject({guideId: releaseIds.guide, desiredState: true});
+          if (path === '/api/booking-requests') expect(attempt.body).toMatchObject({guideId: releaseIds.guide});
+        }
         if (retry) expect(attempts[1]).toEqual(attempts[0]);
       }
       expect(state.browserErrors).toEqual([]);
@@ -605,7 +624,8 @@ test.describe('whole-flow local release fixture', () => {
     await draft(page, 'en');
     await importDeviceTrip(page);
     await page.getByRole('link', {name: 'Open matching guide', exact: true}).click();
-    const oldGuideUrl = page.url();
+    await expect(page).toHaveURL(url => url.pathname === '/en/g/' + releaseIds.guide && /^#guide-match-/.test(url.hash));
+    const withdrawnGuideUrl = page.url();
     await expect(page.getByRole('button', {name: 'Bookmark guide', exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'Withdraw permission', exact: true}).click();
     await expect.poll(() => state.withdrawn).toEqual([{accepted: false, version: 'v2', flowId: state.stages[0].flowId}]);
@@ -613,27 +633,51 @@ test.describe('whole-flow local release fixture', () => {
     expect(state.ledger.size).toBe(0);
     expect(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), journeyTrackingKeys)).toEqual([null, null, null]);
 
-    // Grant permission again, create an active flow on A, then invalidate A
-    // before replaying its old private route or public guide fragment under B.
+    // Prove the new device shelf fragment attributes a real booking for A before switching.
     await page.goto(origin + '/en/readings');
     await page.getByRole('button', {name: 'Allow measurement', exact: true}).click();
     await expect(page.getByRole('button', {name: 'Withdraw permission', exact: true})).toBeVisible();
-    await page.getByRole('link', {name: 'Plan with Studio', exact: true}).click();
-    await expect.poll(() => state.stages.filter(stage => stage.stage === 'planner_opened').length).toBe(2);
-    expect(await page.evaluate(key => localStorage.getItem(key), journeyTrackingKeys[0])).not.toBeNull();
+    await draft(page, 'en');
+    await page.getByRole('link', {name: 'Open matching guide', exact: true}).click();
+    await expect(page).toHaveURL(url => url.pathname === '/en/g/' + releaseIds.guide && /^#guide-match-/.test(url.hash));
+    const activeGuideUrl = page.url();
+    expect(activeGuideUrl).not.toBe(withdrawnGuideUrl);
+    const guideOpens = () => state.stages.filter(stage => stage.stage === 'matched_guide_opened');
+    await expect.poll(() => guideOpens().length).toBe(2);
+    const activeFlow = guideOpens()[1].flowId;
+    expect(activeFlow).toMatch(/^[a-f0-9-]{36}$/);
+    expect(activeFlow).not.toBe(guideOpens()[0].flowId);
+    await page.getByTestId('booking-request-submit').click();
+    await expect(page.getByTestId('booking-request-message')).toBeVisible();
+    expect([...state.bookings.values()]).toMatchObject([
+      {actor: releaseIds.account, flow: activeFlow, body: {guideId: releaseIds.guide}},
+    ]);
+    await expect(page).toHaveURL(activeGuideUrl);
+
     state.switchActor();
     await page.getByRole('button', {name: 'Switch fixture account', exact: true}).click();
     expect(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), journeyTrackingKeys)).toEqual([null, null, null]);
 
-    await page.goto(origin + releasePath);
+    const [deniedTrip] = await Promise.all([
+      page.waitForResponse(response => response.url() === origin + '/api/trips/' + releaseIds.trip &&
+        response.request().headers()['x-kinnso-intent-actor'] === releaseIds.otherAccount),
+      page.goto(origin + releasePath),
+    ]);
+    expect(deniedTrip.status()).toBe(404);
+    await expect(page.getByTestId('trip-save-state')).toHaveText('Trip not found.');
     await expect(page.getByRole('heading', {name: 'Owned fixture itinerary', exact: true})).toHaveCount(0);
     await expect(page.getByRole('link', {name: 'Open matching guide', exact: true})).toHaveCount(0);
-    await page.goto(oldGuideUrl);
+    await page.goto(activeGuideUrl);
+    await expect(page.getByRole('button', {name: 'Withdraw permission', exact: true})).toBeVisible();
     await page.getByTestId('booking-request-submit').click();
     await expect(page.getByTestId('booking-request-message')).toBeVisible();
-    const [booking] = state.bookings.values();
-    expect(booking).toMatchObject({actor: releaseIds.otherAccount, flow: undefined, body: {guideId: releaseIds.guide}});
-    expect([...state.ledger.values()].map(stage => stage.stage).sort()).toEqual(['plan_started', 'planner_opened']);
+    expect([...state.bookings.values()]).toMatchObject([
+      {actor: releaseIds.account, flow: activeFlow, body: {guideId: releaseIds.guide}},
+      {actor: releaseIds.otherAccount, flow: undefined, body: {guideId: releaseIds.guide}},
+    ]);
+    expect([...state.ledger.values()].map(stage => stage.stage).sort()).toEqual([
+      'booking_interest', 'device_trip_saved', 'matched_guide_opened', 'plan_started', 'planner_opened',
+    ]);
     expect(state.browserErrors).toEqual([]);
   });
 });

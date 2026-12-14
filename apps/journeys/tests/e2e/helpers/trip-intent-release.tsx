@@ -9,6 +9,7 @@ import {TaskStarter} from '../../../app/workroom/TaskStarter';
 import {TripWorkspace} from '../../../app/travel/TripWorkspace';
 import {BookmarkWorkspace, GuideWorkspace} from '../../../app/travel/GuideWorkspace';
 import {invalidateAccountViews} from '../../../lib/trips/local-drafts';
+import {parseTripIntentContext, sameTripIntentSelection} from '../../../lib/journey-flow/contracts';
 import type {StudioTripIntent} from '../../../lib/journey-flow/studio-context';
 
 type FixtureIds = Record<'account' | 'otherAccount' | 'trip' | 'destination' | 'guide' | 'booking', string>;
@@ -25,7 +26,6 @@ function selection(locale: string, destinationId: string): StudioTripIntent {
 
 function ReleaseFixture({releaseIds}: {releaseIds: FixtureIds}) {
   const [, locale, section, resource] = location.pathname.split('/');
-  const selected = selection(locale, releaseIds.destination);
   const [actor, setActor] = useState(() => sessionStorage.getItem('fixture-account'));
   const [, setUrl] = useState(location.href);
   useEffect(() => {
@@ -43,9 +43,14 @@ function ReleaseFixture({releaseIds}: {releaseIds: FixtureIds}) {
   const app = {locale, ready: true, tripGuideMatchingEnabled: true, t, href} as React.ContextType<typeof AppContext>;
   let content;
   if (section === 'readings' || section === 'places') {
-    content = <><h1>{selected.label}</h1><TripIntentAction context={selected.context} label={t('Plan with Studio', '用 Studio 規劃行程')} measurementEnabled/></>;
+    const entry = selection(locale, releaseIds.destination);
+    content = <><h1>{entry.label}</h1><TripIntentAction context={entry.context} label={t('Plan with Studio', '用 Studio 規劃行程')} measurementEnabled/></>;
   } else if (section === 'workroom' && resource === 'plan') {
-    content = <ConversationHome actorId={actor} tripIntent={selected} journeyFlowEnabled/>;
+    const approved = selection(locale, releaseIds.destination);
+    const context = parseTripIntentContext(new URLSearchParams(location.search), approved.context.locale);
+    const tripIntent = context && sameTripIntentSelection(context, approved.context) &&
+      context.destinationId === approved.context.destinationId ? {context, label: approved.label} : null;
+    content = <ConversationHome actorId={actor} tripIntent={tripIntent} journeyFlowEnabled/>;
   } else if (section === 'workroom' && location.search === '?template=T1') {
     content = <TaskStarter actorId={actor} templateId="T1"/>;
   } else if (section === 'trips' && resource) {
