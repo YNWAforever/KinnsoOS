@@ -55,9 +55,15 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
     notify();
   }
 
-  writes = writes.then(async () => {
+  const write = async () => {
     if (own !== intent) return;
     if (followsAllow && withdrawal) {
+      // A fresh grant can supersede this denial before its storage event arrives.
+      if (withdrawal.markerStored && readPendingWithdrawal() === false && readJourneyConsent(localStorage)) {
+        withdrawal = null;
+        notify();
+        return;
+      }
       // The older Allow response can overwrite the cookie after another tab confirms denial.
       withdrawal.markerStored = storePendingWithdrawal();
     }
@@ -89,6 +95,26 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
       } catch { /* A browser without usable storage cannot join planning steps. */ }
     }
     notify();
+  };
+
+  writes = writes.then(async () => {
+    if (!accepted && !followsAllow) return write();
+    // Allows can overlap. A corrective denial must wait for any newer Allow
+    // to publish its result, then check storage while it has exclusive access.
+    let started = false;
+    try {
+      if (navigator.locks) {
+        await navigator.locks.request(withdrawalPendingKey, {mode: accepted ? 'shared' : 'exclusive'}, () => {
+          started = true;
+          return write();
+        });
+        return;
+      }
+    } catch (error) {
+      if (started) throw error;
+      // Storage restrictions can also prevent acquiring a Web Lock.
+    }
+    return write();
   });
 }
 

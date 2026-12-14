@@ -326,6 +326,60 @@ test('a denial from another tab supersedes an in-flight Allow', async t => {
   }
 });
 
+test('a queued denial respects a newer explicit Allow in another tab', async t => {
+  for (const newerFirst of [true, false]) {
+    await t.test(newerFirst ? 'new grant confirmed before old Allow settles' : 'new grant still pending when old Allow settles',
+      {skip: !newerFirst && !globalThis.navigator?.locks}, async t => {
+        const entries = new Map();
+        const oldAllow = Promise.withResolvers();
+        const newAllow = Promise.withResolvers();
+        const requests = [];
+        let cookie;
+        const post = async (tab, accepted) => {
+          requests.push([tab, accepted]);
+          if (accepted) await (tab === 'B' ? oldAllow : newAllow).promise;
+          cookie = accepted ? 'v2:accepted' : 'v2:denied';
+          return new Response(null, {status: 200});
+        };
+        const a = consentBrowser(entries, accepted => post('A', accepted)).mount();
+        const tabB = consentBrowser(entries, accepted => post('B', accepted));
+        const b = tabB.mount();
+        t.after(a.unmount);
+        t.after(b.unmount);
+
+        b.click('Allow measurement');
+        await nextTurn();
+        a.click('Decline measurement');
+        tabB.storageEvent(analyticsConsentDecisionKey, 'denied');
+        await nextTurn();
+        assert.equal(cookie, 'v2:denied');
+        assert.equal(entries.has(withdrawalPendingKey), false);
+        a.click('Allow measurement');
+        await nextTurn();
+        assert.deepEqual(requests, [['B', true], ['A', false], ['A', true]]);
+
+        // Withhold the acceptance event so B has to check the shared decision itself.
+        if (!newerFirst) {
+          oldAllow.resolve();
+          await nextTurn();
+        }
+        newAllow.resolve();
+        await nextTurn();
+        assert.ok(a.button('Withdraw permission'));
+        const grant = new Map(entries);
+        if (newerFirst) {
+          oldAllow.resolve();
+          await nextTurn();
+        }
+        assert.deepEqual(requests, [['B', true], ['A', false], ['A', true]]);
+        assert.equal(cookie, 'v2:accepted');
+        assert.equal(entries.has(withdrawalPendingKey), false);
+        assert.deepEqual(entries, grant);
+        assert.ok(b.button('Withdraw permission'));
+      });
+  }
+});
+
 test('declining after remount waits for the old response and prevents a stale browser grant', async t => {
   const entries = new Map();
   const started = [];
