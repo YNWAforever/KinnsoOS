@@ -1,5 +1,5 @@
 'use client';
-import {guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
+import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -102,22 +102,28 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  }
  async function toggle(desired:boolean,requestId?:string) {
   if(lock.current)return;
-  if(!actorId||!accountValid){const next=href('g/'+id)+'?bookmark=1&requestId='+crypto.randomUUID();requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return}
+  if(!actorId||!accountValid){
+   const bookmarkId=crypto.randomUUID(),selection=currentGuideJourney(id);
+   guideJourneyHeaders(id,bookmarkId,false,selection);
+   const next=href('g/'+id)+'?bookmark=1&requestId='+bookmarkId+selection;
+   requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return;
+  }
   const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);
   // A sign-in return can replay the same request after React state is gone.
   const retry=requestId!==undefined || intent.current?.desired===desired;
   if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
   const pending=intent.current;
   let journey;
+  const selection=currentGuideJourney(id);
   if(desired && hasJourneyConsent()){
    // The automatic sign-in return can run before adoption recovery finishes.
    const synced=await accountSync.current?.then(()=>true,()=>false);
    if(generation!==epoch.current)return;
-   if(synced)journey=guideJourneyHeaders(id,pending.id,retry);
+   if(synced)journey=guideJourneyHeaders(id,pending.id,retry,selection);
    else rememberUnlinkedGuideRequest(id,pending.id);
   }
   const result=await bookmarks.toggle(id,desired,pending.id,actorId,journey);if(generation!==epoch.current)return;
-  if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace(returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))}
+  if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace((returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))+currentGuideJourney(id))}
   else{setMessage(t('Bookmark was not confirmed. Retry.','未確認收藏結果，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
   setBusy(false);lock.current=false;
  }

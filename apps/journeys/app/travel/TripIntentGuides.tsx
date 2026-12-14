@@ -101,7 +101,7 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {en
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               if (locale !== 'en' && locale !== 'zh-HK') return;
               event.preventDefault();
-              requestNavigation(href, () => recordMatchedGuideOpened(tripId, guide.id));
+              requestNavigation(href, destination => destination + recordMatchedGuideOpened(tripId, guide.id));
             }}>{labels.open}</a>
         </li>;
       })}

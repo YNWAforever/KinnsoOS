@@ -33,7 +33,7 @@ const STUBS = {
   guest: `export const GuestPlanner=()=>null;`,
   bookingPanel: `export const BookingRequestPanel=()=>null;`,
   content: `export const PublicGuideContent=({guide})=>guide?guide.title:'';`,
-  guard: `export const useDraftNavigation=()=>path=>globalThis.__ports.navigate?.(path);`,
+  guard: `export const useUnsavedDraftGuard=()=>()=>false;export const useDraftNavigation=()=>path=>globalThis.__ports.navigate?.(path);`,
   metrics: `export const trackPilotEvent=(...args)=>globalThis.__ports.trackPilotEvent?.(...args);export const pilotSession=()=>null;`,
   children: `export const ImportPreview=()=>null;export const RecordCapture=()=>null;export const SharePreview=()=>null;export const TripWarnings=()=>null;export const TodayItinerary=()=>null;export const PendingAdoptionRecovery=()=>null;export const TripIndexShareHolds=()=>null;export const exportPrivateTrip=()=>{};`,
 };
@@ -87,7 +87,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
  */
 export async function mount(name, props, ports, search = '', options = {}) {
   const states = [], refs = [], effects = [], listeners = new Map();
-  let cursor = 0, tree, changed = false, sequence = 0;
+  let cursor = 0, tree, changed = false, sequence = options.sequence??0;
   const noop = () => {};
   const react = {
     useState(initial) {
@@ -117,7 +117,7 @@ export async function mount(name, props, ports, search = '', options = {}) {
     document: {visibilityState: 'visible', addEventListener: noop, removeEventListener: noop},
     navigator: {onLine: true},
     ...options.browser,
-    window: {location: {pathname: `/${'en'}/g/demo`, search, hash: '', href:'https://journeys.example/en/g/demo'+search}, history:{replaceState:noop}, ...options.storage?{sessionStorage:options.storage}:{}},
+    window: {location: {pathname: `/${'en'}/g/demo`, search, hash: options.hash??'', href:'https://journeys.example/en/g/demo'+search+(options.hash??'')}, history:{replaceState:noop}, ...options.storage?{sessionStorage:options.storage}:{}},
     __locale: props.locale ?? 'en',
     __search: search,
     __ports: ports,

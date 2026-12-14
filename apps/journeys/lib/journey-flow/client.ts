@@ -109,16 +109,20 @@ export function discardJourneySelection(context: TripIntentContext) {
 type TripBindings = {
   expiresAt: number;
   trips: Record<string, JourneyFlow>;
-  guides: Record<string, string | null>;
-  openedGuides?: Record<string, true>;
+  openedGuides: Record<string, true>;
+  guideSelections: Record<string, {guideId: string; tripId: string}>;
+  guideRequests: Record<string, string | null>;
 };
 
 function bindings(): TripBindings {
   const expiresAt = Number(localStorage.getItem(analyticsConsentVersionKey)?.split(':')[1]);
   const saved: TripBindings | null = JSON.parse(localStorage.getItem(tripsKey) ?? 'null');
-  if (saved?.expiresAt === expiresAt && saved.trips && saved.guides) return saved;
+  if (saved?.expiresAt === expiresAt && saved.trips) return {
+    expiresAt, trips: saved.trips, openedGuides: saved.openedGuides ?? {},
+    guideSelections: saved.guideSelections ?? {}, guideRequests: saved.guideRequests ?? {},
+  };
   if (saved) localStorage.removeItem(tripsKey);
-  return {expiresAt, trips:{}, guides:{}};
+  return {expiresAt, trips:{}, openedGuides:{}, guideSelections:{}, guideRequests:{}};
 }
 
 function saveBindings(value: TripBindings) {
@@ -196,55 +200,74 @@ export function recordDeviceTripSaved(context: TripIntentContext, tripId: string
   });
 }
 
-// Called by the matching guide link, never by a generic guide page view.
-export function recordMatchedGuideOpened(tripId: string, guideId: string) {
+// Only the approved shelf navigation receives a fragment. Its random reference
+// contains neither the trip ID nor the flow ID and is resolved under the current grant.
+const guideJourneyPrefix = '#guide-match-';
+
+function guideSelection(saved: TripBindings, guideId: string, fragment: string) {
+  const key = fragment.startsWith(guideJourneyPrefix) ? fragment.slice(guideJourneyPrefix.length) : '';
+  const selection = uuid.test(key) ? saved.guideSelections[key] : undefined;
+  return selection?.guideId === guideId ? validFlow(saved.trips[selection.tripId]) : null;
+}
+
+export function recordMatchedGuideOpened(tripId: string, guideId: string): string {
   try {
-    if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(guideId)) return;
+    if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(guideId)) return '';
     const saved = bindings();
     const flow = validFlow(saved.trips[tripId]);
-    if (!flow?.plannerOpened) return;
+    if (!flow?.plannerOpened) return '';
+    const selectionId = crypto.randomUUID();
+    saved.guideSelections[selectionId] = {guideId, tripId};
     const key = flow.id + ':' + guideId;
-    const opened = saved.openedGuides ??= {};
-    const alreadyOpened = opened[key];
-    saved.guides[guideId] = tripId;
-    opened[key] = true;
+    const alreadyOpened = saved.openedGuides[key];
+    saved.openedGuides[key] = true;
     saveBindings(saved);
     if (!alreadyOpened) postStage(flow, 'matched_guide_opened', {guideId});
-  } catch { /* Never interfere with navigation. */ }
+    return guideJourneyPrefix + selectionId;
+  } catch { return ''; }
+}
+
+export function currentGuideJourney(guideId: string): string {
+  try {
+    const fragment = window.location.hash;
+    return fragment.startsWith(guideJourneyPrefix) && hasJourneyConsent() &&
+      guideSelection(bindings(), guideId, fragment)?.plannerOpened ? fragment : '';
+  } catch { return ''; }
 }
 
 // A failed cache check must still pin the unmeasured decision for a replay
-// of the same sign-in return URL. Never resolve a trip for an unchecked actor.
+// of the same sign-in return URL.
 export function rememberUnlinkedGuideRequest(guideId: string, requestId: string) {
   try {
     if (!hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
     const saved = bindings();
     const key = guideId + ':' + requestId;
-    if (key in saved.guides) return;
-    saved.guides[key] = null;
+    if (key in saved.guideRequests) return;
+    saved.guideRequests[key] = null;
     saveBindings(saved);
   } catch { /* A storage failure must not prevent the bookmark. */ }
 }
 
-export function guideJourneyHeaders(guideId: string, requestId?: string, retry = false): Record<string,string> {
+export function guideJourneyHeaders(
+  guideId: string, requestId?: string, retry = false, selection = currentGuideJourney(guideId),
+): Record<string,string> {
   try {
-    if (hasJourneyConsent() && uuid.test(guideId)) {
-      const saved = bindings();
-      let tripId = saved.guides[guideId];
-      if (requestId && uuid.test(requestId)) {
-        // Null pins an unlinked first attempt. A recovered request whose original
-        // decision is missing (e.g. after withdrawal) cannot claim a later click.
-        const key = guideId + ':' + requestId;
-        if (!(key in saved.guides)) {
-          saved.guides[key] = !retry && tripId && validFlow(saved.trips[tripId])?.plannerOpened ? tripId : null;
-          saveBindings(saved);
-        }
-        tripId = saved.guides[key];
+    if (!hasJourneyConsent() || !uuid.test(guideId)) return {};
+    const saved = bindings();
+    let fragment: string | null = selection;
+    if (requestId && uuid.test(requestId)) {
+      const key = guideId + ':' + requestId;
+      if (!(key in saved.guideRequests)) {
+        // Retries keep their original decision, even when a newer navigation
+        // opens the same guide or the original selection was unmeasured.
+        saved.guideRequests[key] = !retry && guideSelection(saved, guideId, selection)?.plannerOpened ? selection : null;
+        saveBindings(saved);
       }
-      if (tripId) return journeyFlowHeaders(readTripFlow(tripId) ?? undefined);
+      fragment = saved.guideRequests[key];
     }
-  } catch { /* No attributable guide selection. */ }
-  return {};
+    const flow = fragment ? guideSelection(saved, guideId, fragment) : null;
+    return flow?.plannerOpened ? journeyFlowHeaders(flow.id) : {};
+  } catch { return {}; }
 }
 
 export async function recordTripReturn(tripId: string, actorId: string, createdAt?: string) {

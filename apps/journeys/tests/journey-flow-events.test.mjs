@@ -24,8 +24,9 @@ async function browser({consented=true}={}){
   const fetch=async (url,init)=>{calls.push({url,...init,body:init.body && JSON.parse(init.body)});return Response.json({ok:true})};
   const module={exports:{}};
   const BrowserDate=class extends Date{static now(){return clock.now}};
+  const window={localStorage,location:{hash:''},dispatchEvent(){}};
   new Function('module','exports','localStorage','navigator','fetch','window','Date','BroadcastChannel',bundle.outputFiles[0].text)(
-    module,module.exports,localStorage,navigator,fetch,{localStorage,dispatchEvent(){}},BrowserDate,undefined);
+    module,module.exports,localStorage,navigator,fetch,window,BrowserDate,undefined);
   const api=module.exports;
   async function grantAndPlan(){
     storage.set(analyticsConsentDecisionKey,'accepted');
@@ -37,7 +38,8 @@ async function browser({consented=true}={}){
     return id;
   }
   const id=consented ? await grantAndPlan() : null;
-  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate,grantAndPlan};
+  const openGuide=(trip,guide)=>window.location.hash=api.recordMatchedGuideOpened(trip,guide);
+  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate,grantAndPlan,window,openGuide};
 }
 
 test('device readback binds only the selected flow and never emits an account stage',async()=>{
@@ -50,12 +52,12 @@ test('device readback binds only the selected flow and never emits an account st
 });
 
 test('a matched click uses the bound trip even after another Plan and scopes later actions to that guide',async()=>{
-  const {api,calls,id}=await browser();
+  const {api,calls,id,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
   await api.startJourneyFlow({...context,cityId:'Q90'},'unknown');
   assert.equal(api.readTripFlow(tripId),id);
   assert.deepEqual(api.guideJourneyHeaders(guideId),{});
-  await api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   assert.equal(calls.at(-1).body.stage,'matched_guide_opened');
   assert.equal(calls.at(-1).body.guideId,guideId);
   assert.equal(calls.at(-1).body.flowId,id);
@@ -130,18 +132,43 @@ test('corrupt mapping storage cannot block a product action or leak a token',asy
 });
 
 test('a request retry stays with the first click when another trip opens the same guide',async()=>{
-  const {api,id}=await browser();
+  const {api,id,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
-  api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   assert.equal(api.guideJourneyHeaders(guideId,requestId)[header],id);
   await api.startJourneyFlow(context,'unknown');
   await api.recordPlannerOpened(context);
   const next=api.flowIdForWithdrawal();
   const otherTrip='55555555-5555-4555-8555-555555555555';
   api.bindTripFlow(otherTrip,next);
-  api.recordMatchedGuideOpened(otherTrip,guideId);
+  openGuide(otherTrip,guideId);
   assert.equal(api.guideJourneyHeaders(guideId,requestId)[header],id);
   assert.equal(api.guideJourneyHeaders(guideId,tripId)[header],next);
+});
+
+test('overlapping account and device guide entries keep their own attribution, including an unmeasured entry',async()=>{
+  const {api,id,calls,window}=await browser();
+  api.bindTripFlow(tripId,id);
+  const accountEntry=api.recordMatchedGuideOpened(tripId,guideId);
+  await api.startJourneyFlow(context,'unknown');
+  await api.recordPlannerOpened(context);
+  const deviceFlow=api.flowIdForWithdrawal();
+  const deviceTrip='55555555-5555-4555-8555-555555555555';
+  const unmeasuredTrip='66666666-6666-4666-8666-666666666666';
+  await api.recordDeviceTripSaved(context,deviceTrip);
+  const deviceEntry=api.recordMatchedGuideOpened(deviceTrip,guideId);
+  const directEntry=api.recordMatchedGuideOpened(unmeasuredTrip,guideId);
+  assert.ok(accountEntry && deviceEntry && accountEntry!==deviceEntry);
+  assert.ok(!accountEntry.includes(id) && !deviceEntry.includes(deviceFlow));
+  assert.equal(directEntry,'');
+  window.location.hash=accountEntry;
+  assert.equal(api.guideJourneyHeaders(guideId,requestId)[header],id);
+  window.location.hash=deviceEntry;
+  assert.equal(api.guideJourneyHeaders(guideId,deviceTrip)[header],deviceFlow);
+  assert.equal(api.guideJourneyHeaders(guideId,requestId,true)[header],id);
+  window.location.hash=directEntry;
+  assert.deepEqual(api.guideJourneyHeaders(guideId,unmeasuredTrip),{});
+  assert.deepEqual(calls.filter(call=>call.body.stage==='matched_guide_opened').map(call=>call.body.flowId),[id,deviceFlow]);
 });
 
 test('receipt recovery sends the journey only to the authorized creation lookup',async()=>{
@@ -159,17 +186,39 @@ test('an explicit rejection releases the creation flow for a corrected command',
 });
 
 for (const surface of ['PublicGuideActions','GuideWorkspace']) {
-  test(surface+' keeps a remounted bookmark unlinked after consent and a later match',async()=>{
-    const {api,storage,localStorage,navigator,BrowserDate,grantAndPlan}=await browser({consented:false});
+  test(surface+' bookmarks an overlapping account, device, and direct guide entry independently',async()=>{
+    const {api,id,localStorage,navigator,BrowserDate}=await browser();
+    api.bindTripFlow(tripId,id);
+    const accountEntry=api.recordMatchedGuideOpened(tripId,guideId);
+    await api.startJourneyFlow(context,'unknown');
+    await api.recordPlannerOpened(context);
+    const deviceFlow=api.flowIdForWithdrawal();
+    const deviceTrip='55555555-5555-4555-8555-555555555555';
+    await api.recordDeviceTripSaved(context,deviceTrip);
+    const deviceEntry=api.recordMatchedGuideOpened(deviceTrip,guideId);
     const writes=[];
-    const open=search=>mount(surface,{id:guideId,guideId,actorId:actor,locale:'en'},{
+    for(const [i,hash] of [deviceEntry,accountEntry,''].entries()){
+      const view=await mount(surface,{id:guideId,guideId,actorId:actor,locale:'en'},{
+        guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
+        bookmarksList:async()=>({ok:true,data:{items:[]}}),
+        bookmarksToggle:async(...args)=>{writes.push(args);return {ok:true,data:{saved:true}};},
+      },'?bookmark=1',{sequence:i,hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
+      view.unmount();
+    }
+    assert.deepEqual(writes.map(args=>args[4]?.[header]),[deviceFlow,id,undefined]);
+  });
+
+  test(surface+' keeps a remounted bookmark unlinked after consent and a later match',async()=>{
+    const {api,storage,localStorage,navigator,BrowserDate,grantAndPlan,openGuide}=await browser({consented:false});
+    const writes=[];
+    const open=(search,hash='')=>mount(surface,{id:guideId,guideId,actorId:actor,locale:'en'},{
       guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
       bookmarksList:async()=>({ok:true,data:{items:[]}}),
       bookmarksToggle:async(...args)=>{
         writes.push(args);
         return writes.length===1 ? {ok:false,code:'UNAVAILABLE'} : {ok:true,data:{saved:true}};
       },
-    },search,{browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
+    },search,{hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
     const original='?bookmark=1&requestId='+requestId;
     const first=await open(original);
     assert.equal(writes.length,1);
@@ -178,14 +227,14 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
 
     const flow=await grantAndPlan();
     api.bindTripFlow(tripId,flow);
-    api.recordMatchedGuideOpened(tripId,guideId);
+    const entry=openGuide(tripId,guideId);
     const replay=await open(original);
     replay.unmount();
     assert.deepEqual(writes.map(args=>args.slice(0,4)),Array(2).fill([guideId,true,requestId,actor]));
     assert.deepEqual(writes.map(args=>args[4]?.[header]),[undefined,undefined]);
 
     // A fresh automatic bookmark with a locally generated ID can still use the match.
-    const fresh=await open('?bookmark=1');
+    const fresh=await open('?bookmark=1',entry);
     assert.notEqual(writes[2][2],requestId);
     assert.equal(writes[2][4]?.[header],flow);
     fresh.unmount();
@@ -193,9 +242,9 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
 
   for (const outcome of ['switched','unavailable','same','invalidated']) {
     test(surface+' waits for account synchronization before automatic bookmark, '+outcome,async()=>{
-      const {api,id,localStorage,navigator,BrowserDate}=await browser();
+      const {api,id,localStorage,navigator,BrowserDate,openGuide}=await browser();
       api.bindTripFlow(tripId,id);
-      api.recordMatchedGuideOpened(tripId,guideId);
+      openGuide(tripId,guideId);
       // This URL request already had an attribution decision before the remount.
       assert.equal(api.guideJourneyHeaders(guideId,requestId)[header],id);
       const writes=[];
@@ -227,16 +276,16 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
 }
 
 test('an initially unlinked guide request stays unlinked after a matched click',async()=>{
-  const {api,id}=await browser();
+  const {api,id,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
   assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
-  api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
   assert.equal(api.guideJourneyHeaders(guideId,tripId)[header],id);
 });
 
 test('a stale guide write cannot erase a simultaneous daily return claim',async()=>{
-  const {api,id,clock,calls,localStorage}=await browser();
+  const {api,id,clock,calls,localStorage,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
   const old=new Date(clock.now-day).toISOString();
   const write=localStorage.setItem;
@@ -247,7 +296,7 @@ test('a stale guide write cannot erase a simultaneous daily return claim',async(
     claim=api.recordTripReturn(tripId,actor,old);
     write(key,value);
   };
-  api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   assert.ok(claim);
   await claim;
   await api.recordTripReturn(tripId,actor,old);
@@ -268,18 +317,18 @@ test('concurrent tabs share a daily claim and withdrawal removes it',async()=>{
 });
 
 test('a restored request without its original consent decision cannot adopt a fresh match',async()=>{
-  const {api,id}=await browser();
+  const {api,id,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
-  api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   assert.deepEqual(api.guideJourneyHeaders(guideId,requestId,true),{});
   assert.equal(api.guideJourneyHeaders(guideId,tripId,false)[header],id);
   assert.equal(api.guideJourneyHeaders(guideId,tripId,true)[header],id);
 });
 
 test('public bookmark retry after an unavailable cache check cannot gain attribution',async()=>{
-  const {api,id,localStorage,navigator,BrowserDate}=await browser();
+  const {api,id,localStorage,navigator,BrowserDate,openGuide}=await browser();
   api.bindTripFlow(tripId,id);
-  api.recordMatchedGuideOpened(tripId,guideId);
+  openGuide(tripId,guideId);
   const writes=[];
   const view=await mount('PublicGuideActions',{guideId,locale:'en'},{
     bookmarksList:async()=>({ok:true,data:{items:[]}}),

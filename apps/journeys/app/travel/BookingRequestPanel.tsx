@@ -1,5 +1,5 @@
 'use client';
-import {guideJourneyHeaders} from '../../lib/journey-flow/client';
+import {currentGuideJourney,guideJourneyHeaders} from '../../lib/journey-flow/client';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid } from '../../lib/api/validation';
 import { bookingLabels, bookingStatus, type BookingLabels } from '../../lib/seo/booking-labels.ts';
@@ -67,6 +67,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
     }
     const action = pending ?? { id: crypto.randomUUID(), command: { guideId, startsOn: form.startsOn,
       endsOn: form.endsOn || null, partySize: form.partySize, message: form.note } };
+    const selection = currentGuideJourney(guideId);
     sending.current = true;
     const own = generation.current;
     setBusy(true); setMessage(''); setError('');
@@ -81,7 +82,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
       }
       const response = await fetch('/api/booking-requests', {
         method: 'POST', mode: 'same-origin', redirect: 'error',
-        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId, ...guideJourneyHeaders(guideId, action.id, !!pending) },
+        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId, ...guideJourneyHeaders(guideId, action.id, !!pending, selection) },
         body: JSON.stringify({ ...action.command, requestId: action.id }),
       });
       if (own !== generation.current) return;
@@ -157,6 +158,7 @@ export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = 
   const accountLanguage = publicAccountLanguage(language);
   const accountHref = (path: string) => app ? app.href(path) : `/${accountLanguage}/${path}`;
   const guideHref = app ? app.href(`g/${guideId}`) : `/${language}/g/${guideId}`;
+  const signIn = (fragment = '') => `${accountHref('sign-in')}?next=${encodeURIComponent(guideHref + fragment)}`;
   const [items, setItems] = useState<BookingRequest[]>([]);
   const [actorId, setActorId] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
@@ -234,12 +236,17 @@ export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = 
       <p className="k-meta"><a href={accountHref('requests')} hrefLang={accountLanguage}>{labels.allRequests}</a></p>
       <p className="k-meta">{labels.explanation}</p>
       {matchingHandoff && handoffCopy && !error && (actorId || authRequired) &&
-        <p><a className="k-btn" href={'#' + requestActionId}>{handoffCopy}</a></p>}
+        <p><a className="k-btn" href={'#' + requestActionId} onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          document.getElementById(requestActionId)?.focus();
+        }}>{handoffCopy}</a></p>}
       {unavailable.length > 0 && <p className="k-meta" data-testid="booking-request-unavailable">
         {labels.unavailableDates} {unavailable.map(range => `${range.startsOn}${range.endsOn !== range.startsOn ? ` – ${range.endsOn}` : ''}`).join(', ')}
       </p>}
       <div id={requestActionId} tabIndex={-1}>
-        {authRequired && <p><a className="k-btn" href={`${accountHref('sign-in')}?next=${encodeURIComponent(guideHref)}`} hrefLang={accountLanguage}>
+        {authRequired && <p><a className="k-btn" href={signIn()} hrefLang={accountLanguage}
+          onClick={event => { event.currentTarget.href = signIn(currentGuideJourney(guideId)); }}>
           {labels.signIn}
         </a></p>}
         {actorId && <BookingForm key={`${actorId}:${guideId}`} actorId={actorId} guideId={guideId} unavailable={unavailable} onExpired={expire} onSent={load} labels={labels} />}
