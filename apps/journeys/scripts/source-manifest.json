@@ -202,6 +202,7 @@
     "app/api/places/route.ts",
     "app/api/privacy/data/route.ts",
     "app/api/privacy/requests/route.ts",
+    "app/api/public-guides/matched/route.ts",
     "app/api/public/submissions/route.ts",
     "app/api/reconciliation/route.ts",
     "app/api/reports/route.ts",
@@ -236,6 +237,7 @@
     "app/api/trips/[id]/commands/route.ts",
     "app/api/trips/[id]/facts/route.ts",
     "app/api/trips/[id]/locations/route.ts",
+    "app/api/trips/[id]/matched-guides/route.ts",
     "app/api/trips/[id]/progress/route.ts",
     "app/api/trips/[id]/reports/route.ts",
     "app/api/trips/[id]/route.ts",
@@ -695,6 +697,7 @@
     "lib/seo/public-sessions.ts",
     "lib/seo/public-terms.ts",
     "lib/seo/redirects.ts",
+    "lib/seo/trip-guide-matches.ts",
     "lib/studio/command-state.ts",
     "lib/studio/contracts.ts",
     "lib/studio/creator-reports.ts",
@@ -1443,6 +1446,8 @@
     "tests/trip-creation-api.test.mjs",
     "tests/trip-creation-recovery.test.mjs",
     "tests/trip-fact-provenance.test.mjs",
+    "tests/trip-guide-matches-api.test.mjs",
+    "tests/trip-guide-matches.test.mjs",
     "tests/trip-heading.test.mjs",
     "tests/trip-index-holds.test.mjs",
     "tests/trip-intent-actions.test.mjs",
@@ -1598,7 +1603,8 @@
     "tests/contracts/20261214092000_newsroom_ai.sql": "supabase/migrations/20261214092000_newsroom_ai.sql",
     "tests/contracts/20261214144000_kinnso_trip_import_destination.sql": "supabase/migrations/20261214144000_kinnso_trip_import_destination.sql",
     "tests/contracts/20261214145000_kinnso_trip_import_provenance.sql": "supabase/migrations/20261214145000_kinnso_trip_import_provenance.sql",
-    "tests/contracts/20261214150000_kinnso_journey_flow.sql": "supabase/migrations/20261214150000_kinnso_journey_flow.sql"
+    "tests/contracts/20261214150000_kinnso_journey_flow.sql": "supabase/migrations/20261214150000_kinnso_journey_flow.sql",
+    "tests/contracts/20261214151000_kinnso_trip_guide_match_fields.sql": "supabase/migrations/20261214151000_kinnso_trip_guide_match_fields.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",

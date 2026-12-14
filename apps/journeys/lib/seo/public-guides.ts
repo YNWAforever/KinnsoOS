@@ -137,8 +137,8 @@ async function readGuideCards(
   return cards.filter(value => active.has(value.creatorId));
 }
 
-const cardFields = 'id,title,summary,city,cover_url,creator_handle,saves_count,published_at,creator_id';
-const recentFirst = 'published_at.desc.nullslast,id.asc';
+export const publicGuideCardFields = 'id,title,summary,city,cover_url,creator_handle,saves_count,published_at,creator_id';
+export const publicGuideRecentFirst = 'published_at.desc.nullslast,id.asc';
 
 export async function readPublicGuidesForTerms(
   terms: readonly string[],
@@ -149,10 +149,10 @@ export async function readPublicGuidesForTerms(
   const clean = sanitizePublicTerms(terms);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 6 || !clean.length) return [];
   const params = new URLSearchParams({
-    select: cardFields,
+    select: publicGuideCardFields,
     status: 'eq.published',
     or: '(' + clean.map(term => 'city.ilike.%' + term + '%').join(',') + ')',
-    order: recentFirst,
+    order: publicGuideRecentFirst,
     limit: String(limit),
   });
   return (await readGuideCards(params, limit, env, transport)).map(({ guide }) => guide);
@@ -168,6 +168,22 @@ const pilotIds = new Set([
 const pilotHandles = new Set(['pilot-centralmidlevels', 'pilot-dadaocheng', 'pilot-marinabay', 'pilot-zhhk', 'pilot-zhtw']);
 const sampleGuide = /\bsynthetic (?:network demo|pilot) route\b|合成示範|合成示范/iu;
 
+export function publicGuidePublicationFilters(now: Date): Record<string, string> {
+  return {
+    status: 'eq.published',
+    synthetic: 'eq.false',
+    id: 'not.in.(' + [...pilotIds].join(',') + ')',
+    and: '(or(creator_handle.is.null,creator_handle.not.in.(' + [...pilotHandles].join(',') + ')))',
+    published_at: 'lte.' + now.toISOString(),
+  };
+}
+
+export function isNonDemoGuide(row: Record<string, unknown>): boolean {
+  return row.synthetic === false &&
+    !pilotIds.has(String(row.id).toLowerCase()) && !pilotHandles.has(String(row.creator_handle).toLowerCase()) &&
+    !sampleGuide.test([row.city, row.title, row.summary].join(' '));
+}
+
 /** The agent catalogue offers only current, non-synthetic cards from the anonymous guide reader. */
 export async function readPublicGuideSearch(
   query: string, limit: number, env: Environment, transport: typeof fetch = fetch,
@@ -180,13 +196,9 @@ export async function readPublicGuideSearch(
   const term = key.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim();
   const now = new Date();
   const params = new URLSearchParams({
-    select: cardFields + ',status,synthetic,creator_name',
-    status: 'eq.published',
-    synthetic: 'eq.false',
-    id: 'not.in.(' + [...pilotIds].join(',') + ')',
-    and: '(or(creator_handle.is.null,creator_handle.not.in.(' + [...pilotHandles].join(',') + ')))',
-    published_at: 'lte.' + now.toISOString(),
-    order: recentFirst,
+    select: publicGuideCardFields + ',status,synthetic,creator_name',
+    ...publicGuidePublicationFilters(now),
+    order: publicGuideRecentFirst,
     limit: String(limit),
   });
   if (query && !term) {
@@ -206,9 +218,7 @@ export async function readPublicGuideSearch(
     params.set('or', '(' + clauses.join(',') + ')');
   }
   const cards = await readGuideCards(params, limit, env, transport, row =>
-    row.status === 'published' && row.synthetic === false &&
-    !pilotIds.has(String(row.id).toLowerCase()) && !pilotHandles.has(String(row.creator_handle).toLowerCase()) &&
-    typeof row.published_at === 'string' &&
-    Date.parse(row.published_at) <= now.getTime() && !sampleGuide.test([row.city, row.title, row.summary].join(' ')));
+    row.status === 'published' && isNonDemoGuide(row) &&
+    typeof row.published_at === 'string' && Date.parse(row.published_at) <= now.getTime());
   return cards.map(({ guide, author }) => ({ ...guide, author }));
 }
