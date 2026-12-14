@@ -33,7 +33,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
  runInContext((name==='ImportPreview'?compiledImport:compiled).code,createContext({module,exports:module.exports,Error,crypto,Intl,URLSearchParams,confirm:()=>true,navigator:{onLine:true},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},fetch:()=>{throw Error('Unexpected network');},require(path){
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
   if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p})};
-  if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:()=>()=>false};
+  if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};
   if(path==='../../lib/journey-flow/client')return {creationJourney:()=>null,readTripFlow:()=>null,recordTripReturn:async()=>{}};
   if(path==='../../lib/trips/repository')return{trips:tripPorts,request:ports.request??(async(...args)=>{writes.push(clone(args));return{ok:false,code:'UNAVAILABLE',retryable:true};})};
   if(path==='./model')return{read:()=>({session:{id:'local'}}),tripsFor:()=>ports.demoTrips??[]};
@@ -97,6 +97,24 @@ for(const locale of ['en','zh-HK']){
   await h.edit(label('Time zone','時區'),'Asia/Hong_Kong');assert.match(h.status(),locale==='en'?/not.*saved|pending/i:/尚未保存|待保存/);
   await h.submit();await h.edit(label('Trip title','行程標題'),'Newer title');finish({ok:true,data:{...snapshot(),revision:4}});await h.settle();
   assert.match(h.status(),locale==='en'?/newer|pending|not.*saved/i:/新.*待|尚未保存/);assert.equal(h.field(label('Trip title','行程標題')).props.value,'Newer title');
+ });
+ test('TC06 '+locale+': a delayed draft read cannot acknowledge a title entered after Save',async()=>{
+  const read=Promise.withResolvers();
+  let guard;
+  const h=await component('TripWorkspace',{locale,props:{id:tripId},ports:{
+   observeGuard:state=>{guard=state;},
+   drafts:{readLocalDraft:()=>read.promise},
+  }});
+  const titleLabel=label('Trip title','行程標題');
+  await h.edit(titleLabel,'Title in the submitted command');await h.submit();
+  assert.equal(guard.busy,true);
+  assert.equal(h.writes.length,0);
+  await h.edit(titleLabel,'Newer title still in the editor');
+  read.resolve(null);await h.settle();
+  assert.equal(h.writes[0][3].patch.title,'Title in the submitted command');
+  assert.equal(h.field(titleLabel).props.value,'Newer title still in the editor');
+  assert.equal(guard.busy,false);
+  assert.equal(guard.dirty,true);
  });
  test('TC04 '+locale+': validated fromGuide survives create ACK and resets on invalidation',async()=>{
   const h=await component('TripWorkspace',{locale,search:'fromGuide='+guideId,ports:{trips:{create:async()=>({ok:true,data:snapshot()})}}});

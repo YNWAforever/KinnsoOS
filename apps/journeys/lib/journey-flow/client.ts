@@ -104,6 +104,10 @@ export function discardJourneySelection(context: TripIntentContext) {
   return withSelectedFlow(context, () => localStorage.removeItem(flowKey));
 }
 
+type GuideRequestAttribution =
+  | {state: 'sign-in'; selection: string}
+  | {state: 'submitted'; selection: string | null};
+
 // Keep previous trips independent of the most recent Plan click. All entries
 // expire with the original grant.
 type TripBindings = {
@@ -111,7 +115,7 @@ type TripBindings = {
   trips: Record<string, JourneyFlow>;
   openedGuides: Record<string, true>;
   guideSelections: Record<string, {guideId: string; tripId: string}>;
-  guideRequests: Record<string, string | null>;
+  guideRequests: Record<string, GuideRequestAttribution>;
 };
 
 function bindings(): TripBindings {
@@ -235,15 +239,27 @@ export function currentGuideJourney(guideId: string): string {
   } catch { return ''; }
 }
 
-// A failed cache check must still pin the unmeasured decision for a replay
-// of the same sign-in return URL.
+// The sign-in hop carries the original guide entry. Only a submission can
+// turn that selection into an attribution decision for subsequent retries.
+export function prepareGuideBookmarkSignIn(guideId: string, requestId: string, selection: string) {
+  try {
+    if (!selection || !hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
+    const saved = bindings();
+    const key = guideId + ':' + requestId;
+    if (key in saved.guideRequests || !guideSelection(saved, guideId, selection)?.plannerOpened) return;
+    saved.guideRequests[key] = {state: 'sign-in', selection};
+    saveBindings(saved);
+  } catch { /* Sign-in can proceed without optional attribution. */ }
+}
+
+// A failed account check pins the first submitted attempt as unmeasured.
 export function rememberUnlinkedGuideRequest(guideId: string, requestId: string) {
   try {
     if (!hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
     const saved = bindings();
     const key = guideId + ':' + requestId;
-    if (key in saved.guideRequests) return;
-    saved.guideRequests[key] = null;
+    if (saved.guideRequests[key]?.state === 'submitted') return;
+    saved.guideRequests[key] = {state: 'submitted', selection: null};
     saveBindings(saved);
   } catch { /* A storage failure must not prevent the bookmark. */ }
 }
@@ -257,13 +273,16 @@ export function guideJourneyHeaders(
     let fragment: string | null = selection;
     if (requestId && uuid.test(requestId)) {
       const key = guideId + ':' + requestId;
-      if (!(key in saved.guideRequests)) {
-        // Retries keep their original decision, even when a newer navigation
-        // opens the same guide or the original selection was unmeasured.
-        saved.guideRequests[key] = !retry && guideSelection(saved, guideId, selection)?.plannerOpened ? selection : null;
+      const previous = saved.guideRequests[key];
+      if (previous?.state === 'submitted') {
+        fragment = previous.selection;
+      } else {
+        // Older bindings did not distinguish a sign-in hop from a submission.
+        const matchesSignIn = previous?.state === 'sign-in' && previous.selection === selection;
+        fragment = (!retry || matchesSignIn) && guideSelection(saved, guideId, selection)?.plannerOpened ? selection : null;
+        saved.guideRequests[key] = {state: 'submitted', selection: fragment};
         saveBindings(saved);
       }
-      fragment = saved.guideRequests[key];
     }
     const flow = fragment ? guideSelection(saved, guideId, fragment) : null;
     return flow?.plannerOpened ? journeyFlowHeaders(flow.id) : {};

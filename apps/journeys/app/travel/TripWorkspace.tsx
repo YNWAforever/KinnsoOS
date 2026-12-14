@@ -138,7 +138,8 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  async function apply(command:TripCommand,tripSnapshot=trip,onSaved?:(snapshot:TripSnapshot)=>void) {
   const trip=tripSnapshot;
   if(!trip||!accountValid||lock.current)return false;
-  const generation=epoch.current,key=JSON.stringify(command);lock.current=true;setBusy(true);
+  const generation=epoch.current,key=JSON.stringify(command),submittedEditGeneration=editGeneration.current;
+  lock.current=true;setBusy(true);
   let stored:Awaited<ReturnType<typeof readLocalDraft>>;
   try{stored=await readLocalDraft(actorId!,trip.id);}catch{if(generation===epoch.current){recoveryFailed();setBusy(false);lock.current=false;}return false;}
   if(generation!==epoch.current)return false;
@@ -152,7 +153,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   if(stored&&!replaceDraft){
    if(JSON.stringify(stored.command)!==key){setMessage(t('Another pending edit must be retried or reviewed first. New input stays in this tab.','請先重試或核對待同步編輯，新輸入會保留在此頁。'));setBusy(false);lock.current=false;return false;}
    pending.current={key,requestId:stored.requestId,revision:stored.baseRevision,command:stored.command,editGeneration:pending.current?.requestId===stored.requestId?pending.current.editGeneration:undefined};
-  }else if(pending.current?.key!==key||replaceDraft||pending.current?.terminal)pending.current={key,requestId:crypto.randomUUID(),revision:trip.revision,command,editGeneration:editGeneration.current};
+  }else if(pending.current?.key!==key||replaceDraft||pending.current?.terminal)pending.current={key,requestId:crypto.randomUUID(),revision:trip.revision,command,editGeneration:submittedEditGeneration};
   const intent=pending.current!;
   if(intent.command?.type==='patchTrip'){
    const issue=tripScheduleIssue(intent.command.patch.timezone??trip.timezone,intent.command.patch.startDate===undefined?trip.startDate:intent.command.patch.startDate);

@@ -325,6 +325,55 @@ test('a restored request without its original consent decision cannot adopt a fr
   assert.equal(api.guideJourneyHeaders(guideId,tripId,true)[header],id);
 });
 
+for(const syncFirst of [false,true]){
+  test('native bookmark sign-in pins attribution on its first submission when account sync '+(syncFirst?'succeeds':'fails'),async()=>{
+    const {api,id,localStorage,navigator,BrowserDate}=await browser();
+    api.bindTripFlow(tripId,id);
+    const hash=api.recordMatchedGuideOpened(tripId,guideId);
+    const writes=[];
+    const ports={
+      guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
+      bookmarksList:async()=>({ok:true,data:{items:[]}}),
+      bookmarksToggle:async(...args)=>{
+        writes.push(args);
+        return writes.length===1?{ok:false,code:'UNAVAILABLE'}:{ok:true,data:{saved:true}};
+      },
+    };
+    const browserPorts={Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})};
+    let signIn;
+    const guest=await mount('GuideWorkspace',{id:guideId,actorId:null}, {
+      ...ports,navigate:path=>{signIn=new URL(path,'https://journeys.example');},
+    },'',{hash,browser:browserPorts});
+    guest.button('Bookmark guide').props.onClick();
+    guest.unmount();
+    const returnUrl=new URL(signIn.searchParams.get('next'),signIn);
+    assert.equal(returnUrl.hash,hash);
+    assert.equal(writes.length,0);
+    const resume=sync=>mount('GuideWorkspace',{id:guideId,actorId:actor},{
+      ...ports,syncAccount:async()=>{if(!sync)throw Error('IndexedDB unavailable');},
+    },returnUrl.search,{hash:returnUrl.hash,browser:browserPorts});
+    const first=await resume(syncFirst);
+    first.unmount();
+    const replay=await resume(true);
+    replay.unmount();
+    const expected=syncFirst?id:undefined;
+    assert.deepEqual(writes.map(args=>[args[2],args[4]?.[header]]),[
+      [returnUrl.searchParams.get('requestId'),expected],
+      [returnUrl.searchParams.get('requestId'),expected],
+    ]);
+  });
+}
+
+test('a legacy guide request binding with unknown submission state cannot attribute a replay',async()=>{
+  const {api,storage,id,openGuide}=await browser();
+  api.bindTripFlow(tripId,id);
+  const fragment=openGuide(tripId,guideId);
+  const stored=JSON.parse(storage.get(journeyTrackingKeys[1]));
+  stored.guideRequests[guideId+':'+requestId]=fragment;
+  storage.set(journeyTrackingKeys[1],JSON.stringify(stored));
+  assert.deepEqual(api.guideJourneyHeaders(guideId,requestId,true),{});
+});
+
 test('public bookmark retry after an unavailable cache check cannot gain attribution',async()=>{
   const {api,id,localStorage,navigator,BrowserDate,openGuide}=await browser();
   api.bindTripFlow(tripId,id);

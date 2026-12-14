@@ -101,7 +101,7 @@ for (const [width, locale, deviceOnly] of [[320, 'en', true], [390, 'zh-HK', tru
         const body = request.postDataJSON();
         commands.push({expectedRevision: body.expectedRevision, command: body.command});
         expect(body.expectedRevision).toBe(accountTrip.revision);
-        if (width === 1280 && accountTrip.revision === 1) await firstEdit;
+        if (width === 1280 && accountTrip.revision === 2) await firstEdit;
         if (body.command.type === 'patchTrip') Object.assign(accountTrip, body.command.patch);
         if (body.command.type === 'updateDay') Object.assign(accountTrip.days[0], body.command.patch);
         accountTrip.revision++;
@@ -140,7 +140,32 @@ for (const [width, locale, deviceOnly] of [[320, 'en', true], [390, 'zh-HK', tru
     if (width === 1280) {
       const title = page.getByRole('textbox', {name: 'Trip title', exact: true});
       await expect(title).toHaveValue('Saved account trip');
+      await page.evaluate(() => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+          const request = get.call(this, key);
+          if (this.name === 'drafts' && this.transaction.mode === 'readonly') {
+            IDBObjectStore.prototype.get = get;
+            Object.defineProperty(request, 'onsuccess', {
+              set(callback: NonNullable<IDBRequest['onsuccess']>) {
+                request.addEventListener('success', event => {
+                  (window as Window & {releaseDraftRead?: () => void}).releaseDraftRead = () => callback.call(request, event);
+                }, {once: true});
+              },
+            });
+          }
+          return request;
+        };
+      });
+      await title.fill('Title submitted before the draft read');
+      await page.getByRole('button', {name: 'Save trip details', exact: true}).click();
+      await expect.poll(() => page.evaluate(() =>
+        Boolean((window as Window & {releaseDraftRead?: () => void}).releaseDraftRead))).toBe(true);
+      expect(commands).toEqual([]);
       await title.fill('Unsaved account title');
+      await page.evaluate(() => (window as Window & {releaseDraftRead?: () => void}).releaseDraftRead!());
+      await expect(page.getByTestId('trip-save-state')).toHaveText('Earlier edits saved; other changes are not yet saved.');
+      expect(accountTrip.title).toBe('Title submitted before the draft read');
       await guideLink.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('dialog')).toBeVisible();
@@ -154,13 +179,13 @@ for (const [width, locale, deviceOnly] of [[320, 'en', true], [390, 'zh-HK', tru
       await guideLink.focus();
       await page.keyboard.press('Enter');
       await page.getByRole('button', {name: 'Save and leave', exact: true}).click();
-      await expect.poll(() => commands.length).toBe(1);
+      await expect.poll(() => commands.length).toBe(2);
       await expect(page.getByRole('button', {name: 'Discard unsaved edits', exact: true})).toBeDisabled();
       await expect(page).toHaveURL(shelfUrl);
       expect(opened).toEqual([]);
       confirmFirstEdit();
       await expect(page).toHaveURL(url => url.pathname === guidePath);
-      expect(commands.map(({expectedRevision, command}) => [expectedRevision, command.type])).toEqual([[1, 'patchTrip'], [2, 'updateDay']]);
+      expect(commands.map(({expectedRevision, command}) => [expectedRevision, command.type])).toEqual([[1, 'patchTrip'], [2, 'patchTrip'], [3, 'updateDay']]);
       expect(accountTrip.title).toBe('Unsaved account title');
       expect(accountTrip.days[0].title).toBe('Edited day');
       await page.goto(shelfUrl);

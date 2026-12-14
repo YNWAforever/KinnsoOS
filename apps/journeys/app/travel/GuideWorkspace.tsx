@@ -1,5 +1,5 @@
 'use client';
-import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
+import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,prepareGuideBookmarkSignIn,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -104,7 +104,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   if(lock.current)return;
   if(!actorId||!accountValid){
    const bookmarkId=crypto.randomUUID(),selection=currentGuideJourney(id);
-   guideJourneyHeaders(id,bookmarkId,false,selection);
+   prepareGuideBookmarkSignIn(id,bookmarkId,selection);
    const next=href('g/'+id)+'?bookmark=1&requestId='+bookmarkId+selection;
    requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return;
   }
