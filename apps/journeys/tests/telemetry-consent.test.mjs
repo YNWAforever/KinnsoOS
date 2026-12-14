@@ -67,6 +67,195 @@ test('browser withdrawal removes both tracking entries and preserves other stora
   assert.deepEqual([...storage], [['draft', 'keep']]);
 });
 
+const noticeBundle = await build({
+  entryPoints: [fileURLToPath(new URL('../app/travel/TelemetryConsent.tsx', import.meta.url))],
+  bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+  external: ['react', 'react/jsx-runtime', 'next/web-vitals', './ui'],
+});
+
+function findButton(node, name) {
+  if (!node || typeof node !== 'object') return;
+  if (node.type === 'button' && node.props.children === name) return node;
+  for (const child of [node.props?.children].flat(Infinity)) {
+    const button = findButton(child, name);
+    if (button) return button;
+  }
+}
+
+function consentBrowser(entries, post) {
+  const require = createRequire(import.meta.url);
+  const localStorage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  };
+  let activeMount;
+  const hooks = {
+    useState(initial) {
+      const mount = activeMount;
+      mount.decision ??= initial;
+      return [mount.decision, value => { mount.decision = value; }];
+    },
+    useRef: initial => ({current: initial}),
+    useCallback: callback => callback,
+    useEffect: effect => { activeMount.effect ??= effect; },
+  };
+  const stubbedRequire = name => {
+    if (name === 'react') return hooks;
+    if (name === 'next/web-vitals') return {useReportWebVitals() {}};
+    if (name === './ui') return {useApp: () => ({t: en => en})};
+    return require(name);
+  };
+  const module = {exports: {}};
+  new Function('require', 'module', 'exports', 'localStorage', 'window', 'fetch', noticeBundle.outputFiles[0].text)(
+    stubbedRequire, module, module.exports, localStorage, new EventTarget(),
+    async (url, options) => {
+      assert.equal(url, '/api/telemetry/consent');
+      const {accepted, version} = JSON.parse(options.body);
+      assert.equal(version, 'v2');
+      return post(accepted);
+    },
+  );
+  return {
+    mount() {
+      const mount = {};
+      const render = () => {
+        activeMount = mount;
+        return module.exports.TelemetryConsent({enabled: true, fieldEnabled: false});
+      };
+      render();
+      const unmount = mount.effect();
+      const button = name => findButton(render(), name);
+      return {
+        unmount,
+        button,
+        click(name) {
+          const control = button(name);
+          assert.ok(control && !control.props.disabled, 'Expected an enabled ' + name + ' button');
+          control.props.onClick();
+        },
+      };
+    },
+  };
+}
+
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+const browserGrant = expiry => new Map([
+  [analyticsConsentDecisionKey, 'accepted'],
+  [analyticsConsentSessionKey, '11111111-1111-4111-8111-111111111111'],
+  [analyticsConsentVersionKey, 'v2:' + expiry],
+  ...trackingKeys.map(key => [key, 'tracking']),
+]);
+
+test('withdrawal clears local tracking immediately and can be retried after timeout and HTTP failure', async t => {
+  const entries = browserGrant(Date.now() + 1000 * lifetime);
+  let cookie = 'v2:accepted';
+  let attempts = 0;
+  const post = accepted => {
+    assert.equal(accepted, false);
+    attempts++;
+    if (attempts === 1) throw new DOMException('Request timed out', 'TimeoutError');
+    if (attempts === 2) return new Response(null, {status: 503});
+    cookie = 'v2:denied';
+    return new Response(null, {status: 200});
+  };
+  const notice = consentBrowser(entries, post).mount();
+  t.after(notice.unmount);
+  notice.click('Withdraw permission');
+  for (const key of [analyticsConsentSessionKey, analyticsConsentVersionKey, ...trackingKeys]) {
+    assert.equal(entries.has(key), false);
+  }
+  assert.equal(cookie, 'v2:accepted');
+  assert.equal(notice.button('Allow measurement'), undefined);
+  await nextTurn();
+  assert.ok(notice.button('Retry withdrawal'));
+  assert.equal(cookie, 'v2:accepted');
+
+  // A new document has the same storage and cookies but no in-memory pending state.
+  const reloaded = consentBrowser(entries, post).mount();
+  t.after(reloaded.unmount);
+  reloaded.click('Retry withdrawal');
+  await nextTurn();
+  assert.ok(reloaded.button('Retry withdrawal'));
+  assert.equal(cookie, 'v2:accepted');
+  reloaded.click('Retry withdrawal');
+  await nextTurn();
+  assert.equal(attempts, 3);
+  assert.equal(cookie, 'v2:denied');
+  assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
+  assert.equal(reloaded.button('Retry withdrawal'), undefined);
+  assert.ok(reloaded.button('Allow measurement'));
+});
+
+test('declining after remount waits for the old response and prevents a stale browser grant', async t => {
+  const entries = new Map();
+  const started = [];
+  const replies = [];
+  let cookie;
+  const browser = consentBrowser(entries, accepted => {
+    started.push(accepted);
+    return new Promise(resolve => replies.push(() => {
+      cookie = accepted ? 'v2:accepted' : 'v2:denied';
+      resolve(new Response(null, {status: 200}));
+    }));
+  });
+  const first = browser.mount();
+  first.click('Allow measurement');
+  await nextTurn();
+  assert.deepEqual(started, [true]);
+  first.unmount();
+  const second = browser.mount();
+  t.after(second.unmount);
+  second.click('Decline measurement');
+  await nextTurn();
+  // If the new request starts now it could respond first, leaving the old cookie last.
+  assert.deepEqual(started, [true]);
+  replies[0]();
+  await nextTurn();
+  assert.deepEqual(started, [true, false]);
+  assert.equal(entries.has(analyticsConsentSessionKey), false);
+  assert.equal(readJourneyConsent({getItem: key => entries.get(key) ?? null}), false);
+  replies[1]();
+  await nextTurn();
+  assert.equal(cookie, 'v2:denied');
+  assert.equal(entries.get(analyticsConsentDecisionKey), 'denied');
+  assert.ok(second.button('Allow measurement'));
+});
+
+test('v2 expiry removes the identifier, grant and tracking data both in an open notice and on mount', t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 14)});
+  const expires = Date.now() + 1000 * lifetime;
+  const entries = browserGrant(expires);
+  entries.set('draft', 'keep');
+  const noPost = () => assert.fail('Expiry must not post a consent choice');
+  const active = consentBrowser(entries, noPost).mount();
+  t.after(active.unmount);
+  assert.ok(active.button('Withdraw permission'));
+  t.mock.timers.tick(1000 * lifetime - 1);
+  assert.equal(entries.has(analyticsConsentSessionKey), true);
+  t.mock.timers.tick(1);
+  const assertCleared = storage => {
+    for (const key of [analyticsConsentSessionKey, analyticsConsentVersionKey, ...trackingKeys]) {
+      assert.equal(storage.has(key), false, 'Expected removal of ' + key);
+    }
+  };
+  assertCleared(entries);
+  assert.equal(entries.get('draft'), 'keep');
+  assert.ok(active.button('Allow measurement'));
+
+  const stale = browserGrant(expires);
+  const fresh = consentBrowser(stale, noPost).mount();
+  t.after(fresh.unmount);
+  assertCleared(stale);
+  assert.ok(fresh.button('Allow measurement'));
+
+  const legacy = browserGrant(expires);
+  legacy.set(analyticsConsentVersionKey, 'v1:' + (expires + 1000));
+  const legacyNotice = consentBrowser(legacy, noPost).mount();
+  t.after(legacyNotice.unmount);
+  assert.equal(legacy.has(analyticsConsentSessionKey), true);
+});
+
 test('the telemetry consent route sets a seven-day v2 decision and expires tracking cookies on denial', async () => {
   const result = await build({
     entryPoints: [fileURLToPath(new URL('../app/api/telemetry/consent/route.ts', import.meta.url))],

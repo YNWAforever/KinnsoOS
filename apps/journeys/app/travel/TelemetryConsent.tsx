@@ -7,12 +7,75 @@ import {
 } from '../../lib/telemetry/events';
 import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion} from '../../lib/journey-flow/consent';
 
+type Withdrawal = 'withdrawing' | 'withdrawal-failed';
+type Decision = 'unknown' | 'accepted' | 'denied' | Withdrawal;
+const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
+
+// Keep consent writes in order even when navigation replaces the notice.
+let writes = Promise.resolve();
+let intent = 0;
+let withdrawal: Withdrawal | null = null;
+const listeners = new Set<() => void>();
+
+function hasPendingWithdrawal() {
+  try { return localStorage.getItem(withdrawalPendingKey) !== null; }
+  catch { return false; }
+}
+
+function notify() {
+  for (const sync of listeners) sync();
+}
+
+function choose(accepted: boolean) {
+  if (withdrawal === 'withdrawing' || (accepted && (withdrawal || hasPendingWithdrawal()))) return;
+  const own = ++intent;
+
+  if (!accepted) {
+    withdrawal = 'withdrawing';
+    try { localStorage.setItem(analyticsConsentDecisionKey, 'denied'); }
+    catch { /* Still remove any tracking data. */ }
+    try {
+      clearJourneyTracking(localStorage);
+      localStorage.removeItem(analyticsConsentSessionKey);
+      localStorage.removeItem(analyticsConsentVersionKey);
+      localStorage.setItem(withdrawalPendingKey, '1');
+    } catch { /* Keep withdrawal pending in this document. */ }
+    notify();
+  }
+
+  writes = writes.then(async () => {
+    if (own !== intent) return;
+    let confirmed = false;
+    try {
+      const response = await fetch('/api/telemetry/consent', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion}),
+        keepalive:true, signal:AbortSignal.timeout(5000),
+      });
+      confirmed = response.ok;
+    } catch { /* A failed request leaves the server decision unconfirmed. */ }
+    if (own !== intent) return;
+
+    if (!accepted) {
+      withdrawal = confirmed ? null : 'withdrawal-failed';
+      if (confirmed) {
+        try { localStorage.removeItem(withdrawalPendingKey); }
+        catch { /* The server has confirmed withdrawal. */ }
+      }
+    } else if (confirmed) {
+      try {
+        localStorage.setItem(analyticsConsentSessionKey, crypto.randomUUID());
+        localStorage.setItem(analyticsConsentVersionKey, journeyConsentVersion + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
+        localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
+      } catch { /* A browser without usable storage cannot join planning steps. */ }
+    }
+    notify();
+  });
+}
+
 export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fieldEnabled: boolean}) {
   const t = useApp()?.t ?? ((_en: string, zh: string) => zh);
-  const [decision, setDecision] = useState<'unknown' | 'accepted' | 'denied'>('unknown');
+  const [decision, setDecision] = useState<Decision>('unknown');
   const seen = useRef(new Set<string>());
-  const intent = useRef(0);
-  const writes = useRef(Promise.resolve());
 
   const report = useCallback((metric: {name: string; value: number; id: string}) => {
     if (!enabled || !fieldEnabled || !['LCP', 'INP', 'CLS'].includes(metric.name) || seen.current.has(metric.id)) return;
@@ -27,71 +90,63 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
   }, [enabled, fieldEnabled]);
   useReportWebVitals(report);
 
-  const choose = useCallback(async (accepted: boolean) => {
-    const own = ++intent.current;
-    if (!accepted) {
-      setDecision('denied');
-      try {
-        clearJourneyTracking(localStorage);
-        localStorage.removeItem(analyticsConsentVersionKey);
-        localStorage.removeItem(analyticsConsentSessionKey);
-        localStorage.setItem(analyticsConsentDecisionKey, 'denied');
-      } catch { /* Still send the server withdrawal. */ }
-    }
-
-    // Serialize Set-Cookie responses so the last local decision wins.
-    writes.current = writes.current.catch(() => {}).then(async () => {
-      if (own !== intent.current) return;
-      const response = await fetch('/api/telemetry/consent', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion}),
-        keepalive:true, signal:AbortSignal.timeout(5000),
-      }).catch(() => null);
-      if (!response?.ok || !accepted || own !== intent.current) return;
-
-      try {
-        localStorage.setItem(analyticsConsentSessionKey, crypto.randomUUID());
-        localStorage.setItem(analyticsConsentVersionKey, journeyConsentVersion + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
-        localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
-        setDecision('accepted');
-      } catch { /* A browser without usable storage cannot join planning steps. */ }
-    });
-    await writes.current;
-  }, []);
-
   useEffect(() => {
     if (!enabled) return;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     function sync(event?: StorageEvent) {
-      if (event?.key && ![analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey].includes(event.key)) return;
+      if (event?.key && ![analyticsConsentDecisionKey, analyticsConsentSessionKey,
+        analyticsConsentVersionKey, withdrawalPendingKey].includes(event.key)) return;
+      clearTimeout(expiryTimer);
+      const pending = withdrawal ?? (hasPendingWithdrawal() ? 'withdrawal-failed' : null);
       try {
         const stored = localStorage.getItem(analyticsConsentDecisionKey);
-        if (event && stored === 'denied' && event.key === analyticsConsentDecisionKey) {
-          void choose(false);
+        if (event?.key === analyticsConsentDecisionKey && event.newValue === 'denied' && stored === 'denied') {
+          choose(false);
           return;
         }
-        const accepted = readJourneyConsent(localStorage);
-        if (!accepted) clearJourneyTracking(localStorage);
-        setDecision(accepted ? 'accepted' : stored === 'denied' ? 'denied' : 'unknown');
-      } catch { setDecision('unknown'); }
+        const now = Date.now();
+        const accepted = readJourneyConsent(localStorage, now);
+        const [version, expiry] = localStorage.getItem(analyticsConsentVersionKey)?.split(':') ?? [];
+        if (accepted) {
+          expiryTimer = setTimeout(sync, Number(expiry) - now);
+        } else {
+          clearJourneyTracking(localStorage);
+          if (version === journeyConsentVersion && Number(expiry) <= now) {
+            localStorage.removeItem(analyticsConsentSessionKey);
+            localStorage.removeItem(analyticsConsentVersionKey);
+          }
+        }
+        setDecision(pending ?? (accepted ? 'accepted' : stored === 'denied' ? 'denied' : 'unknown'));
+      } catch { setDecision(pending ?? 'unknown'); }
     }
     const restore = () => sync();
+    listeners.add(sync);
     sync();
     window.addEventListener('storage', sync);
     window.addEventListener('pageshow', restore);
     return () => {
+      clearTimeout(expiryTimer);
+      listeners.delete(sync);
       window.removeEventListener('storage', sync);
       window.removeEventListener('pageshow', restore);
     };
-  }, [choose, enabled]);
+  }, [enabled]);
 
   if (!enabled) return null;
+  const pending = decision === 'withdrawing' || decision === 'withdrawal-failed';
   return <aside className="k-card" aria-label={t('Measurement preference', '量測選擇')}>
     <p>{t(
       'With your permission, we collect anonymous activity counts and performance measurements. We also use a pseudonymous identifier to count planning steps across public pages and your signed-in session for up to seven days. Private trip text and messages are excluded. You can withdraw permission at any time.',
       '經你同意後，我們會匿名統計活動次數及量測效能，並使用假名識別碼統計你在公開頁面及登入後的行程規劃步驟，最長七天。不包括私人行程文字及訊息。你可隨時撤回同意。',
     )}</p>
-    {decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose(true)}>{t('Allow measurement', '允許量測')}</button>}
-    {decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose(false)}>
+    {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => choose(true)}>{t('Allow measurement', '允許量測')}</button>}
+    {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => choose(false)}>
       {decision === 'accepted' ? t('Withdraw permission', '撤回同意') : t('Decline measurement', '拒絕量測')}
     </button>}
+    {decision === 'withdrawing' && <p role="status">{t('Withdrawing measurement permission…', '正在撤回量測同意…')}</p>}
+    {decision === 'withdrawal-failed' && <>
+      <p role="alert">{t('The server couldn’t confirm withdrawal. Please try again.', '伺服器未能確認已撤回同意，請重試。')}</p>
+      <button type="button" className="k-btn" onClick={() => choose(false)}>{t('Retry withdrawal', '重試撤回')}</button>
+    </>}
   </aside>;
 }
