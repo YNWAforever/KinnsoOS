@@ -31,10 +31,10 @@ export default async function Page({params}: Props) {
     content = <p role="alert">{t('Unable to check access. Please try again later.', '暫時無法確認權限，請稍後再試。')}</p>;
   } else if (!Array.isArray(actor.roles) || !actor.roles.includes('ops')) {
     content = <p role="alert">{t('Only active operations members can view this report.', '只有現任營運團隊成員可查看此報告。')}</p>;
-  } else if (process.env.KINNSO_DISCOVERY_METRICS_ENABLED !== 'true') {
-    content = <p role="status">{t('Discovery reporting is turned off.', '探索成效報告已停用。')}</p>;
   } else {
-    content = <DiscoveryDashboard key={actor.id} actorId={actor.id} locale={locale}/>;
+    content = <DiscoveryDashboard key={actor.id} actorId={actor.id} locale={locale}
+      discoveryEnabled={process.env.KINNSO_DISCOVERY_METRICS_ENABLED === 'true'}
+      journeyEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}/>;
   }
 
   return <div lang={locale} className={styles.page}>

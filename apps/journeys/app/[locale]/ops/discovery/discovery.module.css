@@ -118,3 +118,6 @@
   .brand { gap: .45rem; font-size: 1rem; }
   .brand img { width: 86px; height: auto; }
 }
+
+.rateBase { display: block; color: var(--picks-muted); font-size: .8rem; }
+.table th a { color: var(--picks-deep); text-decoration: underline; text-underline-offset: .18em; }
