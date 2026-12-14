@@ -18,7 +18,7 @@ const env = {
 const destinationId = '11111111-1111-4111-8111-111111111111';
 const row = {destination_id: destinationId};
 
-test('city resolution makes one bounded anonymous read for an active manual Wikidata row', async () => {
+test('city resolution makes one bounded anonymous read from the approved mappings', async () => {
   const requests = [];
   const transport = async (url, options) => {
     requests.push({url: new URL(url), options});
@@ -28,11 +28,8 @@ test('city resolution makes one bounded anonymous read for an active manual Wiki
   assert.equal(requests.length, 1);
   const [{url, options}] = requests;
   assert.equal(url.origin, env.KINNSO_SUPABASE_URL);
-  assert.equal(url.pathname, '/rest/v1/places');
-  assert.deepEqual(Object.fromEntries(url.searchParams), {
-    provider: 'eq.manual', provider_place_id: 'eq.wikidata:Q90', status: 'eq.active',
-    created_by_user_id: 'is.null', destination_id: 'not.is.null', select: 'destination_id', limit: '2',
-  });
+  assert.equal(url.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {city_qid: 'eq.Q90', select: 'destination_id', limit: '2'});
   assert.deepEqual(Object.fromEntries(new Headers(options.headers)), {apikey: env.KINNSO_SUPABASE_PUBLISHABLE_KEY});
   assert.equal(options.method, 'GET');
   assert.equal(options.cache, 'no-store');

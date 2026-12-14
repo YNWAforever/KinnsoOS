@@ -15,6 +15,14 @@ test('account import resolves a reviewed city at creation and replays after a pl
    {id:placeId,name:'Synthetic reviewed place',provider_place_id:'wikidata:'+placeQid,timezone:'Asia/Tokyo'},
   ]);
   assert.equal(error,null);
+  const approval=await admin.from('kinnso_trip_destination_approvals').insert({
+   city_qid:cityId,place_id:cityPlaceId,destination_id:destinationId,
+  });
+  assert.equal(approval.error,null);
+  const membership=await admin.from('kinnso_world_place_cities').insert({
+   place_id:placeId,place_qid:placeQid,city_qid:cityId,
+  });
+  assert.equal(membership.error,null);
   const itinerary={title:'Synthetic contextual trip',timezone:'Asia/Tokyo',startDate:null,
    days:[{offset:0,title:'Day 1',stops:[{title:'One stop',travellerNote:'',startMinuteOfDay:null,durationMinutes:null}]}],pendingPhotos:[]};
   const request={p_request_id:randomUUID(),p_source_id:'local:fixture:'+randomUUID(),p_payload:{
@@ -45,7 +53,7 @@ test('account import resolves a reviewed city at creation and replays after a pl
   assert.equal(unavailable.error,null);
   assert.equal(unavailable.data.destinationId,null);
 
-  const unreviewed=await admin.from('places').update({created_by_user_id:account.id}).eq('id',cityPlaceId);
+  const unreviewed=await admin.from('kinnso_trip_destination_approvals').delete().eq('city_qid',cityId);
   assert.equal(unreviewed.error,null);
   const cityOnly=newSource();
   cityOnly.p_payload={...itinerary,destinationSelection:{cityId}};

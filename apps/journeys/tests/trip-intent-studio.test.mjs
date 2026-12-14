@@ -12,14 +12,13 @@ const activePlace = {id:'edade34e-75b1-5aba-a31b-da600c8789c4', provider_place_i
 const prepare = (query, locale, lookup = async () => [], visibility = async () => [activePlace]) => {
   return readStudioTripIntent(new URLSearchParams(query), locale, env, async url => {
     const request = new URL(url);
-    assert.equal(request.pathname, '/rest/v1/places');
-    if (request.searchParams.has('id')) {
+    if (request.pathname === '/rest/v1/places') {
       assert.equal(request.searchParams.get('id'), 'in.(' + activePlace.id + ')');
       assert.equal(request.searchParams.get('status'), 'eq.active');
       return Response.json(await visibility());
     }
-    assert.equal(request.searchParams.get('provider_place_id'), 'eq.wikidata:Q1490');
-    assert.equal(request.searchParams.get('status'), 'eq.active');
+    assert.equal(request.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+    assert.equal(request.searchParams.get('city_qid'), 'eq.Q1490');
     return Response.json(await lookup());
   });
 };

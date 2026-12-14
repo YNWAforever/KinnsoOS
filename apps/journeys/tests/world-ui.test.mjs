@@ -498,7 +498,9 @@ test('place names and trip actions use the Wikidata IDs and retain the creator a
   const options = {
     ...routes, env: tripIntentEnv,
     fetch: async url => {
-      calls.push(new URL(url).searchParams.get('provider_place_id'));
+      const request = new URL(url);
+      assert.equal(request.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+      calls.push(request.searchParams.get('city_qid'));
       return Response.json([{destination_id: tripDestination}]);
     },
   };
@@ -506,7 +508,7 @@ test('place names and trip actions use the Wikidata IDs and retain the creator a
   assert.ok(markup.includes('href="/en/workroom/plan?planSource=place&amp;cityId=Q90&amp;destinationId=11111111-1111-4111-8111-111111111111&amp;placeId=Q243"'));
   assert.match(markup, /Plan this trip/);
   assert.match(markup, /data-testid="place-guide"/);
-  assert.deepEqual(calls, ['eq.wikidata:Q90']);
+  assert.deepEqual(calls, ['eq.Q90']);
 
   const before = calls.length;
   const filtered = await html(detail(options), 'en', {page: '2'});
@@ -533,7 +535,9 @@ test('city pages and planning answers share a city resolution and keep filtered 
     activeWorldDirectory: async () => places,
     readings: readings().map(row => ({...row, cityIds: ['Q334']})),
     fetch: async url => {
-      calls.push(new URL(url).searchParams.get('provider_place_id'));
+      const request = new URL(url);
+      assert.equal(request.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+      calls.push(request.searchParams.get('city_qid'));
       return Response.json([{destination_id: tripDestination}]);
     },
   };
@@ -546,7 +550,7 @@ test('city pages and planning answers share a city resolution and keep filtered 
   const archivePage = await html(archive(options));
   assert.match(archivePage, action);
   assert.match(archivePage, /Plan around this question/);
-  assert.deepEqual(calls, ['eq.wikidata:Q334', 'eq.wikidata:Q334']);
+  assert.deepEqual(calls, ['eq.Q334', 'eq.Q334']);
 
   const thin = {...options, activeWorldDirectory: async () => places.slice(0, 4)};
   for (const filtered of [await html(city(options), 'en', {extra: '1'}, 'q334'),

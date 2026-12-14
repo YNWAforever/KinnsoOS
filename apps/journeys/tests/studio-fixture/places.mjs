@@ -14,6 +14,10 @@ createServer((request,response)=>{
     response.end(JSON.stringify(visible?[place]:[]));
     return;
   }
+  if(pathname==='/rest/v1/kinnso_trip_destination_approvals'&&request.method==='GET'){
+    response.end('[]');
+    return;
+  }
   response.statusCode=pathname==='/health'?200:404;
   response.end('{}');
 }).listen(3796,'127.0.0.1');
