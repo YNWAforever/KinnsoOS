@@ -30,17 +30,15 @@ const collection = cache(async (locale: PublicLanguage, city: string) => {
   const count = places.length.toLocaleString(locale);
   const description = articles.total && places.length > 1
     ? citySummary[locale](first.city, count, names) : copy.summary(count, names);
-  const notes = locale === 'zh-tw' && articles.total && places.length >= 5
-    ? planningNotes(locale, await archiveRows(locale), new Set([id])) : [];
-  return {id, places, title, description, articles, notes};
+  const eligible = cityEligible(id, locale, places, readingCities(articles.rows, locale));
+  return {id, places, title, description, articles, eligible};
 });
 
 export async function generateMetadata({params, searchParams}: Props): Promise<Metadata> {
   const {locale: value, city} = await params;
   const locale = languageOf(value);
   const data = await collection(locale, city);
-  const eligible = Object.keys(await searchParams).length === 0 && !!data &&
-    cityEligible(data.id, locale, data.places, readingCities(data.articles.rows, locale));
+  const eligible = Object.keys(await searchParams).length === 0 && data?.eligible === true;
   return discoveryMetadata({
     locale, path: cityPath(city), eligible,
     title: data?.title ?? labels[locale].title, description: data?.description ?? labels[locale].unavailable,
@@ -92,10 +90,14 @@ function Nearby({places, locale}: {places: WorldPlace[]; locale: PublicLanguage}
   return null;
 }
 
-export default async function CityPage({params}: Props) {
+export default async function CityPage({params, searchParams}: Props) {
   const {locale: value, city} = await params;
   const locale = languageOf(value);
   const data = await collection(locale, city);
+  const clean = Object.keys(await searchParams).length === 0;
+  const notes = clean && data?.eligible
+    ? planningNotes(locale, locale === 'zh-tw' ? await archiveRows(locale) : [], new Set([data.id]))
+    : [];
   const text = labels[locale];
   const path = cityPath(city);
   const groups = categories.map(category => ({
@@ -127,7 +129,7 @@ export default async function CityPage({params}: Props) {
           </nav>
         </header>
         <Nearby places={data.places} locale={locale}/>
-        <PlanningNotes items={data.notes}/>
+        <PlanningNotes items={notes} locale={locale}/>
         <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>
           <div className={styles.summary}>
@@ -139,7 +141,7 @@ export default async function CityPage({params}: Props) {
             </li>)}
           </ul>
         </section>)}
-        <CollectionData locale={locale} title={data.title} description={data.description} city={data.id} notes={data.notes}
+        <CollectionData locale={locale} title={data.title} description={data.description} city={data.id} notes={notes}
           items={groups.flatMap(group => group.members.map(place => ({name: place.title, url: detailPath(locale, place), place})))}/>
       </>}
     </main>

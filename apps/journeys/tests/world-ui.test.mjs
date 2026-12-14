@@ -424,3 +424,47 @@ test('Taiwan planning answers require a visible released edition and stay out of
     else process.env.KINNSO_EDITORIAL_RELEASES_ENABLED = original;
   }
 });
+
+test('original travel answers appear in the matching eligible city and archive with matching citations', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  const archive = await load('../readings/page.tsx');
+  const examples = [
+    ['ja', 'Q1490', '浅草駅から雷門', ['https://www.gotokyo.org/jp/destinations/eastern-tokyo/asakusa/index.html']],
+    ['ja', 'Q35765', '大阪城の天守閣へ行くなら', ['https://osaka-info.jp/experience/ja/osaka/spot/200']],
+    ['zh-HK', 'Q8646', '中環去尖沙咀搭天星小輪', ['https://www.td.gov.hk/tc/transport_in_hong_kong/public_transport/ferries/service_details/index_t.html']],
+    ['en', 'Q334', 'Which MRT exit', [
+      'https://www.gardensbythebay.com.sg/en/plan-your-visit/getting-here.html',
+      'https://www.gardensbythebay.com.sg/en/things-to-do/attractions.html',
+    ]],
+    ['th', 'Q1861', 'เที่ยววัดโพธิ์กับวัดอรุณฯ', ['https://visit.bangkok.go.th/th/plan-your-visit/route/134']],
+  ];
+  for (const [locale, id, question, sources] of examples) {
+    const cityId = id.toLowerCase();
+    const rows = readings(locale).map(row => ({...row, cityIds: [id]}));
+    const places = paris.map(p => ({...p, cityId: id}));
+    const options = {activeWorldDirectory: async () => places, readings: [...rows, ...readings('ko').map(row => ({...row, cityIds: [id]}))]};
+    for (const page of [city(options), archive(options)]) {
+      const markup = await html(page, locale, {}, cityId);
+      const section = markup.match(/<section[^>]*data-testid="planning-notes"[^>]*>[\s\S]*?<\/section>/)?.[0];
+      assert.ok(section?.includes(question), cityId);
+      assert.equal((section.match(/<article>/g) ?? []).length, 1);
+      assert.deepEqual(
+        [...section.matchAll(/<a href="([^"]+)" rel="external noreferrer">([^<]+)<\/a>/g)]
+          .map(([, url, name]) => ({'@type': 'WebPage', name, url})),
+        schema(markup).citation,
+      );
+      assert.deepEqual(schema(markup).citation.map(source => source.url), sources);
+      assert.equal(schema(markup).relatedLink, undefined);
+      const filtered = await html(page, locale, {extra: '1'}, cityId);
+      assert.doesNotMatch(filtered, /planning-notes/);
+      assert.equal(schema(filtered).citation, undefined);
+      assert.doesNotMatch(await html(page, 'ko', {}, cityId), /planning-notes/);
+    }
+    const thin = {...options, activeWorldDirectory: async () => places.slice(0, 4)};
+    assert.doesNotMatch(await html(city(thin), locale, {}, cityId), /planning-notes/);
+    assert.doesNotMatch(await html(archive(thin), locale), /planning-notes/);
+    const shortArchive = {...options, readings: rows.slice(0, 1)};
+    assert.doesNotMatch(await html(archive(shortArchive), locale), /planning-notes/);
+    assert.doesNotMatch(await html(city({...options, readings: []}), locale, {}, cityId), /planning-notes/);
+  }
+});
