@@ -35,8 +35,10 @@ export async function readTripGuideMatches(
   const url = new URL('/rest/v1/guides', target.origin);
   url.search = new URLSearchParams({
     ...publicGuidePublicationFilters(now),
-    select: publicGuideCardFields + ',status,synthetic,destination_id,trip_match_visible',
+    select: publicGuideCardFields + ',status,synthetic,destination_id,trip_match_visible,creators!inner()',
     trip_match_visible: 'eq.true',
+    'creators.status': 'eq.active',
+    'creators.public_profile': 'not.is.null',
     order: publicGuideRecentFirst,
     limit: String(candidateLimit),
   }).toString();
@@ -88,9 +90,8 @@ export async function readTripGuideMatches(
       if (items.length === shelfLimit) break;
     }
 
-    const incomplete = malformed || (rows.length === candidateLimit && items.length < shelfLimit);
-    if (items.length) return { status: incomplete ? 'partial' : 'ready', items };
-    return { status: incomplete ? 'unavailable' : 'empty', items: [] };
+    if (items.length) return { status: malformed ? 'partial' : 'ready', items };
+    return { status: malformed ? 'unavailable' : 'empty', items: [] };
   } catch {
     return { status: 'unavailable', items: [] };
   }

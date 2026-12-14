@@ -35,7 +35,10 @@ function backend(rows, creators = [{ id: author }]) {
     assert.equal(options.headers.apikey, env.KINNSO_SUPABASE_PUBLISHABLE_KEY);
     assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.cache, 'no-store');
-    if (url.pathname === '/rest/v1/guides') return rows instanceof Response ? rows : Response.json(rows);
+    if (url.pathname === '/rest/v1/guides') {
+      if (rows instanceof Response) return rows;
+      return Response.json(typeof rows === 'function' ? rows(url.searchParams) : rows);
+    }
     assert.equal(url.pathname, '/rest/v1/creators');
     assert.equal(url.searchParams.get('status'), 'eq.active');
     assert.equal(url.searchParams.get('public_profile'), 'not.is.null');
@@ -149,6 +152,35 @@ test('guide and creator transport or schema failures are unavailable', async () 
       status: 'unavailable', items: [],
     });
   }
+});
+
+test('newer guides from ineligible creators cannot hide an eligible guide past the candidate limit', async () => {
+  const rows = Array.from({ length: 25 }, (_, index) => guide(index + 1, {
+    creator_id: index % 2 ? inactive : orphan,
+  }));
+  rows.push(guide(26, { published_at: '2025-03-01T00:00:00Z' }));
+  const db = backend(query => {
+    const innerJoin = query.get('select').endsWith(',creators!inner()');
+    let eligible = rows;
+    if (innerJoin && query.get('creators.status') === 'eq.active') {
+      eligible = eligible.filter(row => row.creator_id !== inactive);
+    }
+    if (innerJoin && query.get('creators.public_profile') === 'not.is.null') {
+      eligible = eligible.filter(row => row.creator_id !== orphan);
+    }
+    return eligible.slice(0, Number(query.get('limit')));
+  });
+
+  const shelf = await readTripGuideMatches(destination, null, env, db.fetch);
+  assert.equal(shelf.status, 'ready');
+  assert.deepEqual(shelf.items.map(item => item.id), [id(26)]);
+});
+
+test('a full candidate page whose creators have since become ineligible returns empty', async () => {
+  const rows = Array.from({ length: 25 }, (_, index) => guide(index + 1, { creator_id: inactive }));
+  const db = backend(rows, []);
+  const shelf = await readTripGuideMatches(destination, null, env, db.fetch);
+  assert.deepEqual(shelf, { status: 'empty', items: [] });
 });
 
 test('matching has its own disabled-by-default flag', async () => {

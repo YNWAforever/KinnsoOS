@@ -1604,7 +1604,8 @@
     "tests/contracts/20261214144000_kinnso_trip_import_destination.sql": "supabase/migrations/20261214144000_kinnso_trip_import_destination.sql",
     "tests/contracts/20261214145000_kinnso_trip_import_provenance.sql": "supabase/migrations/20261214145000_kinnso_trip_import_provenance.sql",
     "tests/contracts/20261214150000_kinnso_journey_flow.sql": "supabase/migrations/20261214150000_kinnso_journey_flow.sql",
-    "tests/contracts/20261214151000_kinnso_trip_guide_match_fields.sql": "supabase/migrations/20261214151000_kinnso_trip_guide_match_fields.sql"
+    "tests/contracts/20261214151000_kinnso_trip_guide_match_fields.sql": "supabase/migrations/20261214151000_kinnso_trip_guide_match_fields.sql",
+    "tests/contracts/20261214152000_kinnso_trip_guide_discovery_visibility.sql": "supabase/migrations/20261214152000_kinnso_trip_guide_discovery_visibility.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",
