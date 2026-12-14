@@ -14,12 +14,20 @@ const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 // Keep consent writes in order even when navigation replaces the notice.
 let writes = Promise.resolve();
 let intent = 0;
+let allowInFlight = false;
 let withdrawal: {status: Withdrawal; markerStored: boolean} | null = null;
 const listeners = new Set<() => void>();
 
 function readPendingWithdrawal() {
   try { return localStorage.getItem(withdrawalPendingKey) !== null; }
   catch { return undefined; }
+}
+
+function storePendingWithdrawal() {
+  try {
+    localStorage.setItem(withdrawalPendingKey, '1');
+    return true;
+  } catch { return false; }
 }
 
 function notify() {
@@ -29,6 +37,7 @@ function notify() {
 function choose(accepted: boolean, sharedWithdrawal = false) {
   if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal()))) return;
   const own = ++intent;
+  const followsAllow = !accepted && allowInFlight;
 
   if (!accepted) {
     withdrawal = {status: 'withdrawing', markerStored: sharedWithdrawal};
@@ -40,8 +49,7 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
         clearJourneyTracking(localStorage);
         localStorage.removeItem(analyticsConsentSessionKey);
         localStorage.removeItem(analyticsConsentVersionKey);
-        localStorage.setItem(withdrawalPendingKey, '1');
-        withdrawal.markerStored = true;
+        withdrawal.markerStored = storePendingWithdrawal();
       } catch { /* Keep withdrawal pending in this document. */ }
     }
     notify();
@@ -49,7 +57,12 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
 
   writes = writes.then(async () => {
     if (own !== intent) return;
+    if (followsAllow && withdrawal) {
+      // The older Allow response can overwrite the cookie after another tab confirms denial.
+      withdrawal.markerStored = storePendingWithdrawal();
+    }
     let confirmed = false;
+    allowInFlight = accepted;
     try {
       const response = await fetch('/api/telemetry/consent', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion}),
@@ -57,6 +70,7 @@ function choose(accepted: boolean, sharedWithdrawal = false) {
       });
       confirmed = response.ok;
     } catch { /* A failed request leaves the server decision unconfirmed. */ }
+    allowInFlight = false;
     if (own !== intent) return;
 
     if (!accepted) {
@@ -111,7 +125,7 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
       const pending = withdrawal?.status ?? (sharedPending ? 'withdrawal-failed' : null);
       try {
         const stored = localStorage.getItem(analyticsConsentDecisionKey);
-        if (sharedPending && event?.key === analyticsConsentDecisionKey && event.newValue === 'denied' && stored === 'denied') {
+        if ((sharedPending || allowInFlight) && event?.key === analyticsConsentDecisionKey && event.newValue === 'denied' && stored === 'denied') {
           choose(false, true);
           return;
         }

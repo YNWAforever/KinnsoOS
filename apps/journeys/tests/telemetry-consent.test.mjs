@@ -266,6 +266,66 @@ test('a delayed denial storage event does not reopen a confirmed withdrawal', as
   assert.ok(secondNotice.button('Allow measurement'));
 });
 
+test('a denial from another tab supersedes an in-flight Allow', async t => {
+  for (const delayed of [true, false]) {
+    await t.test(delayed ? 'denial event after confirmation' : 'denial event before confirmation', async t => {
+      const entries = new Map();
+      const allowResponse = Promise.withResolvers();
+      const followUpResponse = Promise.withResolvers();
+      const secondRequests = [];
+      let cookie;
+      const first = consentBrowser(entries, accepted => {
+        assert.equal(accepted, false);
+        cookie = 'v2:denied';
+        return new Response(null, {status: 200});
+      }).mount();
+      const second = consentBrowser(entries, accepted => {
+        secondRequests.push(accepted);
+        if (accepted) return allowResponse.promise;
+        if (secondRequests.length === 2) return followUpResponse.promise;
+        cookie = 'v2:denied';
+        return new Response(null, {status: 200});
+      });
+      const secondNotice = second.mount();
+      t.after(first.unmount);
+      t.after(secondNotice.unmount);
+      const denialEvent = () => second.storageEvent(analyticsConsentDecisionKey, 'denied');
+
+      secondNotice.click('Allow measurement');
+      await nextTurn();
+      assert.deepEqual(secondRequests, [true]);
+      first.click('Decline measurement');
+      if (!delayed) denialEvent();
+      await nextTurn();
+      assert.equal(cookie, 'v2:denied');
+      assert.equal(entries.has(withdrawalPendingKey), false);
+      if (delayed) denialEvent();
+      await nextTurn();
+      assert.deepEqual(secondRequests, [true], 'Denial must wait for the older Allow response');
+      assert.equal(secondNotice.button('Allow measurement'), undefined);
+
+      cookie = 'v2:accepted';
+      allowResponse.resolve(new Response(null, {status: 200}));
+      await nextTurn();
+      assert.equal(entries.get(analyticsConsentDecisionKey), 'denied', 'The old Allow must not restore local consent');
+      assert.equal(entries.has(analyticsConsentSessionKey), false);
+      assert.equal(entries.has(analyticsConsentVersionKey), false);
+      assert.deepEqual(secondRequests, [true, false]);
+
+      followUpResponse.resolve(new Response(null, {status: 503}));
+      await nextTurn();
+      assert.equal(entries.has(withdrawalPendingKey), true);
+      assert.equal(secondNotice.button('Allow measurement'), undefined);
+      secondNotice.click('Retry withdrawal');
+      await nextTurn();
+      assert.deepEqual(secondRequests, [true, false, false]);
+      assert.equal(cookie, 'v2:denied');
+      assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
+      assert.ok(secondNotice.button('Allow measurement'));
+    });
+  }
+});
+
 test('declining after remount waits for the old response and prevents a stale browser grant', async t => {
   const entries = new Map();
   const started = [];
