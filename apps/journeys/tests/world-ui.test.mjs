@@ -431,12 +431,26 @@ test('original travel answers appear in the matching eligible city and archive w
   const examples = [
     ['ja', 'Q1490', '浅草駅から雷門', ['https://www.gotokyo.org/jp/destinations/eastern-tokyo/asakusa/index.html']],
     ['ja', 'Q35765', '大阪城の天守閣へ行くなら', ['https://osaka-info.jp/experience/ja/osaka/spot/200']],
+    ['ja', 'Q34600', '京都駅から伏見稲荷大社', ['https://ja.kyoto.travel/feature/traffic/access.php?id=8']],
+    ['ja', 'Q169134', '近鉄奈良駅から奈良公園', [
+      'https://www.japan.travel/en/destinations/kansai/nara/nara-park-and-around/',
+      'https://www.visitnara.jp/venues/S01487/',
+    ]],
     ['zh-HK', 'Q8646', '中環去尖沙咀搭天星小輪', ['https://www.td.gov.hk/tc/transport_in_hong_kong/public_transport/ferries/service_details/index_t.html']],
+    ['zh-HK', 'Q14773', '由議事亭前地行去大三巴', [
+      'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district',
+      'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district/ruins-of-st-pauls',
+    ]],
     ['en', 'Q334', 'Which MRT exit', [
       'https://www.gardensbythebay.com.sg/en/plan-your-visit/getting-here.html',
       'https://www.gardensbythebay.com.sg/en/things-to-do/attractions.html',
     ]],
+    ['en', 'Q1858', 'How can I combine Hoan Kiem Lake', ['https://vietnam.travel/things-to-do/perfect-weekend-ha-noi/']],
+    ['en', 'Q1865', 'How do I reach Batu Caves', [
+      'https://www.malaysia.travel/explore/batu-caves',
+    ]],
     ['th', 'Q1861', 'เที่ยววัดโพธิ์กับวัดอรุณฯ', ['https://visit.bangkok.go.th/th/plan-your-visit/route/134']],
+    ['th', 'Q52028', 'จากตัวเมืองเชียงใหม่ จะขึ้นไปวัดพระธาตุดอยสุเทพ', ['https://www.tourismthailand.org/Attraction/wat-phra-that-doi-suthep']],
   ];
   for (const [locale, id, question, sources] of examples) {
     const cityId = id.toLowerCase();
