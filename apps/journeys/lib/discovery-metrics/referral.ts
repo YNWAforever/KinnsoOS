@@ -1,4 +1,5 @@
 import type {DiscoveryEvent, Source, Surface} from './contracts';
+import {analyticsConsentCookie, readAggregateConsent} from '../journey-flow/consent.ts';
 import {publicLanguage, publicLanguages} from '../seo/public-language.ts';
 import {CONSOLIDATED_ORIGIN, PUBLIC_ORIGIN} from '../seo/migration-policy.ts';
 
@@ -123,6 +124,7 @@ export function excludedHeaders(headers: Headers) {
     /bot|spider|crawl|slurp|headless|lighthouse|playwright|puppeteer|synthetic|chatgpt-user|claude-user|perplexity-user|googleother|google-inspectiontool|kinnso-acceptance|kinnsoos-discovery|meta-external|anthropic-ai|curl\/|wget\//i.test(headers.get('user-agent') ?? '');
 }
 
+export const referralConsentVersion = 'v1';
 export const preferenceCookie = '__Host-kinnso-discovery';
 const hour = 3600000;
 // Share an expiry hour across all choices in that hour. No session or visitor key.
@@ -132,14 +134,17 @@ export function preference(headers: Headers, now = Date.now()) {
   let result: 'unknown' | 'denied' | number = 'unknown';
   for (const pair of (headers.get('cookie') ?? '').split(';')) {
     const [name, ...rest] = pair.trim().split('=');
-    if (name !== preferenceCookie && name !== 'kinnso-analytics-consent') continue;
+    if (name !== preferenceCookie && name !== analyticsConsentCookie) continue;
     const value = rest.join('=').replace(/%3a/gi,':');
-    if (name === 'kinnso-analytics-consent') {
-      if (value !== 'v1:accepted') return 'denied';
+    if (name === analyticsConsentCookie) {
+      if (!readAggregateConsent(value)) return 'denied';
       continue;
     }
-    if (result !== 'unknown' || value === 'v1:denied') return 'denied';
-    const expiry = Number(/^v1:accepted:(\d{13})$/.exec(value)?.[1]);
+    if (result !== 'unknown' || value === referralConsentVersion + ':denied') return 'denied';
+    const prefix = referralConsentVersion + ':accepted:';
+    if (!value.startsWith(prefix)) return 'denied';
+    const stamp = value.slice(prefix.length);
+    const expiry = /^\d{13}$/.test(stamp) ? Number(stamp) : NaN;
     if (!(expiry > now && expiry <= expiresAt(now) && expiry % hour === 0)) return 'denied';
     result = expiry;
   }

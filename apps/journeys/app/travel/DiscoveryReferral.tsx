@@ -2,7 +2,7 @@
 
 import {useEffect, useRef, useState} from 'react';
 import {usePathname, useSearchParams} from 'next/navigation';
-import {readConsent} from '../../lib/telemetry/events';
+import {analyticsConsentDecisionKey, readConsent} from '../../lib/telemetry/events';
 import {
   allowsAction, clickAction, excludedQuery, expiresAt, publicEntry, referralSource, type preference,
 } from '../../lib/discovery-metrics/referral';
@@ -38,7 +38,7 @@ function permitted(generalEnabled: boolean) {
   try {
     // Storage events arrive asynchronously. Read again immediately before each send.
     if (deniedLocally()) return false;
-    const stored = localStorage.getItem('kinnso.analytics.consent.v1');
+    const stored = localStorage.getItem(analyticsConsentDecisionKey);
     if (stored === 'denied') return false;
     // A general grant never substitutes for the separate discovery cookie.
     return !generalEnabled || stored === null || readConsent(localStorage).consent === 'accepted';

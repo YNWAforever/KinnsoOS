@@ -1,5 +1,5 @@
 import {boundedBody} from '../../../../lib/api/server';
-import {discoveryEnabled, excludedHeaders, expiresAt, parseReferral, preference, preferenceCookie} from '../../../../lib/discovery-metrics/referral';
+import {discoveryEnabled, excludedHeaders, expiresAt, parseReferral, preference, preferenceCookie, referralConsentVersion} from '../../../../lib/discovery-metrics/referral';
 import {observeDiscovery} from '../../../../lib/discovery-metrics/observe.server';
 
 function reply(status: number, cookie?: string) {
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     if (body.accepted && blocked) return reply(403);
     const expiry = expiresAt(now);
     const age = Math.floor((expiry - now)/1000);
-    const value = body.accepted ? 'v1:accepted:'+expiry : 'v1:denied';
+    const value = referralConsentVersion + (body.accepted ? ':accepted:' + expiry : ':denied');
     return reply(204, preferenceCookie+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax');
   }
 

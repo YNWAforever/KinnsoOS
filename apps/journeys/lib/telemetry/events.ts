@@ -1,3 +1,9 @@
+import {analyticsConsentMaxAge, journeyConsentVersion} from '../journey-flow/consent.ts';
+
+export const analyticsConsentSessionKey = 'kinnso.analytics.journey.v1';
+export const analyticsConsentVersionKey = 'kinnso.analytics.consent-version.v1';
+export const analyticsConsentDecisionKey = 'kinnso.analytics.consent.v1';
+
 export const eventNames = ['guide_viewed','bookmark_saved','trip_created','trip_imported','return_visit','record_saved','guide_published','verified_outcome'] as const;
 export type EventName = typeof eventNames[number];
 export type TelemetryEvent = {name:EventName;mode:'connected';context:'traveller'|'creator';consent:'accepted';requestId:string;anonymousSessionId?:string;actorPseudonym?:string};
@@ -15,12 +21,31 @@ export function parseEvent(value:unknown):TelemetryEvent|null {
  return {...v} as TelemetryEvent;
 }
 
-/** Same versioned storage contract as the mature web analytics client. Expired sessions require renewal there. */
-export function readConsent(storage:Pick<Storage,'getItem'>|null,now=Date.now()):{consent:'accepted';anonymousSessionId:string}|{consent:'denied'} {
- try {
-  const id=storage?.getItem('kinnso.analytics.journey.v1'),version=storage?.getItem('kinnso.analytics.consent-version.v1');
-  const [v,expiry]=version?.split(':')??[];
-  if(storage?.getItem('kinnso.analytics.consent.v1')==='accepted'&&id&&uuid.test(id)&&v==='v1'&&expiry&&Number.isFinite(Number(expiry))&&Number(expiry)>now)return{consent:'accepted',anonymousSessionId:id};
- }catch{/* Storage denial means no tracking. */}
- return{consent:'denied'};
+/** Existing aggregate clients may continue to use an unexpired v1 grant. */
+export function readConsent(storage: Pick<Storage, 'getItem'> | null, now = Date.now()): AggregateConsent {
+  try {
+    const id = storage?.getItem(analyticsConsentSessionKey);
+    const grant = storage?.getItem(analyticsConsentVersionKey);
+    const [version, expiry] = grant?.split(':') ?? [];
+    if (storage?.getItem(analyticsConsentDecisionKey) === 'accepted' && id && uuid.test(id) &&
+        ((version === 'v1' && expiry && Number.isFinite(Number(expiry)) && Number(expiry) > now) ||
+         activeJourneyGrant(grant, now))) return {consent:'accepted', anonymousSessionId:id};
+  } catch { /* Storage denial means no tracking. */ }
+  return {consent:'denied'};
+}
+
+type AggregateConsent = {consent: 'accepted'; anonymousSessionId: string} | {consent: 'denied'};
+
+function activeJourneyGrant(grant: string | null | undefined, now: number): boolean {
+  const [version, expiry, ...extra] = grant?.split(':') ?? [];
+  if (version !== journeyConsentVersion || !expiry || !/^\d+$/.test(expiry) || extra.length) return false;
+  const expires = Number(expiry);
+  return expires > now && expires <= now + analyticsConsentMaxAge * 1000;
+}
+
+export function readJourneyConsent(storage: Pick<Storage, 'getItem'> | null, now = Date.now()): boolean {
+  try {
+    return storage?.getItem(analyticsConsentDecisionKey) === 'accepted' &&
+      activeJourneyGrant(storage.getItem(analyticsConsentVersionKey), now);
+  } catch { return false; }
 }
