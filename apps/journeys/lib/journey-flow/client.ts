@@ -65,6 +65,11 @@ function readActiveFlow(): JourneyFlow | null {
     ...(flow.plannerOpened === true ? {plannerOpened: true} : {})};
 }
 
+export function flowIdForWithdrawal(): string | undefined {
+  try { return hasJourneyConsent() ? readActiveFlow()?.id : undefined; }
+  catch { return undefined; }
+}
+
 async function withSelectedFlow(context: TripIntentContext, action: (flow: JourneyFlow) => void) {
   if (!hasJourneyConsent()) return;
   try {

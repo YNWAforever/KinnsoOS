@@ -114,9 +114,9 @@ function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
     stubbedRequire, module, module.exports, localStorage, window, navigator,
     async (url, options) => {
       assert.equal(url, '/api/telemetry/consent');
-      const {accepted, version} = JSON.parse(options.body);
+      const {accepted, version, flowId} = JSON.parse(options.body);
       assert.equal(version, 'v2');
-      return post(accepted);
+      return post(accepted, flowId);
     },
   );
   return {
@@ -152,6 +152,25 @@ const browserGrant = expiry => new Map([
   [analyticsConsentVersionKey, 'v2:' + expiry],
   ...trackingKeys.map(key => [key, 'tracking']),
 ]);
+
+test('withdrawal sends just the current active flow ID after clearing local tracking', async t => {
+  const expiresAt = Date.now() + 60000;
+  const entries = browserGrant(expiresAt);
+  const id = crypto.randomUUID();
+  entries.set(trackingKeys[0], JSON.stringify({
+    id, createdAt:new Date().toISOString(), expiresAt, source:'google',
+    context:{planSource:'city', cityId:'Q1490', locale:'en', destinationId:null},
+  }));
+  const posts = [];
+  const notice = consentBrowser(entries, (accepted, flowId) => {
+    posts.push({accepted, flowId, cleared:trackingKeys.every(key => !entries.has(key))});
+    return new Response(null, {status:200});
+  }).mount();
+  t.after(notice.unmount);
+  notice.click('Withdraw permission');
+  await nextTurn();
+  assert.deepEqual(posts, [{accepted:false, flowId:id, cleared:true}]);
+});
 
 test('no v2 consent is posted without a usable Web Lock', async t => {
   const unavailable = [

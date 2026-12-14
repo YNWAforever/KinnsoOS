@@ -5,6 +5,7 @@ import {useApp} from './ui';
 import {
   analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey, readConsent, readJourneyConsent,
 } from '../../lib/telemetry/events';
+import {flowIdForWithdrawal} from '../../lib/journey-flow/client';
 import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion, journeyConsentWithdrawalKey} from '../../lib/journey-flow/consent';
 
 type Withdrawal = 'withdrawing' | 'withdrawal-failed';
@@ -48,6 +49,7 @@ function clearLocalConsent() {
 async function choose(accepted: boolean) {
   if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal() !== false))) return;
 
+  const flowId = accepted ? undefined : flowIdForWithdrawal();
   if (!accepted) {
     withdrawal = {status: 'withdrawing', markerStored: storePendingWithdrawal()};
     clearLocalConsent();
@@ -70,7 +72,7 @@ async function choose(accepted: boolean) {
       }
 
       const response = await fetch('/api/telemetry/consent', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion}),
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion, flowId}),
         keepalive:true, signal:AbortSignal.timeout(requestTimeout),
       });
       if (!response.ok) return;
