@@ -14,6 +14,7 @@ import {
 const origin = 'https://journeys.example';
 const lifetime = 604800;
 const trackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1'];
+const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 
 test('journey flow requires an explicit v2 acceptance', () => {
   assert.equal(journeyConsentVersion, 'v2');
@@ -84,6 +85,7 @@ function findButton(node, name) {
 
 function consentBrowser(entries, post) {
   const require = createRequire(import.meta.url);
+  const window = new EventTarget();
   const localStorage = {
     getItem: key => entries.get(key) ?? null,
     setItem: (key, value) => entries.set(key, value),
@@ -108,7 +110,7 @@ function consentBrowser(entries, post) {
   };
   const module = {exports: {}};
   new Function('require', 'module', 'exports', 'localStorage', 'window', 'fetch', noticeBundle.outputFiles[0].text)(
-    stubbedRequire, module, module.exports, localStorage, new EventTarget(),
+    stubbedRequire, module, module.exports, localStorage, window,
     async (url, options) => {
       assert.equal(url, '/api/telemetry/consent');
       const {accepted, version} = JSON.parse(options.body);
@@ -117,6 +119,9 @@ function consentBrowser(entries, post) {
     },
   );
   return {
+    storageEvent(key, newValue) {
+      window.dispatchEvent(Object.assign(new Event('storage'), {key, newValue}));
+    },
     mount() {
       const mount = {};
       const render = () => {
@@ -185,6 +190,80 @@ test('withdrawal clears local tracking immediately and can be retried after time
   assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
   assert.equal(reloaded.button('Retry withdrawal'), undefined);
   assert.ok(reloaded.button('Allow measurement'));
+});
+
+test('a confirmed withdrawal clears Retry in a tab whose duplicate fails', async t => {
+  for (const successFirst of [true, false]) {
+    await t.test(successFirst ? 'success before duplicate failure' : 'duplicate failure before success', async t => {
+      const entries = browserGrant(Date.now() + 1000 * lifetime);
+      const firstResponse = Promise.withResolvers();
+      const duplicateResponse = Promise.withResolvers();
+      const requests = [];
+      const first = consentBrowser(entries, accepted => {
+        requests.push(['first', accepted]);
+        return firstResponse.promise;
+      });
+      const second = consentBrowser(entries, accepted => {
+        requests.push(['second', accepted]);
+        return duplicateResponse.promise;
+      });
+      const firstNotice = first.mount();
+      const secondNotice = second.mount();
+      t.after(firstNotice.unmount);
+      t.after(secondNotice.unmount);
+
+      firstNotice.click('Withdraw permission');
+      second.storageEvent(analyticsConsentDecisionKey, 'denied');
+      await nextTurn();
+      assert.deepEqual(requests, [['first', false], ['second', false]]);
+      assert.equal(entries.has(withdrawalPendingKey), true);
+
+      const confirmWithdrawal = async () => {
+        firstResponse.resolve(new Response(null, {status: 200}));
+        await nextTurn();
+        assert.equal(entries.has(withdrawalPendingKey), false);
+        second.storageEvent(withdrawalPendingKey, null);
+      };
+      if (successFirst) {
+        await confirmWithdrawal();
+        assert.equal(secondNotice.button('Allow measurement'), undefined);
+      }
+      duplicateResponse.resolve(new Response(null, {status: 503}));
+      await nextTurn();
+      if (!successFirst) {
+        assert.ok(secondNotice.button('Retry withdrawal'));
+        assert.equal(secondNotice.button('Allow measurement'), undefined);
+        await confirmWithdrawal();
+      }
+
+      assert.ok(firstNotice.button('Allow measurement'));
+      assert.equal(secondNotice.button('Retry withdrawal'), undefined);
+      assert.ok(secondNotice.button('Allow measurement'));
+      assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
+    });
+  }
+});
+
+test('a delayed denial storage event does not reopen a confirmed withdrawal', async t => {
+  const entries = browserGrant(Date.now() + 1000 * lifetime);
+  const first = consentBrowser(entries, () => new Response(null, {status: 200})).mount();
+  let duplicatePosts = 0;
+  const second = consentBrowser(entries, () => {
+    duplicatePosts++;
+    return new Response(null, {status: 503});
+  });
+  const secondNotice = second.mount();
+  t.after(first.unmount);
+  t.after(secondNotice.unmount);
+
+  first.click('Withdraw permission');
+  await nextTurn();
+  assert.equal(entries.has(withdrawalPendingKey), false);
+  second.storageEvent(analyticsConsentDecisionKey, 'denied');
+  await nextTurn();
+  assert.equal(duplicatePosts, 0);
+  assert.equal(secondNotice.button('Retry withdrawal'), undefined);
+  assert.ok(secondNotice.button('Allow measurement'));
 });
 
 test('declining after remount waits for the old response and prevents a stale browser grant', async t => {

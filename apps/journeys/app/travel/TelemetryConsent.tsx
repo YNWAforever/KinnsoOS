@@ -14,32 +14,36 @@ const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 // Keep consent writes in order even when navigation replaces the notice.
 let writes = Promise.resolve();
 let intent = 0;
-let withdrawal: Withdrawal | null = null;
+let withdrawal: {status: Withdrawal; markerStored: boolean} | null = null;
 const listeners = new Set<() => void>();
 
-function hasPendingWithdrawal() {
+function readPendingWithdrawal() {
   try { return localStorage.getItem(withdrawalPendingKey) !== null; }
-  catch { return false; }
+  catch { return undefined; }
 }
 
 function notify() {
   for (const sync of listeners) sync();
 }
 
-function choose(accepted: boolean) {
-  if (withdrawal === 'withdrawing' || (accepted && (withdrawal || hasPendingWithdrawal()))) return;
+function choose(accepted: boolean, sharedWithdrawal = false) {
+  if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal()))) return;
   const own = ++intent;
 
   if (!accepted) {
-    withdrawal = 'withdrawing';
-    try { localStorage.setItem(analyticsConsentDecisionKey, 'denied'); }
-    catch { /* Still remove any tracking data. */ }
-    try {
-      clearJourneyTracking(localStorage);
-      localStorage.removeItem(analyticsConsentSessionKey);
-      localStorage.removeItem(analyticsConsentVersionKey);
-      localStorage.setItem(withdrawalPendingKey, '1');
-    } catch { /* Keep withdrawal pending in this document. */ }
+    withdrawal = {status: 'withdrawing', markerStored: sharedWithdrawal};
+    // The initiating document already published a shared withdrawal.
+    if (!sharedWithdrawal) {
+      try { localStorage.setItem(analyticsConsentDecisionKey, 'denied'); }
+      catch { /* Still remove any tracking data. */ }
+      try {
+        clearJourneyTracking(localStorage);
+        localStorage.removeItem(analyticsConsentSessionKey);
+        localStorage.removeItem(analyticsConsentVersionKey);
+        localStorage.setItem(withdrawalPendingKey, '1');
+        withdrawal.markerStored = true;
+      } catch { /* Keep withdrawal pending in this document. */ }
+    }
     notify();
   }
 
@@ -56,10 +60,12 @@ function choose(accepted: boolean) {
     if (own !== intent) return;
 
     if (!accepted) {
-      withdrawal = confirmed ? null : 'withdrawal-failed';
       if (confirmed) {
+        withdrawal = null;
         try { localStorage.removeItem(withdrawalPendingKey); }
         catch { /* The server has confirmed withdrawal. */ }
+      } else if (withdrawal) {
+        withdrawal.status = 'withdrawal-failed';
       }
     } else if (confirmed) {
       try {
@@ -97,11 +103,16 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
       if (event?.key && ![analyticsConsentDecisionKey, analyticsConsentSessionKey,
         analyticsConsentVersionKey, withdrawalPendingKey].includes(event.key)) return;
       clearTimeout(expiryTimer);
-      const pending = withdrawal ?? (hasPendingWithdrawal() ? 'withdrawal-failed' : null);
+      const sharedPending = readPendingWithdrawal();
+      // Another document can confirm a shared withdrawal while our request is in flight.
+      if (withdrawal?.status === 'withdrawal-failed' && withdrawal.markerStored && sharedPending === false) {
+        withdrawal = null;
+      }
+      const pending = withdrawal?.status ?? (sharedPending ? 'withdrawal-failed' : null);
       try {
         const stored = localStorage.getItem(analyticsConsentDecisionKey);
-        if (event?.key === analyticsConsentDecisionKey && event.newValue === 'denied' && stored === 'denied') {
-          choose(false);
+        if (sharedPending && event?.key === analyticsConsentDecisionKey && event.newValue === 'denied' && stored === 'denied') {
+          choose(false, true);
           return;
         }
         const now = Date.now();
