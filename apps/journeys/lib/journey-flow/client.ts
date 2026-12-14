@@ -110,6 +110,7 @@ type TripBindings = {
   expiresAt: number;
   trips: Record<string, JourneyFlow>;
   guides: Record<string, string | null>;
+  openedGuides?: Record<string, true>;
 };
 
 function bindings(): TripBindings {
@@ -202,9 +203,13 @@ export function recordMatchedGuideOpened(tripId: string, guideId: string) {
     const saved = bindings();
     const flow = validFlow(saved.trips[tripId]);
     if (!flow?.plannerOpened) return;
+    const key = flow.id + ':' + guideId;
+    const opened = saved.openedGuides ??= {};
+    const alreadyOpened = opened[key];
     saved.guides[guideId] = tripId;
+    opened[key] = true;
     saveBindings(saved);
-    postStage(flow, 'matched_guide_opened', {guideId});
+    if (!alreadyOpened) postStage(flow, 'matched_guide_opened', {guideId});
   } catch { /* Never interfere with navigation. */ }
 }
 

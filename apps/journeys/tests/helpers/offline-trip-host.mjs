@@ -24,7 +24,7 @@ const children=`export const GuestPlanner=()=>null;export const ImportPreview=()
 export async function offlineTripHost(){
  const bundle=await build({
   stdin:{contents:entry,sourcefile:'offline-entry.tsx',resolveDir:new URL('.',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),loader:'tsx'},
-  bundle:true,write:false,format:'esm',platform:'browser',minify:true,define:{'process.env.NODE_ENV':'"production"'},
+  bundle:true,write:false,format:'esm',platform:'browser',loader:{'.module.css':'empty'},minify:true,define:{'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'offline-boundaries',setup(b){
    b.onResolve({filter:/^(next\/|\.\/ui$|\.\/UnsavedDraftGuard$|\.\/(GuestPlanner|ImportPreview|RecordCapture|SharePreview|TripWarnings)$)/},args=>({path:args.path,namespace:'offline'}));
    b.onLoad({filter:/.*/,namespace:'offline'},({path})=>({loader:'tsx',resolveDir:new URL('.',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),contents:path==='next/navigation'?navigation:path==='next/link'?`import React from 'react';export default function Link(p){return <a {...p}/>}`:path==='next/image'?`import React from 'react';export default function Image({fill,sizes,...p}){return <img {...p}/>} `:path==='./ui'?ui:path==='./UnsavedDraftGuard'?`export const useDraftNavigation=()=>p=>location.assign(p);`:children}));

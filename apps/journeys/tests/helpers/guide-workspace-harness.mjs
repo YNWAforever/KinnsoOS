@@ -63,7 +63,7 @@ function bundle(name, live) {
   const cacheKey=file+'|'+[...live].sort().join(',');
   if(!bundles.has(cacheKey))bundles.set(cacheKey,build({
     entryPoints: [new URL('../../'+file+'.tsx', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
-    bundle: true, write: false, platform: 'node', format: 'cjs',
+    bundle: true, write: false, platform: 'node', format: 'cjs', loader: {'.module.css': 'empty'},
     external: ['react', 'react/jsx-runtime', 'next/link', 'next/navigation'],
     plugins: [{
       name: 'boundary-ports',

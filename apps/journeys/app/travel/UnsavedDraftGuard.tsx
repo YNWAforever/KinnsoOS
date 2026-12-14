@@ -4,7 +4,7 @@ import {usePathname,useRouter} from 'next/navigation';import {Modal} from './ui'
 import {safeAppDestination} from '../../lib/trips/draft-navigation';
 type Guard={dirty:boolean;busy:boolean;saveLatest:()=>Promise<boolean>;scopeKey:string;kind?:'creator';onContinueEditing?:()=>void};
 type Registered={id:symbol;get:()=>Guard};type Pending={owner:symbol;scopeKey:string;run:()=>void};
-type API={register:(id:symbol,get:()=>Guard)=>()=>void;changed:()=>void;isNavigationPending:(id:symbol)=>boolean;requestNavigation:(destination:string)=>void};
+type API={register:(id:symbol,get:()=>Guard)=>()=>void;changed:()=>void;isNavigationPending:(id:symbol)=>boolean;requestNavigation:(destination:string,beforeNavigate?:()=>void)=>void};
 const NavigationContext=createContext<API|null>(null);
 export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
  const router=useRouter(),pathname=usePathname(),zh=pathname?.startsWith('/zh-HK');const t=(en:string,cn:string)=>zh?cn:en;
@@ -19,7 +19,7 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
   if(!current||!state||(!state.dirty&&!state.busy)){run();return;}
   sequence.current++;pending.current={owner:current.id,scopeKey:state.scopeKey,run};setMessage('');setSaving(false);setShown(true);
  },[]);
- const requestNavigation=useCallback((destination:string)=>{const safe=safeAppDestination(destination);if(safe)request(safe,()=>router.push(safe));},[request,router]);
+ const requestNavigation=useCallback((destination:string,beforeNavigate?:()=>void)=>{const safe=safeAppDestination(destination);if(safe)request(safe,()=>{beforeNavigate?.();router.push(safe);});},[request,router]);
  const isNavigationPending=useCallback((id:symbol)=>pending.current?.owner===id||restoringOwner.current===id,[]);
  const api=useMemo(()=>({register,changed,isNavigationPending,requestNavigation}),[register,changed,isNavigationPending,requestNavigation]);
  useEffect(()=>{
@@ -27,6 +27,8 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
    if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
    const anchor=event.target instanceof Element?event.target.closest('a[href]'):null;
    if(!(anchor instanceof HTMLAnchorElement)||anchor.download||(anchor.target&&anchor.target!=='_self')||anchor.origin!==location.origin)return;
+   // These links submit their navigation and callback together through the guard.
+   if(anchor.dataset.draftNavigation==='link')return;
    const safe=safeAppDestination(anchor.pathname+anchor.search+anchor.hash),state=registered.current?.get();
    if(!safe||(!state?.dirty&&!state?.busy)||anchor.pathname+anchor.search===location.pathname+location.search)return;
    event.preventDefault();event.stopPropagation();requestNavigation(safe);

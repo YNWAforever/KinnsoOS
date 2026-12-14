@@ -286,6 +286,7 @@ export function Workbench({
   publicEntryLanguages,
   studioTripIntent = null,
   journeyFlowEnabled = false,
+  tripGuideMatchingEnabled = false,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
@@ -303,6 +304,7 @@ export function Workbench({
   publicEntryLanguages?:ReactNode;
   studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
   journeyFlowEnabled?:boolean;
+  tripGuideMatchingEnabled?:boolean;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
@@ -738,6 +740,7 @@ export function Workbench({
         href,
         store,
         ready,
+        tripGuideMatchingEnabled,
         open,
         close,
         notify,

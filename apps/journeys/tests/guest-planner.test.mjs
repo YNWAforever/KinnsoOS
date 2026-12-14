@@ -13,7 +13,8 @@ import * as editor from '../lib/trips/device-trip-editor.ts';
 const source=await readFile(new URL('../app/travel/GuestPlanner.tsx',import.meta.url),'utf8');
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const guide={id:'guide-one',version:2,title:'Kyoto walk',days:[{offset:0,title:'Morning',stops:[{title:'Temple',startMinuteOfDay:540,durationMinutes:60}]}]};
-function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined){
+const TripIntentGuides=()=>null;
+function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false){
  const states=[],refs=[],effects=[],writes=[],reads=[],deletes=[],listeners=new Map();let cursor=0,tree,guard;
  const react={
   useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
@@ -28,7 +29,8 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='react')return react;
    if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
    if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path})};
+   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path,locale,tripGuideMatchingEnabled})};
+   if(name==='./TripIntentGuides')return{TripIntentGuides};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:value=>{guard=value;}};
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation:()=>()=>{}};
    if(name==='../../lib/studio/manual-trip')return manual;
@@ -52,6 +54,17 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
 }
 
 const manualCopy=()=>({id:'manual-details',ownerId:'guest-manual',origin:'manual',purpose:'personal',title:'Original trip',timezone:'UTC',startDate:'2026-11-07',pendingPhotos:[],days:[{offset:0,title:'First day',stops:[{title:'Harbour',travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]});
+test('a confirmed device draft supplies only its saved destination and device identity to guide matching',()=>{
+ const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
+  destinationId:'22222222-2222-4222-8222-222222222222'};
+ const shelf=p=>p.elements().find(node=>node.type===TripIntentGuides)?.props;
+ assert.deepEqual({...shelf(planner(null,copy,()=>{},'zh-HK',undefined,true))},{
+  tripId:copy.id,destinationId:copy.destinationId,locale:'zh-HK',deviceOnly:true,
+ });
+ assert.equal(shelf(planner(null,copy,()=>{})),undefined);
+ assert.equal(shelf(planner(null,manualCopy(),()=>{},'en',undefined,true)),undefined);
+});
+
 const crossDayCopy=()=>({...manualCopy(),days:[...manualCopy().days,{offset:3,title:'Later',stops:[]}]});
 const timeLabel='Start time (HH:mm, optional)',durationLabel='Duration in minutes (optional)';
 function setTiming(p,label,value){const field=p.field(label);assert.ok(field,'manual stops need timing inputs');field.props.onChange({target:{value}});p.render();}
