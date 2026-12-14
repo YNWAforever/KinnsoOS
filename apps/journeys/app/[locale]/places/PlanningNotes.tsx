@@ -53,6 +53,21 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
       answer: 'JR大阪環状線なら、大阪城公園駅から極楽橋を渡るルートと、森ノ宮駅から桜門を通るルートがあります。堀を眺めながら大手門から入りたいなら、地下鉄の谷町四丁目駅で下車。天守閣までは公園内も歩くので、駅に着いてからの移動時間も見込んでおきましょう。',
       sources: [{label: '大阪観光局の大阪城案内', url: 'https://osaka-info.jp/experience/ja/osaka/spot/200'}],
     },
+    {
+      city: 'Q34600', slug: 'kyoto-fushimi-inari-access',
+      question: '京都駅から伏見稲荷大社へは、どう行くのがおすすめ？',
+      answer: '京都駅からJR奈良線に乗り、稲荷駅で下車すると、赤い大鳥居から表参道へすぐ入れます。京都駅からの所要時間は約9分です。四条河原町側からなら京阪で伏見稲荷駅へ向かい、東へ約5分歩くルートもあります。稲荷山をめぐる参道も歩くため、境内での時間は別に見込んでおきましょう。',
+      sources: [{label: '京都観光Naviの伏見稲荷大社', url: 'https://ja.kyoto.travel/feature/traffic/access.php?id=8'}],
+    },
+    {
+      city: 'Q169134', slug: 'nara-park-todaiji-walk',
+      question: '近鉄奈良駅から奈良公園と東大寺へ歩くには、どう回る？',
+      answer: '近鉄奈良駅から奈良公園までは徒歩約5分です。東大寺は公園内にあるので、案内表示に沿ってさらに歩きます。JR奈良駅から公園まで歩く場合は約20分。鹿に与えてよいのは売られている鹿せんべいだけで、手に食べ物がなければ両手を見せて「ないよ」と合図します。角や体を触らず、境内では参拝者に道を譲りながら歩きましょう。',
+      sources: [
+        {label: '日本政府観光局（JNTO）の奈良公園', url: 'https://www.japan.travel/en/destinations/kansai/nara/nara-park-and-around/'},
+        {label: '奈良の鹿との接し方', url: 'https://www.visitnara.jp/venues/S01487/'},
+      ],
+    },
   ],
   'zh-HK': [
     {
@@ -60,6 +75,15 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
       question: '中環去尖沙咀搭天星小輪，要去邊個碼頭？',
       answer: '由港島出發，去民光街的中環七號碼頭。由九龍回程，就去梳士巴利道的尖沙咀天星碼頭，認住「中環」方向。尖沙咀碼頭亦有去灣仔的航線，排隊前先睇清楚指示牌。',
       sources: [{label: '香港運輸署渡輪服務資料', url: 'https://www.td.gov.hk/tc/transport_in_hong_kong/public_transport/ferries/service_details/index_t.html'}],
+    },
+    {
+      city: 'Q14773', slug: 'macau-senado-st-pauls-walk',
+      question: '由議事亭前地行去大三巴，有咩要留意？',
+      answer: '議事亭前地同大三巴都喺澳門歷史城區，適合用步行串連。由前地朝板樟堂方向一路行，接上通往大三巴牌坊嘅街巷同石階。沿途中西建築同廣場本身就係景點，落雨或假日人多時就預鬆時間，唔好只顧跟導航衝上石階。',
+      sources: [
+        {label: '澳門旅遊局：中區世遺遊', url: 'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district'},
+        {label: '澳門旅遊局：大三巴及舊城步行路線', url: 'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district/ruins-of-st-pauls'},
+      ],
     },
   ],
   en: [
@@ -72,6 +96,20 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
         {label: 'Gardens by the Bay attractions', url: 'https://www.gardensbythebay.com.sg/en/things-to-do/attractions.html'},
       ],
     },
+    {
+      city: 'Q1858', slug: 'hanoi-hoan-kiem-ngoc-son-walk',
+      question: 'How can I combine Hoan Kiem Lake, Ngoc Son Temple and the Old Quarter on foot?',
+      answer: 'Begin at Hoan Kiem Lake and follow its shaded lakeside promenade. Ngoc Son Temple sits on a small island on the northern side, reached by the red Huc Bridge. Continue north into the Old Quarter to walk its historic craft streets. Check current temple access before crossing, treat the temple as an active place of worship, and allow extra time around busy traffic.',
+      sources: [{label: 'Vietnam Tourism: a weekend in Ha Noi', url: 'https://vietnam.travel/things-to-do/perfect-weekend-ha-noi/'}],
+    },
+    {
+      city: 'Q1865', slug: 'kuala-lumpur-batu-caves-rail',
+      question: 'How do I reach Batu Caves from KL Sentral without joining a tour?',
+      answer: 'Take the KTM Komuter Batu Caves–Pulau Sebang line from KL Sentral to Batu Caves station, then follow the signs to the temple entrance. Check the operator’s current timetable before setting out. To enter the main cave you climb 272 steps, so carry water and wear footwear with grip. Dress respectfully for the Hindu temple and follow any staff directions during festivals.',
+      sources: [
+        {label: 'Tourism Malaysia: Batu Caves', url: 'https://www.malaysia.travel/explore/batu-caves'},
+      ],
+    },
   ],
   th: [
     {
@@ -79,6 +117,12 @@ const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
       question: 'เที่ยววัดโพธิ์กับวัดอรุณฯ ในวันเดียว ขึ้นเรือข้ามฟากที่ไหน?',
       answer: 'เริ่มที่วัดโพธิ์ แล้วเดินไปท่าเรือท่าเตียนเพื่อลงเรือข้ามแม่น้ำเจ้าพระยาไปวัดอรุณฯ ถ้าจะกลับมาเดินเที่ยวฝั่งพระนครต่อ ให้เผื่อเวลารอเรือขากลับ และเช็กเวลาเรือเที่ยวสุดท้ายที่ท่าก่อนออกเดินทาง',
       sources: [{label: 'เส้นทางเที่ยวเกาะรัตนโกสินทร์จาก VisitBangkok', url: 'https://visit.bangkok.go.th/th/plan-your-visit/route/134'}],
+    },
+    {
+      city: 'Q52028', slug: 'chiang-mai-doi-suthep-songthaew',
+      question: 'จากตัวเมืองเชียงใหม่ จะขึ้นไปวัดพระธาตุดอยสุเทพด้วยรถแดงยังไง?',
+      answer: 'วัดพระธาตุดอยสุเทพอยู่ห่างจากใจกลางเมืองเชียงใหม่ประมาณ 11 กิโลเมตร และขึ้นเขาได้ด้วยรถแดงหรือรถสองแถวจากฝั่งมหาวิทยาลัยเชียงใหม่ ซึ่งมีช่วงเวลาวิ่งที่จำกัด ควรถามจุดส่งและค่าโดยสารให้ชัดก่อนขึ้นรถ เมื่อถึงวัดจะมีบันไดนาค 306 ขั้นหรือกระเช้าให้เลือกขึ้น และควรแต่งกายสุภาพเพราะเป็นศาสนสถานที่ยังใช้งานอยู่',
+      sources: [{label: 'การท่องเที่ยวแห่งประเทศไทย: ดอยสุเทพ', url: 'https://www.tourismthailand.org/Attraction/wat-phra-that-doi-suthep'}],
     },
   ],
 };
