@@ -85,6 +85,69 @@ test('TripWorkspace ignores unavailable sessions and invalidates only on a confi
  assert.match(h.text(),/Sign in/);
 });
 
+test('an initial AUTH_REQUIRED hides a server private heading and leaves owner recovery untouched', async () => {
+ const cleared=[];
+ const h=await component('TripWorkspace',{props:{
+  id:tripId,actorId:'actor-A',initialHeading:{actorId:'actor-A',tripId,title:'Private SSR heading'},
+ },ports:{
+  drafts:{clearLocalDraft:async(...args)=>cleared.push(args)},
+  trips:{get:async()=>({ok:false,code:'AUTH_REQUIRED',retryable:false})},
+ }});
+ assert.match(h.text(),/Sign in/);
+ assert.doesNotMatch(h.text(),/Private SSR heading|Download private trip/);
+ assert.ok(!h.nodes().some(node=>node.type==='input'&&node.props.value==='Private SSR heading'));
+ assert.ok(h.invalidations.some(([owner,policy])=>owner===null&&policy===true));
+ assert.deepEqual(cleared,[]);
+});
+
+for(const [code,message] of [['AUTH_REQUIRED',/Sign in to load your trip/],['NOT_FOUND',/Trip not found/]]){
+ test('reload '+code+' clears the loaded private snapshot, heading and download', async () => {
+  let reads=0;
+  const h=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{trips:{
+   get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code,retryable:false},
+  }}});
+  assert.match(h.text(),/Saved trip/);
+  assert.ok(h.button('Download private trip for offline reading'));
+  h.button('Load current version').props.onClick();h.render();await h.settle();
+  if(code==='AUTH_REQUIRED')assert.match(h.text(),message);
+  else assert.match(h.status(),message);
+  assert.doesNotMatch(h.text(),/Saved trip|Private nickname|Download private trip/);
+  assert.ok(!h.nodes().some(node=>node.type==='input'&&node.props.value==='Saved trip'));
+  assert.ok(!h.nodes().some(node=>node.type==='textarea'&&node.props.value==='Saved note'));
+ });
+}
+
+test('ownership denial preserves a recoverable edit only for its original owner', async () => {
+ const requestId='33333333-3333-4333-8333-333333333333';
+ const stored={requestId,baseRevision:3,command:{type:'updateStop',id:'stop',patch:{travellerNote:'Owner A recovered note'}}};
+ const cleared=[],applied=[];
+ const drafts={
+  readLocalDraft:async owner=>owner==='actor-A'?stored:null,
+  clearLocalDraft:async(...args)=>cleared.push(args),
+ };
+ let reads=0;
+ const denied=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{drafts,trips:{
+  get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code:'NOT_FOUND',retryable:false},
+ }}});
+ denied.button('Load current version').props.onClick();denied.render();await denied.settle();
+ assert.match(denied.status(),/Trip not found/);
+ assert.doesNotMatch(denied.text(),/Saved trip|Saved note|Download private trip/);
+ assert.deepEqual(cleared,[]);
+ const other=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-B'},ports:{drafts,trips:{
+  get:async()=>({ok:false,code:'NOT_FOUND',retryable:false}),
+ }}});
+ assert.doesNotMatch(other.text(),/Saved trip|Saved note|Owner A recovered note/);
+ assert.equal(other.button('Retry local draft with revision check'),undefined);
+ assert.deepEqual(cleared,[]);
+ const recovered=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{drafts,trips:{
+  get:async()=>({ok:true,data:snapshot()}),
+  apply:async(...args)=>{applied.push(args);return{ok:true,data:{...snapshot(),revision:4}}},
+ }}});
+ recovered.button('Retry local draft with revision check').props.onClick();await recovered.settle();
+ assert.deepEqual(applied,[[tripId,3,requestId,stored.command,'actor-A']]);
+ assert.deepEqual(cleared,[['actor-A',tripId,requestId]]);
+});
+
 test('Load current version refreshes the shelf for the same actor, trip and destination while preserving edits', async () => {
  const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
  const destinationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

@@ -65,7 +65,7 @@ function DistrictConnector({connection}:{connection:DistrictConnection}) {
 }
 export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false,sharingEnabled=false,shareRecoveryEnabled=false}:{id?:string;actorId:string|null;initialHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;mediaEnabled?:boolean;sharingEnabled?:boolean;shareRecoveryEnabled?:boolean}) {
  const requestNavigation=useDraftNavigation();
- const {t,href,ready,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp(),router=useRouter(),query=useSearchParams(),[list,setList]=useState<{id:string;title:string;fromGuide?:string|null;receiptHref?:string}[]>([]),[next,setNext]=useState<string|null>(null),[trip,setTrip]=useState<TripSnapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),[title,setTitle]=useState(''),[date,setDate]=useState(''),[timezone,setTimezone]=useState('UTC'),[accountValid,setAccountValid]=useState(true),[formGeneration,setFormGeneration]=useState(0);
+ const {t,href,ready,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp(),router=useRouter(),query=useSearchParams(),[list,setList]=useState<{id:string;title:string;fromGuide?:string|null;receiptHref?:string}[]>([]),[next,setNext]=useState<string|null>(null),[trip,setTrip]=useState<TripSnapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),[title,setTitle]=useState(''),[date,setDate]=useState(''),[timezone,setTimezone]=useState('UTC'),[accountValid,setAccountValid]=useState(true),[privateDenied,setPrivateDenied]=useState(false),[formGeneration,setFormGeneration]=useState(0);
  const returnIntent=!id&&query.getAll('next').length===1?parseAdoptionPath(query.get('next'),locale):null;
  const listPath=href('trips')+(returnIntent?'?next='+encodeURIComponent(adoptionPath(locale,returnIntent.guideId,undefined,returnIntent.flowId??undefined,returnIntent.version,returnIntent.creationId)):'');
  const creation=useRef<{intent:PendingCreation;input:CreationInput|null;editGeneration?:number;fromGuide?:string|null}|null>(null),[creationState,setCreationState]=useState<typeof creation.current>(null),[creationReady,setCreationReady]=useState(false),[sourceVersion,setSourceVersion]=useState<number|null>(null),[originalFieldsRequired,setOriginalFieldsRequired]=useState(false);
@@ -91,6 +91,13 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  function tripDetails(patch:Extract<TripEdit,{type:'patchTrip'}>['patch']={}):TripEdit{
   return {type:'patchTrip',patch:{title,startDate:date||null,timezone,...patch}};
  }
+ function clearPrivateView(message:string,signInRequired:boolean){
+  epoch.current++;readVersion.current++;editGeneration.current++;
+  dirtyEdits.current.clear();creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);
+  recoveryReadFailed.current=false;preserveInputs.current=false;conflicted.current=false;reapply.current=false;pending.current=null;lock.current=false;
+  setMessage(message);setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));
+  setAccountValid(!signInRequired);setPrivateDenied(false);setTrip(null);setDistrict(null);setList([]);setNext(null);setTitle('');setDate('');setBusy(false);
+ }
  async function saveLatest(){
   let snapshot=trip;
   for(const [key,edit] of [...dirtyEdits.current]){
@@ -103,8 +110,8 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  useUnsavedDraftGuard({enabled:editingAccountTrip,dirty:dirtyEdits.current.size>0,busy,
   scopeKey:actorId+':'+id,kind:'account-trip',saveLatest});
  function recoveryFailed(){recoveryReadFailed.current=true;setMessage(t('Local draft could not be read. Your input and pending action are kept; retry recovery.','未能讀取本機草稿，輸入及待處理操作已保留，請重試復原。'));}
- useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
-  const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;epoch.current++;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setMessage(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'));setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));setAccountValid(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;lock.current=false;setBusy(false);router.refresh()};
+ useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setPrivateDenied(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
+  const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;clearPrivateView(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'),true);router.refresh()};
   const unsubscribe=subscribeAccountInvalidation(invalidate);
   const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)}
@@ -132,8 +139,8 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   return()=>{active=false};
  },[actorId,id,returnIntent?.guideId,returnIntent?.version]);
  useEffect(()=>{setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')},[]);
- useEffect(()=>{if(!actorId)return;let active=true;const generation=epoch.current,version=++readVersion.current;setMessage(t('Loading…','載入中…'));const load=(async()=>{await synchronizeAccountCache(actorId,journeyFlowEnabled).catch(()=>{});return id?await trips.get(id,actorId):await trips.list(undefined,actorId)})();void load.then(async result=>{if(!active||generation!==epoch.current||version!==readVersion.current)return;if(!result.ok){if(id&&!navigator.onLine){const cached=await readLocalSnapshot(actorId,id);if(!active||generation!==epoch.current||version!==readVersion.current)return;if(cached){setTrip(cached);if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(cached.title);setDate(cached.startDate??'');setTimezone(cached.timezone)}setMessage(t('Offline — downloaded account copy','離線 — 已下載的帳戶副本'));return}}setMessage(result.code==='NOT_FOUND'?t('Trip not found.','找不到行程。'):result.code==='AUTH_REQUIRED'?t('Sign in to load your trip.','請登入以載入行程。'):t('Connection failed. Your input is kept.','連線失敗，你的輸入已保留。'));return}
- if(id){const data=result.data as TripSnapshot;
+ useEffect(()=>{if(!actorId)return;let active=true;const generation=epoch.current,version=++readVersion.current;setMessage(t('Loading…','載入中…'));const load=(async()=>{await synchronizeAccountCache(actorId,journeyFlowEnabled).catch(()=>{});return id?await trips.get(id,actorId):await trips.list(undefined,actorId)})();void load.then(async result=>{if(!active||generation!==epoch.current||version!==readVersion.current)return;if(!result.ok){if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);clearPrivateView(t('Sign in to load your trip.','請登入以載入行程。'),true);return}if(id&&result.code==='NOT_FOUND'){clearPrivateView(t('Trip not found.','找不到行程。'),false);setPrivateDenied(true);return}if(id&&!navigator.onLine){const cached=await readLocalSnapshot(actorId,id);if(!active||generation!==epoch.current||version!==readVersion.current)return;if(cached){setTrip(cached);if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(cached.title);setDate(cached.startDate??'');setTimezone(cached.timezone)}setMessage(t('Offline — downloaded account copy','離線 — 已下載的帳戶副本'));return}}setMessage(t('Connection failed. Your input is kept.','連線失敗，你的輸入已保留。'));return}
+ if(id){const data=result.data as TripSnapshot;setPrivateDenied(false);
    if(data.id===id && data.createdAt)void recordTripReturn(id,actorId,data.createdAt,journeyFlowEnabled);
    setTrip(data);void saveLocalSnapshot(actorId,data).catch(()=>{});if(!preserveInputs.current&&!dirtyEdits.current.has('trip')){setTitle(data.title);setDate(data.startDate??'');setTimezone(data.timezone)}preserveInputs.current=false;if(conflicted.current){reapply.current=true;conflicted.current=false}}else{const data=result.data as {items:{id:string;title:string}[];nextCursor:string|null};setList(data.items);setNext(data.nextCursor)}setMessage('')});return()=>{active=false}},[id,actorId,retry]);
  async function apply(command:TripCommand,tripSnapshot=trip,onSaved?:(snapshot:TripSnapshot)=>void) {
@@ -188,7 +195,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   }else{
    intent.terminal=result.code==='INVALID'&&!result.retryable;
    setMessage(result.code==='INVALID'?t('Check the trip details, date and time zone. The edit was rejected; your input is kept.','請檢查行程資料、日期及時區。編輯未獲接納，輸入已保留。'):!navigator.onLine?t('Offline — local draft is not synced','離線 — 本機草稿尚未同步'):result.code==='CONFLICT'?t('Conflict. Your input is kept. Load the current version before applying it again.','版本衝突，輸入已保留，請載入目前版本後再套用。'):result.code==='AUTH_REQUIRED'?t('Session ended. Input is kept; sign in again.','登入已失效，輸入已保留，請重新登入。'):t('Not saved. Your input is kept; retry the same action.','未保存，輸入已保留，請重試同一操作。'));
-   if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled);
+   if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);clearPrivateView(t('Session ended. Input is kept; sign in again.','登入已失效，輸入已保留，請重新登入。'),true)}else if(result.code==='NOT_FOUND'){clearPrivateView(t('Trip not found.','找不到行程。'),false);setPrivateDenied(true)}
   }
   setBusy(false);lock.current=false;return result.ok;
  }
@@ -294,7 +301,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   try{
    const latest=await trips.get(trip.id,actorId);
    if(generation!==epoch.current)return;
-   if(!latest.ok){setMessage(t('The current saved version could not be loaded. The local draft is kept.','未能載入目前保存版本，本機草稿已保留。'));if(latest.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled);return}
+   if(!latest.ok){if(latest.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);clearPrivateView(t('Session ended. Sign in again.','登入已失效，請重新登入。'),true)}else if(latest.code==='NOT_FOUND'){clearPrivateView(t('Trip not found.','找不到行程。'),false);setPrivateDenied(true)}else setMessage(t('The current saved version could not be loaded. The local draft is kept.','未能載入目前保存版本，本機草稿已保留。'));return}
    const draft=await readLocalDraft(actorId,trip.id);
    if(generation!==epoch.current)return;
    if(draft)await clearLocalDraft(actorId,trip.id,draft.requestId);
@@ -309,7 +316,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   }finally{if(generation===epoch.current){setBusy(false);lock.current=false}}
  }
  const connected=!!actorId&&accountValid;
- const initialTitle=accountValid&&initialHeading?.actorId===actorId&&initialHeading?.tripId===id?initialHeading.title:null;
+ const initialTitle=!privateDenied&&accountValid&&initialHeading?.actorId===actorId&&initialHeading?.tripId===id?initialHeading.title:null;
  // The connector belongs after one occurrence, not at a position, and its two
  // boundary occurrences may end up on different days, so order the whole trip.
  const orderedStops=(trip?.days??[]).slice().sort((left,right)=>left.offset-right.offset).flatMap(day=>day.stops);
