@@ -10,6 +10,7 @@ import {trips} from '../../lib/trips/repository';
 import {guides} from '../../lib/guides/repository';
 import type {TripSnapshot,TripCommand,TripStop,TripDay,TripDistrictDay,DistrictConnection} from '../../lib/contracts/trips';
 import {parseTripDistrictDay,districtConnectionSlot} from '../../lib/contracts/trips';
+import {readConfirmedSession} from '../../lib/auth/session-client';
 import {useApp} from './ui';
 import {ImportPreview} from './ImportPreview';
 import {useDraftNavigation,useUnsavedDraftGuard} from './UnsavedDraftGuard';
@@ -105,7 +106,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
   const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;epoch.current++;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setMessage(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'));setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));setAccountValid(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;lock.current=false;setBusy(false);router.refresh()};
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null,journeyFlowEnabled)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)}
  },[actorId,id,router,returnIntent?.guideId,returnIntent?.version]);
  useEffect(()=>{

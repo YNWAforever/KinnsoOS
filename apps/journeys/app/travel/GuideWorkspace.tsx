@@ -1,5 +1,6 @@
 'use client';
 import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,prepareGuideBookmarkSignIn,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
+import {readConfirmedSession} from '../../lib/auth/session-client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -45,7 +46,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
    router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null,journeyFlowEnabled)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);
   return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[id,actorId,router]);
@@ -218,7 +219,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
    if(nextOwner!==null)router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidateAccountViews(body.data?.id??null,journeyFlowEnabled)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[actorId,router]);
  async function loadPage(cursor:BookmarkCursor|null){

@@ -466,6 +466,7 @@
     "lib/auth/recovery-proof.ts",
     "lib/auth/recovery.ts",
     "lib/auth/return-path.ts",
+    "lib/auth/session-client.ts",
     "lib/bookings/experience-history.ts",
     "lib/bookings/request-page.ts",
     "lib/bookmarks/repository.ts",

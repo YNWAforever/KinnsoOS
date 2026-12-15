@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../journey-flow/client';
 import {uuid} from '../api/validation';
+import {readConfirmedSession} from '../auth/session-client.ts';
 import {subscribeAccountInvalidation,synchronizeAccountCache} from '../trips/local-drafts';
 import {bookmarks} from '../bookmarks/repository.ts';
 import {publicAccountLanguage} from './public-language.ts';
@@ -19,12 +20,11 @@ export function PublicGuideActions({guideId,locale,measurementEnabled=true}:{gui
    if(next===owner.current&&next!==null)return;
    generation.current++;owner.current=null;intent.current=null;busy.current=false;setSaved(false);setSaving(false);setState('anonymous');
   });
-  fetch('/api/session',{cache:'no-store'}).then(async response=>{
-   if(!response.ok)throw new Error('session');
-   const body=await response.json();
+  readConfirmedSession().then(async session=>{
    if(scope!==generation.current)return;
-   const actorId=body.data?.id;
-   if(!uuid(actorId)){setState('anonymous');return}
+   if(session.status==='unavailable'){setState('readError');return}
+   if(session.status==='anonymous'){setState('anonymous');return}
+   const actorId=session.actorId;
    owner.current=actorId;setState('checking');
    const ticket=++readTicket.current;
    const reading=bookmarks.list(actorId,undefined,guideId);
