@@ -29,6 +29,7 @@ SHELF_PATH = (
     '00000000-0000-4000-8000-000000000001&cityId=Q8646'
 )
 CONSENT_PATH = '/api/telemetry/consent'
+FLOW_PATH = '/api/journey-flow'
 CONTEXTUAL_PATHS = frozenset(('/en/workroom/plan', '/zh-HK/workroom/plan'))
 REDIRECT_STATUSES = frozenset((301, 302, 303, 307, 308))
 LOOPBACK_ORIGIN = re.compile(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})\Z')
@@ -224,21 +225,11 @@ def split_quoted_header(value, delimiter):
     return items
 
 
-def split_header_list(value):
-    return split_quoted_header(value, ',')
-
-
-def header_item_names(headers, name):
-    names = set()
-    for value in header_values(headers, name):
-        for item in split_header_list(value):
-            item = item.strip()
-            if not item:
-                continue
-            item_name = item.split('=', 1)[0].strip().lower()
-            if item_name:
-                names.add(item_name)
-    return names
+def standalone_cache_directives(headers):
+    # Compare whole list members. A field-qualified private directive only
+    # protects the named fields, and no-store takes no argument.
+    value = ','.join(header_values(headers, 'cache-control'))
+    return {item.strip(' \t').lower() for item in split_quoted_header(value, ',')}
 
 
 def vary_field_names(headers, message):
@@ -450,6 +441,9 @@ def resolve_reference(reference, base_url, message, require_http=False):
             query = reference_parts.query
         else:
             query = base_parts.query
+    # Browsers decode host escapes and map Unicode domain characters before
+    # comparing origins. Do not classify an ambiguous authority as foreign.
+    require(netloc.isascii() and '%' not in netloc, message)
     normalized_path = normalize_path_segments(merged_path)
     normalized_url = urlunsplit((scheme, netloc, normalized_path, query, ''))
     try:
@@ -510,6 +504,12 @@ def verify(args, report):
             raise CheckFailed(f'{method} transport failed') from None
         with response:
             headers = response.headers
+            # HTTPMessage can stop parsing at a malformed field and silently
+            # omit later fields, including Set-Cookie. Reject folded fields too.
+            require(not headers.defects and all(
+                is_http_token(key) and '\r' not in value and '\n' not in value
+                for key, value in headers.raw_items()
+            ), 'Malformed response headers')
             status = response.code
             try:
                 body = response.read(RESPONSE_LIMIT + 1)
@@ -583,7 +583,7 @@ def verify(args, report):
     status, headers, body = fetch_url(urljoin(base + '/', SHELF_PATH))
     require(status == expected_shelf_status, 'Signed-out guide shelf status mismatch')
     require(
-        {'private', 'no-store'} <= header_item_names(headers, 'cache-control'),
+        {'private', 'no-store'} <= standalone_cache_directives(headers),
         'Guide shelf cache fence missing',
     )
     vary_names = vary_field_names(headers, 'Guide shelf vary header is invalid')
@@ -601,16 +601,19 @@ def verify(args, report):
         'result': 'PASS',
     })
 
-    status, headers, body = fetch_url(
-        urljoin(base + '/', CONSENT_PATH),
-        method='POST',
-        headers={
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-            'Origin': base,
-        },
-        data=b'{"accepted":true,"version":"v2"}',
-    )
+    def post_json(path, payload):
+        return fetch_url(
+            urljoin(base + '/', path),
+            method='POST',
+            headers={
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'Origin': base,
+            },
+            data=payload,
+        )
+
+    status, headers, body = post_json(CONSENT_PATH, b'{"accepted":true,"version":"v2"}')
     require(status == 403, 'v2 consent acceptance was not denied')
     require(not header_values(headers, 'set-cookie'), 'v2 consent denial set a cookie')
     consent = response_json(headers, body, 'v2 consent denial response is invalid')
@@ -623,6 +626,24 @@ def verify(args, report):
         'method': 'POST',
         'path': CONSENT_PATH,
         'status': 403,
+        'result': 'PASS',
+    })
+
+    # Even with measurement accidentally enabled, this request has neither
+    # a grant cookie nor a valid flowId, stage or context to record.
+    status, headers, body = post_json(FLOW_PATH, b'{}')
+    require(status == 404, 'Journey flow endpoint is not disabled')
+    require(not header_values(headers, 'set-cookie'), 'Journey flow denial set a cookie')
+    flow = response_json(headers, body, 'Journey flow denial response is invalid')
+    require(
+        flow.get('ok') is False and flow.get('code') == 'NOT_FOUND',
+        'Journey flow denial response is invalid',
+    )
+    checks.append({
+        'check': 'journey-flow-denial',
+        'method': 'POST',
+        'path': FLOW_PATH,
+        'status': 404,
         'result': 'PASS',
     })
 

@@ -37,22 +37,17 @@ SHELF_PATH = (
     '00000000-0000-4000-8000-000000000001&cityId=Q8646'
 )
 CONSENT_PATH = '/api/telemetry/consent'
+FLOW_PATH = '/api/journey-flow'
+CHECK_COUNT = len(PAGES) + 3
 CONSENT_BODY = b'{"accepted":true,"version":"v2"}'
 
 
 class LoopbackFixture:
     def __init__(self):
-        self.state = 'closed'
         self.lock = threading.Lock()
         self.requests = []
         self.responses = []
-        self.page_overrides = {}
-        self.shelf_status = None
-        self.shelf_body = None
-        self.shelf_headers = None
-        self.consent_status = 403
-        self.consent_body = b'{"ok":false,"code":"FORBIDDEN","retryable":false}'
-        self.consent_headers = None
+        self.reset('closed')
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -93,6 +88,9 @@ class LoopbackFixture:
                         'path': self.path,
                         'status': status,
                     })
+                if self.path in fixture.raw_responses:
+                    self.wfile.write(fixture.raw_responses[self.path])
+                    return
                 self.send_response(status)
                 for key, value in headers:
                     self.send_header(key, value)
@@ -144,6 +142,9 @@ class LoopbackFixture:
 
             def do_POST(self):
                 self.record('POST')
+                if self.path == FLOW_PATH:
+                    self.respond('POST', fixture.flow_status, fixture.flow_headers, fixture.flow_body)
+                    return
                 if self.path != CONSENT_PATH:
                     self.respond('POST', 404, [('Content-Type', 'text/plain')], b'not found')
                     return
@@ -188,6 +189,10 @@ class LoopbackFixture:
         self.consent_status = 403
         self.consent_body = b'{"ok":false,"code":"FORBIDDEN","retryable":false}'
         self.consent_headers = None
+        self.flow_status = 404
+        self.flow_headers = [('Content-Type', 'application/json')]
+        self.flow_body = b'{"ok":false,"code":"NOT_FOUND","retryable":false,"requestId":"private-id"}'
+        self.raw_responses = {}
 
     def close(self):
         self.server.shutdown()
@@ -249,23 +254,32 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
 
             report = run_verify(fixture, 'closed')
 
-            self.assertEqual(len(report['checks']), 10)
+            self.assertEqual(len(report['checks']), CHECK_COUNT)
             self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
             self.assertEqual(
                 [request['path'] for request in fixture.requests if request['method'] == 'GET'],
                 [*PAGES, SHELF_PATH],
             )
             posts = [request for request in fixture.requests if request['method'] == 'POST']
-            self.assertEqual([request['path'] for request in posts], [CONSENT_PATH])
+            self.assertEqual([request['path'] for request in posts], [CONSENT_PATH, FLOW_PATH])
             self.assertEqual(posts[0]['body'], CONSENT_BODY)
-            self.assertEqual(posts[0]['headers']['origin'], fixture.base_url)
-            self.assertEqual(posts[0]['headers']['content-type'], 'application/json')
+            self.assertEqual(posts[1]['body'], b'{}')
+            for post in posts:
+                self.assertEqual(post['headers']['origin'], fixture.base_url)
+                self.assertEqual(post['headers']['content-type'], 'application/json')
+                self.assertNotIn('cookie', post['headers'])
+                self.assertNotIn('authorization', post['headers'])
             statuses = {
                 (response['method'], response['path']): response['status']
                 for response in fixture.responses
             }
             self.assertEqual(statuses[('GET', SHELF_PATH)], 403)
             self.assertEqual(statuses[('POST', CONSENT_PATH)], 403)
+            self.assertEqual(statuses[('POST', FLOW_PATH)], 404)
+            self.assertEqual(report['checks'][-1], {
+                'check': 'journey-flow-denial', 'method': 'POST', 'path': FLOW_PATH,
+                'status': 404, 'result': 'PASS',
+            })
 
     def test_configured_pilot_state_keeps_signed_out_shelf_unauthorized(self):
         with LoopbackFixture() as fixture:
@@ -278,7 +292,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
 
             report = run_verify(fixture, 'pilot')
 
-            self.assertEqual(len(report['checks']), 10)
+            self.assertEqual(len(report['checks']), CHECK_COUNT)
             self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
             statuses = {
                 (response['method'], response['path']): response['status']
@@ -286,9 +300,14 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
             }
             self.assertEqual(statuses[('GET', SHELF_PATH)], 401)
             self.assertEqual(statuses[('POST', CONSENT_PATH)], 403)
+            self.assertEqual(statuses[('POST', FLOW_PATH)], 404)
+            self.assertEqual(report['checks'][-1], {
+                'check': 'journey-flow-denial', 'method': 'POST', 'path': FLOW_PATH,
+                'status': 404, 'result': 'PASS',
+            })
             self.assertEqual(
                 [request['path'] for request in fixture.requests],
-                [*PAGES, SHELF_PATH, CONSENT_PATH],
+                [*PAGES, SHELF_PATH, CONSENT_PATH, FLOW_PATH],
             )
 
     def test_contextual_link_or_successful_v2_consent_fails_closed(self):
@@ -435,7 +454,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     'body': fixture.clean_page(),
                 }
                 report = run_verify(fixture, 'closed')
-                self.assertEqual(len(report['checks']), 10)
+                self.assertEqual(len(report['checks']), CHECK_COUNT)
                 requested = [request['path'] for request in fixture.requests]
                 self.assertIn(advertised, requested)
                 self.assertNotIn('/en/places/cities/q/334', requested)
@@ -564,7 +583,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                         'body': '<svg><path d="M0 0h24"/></svg>' + content,
                     }
                     report = run_verify(fixture, 'closed')
-                    self.assertEqual(len(report['checks']), 10)
+                    self.assertEqual(len(report['checks']), CHECK_COUNT)
                     self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
                     fixture.page_overrides[PAGES[0]]['body'] += anchor
@@ -589,7 +608,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 ),
             }
             report = run_verify(fixture, 'closed')
-            self.assertEqual(len(report['checks']), 10)
+            self.assertEqual(len(report['checks']), CHECK_COUNT)
             self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
     def test_api_outcome_headers_or_set_cookie_mismatch_fails_closed(self):
@@ -651,6 +670,121 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     self.assertNotIn('private-body', message)
                     self.assertNotIn('private-cookie', message)
 
+    def assert_sanitized_failure(self, fixture, failure):
+        stderr = io.StringIO()
+        code, output = invoke_main([
+            '--base-url', fixture.base_url, '--allow-loopback', '--state', fixture.state,
+        ], stderr=stderr)
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.getvalue(), '')
+        report = json.loads(output)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['failure'], failure)
+        self.assertNotIn('private-', output)
+        self.assertNotIn(fixture.base_url, output)
+
+    def test_header_defects_cannot_hide_a_cookie(self):
+        # Valid framing and payload before/after the broken field. HTTPMessage
+        # drops the following Set-Cookie and records a parsing defect instead.
+        cases = (
+            (CONSENT_PATH, b'403 Forbidden', b'Content-Type: application/json',
+             b'{"ok":false,"code":"FORBIDDEN","extra":"private-body"}'),
+            (PAGES[0], b'200 OK', b'Content-Type: text/html', b'<p>private-body</p>'),
+            (PAGES[0], b'302 Found', b'Location: /en/places/cities/q334', b'private-body'),
+            (SHELF_PATH, b'403 Forbidden',
+             b'Content-Type: application/json\r\nVary: Cookie\r\nCache-Control: private, no-store',
+             b'{"ok":false,"code":"FORBIDDEN","extra":"private-body"}'),
+            (FLOW_PATH, b'404 Not Found', b'Content-Type: application/json',
+             b'{"ok":false,"code":"NOT_FOUND","extra":"private-body"}'),
+        )
+        with LoopbackFixture() as fixture:
+            for path, status, fields, body in cases:
+                with self.subTest(path=path, status=status):
+                    fixture.reset('closed')
+                    fixture.raw_responses[path] = (
+                        b'HTTP/1.1 ' + status + b'\r\n' + fields
+                        + b'\r\nContent-Length: ' + str(len(body)).encode('ascii')
+                        + b'\r\nprivate-broken-header\r\nSet-Cookie: grant=private-cookie\r\n\r\n'
+                        + body
+                    )
+                    self.assert_sanitized_failure(fixture, 'Malformed response headers')
+                    self.assertEqual(fixture.requests[-1]['path'], path)
+
+    def test_shelf_requires_standalone_cache_directives(self):
+        with LoopbackFixture() as fixture:
+            for value in (
+                'extension="prefix,private,no-store,suffix"',
+                'private="Set-Cookie", no-store',
+                'private, no-store=false',
+                'private="Set-Cookie", no-store=false',
+                'private = true, no-store',
+                'private, no-store = "private-value"',
+            ):
+                with self.subTest(cache_control=value):
+                    fixture.reset('closed')
+                    fixture.shelf_headers = [
+                        ('Content-Type', 'application/json'),
+                        ('Cache-Control', value), ('Vary', 'Cookie'),
+                    ]
+                    self.assert_sanitized_failure(fixture, 'Guide shelf cache fence missing')
+            fixture.reset('closed')
+            fixture.shelf_headers = [
+                ('Content-Type', 'application/json; charset=utf-8'),
+                ('Cache-Control', 'extension="a,b", PRIVATE'),
+                ('Cache-Control', 'No-Store'), ('Vary', 'Cookie'),
+            ]
+            self.assertEqual(len(run_verify(fixture, 'closed')['checks']), CHECK_COUNT)
+
+    def test_ambiguous_http_authorities_fail_before_origin_comparison(self):
+        with LoopbackFixture() as fixture:
+            port = fixture.server.server_port
+            plan = '/en/workroom/plan?planSource=city&amp;extra=private-link'
+            for authority in (
+                f'http://%3127.0.0.1:{port}',
+                f'//127%2e0%2E0%2e1:{port}',
+                'https://%6binnso.invalid',
+                'https://kinnso%2einvalid',
+                'https://kinnso\u3002invalid',
+                'https://kinnso\t.invalid',
+                'https://kinnso.invalid\\other',
+            ):
+                with self.subTest(authority=authority):
+                    fixture.reset('closed')
+                    fixture.page_overrides[PAGES[0]] = {
+                        'status': 200, 'headers': [('Content-Type', 'text/html')],
+                        'body': f'<a href="{authority}{plan}">Plan</a>',
+                    }
+                    self.assert_sanitized_failure(fixture, 'Malformed anchor target')
+                    self.assertEqual(len(fixture.requests), 1)
+            fixture.reset('closed')
+            fixture.page_overrides[PAGES[0]] = {
+                'status': 200, 'headers': [('Content-Type', 'text/html')],
+                'body': (
+                    f'<a href="{fixture.base_url}/en/places?q=a%20b">Local</a>'
+                    f'<a href="https://other.invalid{plan}">External</a>'
+                    '<a href="../places">Relative</a>'
+                ),
+            }
+            self.assertEqual(len(run_verify(fixture, 'closed')['checks']), CHECK_COUNT)
+
+    def test_journey_flow_requires_disabled_endpoint_rejection(self):
+        with LoopbackFixture() as fixture:
+            for status, body, failure in (
+                (204, b'', 'Journey flow endpoint is not disabled'),
+                (403, b'{"ok":false,"code":"FORBIDDEN"}', 'Journey flow endpoint is not disabled'),
+                (404, b'{"ok":true,"code":"NOT_FOUND"}', 'Journey flow denial response is invalid'),
+                (404, b'{"ok":false,"code":"private-code"}', 'Journey flow denial response is invalid'),
+                (404, b'private-body', 'Journey flow denial response is invalid'),
+            ):
+                with self.subTest(status=status, body=body):
+                    fixture.reset('pilot')
+                    fixture.flow_status = status
+                    fixture.flow_body = body
+                    self.assert_sanitized_failure(fixture, failure)
+            fixture.reset('closed')
+            fixture.flow_headers.append(('Set-Cookie', 'grant=private-cookie'))
+            self.assert_sanitized_failure(fixture, 'Journey flow denial set a cookie')
+
     def test_response_encoding_media_type_and_framing_fail_closed(self):
         with LoopbackFixture() as fixture:
             with self.subTest(label='gzip-encoded-contextual-page'):
@@ -700,26 +834,6 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 }
                 self.assert_fails(fixture, 'closed')
 
-            with self.subTest(label='quoted-cache-control-extension'):
-                fixture.reset('closed')
-                fixture.shelf_headers = [
-                    ('Content-Type', 'application/json'),
-                    ('cache-control', 'extension="prefix,private,no-store,suffix"'),
-                    ('vary', 'Cookie'),
-                ]
-                self.assert_fails(fixture, 'closed')
-
-            with self.subTest(label='quoted-private-directive-is-valid'):
-                fixture.reset('closed')
-                fixture.shelf_headers = [
-                    ('Content-Type', 'application/json; charset=utf-8'),
-                    ('cache-control', 'private="Set-Cookie", no-store'),
-                    ('vary', 'Cookie'),
-                ]
-                report = run_verify(fixture, 'closed')
-                self.assertEqual(len(report['checks']), 10)
-                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
-
             with self.subTest(label='vary-assignment-is-not-a-field-name'):
                 fixture.reset('closed')
                 fixture.shelf_headers = [
@@ -759,7 +873,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     'body': fixture.clean_page().encode('utf-16'),
                 }
                 report = run_verify(fixture, 'closed')
-                self.assertEqual(len(report['checks']), 10)
+                self.assertEqual(len(report['checks']), CHECK_COUNT)
                 self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
             with self.subTest(label='utf-8-bom-overrides-conflicting-charset'):
@@ -779,7 +893,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     'body': fixture.clean_page().encode('utf-8-sig'),
                 }
                 report = run_verify(fixture, 'closed')
-                self.assertEqual(len(report['checks']), 10)
+                self.assertEqual(len(report['checks']), CHECK_COUNT)
                 self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
             with self.subTest(label='chunked-header-whitespace-with-split-anchor'):
@@ -817,7 +931,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     'body': fixture.clean_page(),
                 }
                 report = run_verify(fixture, 'closed')
-                self.assertEqual(len(report['checks']), 10)
+                self.assertEqual(len(report['checks']), CHECK_COUNT)
                 self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
     def test_foreign_redirect_and_unapproved_origin_fail_without_following(self):
@@ -882,7 +996,7 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 }
                 report = run_verify(fixture, 'closed')
                 self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
-                self.assertGreater(len(fixture.requests), len(PAGES) + 2)
+                self.assertGreater(len(fixture.requests), CHECK_COUNT)
 
             with self.subTest(label='oversized-response'):
                 fixture.reset('closed')
@@ -985,8 +1099,8 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
             self.assertIsNotNone(datetime.datetime.fromisoformat(report['observedAt']).tzinfo)
             self.assertIsInstance(report['scope'], str)
             self.assertTrue(report['scope'])
-            self.assertEqual(len(report['checks']), 10)
-            for marker in (body_marker, header_marker, cookie_marker):
+            self.assertEqual(len(report['checks']), CHECK_COUNT)
+            for marker in (body_marker, header_marker, cookie_marker, 'private-id', 'requestId'):
                 self.assertNotIn(marker, output)
 
             fixture.reset('closed')
