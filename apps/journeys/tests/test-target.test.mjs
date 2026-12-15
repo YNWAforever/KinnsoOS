@@ -26,6 +26,10 @@ test('named rehearsals are accepted only with the worktree owner marker and exac
    {KINNSO_TEST_PROJECT:'kinnsoos-rehearsal-test',KINNSO_TEST_DB_CONTAINER:'supabase_db_kinnsoos-rehearsal-test'},
    {KINNSO_TEST_PROJECT:'kinnsoos-rehearsal-c8e12a44e63g',KINNSO_TEST_DB_CONTAINER:'supabase_db_kinnsoos-rehearsal-c8e12a44e63g'},
    {KINNSO_TEST_TARGET:'hosted'},
+   {DOCKER_HOST:'tcp://remote.example:2376'},
+   {DOCKER_CONTEXT:'remote'},
+   {DOCKER_TLS_VERIFY:'1'},
+   {DOCKER_CONFIG:'elsewhere'},
   ])assert.throws(()=>testTargetConfiguration({...f.env,...change},{worktreeRoot:f.root}),/BLOCKED/);
   for(const mutateMarker of [
    marker=>({...marker,project:'kinnsoos-rehearsal-000000000000'}),

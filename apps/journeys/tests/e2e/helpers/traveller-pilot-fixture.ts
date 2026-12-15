@@ -1,6 +1,8 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { journeyTrackingKeys } from '../../../lib/journey-flow/consent';
+import { runPilotCleanup } from '../../../scripts/pilot-cleanup.mjs';
 import { connectedPilotFixture } from './connected-pilot-fixture';
 
 type AccountKey = 'en' | 'zhHK' | 'revoked' | 'outsider';
@@ -19,7 +21,12 @@ type CityFixture = {
 };
 type Account = { id: string; storageState: SavedState };
 type Locale = 'en' | 'zh-HK';
+type EntryKind = 'place' | 'answer';
 type ObservedRequest = { method: string; path: string };
+const isAutomaticAiRequest = ({ method, path }: ObservedRequest) =>
+  method === 'POST' && /^\/api\/(?:agent|ai|assistant|chat|mcp|studio)(?:\/|$)/.test(path);
+type ApprovalFixture = { city_qid: CityKey; place_id: string; destination_id: string };
+type MembershipFixture = { place_id: string; place_qid: string; city_qid: CityKey };
 type ReadResponse = {
   ok(): boolean;
   status(): number;
@@ -124,7 +131,7 @@ const copy = {
 } as const;
 
 export function travellerPilotFixture(prefix: string) {
-  const base = connectedPilotFixture(prefix);
+  const base = connectedPilotFixture(prefix, { rehearsal: true });
   const { origin, suiteLabel, sql } = base;
   let runId = '';
   let cityIds: CityKey[] = [];
@@ -138,9 +145,28 @@ export function travellerPilotFixture(prefix: string) {
   const accounts = new Map<AccountKey, Account>();
   const ownedDestinationIds: string[] = [];
   const ownedPlaceIds: string[] = [];
+  const ownedApprovals: ApprovalFixture[] = [];
+  const ownedMemberships: MembershipFixture[] = [];
+  const catalogJournal = '.local-private/traveller-pilot-catalog/' + suiteLabel + '.json';
 
   function digest(label: string) {
     return createHash('sha256').update(suiteLabel + ':' + label).digest('hex');
+  }
+
+  function journalCatalog() {
+    mkdirSync('.local-private/traveller-pilot-catalog', { recursive: true });
+    writeFileSync(catalogJournal + '.tmp', JSON.stringify({
+      destinations: ownedDestinationIds,
+      places: ownedPlaceIds,
+      approvals: ownedApprovals,
+      memberships: ownedMemberships,
+    }));
+    renameSync(catalogJournal + '.tmp', catalogJournal);
+  }
+
+  function sqlArray(values: string[]) {
+    if (!values.every(value => uuidPattern.test(value))) throw Error('Unsafe catalogue fixture identifier');
+    return 'array[' + values.map(value => `'${value}'`).join(',') + ']::uuid[]';
   }
 
   async function insertRows(table: string, rows: object | object[], label: string) {
@@ -211,8 +237,13 @@ export function travellerPilotFixture(prefix: string) {
     runId = configuredRun;
     cityIds = (process.env.KINNSO_TRAVELLER_PILOT_CITY_IDS ?? '')
       .split(',').map(value => value.trim()).filter(Boolean) as CityKey[];
-    if (!cityIds.includes('Q8646') || !cityIds.includes('Q1867') || cityIds.includes('Q1490')) {
-      throw Error('BLOCKED: traveller pilot fixture requires Q8646,Q1867 without Q1490');
+    if (cityIds.length !== 2 || !cityIds.includes('Q8646') || !cityIds.includes('Q1867') ||
+        process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED !== 'true' ||
+        process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED !== 'true' ||
+        process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'false' ||
+        !['trips', 'bookmarks', 'creator', 'ops', 'pilot', 'telemetry'].every(
+          capability => process.env.KINNSO_ENABLED_CAPABILITIES?.split(',').includes(capability))) {
+      throw Error('BLOCKED: traveller pilot rehearsal flags or capabilities are incomplete');
     }
     expect(sql(`select to_regprocedure('public.can_use_kinnso_traveller_pilot(uuid)') is not null`)).toBe('t');
     expect(sql(`select count(*) from kinnso_internal.pilot_runs where id='${runId}'::uuid`)).toBe('0');
@@ -240,6 +271,11 @@ export function travellerPilotFixture(prefix: string) {
         Q1490: 'connected-tokyo-' + token,
       };
       const allCityKeys: CityKey[] = ['Q8646', 'Q1867', 'Q1490'];
+      const fixedPlaceIds = allCityKeys.flatMap(cityKey => places[cityKey].map(entry => entry.id));
+      expect(sql(`select count(*) from public.places where id = any(${sqlArray(fixedPlaceIds)})`),
+        'The reviewed fixture place IDs must be free before seeding').toBe('0');
+      ownedDestinationIds.push(...allCityKeys.map(cityKey => destinationIds[cityKey]));
+      journalCatalog();
       await insertRows('destinations', allCityKeys.map(cityKey => ({
         id: destinationIds[cityKey],
         slug: destinationSlugs[cityKey],
@@ -248,7 +284,6 @@ export function travellerPilotFixture(prefix: string) {
         published_at: new Date().toISOString(),
         match_terms: [destinationNames[cityKey]],
       })), 'Seed destinations');
-      ownedDestinationIds.push(...allCityKeys.map(cityKey => destinationIds[cityKey]));
 
       for (const cityKey of allCityKeys) {
         const meta = cityMeta[cityKey];
@@ -265,14 +300,18 @@ export function travellerPilotFixture(prefix: string) {
           timezone: meta.timezone, provider: 'manual',
           provider_place_id: 'wikidata:' + entry.qid, status: 'active',
         }));
-        await insertRows('places', [anchor, ...entries], 'Seed reviewed places');
         ownedPlaceIds.push(anchor.id, ...entries.map(entry => entry.id));
-        await insertRows('kinnso_trip_destination_approvals', {
-          city_qid: cityKey, place_id: anchor.id, destination_id: destinationId,
-        }, 'Seed reviewed city mapping');
-        await insertRows('kinnso_world_place_cities', places[cityKey].map(entry => ({
+        journalCatalog();
+        await insertRows('places', [anchor, ...entries], 'Seed reviewed places');
+        const approval = { city_qid: cityKey, place_id: anchor.id, destination_id: destinationId };
+        const memberships = places[cityKey].map(entry => ({
           place_id: entry.id, place_qid: entry.qid, city_qid: cityKey,
-        })), 'Seed reviewed place membership');
+        }));
+        ownedApprovals.push(approval);
+        ownedMemberships.push(...memberships);
+        journalCatalog();
+        await insertRows('kinnso_trip_destination_approvals', approval, 'Seed reviewed city mapping');
+        await insertRows('kinnso_world_place_cities', memberships, 'Seed reviewed place membership');
         cities.set(cityKey, {
           destinationId, destinationName: destinationNames[cityKey],
           destinationSlug: destinationSlugs[cityKey],
@@ -392,20 +431,43 @@ export function travellerPilotFixture(prefix: string) {
   });
 
   test.afterAll(async () => {
-    if (!ownedPlaceIds.length && !ownedDestinationIds.length) return;
-    try {
-      if (ownedPlaceIds.length) {
-        await base.admin.from('kinnso_trip_destination_approvals').delete().in('place_id', ownedPlaceIds);
-        await base.admin.from('kinnso_world_place_cities').delete().in('place_id', ownedPlaceIds);
-        await base.admin.from('places').delete().in('id', ownedPlaceIds);
-      }
-      if (ownedDestinationIds.length) {
-        await base.admin.from('destinations').delete().in('id', ownedDestinationIds);
-      }
-    } finally {
-      ownedPlaceIds.length = 0;
-      ownedDestinationIds.length = 0;
-    }
+    if (!ownedDestinationIds.length) return;
+    base.recheckTarget();
+    const destinations = sqlArray(ownedDestinationIds);
+    const ownedPlaces = `select id from public.places
+      where id = any(${sqlArray(ownedPlaceIds)}) and destination_id = any(${destinations})`;
+    const scopes = [
+      { table: 'kinnso_trip_destination_approvals', where:
+        `place_id = any(${sqlArray(ownedApprovals.map(row => row.place_id))}) and destination_id = any(${destinations})`,
+        expected: ownedApprovals.length },
+      { table: 'kinnso_world_place_cities', where:
+        `place_id = any(${sqlArray(ownedMemberships.map(row => row.place_id))}) and place_id in (${ownedPlaces})`,
+        expected: ownedMemberships.length },
+      { table: 'places', where: `id in (${ownedPlaces})`, expected: ownedPlaceIds.length },
+      { table: 'destinations', where: `id = any(${destinations})`, expected: ownedDestinationIds.length },
+    ];
+    const removed = scopes.map(({ table, where, expected }) => ({
+      label: table, run() {
+        const count = sql(`with removed as (delete from public.${table} where ${where} returning 1)
+          select count(*) from removed`);
+        if (count !== String(expected)) throw Error('Catalogue deletion count mismatch');
+      },
+    }));
+    const checks = scopes.map(({ table, where }) => ({
+      label: table, run() {
+        if (sql(`select count(*) from public.${table} where ${where}`) !== '0')
+          throw Error('Catalogue cleanup residue');
+      },
+    }));
+    checks.push({ label: 'journalled place and membership IDs', run() {
+      const count = sql(`select
+        (select count(*) from public.places where id = any(${sqlArray(ownedPlaceIds)})) +
+        (select count(*) from public.kinnso_world_place_cities
+          where place_id = any(${sqlArray(ownedMemberships.map(row => row.place_id))}))`);
+      if (count !== '0') throw Error('Catalogue cleanup residue at journalled IDs');
+    }});
+    await runPilotCleanup(removed, checks);
+    console.log('Traveller pilot catalogue cleanup verified:', checks.length, 'exact predicates');
   });
 
   function account(key: AccountKey): Account {
@@ -445,20 +507,16 @@ export function travellerPilotFixture(prefix: string) {
     const stored = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), [...journeyTrackingKeys]);
     expect(stored).toEqual(journeyTrackingKeys.map(() => null));
     expect(observed.filter(request => request.path === '/api/journey-flow')).toEqual([]);
-    expect(observed.filter(request => request.method === 'POST' &&
-      /^\/api\/(?:ai|assistant|chat|mcp|studio)\b/.test(request.path))).toEqual([]);
+    expect(observed.filter(isAutomaticAiRequest)).toEqual([]);
     expect(Number(sql('select count(*) from kinnso_internal.journey_flow_events'))).toBe(ledgerBefore);
     expect((await context.cookies(origin)).some(cookie =>
       cookie.name === 'kinnso-analytics-consent' && cookie.value.includes('v2:accepted'))).toBe(false);
     const probe = await page.request.post(origin + '/api/telemetry/consent', {
       headers: { Origin: origin }, data: { accepted: true, version: 'v2' },
     });
-    expect(probe.status()).toBe(200);
-    expect((await probe.json()).ok).toBe(true);
-    const setCookies = probe.headersArray()
-      .filter(header => header.name.toLowerCase() === 'set-cookie')
-      .map(header => header.value).join('\n');
-    expect(setCookies).not.toMatch(/kinnso-analytics-consent=[^;]*(?:v2:|v2%3A)accepted/i);
+    expect(probe.status()).toBe(403);
+    expect((await probe.json()).ok).toBe(false);
+    expect(probe.headersArray().filter(header => header.name.toLowerCase() === 'set-cookie')).toEqual([]);
   }
 
   function noOverflow(page: Page) {
@@ -466,10 +524,105 @@ export function travellerPilotFixture(prefix: string) {
       document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   }
 
+  async function openDraftEditor(page: Page, options: {
+    locale: Locale;
+    entry: EntryKind;
+    mobile?: boolean;
+  }) {
+    const { locale, entry, mobile = false } = options;
+    const words = copy[locale];
+    if (entry === 'place') {
+      await page.goto('/en/places/q17541');
+      const plan = page.getByRole('link', { name: words.planPlace, exact: true });
+      await expect(plan).toBeVisible();
+      await plan.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForURL(url => url.pathname === '/en/workroom/plan');
+      const params = new URL(page.url()).searchParams;
+      expect(params.get('planSource')).toBe('place');
+      expect(params.get('cityId')).toBe('Q8646');
+      expect(params.get('placeId')).toBe('Q17541');
+      await expect(page.locator('#studio-question')).toHaveCount(1, { timeout: 15_000 });
+      await expect(page.getByRole('heading', { name: 'Victoria Peak · Hong Kong', exact: true })).toBeVisible();
+      await expect(page.locator('#studio-question')).toHaveValue('');
+      await page.getByRole('button', { name: words.startPlace, exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#studio-question')).toHaveValue(/Victoria Peak/);
+    } else {
+      await page.goto('/zh-HK/places/cities/q8646');
+      const answer = page.locator('#answer-star-ferry-piers');
+      const plan = answer.getByRole('link', { name: words.planAnswer, exact: true });
+      await expect(plan).toBeVisible();
+      await plan.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForURL(url => url.pathname === '/zh-HK/workroom/plan');
+      const params = new URL(page.url()).searchParams;
+      expect(params.get('planSource')).toBe('answer');
+      expect(params.get('cityId')).toBe('Q8646');
+      expect(params.get('topic')).toBe('star-ferry-piers');
+      await expect(page.locator('#studio-question')).toHaveCount(1, { timeout: 15_000 });
+      await expect(page.getByRole('heading', { name: /天星小輪/, exact: false })).toBeVisible();
+      await expect(page.locator('#studio-question')).toHaveValue('');
+      await page.getByRole('button', { name: words.startAnswer, exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#studio-question')).toHaveValue(/天星小輪/);
+    }
+    if (mobile) await noOverflow(page);
+    await page.getByRole('button', { name: words.startConversation, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(url => url.pathname === '/' + locale + '/workroom' && url.searchParams.get('template') === 'T1');
+    await expect(page.locator('.cs-task-starter')).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator('.cs-task-starter textarea').first())
+      .toHaveValue(entry === 'place' ? /Victoria Peak/ : /天星小輪/);
+    const reviewBrief = page.getByRole('button', { name: words.reviewBrief, exact: true });
+    await expect(reviewBrief).toBeEnabled();
+    await reviewBrief.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cs-brief-preview textarea').first())
+      .toHaveValue(entry === 'place' ? /Victoria Peak/ : /天星小輪/);
+    await page.getByRole('button', { name: words.prepareDraft, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('textbox', { name: words.tripTitle, exact: true })).toBeVisible();
+  }
+
+  async function saveDeviceDraft(page: Page, options: {
+    locale: Locale;
+    title: string;
+    stop: string;
+    note: string;
+  }) {
+    const { locale, title, stop, note } = options;
+    const words = copy[locale];
+    const hongKong = city('Q8646');
+    const guide = hongKong.guide;
+    await page.getByRole('textbox', { name: words.tripTitle, exact: true }).fill(title);
+    await page.getByRole('textbox', { name: words.stops, exact: true }).fill(stop);
+    await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(note);
+    await page.getByRole('button', { name: words.reviewItinerary, exact: true }).click();
+    await page.getByRole('checkbox', { name: words.deviceConfirm, exact: true }).check();
+    const deviceShelf = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/public-guides/matched' &&
+        url.searchParams.get('destinationId') === hongKong.destinationId &&
+        url.searchParams.get('cityId') === 'Q8646' && response.request().method() === 'GET';
+    });
+    await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const deviceResponse = await deviceShelf;
+    expect(deviceResponse.status()).toBe(200);
+    expect(deviceResponse.headers()['cache-control'] ?? '').toContain('no-store');
+    const deviceBody = await deviceResponse.json();
+    expect(deviceBody.data.status).toBe('ready');
+    expect(deviceBody.data.items.map((item: { id: string }) => item.id)).toContain(guide.id);
+    await expect(page.getByRole('heading', { name: words.deviceShelf, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: words.openGuide, exact: true })).toBeVisible();
+    await expect(page.getByText(words.deviceSaved, { exact: true }).first()).toBeVisible();
+  }
+
   async function runLanguageJourney(browser: Browser, options: {
     locale: Locale;
     account: AccountKey;
-    entry: 'place' | 'answer';
+    entry: EntryKind;
     mobile?: boolean;
   }) {
     const { locale, entry, mobile = false } = options;
@@ -486,83 +639,9 @@ export function travellerPilotFixture(prefix: string) {
     const stop = locale === 'en' ? 'Victoria Peak tram' : '太平山頂纜車';
     const note = locale === 'en' ? 'Private connected note' : '私人連接筆記';
     try {
-      if (entry === 'place') {
-        await page.goto('/en/places/q17541');
-        const plan = page.getByRole('link', { name: words.planPlace, exact: true });
-        await expect(plan).toBeVisible();
-        await plan.focus();
-        await page.keyboard.press('Enter');
-        await page.waitForURL(url => url.pathname === '/en/workroom/plan');
-        const params = new URL(page.url()).searchParams;
-        expect(params.get('planSource')).toBe('place');
-        expect(params.get('cityId')).toBe('Q8646');
-        expect(params.get('placeId')).toBe('Q17541');
-        await expect(page.locator('#studio-question')).toHaveCount(1, { timeout: 15_000 });
-        await expect(page.getByRole('heading', { name: 'Victoria Peak · Hong Kong', exact: true })).toBeVisible();
-        await expect(page.locator('#studio-question')).toHaveValue('');
-        await page.getByRole('button', { name: words.startPlace, exact: true }).focus();
-        await page.keyboard.press('Enter');
-        await expect(page.locator('#studio-question')).toHaveValue(/Victoria Peak/);
-      } else {
-        await page.goto('/zh-HK/places/cities/q8646');
-        const answer = page.locator('#answer-star-ferry-piers');
-        const plan = answer.getByRole('link', { name: words.planAnswer, exact: true });
-        await expect(plan).toBeVisible();
-        await plan.focus();
-        await page.keyboard.press('Enter');
-        await page.waitForURL(url => url.pathname === '/zh-HK/workroom/plan');
-        const params = new URL(page.url()).searchParams;
-        expect(params.get('planSource')).toBe('answer');
-        expect(params.get('cityId')).toBe('Q8646');
-        expect(params.get('topic')).toBe('star-ferry-piers');
-        await expect(page.locator('#studio-question')).toHaveCount(1, { timeout: 15_000 });
-        await expect(page.getByRole('heading', { name: /天星小輪/, exact: false })).toBeVisible();
-        await expect(page.locator('#studio-question')).toHaveValue('');
-        await page.getByRole('button', { name: words.startAnswer, exact: true }).focus();
-        await page.keyboard.press('Enter');
-        await expect(page.locator('#studio-question')).toHaveValue(/天星小輪/);
-      }
-      if (mobile) await noOverflow(page);
-      await page.getByRole('button', { name: words.startConversation, exact: true }).focus();
-      await page.keyboard.press('Enter');
-      await page.waitForURL(url => url.pathname === '/' + locale + '/workroom' && url.searchParams.get('template') === 'T1');
-      await expect(page.locator('.cs-task-starter')).toHaveCount(1, { timeout: 15_000 });
-      await expect(page.locator('.cs-task-starter textarea').first())
-        .toHaveValue(options.entry === 'place' ? /Victoria Peak/ : /天星小輪/);
-      const reviewBrief = page.getByRole('button', { name: words.reviewBrief, exact: true });
-      await expect(reviewBrief).toBeEnabled();
-      await reviewBrief.focus();
-      await page.keyboard.press('Enter');
-      await expect(page.locator('.cs-brief-preview textarea').first())
-        .toHaveValue(options.entry === 'place' ? /Victoria Peak/ : /天星小輪/);
-      await page.getByRole('button', { name: words.prepareDraft, exact: true }).focus();
-      await page.keyboard.press('Enter');
-      await expect(page.getByRole('textbox', { name: words.tripTitle, exact: true })).toBeVisible();
-      expect(observed.filter(request => request.method === 'POST' &&
-        /^\/api\/(?:ai|assistant|chat|mcp|studio)\b/.test(request.path))).toEqual([]);
-
-      await page.getByRole('textbox', { name: words.tripTitle, exact: true }).fill(title);
-      await page.getByRole('textbox', { name: words.stops, exact: true }).fill(stop);
-      await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(note);
-      await page.getByRole('button', { name: words.reviewItinerary, exact: true }).click();
-      await page.getByRole('checkbox', { name: words.deviceConfirm, exact: true }).check();
-      const deviceShelf = page.waitForResponse(response => {
-        const url = new URL(response.url());
-        return url.pathname === '/api/public-guides/matched' &&
-          url.searchParams.get('destinationId') === hongKong.destinationId &&
-          url.searchParams.get('cityId') === 'Q8646' && response.request().method() === 'GET';
-      });
-      await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
-      await page.keyboard.press('Enter');
-      const deviceResponse = await deviceShelf;
-      expect(deviceResponse.status()).toBe(200);
-      expect(deviceResponse.headers()['cache-control'] ?? '').toContain('no-store');
-      const deviceBody = await deviceResponse.json();
-      expect(deviceBody.data.status).toBe('ready');
-      expect(deviceBody.data.items.map((item: { id: string }) => item.id)).toContain(guide.id);
-      await expect(page.getByRole('heading', { name: words.deviceShelf, exact: true })).toBeVisible();
-      await expect(page.getByRole('link', { name: words.openGuide, exact: true })).toBeVisible();
-      await expect(page.getByText(words.deviceSaved, { exact: true }).first()).toBeVisible();
+      await openDraftEditor(page, { locale, entry, mobile });
+      expect(observed.filter(isAutomaticAiRequest)).toEqual([]);
+      await saveDeviceDraft(page, { locale, title, stop, note });
       if (mobile) await noOverflow(page);
 
       await page.goto('/' + locale + '/trips');
@@ -797,6 +876,8 @@ export function travellerPilotFixture(prefix: string) {
     as,
     track,
     noOverflow,
+    openDraftEditor,
+    saveDeviceDraft,
     runLanguageJourney,
     assertMeasurementBoundaries,
     createContextualTrip,

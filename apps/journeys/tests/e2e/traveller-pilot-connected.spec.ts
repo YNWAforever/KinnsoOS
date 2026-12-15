@@ -120,7 +120,11 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
   const context = await pilot.as(browser, 'en');
   const page = await context.newPage();
   const hongKong = pilot.city('Q8646');
+  const draftTitle = 'Paused device draft ' + randomUUID().slice(0, 8);
   try {
+    await pilot.openDraftEditor(page, { locale: 'en', entry: 'place' });
+    await pilot.saveDeviceDraft(page, { locale: 'en', title: draftTitle,
+      stop: 'Paused draft stop', note: 'Paused draft note' });
     const trip = await pilot.createContextualTrip(page, 'en', 'Q8646', 'Paused run trip ' + randomUUID().slice(0, 8));
     const path = '/api/trips/' + trip.id + '/matched-guides';
     const first = page.waitForResponse(response =>
@@ -138,15 +142,30 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
     try {
       const deniedRead = page.waitForResponse(response =>
         new URL(response.url()).pathname === path && response.request().method() === 'GET');
-      const reopened = await page.goto(origin + '/en/trips/' + trip.id);
-      expect(reopened?.status()).toBe(200);
+      await page.getByRole('button', { name: 'Load current version', exact: true }).click();
       expect((await deniedRead).status()).toBe(403);
+      await expect(page).toHaveURL(origin + '/en/trips/' + trip.id);
       await expect(page.getByRole('heading', { name: trip.title, exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Guides for this trip', exact: true })).toHaveCount(0);
       await expect(page.getByRole('link', { name: 'Open matching guide', exact: true })).toHaveCount(0);
-      await expect(page.getByText('Matching guides are temporarily unavailable.', { exact: true })).toBeVisible();
       const device = await page.request.get(origin +
         deviceShelfPath(hongKong.destinationId, 'Q8646'), { headers: { Origin: origin } });
       await denial(device, [403]);
+
+      const listResponse = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/trips' && response.request().method() === 'GET');
+      await page.locator('main').getByRole('link', { name: 'My trips', exact: true }).click();
+      await listResponse;
+      await page.getByRole('button', { name: 'Preview device-only drafts', exact: true }).click();
+      await page.getByRole('button', { name: draftTitle, exact: true }).click();
+      const deniedDraftShelf = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/public-guides/matched' &&
+        response.request().method() === 'GET');
+      await page.getByRole('button', { name: 'Edit this saved device draft', exact: true }).click();
+      expect((await deniedDraftShelf).status()).toBe(403);
+      await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(draftTitle);
+      await expect(page.getByRole('heading', { name: 'Guides for this device trip', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Open matching guide', exact: true })).toHaveCount(0);
     } finally {
       pilot.sql(`update kinnso_internal.pilot_runs
         set status='running', revision=revision+1, updated_at=clock_timestamp()
@@ -295,15 +314,15 @@ test('revoked membership stops the pilot shelf while ordinary trip, bookmark, re
     const revokedShelf = revokedPage.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/trips/' + trip.id + '/matched-guides' &&
       response.request().method() === 'GET');
-    const shelfResponse = await revokedPage.goto(origin + '/en/trips/' + trip.id);
-    expect(shelfResponse?.status()).toBe(200);
+    await revokedPage.getByRole('button', { name: 'Load current version', exact: true }).click();
     const revokedShelfResponse = await revokedShelf;
     expect(revokedShelfResponse.status()).toBe(403);
     expect(revokedShelfResponse.headers()['cache-control'] ?? '').toContain('no-store');
+    expect(revokedShelfResponse.headers()['vary'] ?? '').toContain('Cookie');
+    await expect(revokedPage).toHaveURL(origin + '/en/trips/' + trip.id);
     await expect(revokedPage.getByRole('heading', { name: trip.title, exact: true })).toBeVisible();
+    await expect(revokedPage.getByRole('heading', { name: 'Guides for this trip', exact: true })).toHaveCount(0);
     await expect(revokedPage.getByRole('link', { name: 'Open matching guide', exact: true })).toHaveCount(0);
-    await expect(revokedPage.getByText('Matching guides are temporarily unavailable.', { exact: true })
-      .or(revokedPage.getByText('No published guides match this destination yet.', { exact: true }))).toBeVisible();
 
     const editedTitle = trip.title + ' edited';
     await revokedPage.getByRole('textbox', { name: 'Trip title', exact: true }).fill(editedTitle);
@@ -317,7 +336,7 @@ test('revoked membership stops the pilot shelf while ordinary trip, bookmark, re
     expect((await retained.json()).data.title).toBe(editedTitle);
     const revokedDevice = await revokedPage.request.get(origin +
       deviceShelfPath(hongKong.destinationId, 'Q8646'), { headers: { Origin: origin } });
-    await pilot.denyOrHide(revokedDevice);
+    await denial(revokedDevice, [403]);
 
     const outsiderPage = await outsiderContext.newPage();
     const ordinary = await pilot.createOrdinaryTrip(outsiderPage, 'Ordinary outsider trip ' + randomUUID().slice(0, 8));

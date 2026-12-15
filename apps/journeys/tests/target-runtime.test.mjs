@@ -66,5 +66,20 @@ test('a named rehearsal still requires actual gateway and database port bindings
   assert.throws(()=>verifyTestTarget(rehearsal.env,wrongDatabasePort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
   const wrongGatewayPort=runtimeFixture(project,{apiPort:'59422',dbPort:'59422'});
   assert.throws(()=>verifyTestTarget(rehearsal.env,wrongGatewayPort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+  for(const dockerHost of ['ssh://remote.example','tcp://127.0.0.1:2375','unix:///tmp/docker-proxy.sock']){
+   const remote=runtimeFixture(project,{apiPort:'59421',dbPort:'59422',dockerHost});
+   assert.throws(()=>verifyTestTarget(rehearsal.env,remote.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+   assert.equal(remote.calls.length,1);
+  }
+  for(const mutate of [
+   fixture=>{fixture.resources.network.Labels['com.supabase.cli.project']='foreign'},
+   fixture=>{fixture.resources.volume.Scope='global'},
+   fixture=>{fixture.containers[0].State.Health.Status='unhealthy'},
+   fixture=>{fixture.containers[0].NetworkSettings.Ports['5432/tcp'].push({HostIp:'0.0.0.0',HostPort:'59423'})},
+  ]){
+   const unsafe=runtimeFixture(project,{apiPort:'59421',dbPort:'59422'});
+   mutate(unsafe);
+   assert.throws(()=>verifyTestTarget(rehearsal.env,unsafe.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+  }
  }finally{rehearsal.cleanup()}
 });

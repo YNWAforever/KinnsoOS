@@ -8,7 +8,7 @@ import { createClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../../scripts/verify-test-target.mjs';
 
 
-export function connectedPilotFixture(prefix: string) {
+export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}) {
   const origin = 'http://127.0.0.1:3495';
   const suiteLabel = prefix + '-' + randomUUID();
   const runIds: string[] = [];
@@ -23,7 +23,13 @@ export function connectedPilotFixture(prefix: string) {
   test.beforeAll(() => {
     loadEnvFile('.env.test');
     target = verifyTestTarget();
-    expect(target.environment).toBe('local');
+    if (rehearsal) {
+      if (!target.dockerHost) throw Error('BLOCKED: traveller pilot requires the owned rehearsal target');
+    } else {
+      expect(target.projectRef).toBe('kinnsoos-public-it-20261106');
+      expect(target.apiOrigin).toBe('http://127.0.0.1:59721');
+      expect(target.dbContainer).toBe('supabase_db_kinnsoos-public-it-20261106');
+    }
     admin = serviceClient();
   });
 
@@ -64,9 +70,15 @@ export function connectedPilotFixture(prefix: string) {
   }
 
   function sql(statement: string) {
-    return execFileSync('docker', ['exec', '-i', target.dbContainer, 'psql',
+    const dockerOptions = target.dockerHost ? ['--host', target.dockerHost] : [];
+    const database = rehearsal ? target.identity.dbId : target.dbContainer;
+    return execFileSync('docker', [...dockerOptions, 'exec', '-i', database, 'psql',
       '-X', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atq'],
     { input: statement, encoding: 'utf8', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  }
+
+  function recheckTarget() {
+    expect(verifyTestTarget()).toEqual(target);
   }
 
   test.afterAll(async ({}, testInfo) => {
@@ -80,7 +92,7 @@ export function connectedPilotFixture(prefix: string) {
         writeFileSync(journal + '.tmp', JSON.stringify(value));
         renameSync(journal + '.tmp', journal);
       },
-      verifyTarget: verifyTestTarget,
+      verifyTarget: recheckTarget,
       sql,
       async deleteUser(id: string) {
         const result = await admin.auth.admin.deleteUser(id);
@@ -94,5 +106,6 @@ export function connectedPilotFixture(prefix: string) {
     });
     console.log(prefix + ' cleanup verified:', count, 'exact predicates');
   });
-  return { origin, suiteLabel, runIds, guides, missions, signIn, api, ops, participant, sql, get admin() { return admin; } };
+  return { origin, suiteLabel, runIds, guides, missions, signIn, api, ops, participant, sql, recheckTarget,
+    get admin() { return admin; } };
 }

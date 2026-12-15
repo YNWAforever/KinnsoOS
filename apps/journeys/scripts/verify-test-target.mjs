@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -8,6 +8,8 @@ const defaultWorktreeRoot = resolve(fileURLToPath(new URL('../../../', import.me
 const rehearsalProjectPattern = /^kinnsoos-rehearsal-[a-f0-9]{12}$/;
 const rehearsalOwnerKeys = ['project','purpose','repository','workdir'];
 const rehearsalPurpose = 'December 15 Journeys traveller pilot local connected tests';
+const dockerOverrides = ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','DOCKER_CONFIG'];
+const localDockerEndpoint = /^(?:npipe:\/\/\/\/\.\/pipe\/(?:docker_engine|dockerDesktopLinuxEngine)|unix:\/\/\/var\/run\/docker\.sock)$/;
 
 function samePath(left, right) {
   const leftPath = resolve(left);
@@ -20,19 +22,21 @@ function samePath(left, right) {
 function validRehearsalTarget(env, project, worktreeRoot) {
   const configured = env.KINNSO_TEST_REHEARSAL_DIR;
   if (typeof configured !== 'string' || !configured || !isAbsolute(configured)) return false;
-  const expected = join(worktreeRoot, '.local-private', 'rehearsals', project);
   try {
-    const actual = realpathSync(configured);
-    const resolvedExpected = realpathSync(expected);
-    if (!samePath(actual, resolvedExpected)) return false;
-    const markerPath = join(resolvedExpected, 'OWNER.json');
-    if (!existsSync(markerPath)) return false;
+    const root = realpathSync(worktreeRoot);
+    const expected = join(root, '.local-private', 'rehearsals', project);
+    if (!samePath(configured, expected) || !samePath(realpathSync(expected), expected)) return false;
+    const markerPath = join(expected, 'OWNER.json');
+    if (!samePath(realpathSync(markerPath), markerPath)) return false;
+    const markerStat = statSync(markerPath);
+    if (!markerStat.isFile() || markerStat.size > 4096) return false;
     const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
     if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return false;
     if (Object.keys(marker).sort().join(',') !== rehearsalOwnerKeys.slice().sort().join(',')) return false;
     if (marker.project !== project || marker.purpose !== rehearsalPurpose) return false;
-    if (typeof marker.workdir !== 'string' || typeof marker.repository !== 'string') return false;
-    return samePath(marker.workdir, resolvedExpected) && samePath(marker.repository, worktreeRoot);
+    if (typeof marker.workdir !== 'string' || typeof marker.repository !== 'string' ||
+        !isAbsolute(marker.workdir) || !isAbsolute(marker.repository)) return false;
+    return samePath(marker.workdir, expected) && samePath(marker.repository, root);
   } catch {
     return false;
   }
@@ -53,7 +57,8 @@ export function testTargetConfiguration(env = process.env, {
     env.SUPABASE_URL !== origin ||
     ['KINNSO_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_URL','KINNSO_APPROVED_SUPABASE_ORIGIN','KINNSO_LEGACY_AUTH_ORIGIN'].some(key=>env[key]&&env[key]!==origin) ||
     (env.SUPABASE_DB_CONTAINER&&env.SUPABASE_DB_CONTAINER!==env.KINNSO_TEST_DB_CONTAINER) ||
-    (rehearsal&&!validRehearsalTarget(env,project,worktreeRoot))) {
+    (rehearsal&&(dockerOverrides.some(key=>env[key]||process.env[key]) ||
+      !validRehearsalTarget(env,project,worktreeRoot)))) {
     throw new Error('BLOCKED: integration target is missing or is not the approved isolated local project');
   }
   return { environment: 'local', projectRef: String(env.KINNSO_TEST_PROJECT),
@@ -68,7 +73,13 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
  const names=['db','kong','rest','auth'].map(kind=>'supabase_'+kind+'_'+project);
  const blocked=()=>{throw Error('BLOCKED: actual isolated test target identity could not be verified')};
  try {
-  const execute=args=>String(run('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,windowsHide:true,maxBuffer:2*1024*1024}));
+  const docker=args=>String(run('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,windowsHide:true,maxBuffer:2*1024*1024}));
+  let dockerHost;
+  if(rehearsal){
+   dockerHost=docker(['context','inspect','--format','{{.Endpoints.docker.Host}}']).trim();
+   if(!localDockerEndpoint.test(dockerHost))blocked();
+  }
+  const execute=args=>docker(dockerHost?['--host',dockerHost,...args]:args);
   const containers=JSON.parse(execute(['inspect',...names]));
   if(!Array.isArray(containers)||containers.length!==4)blocked();
   const [db,kong,rest,auth]=names.map(name=>containers.find(value=>value.Name==='/'+name));
@@ -82,8 +93,21 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
     container.NetworkSettings.Networks[network]?.NetworkID!==networkId)blocked();
   }
   if(!db.Mounts?.some(mount=>mount.Type==='volume'&&mount.Name===target.dbContainer&&mount.Destination==='/var/lib/postgresql/data'))blocked();
-  if(rehearsal&&!db.NetworkSettings?.Ports?.['5432/tcp']?.some(binding=>
-   binding.HostPort==='59422'&&['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
+  if(rehearsal){
+   const dbBindings=db.NetworkSettings?.Ports?.['5432/tcp'];
+   if(!dbBindings?.length||dbBindings.some(binding=>
+    binding.HostPort!=='59422'||!['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
+   if([db,kong,auth].some(container=>container.State.Health?.Status!=='healthy'))blocked();
+   const dbOwner=execute(['ps','--no-trunc','--filter','publish=59422','--format','{{.ID}} {{.Names}}']).trim();
+   if(dbOwner!==db.Id+' '+names[0])blocked();
+   for(const [kind,name,driver] of [['network',network,'bridge'],['volume',target.dbContainer,'local']]){
+    const resource=JSON.parse(execute([kind,'inspect',name]))[0];
+    if(resource?.Name!==name||resource.Scope!=='local'||resource.Driver!==driver||
+     resource.Labels?.['com.supabase.cli.project']!==project||
+     resource.Labels?.['com.docker.compose.project']!==project||
+     (kind==='network'&&resource.Id!==networkId))blocked();
+   }
+  }
   const port=new URL(target.apiOrigin).port;
   const bindings=kong.NetworkSettings.Ports?.['8000/tcp'];
   if(!bindings?.length||bindings.some(binding=>binding.HostPort!==port||!['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
@@ -122,7 +146,8 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
    const upstream=new URL(matches[0].urls[0]);
    if(upstream.protocol!=='http:'||upstream.hostname!==host||upstream.port!==servicePort||upstream.pathname!=='/'||upstream.username||upstream.password||upstream.search||upstream.hash)blocked();
   }
-  return {...target,identity:{dbId:db.Id,gatewayId:kong.Id,restId:rest.Id,authId:auth.Id,networkId,volume:target.dbContainer}};
+  return {...target,...(dockerHost?{dockerHost}:{}),
+   identity:{dbId:db.Id,gatewayId:kong.Id,restId:rest.Id,authId:auth.Id,networkId,volume:target.dbContainer}};
  }catch{throw Error('BLOCKED: actual isolated test target identity could not be verified');}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
