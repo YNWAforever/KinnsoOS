@@ -81,52 +81,38 @@ class NoRedirect(HTTPRedirectHandler):
 
 class AnchorParser(HTMLParser):
     def __init__(self):
-        super().__init__(convert_charrefs=True)
+        # Keep escaped text distinct from markup. Attribute values are still decoded.
+        super().__init__(convert_charrefs=False)
         self.hrefs = []
         self.base_href = None
-        self.has_base_href = False
-        self.template_depth = 0
-        self.svg_depth = 0
-        self.math_depth = 0
+        self.saw_template = False
+        self.saw_foreign = False
 
     def handle_starttag(self, tag, attrs):
-        name = tag.lower()
-        if name == 'svg':
-            self.svg_depth += 1
-        elif name == 'math':
-            self.math_depth += 1
-        elif name in ('template', 'base') and (self.svg_depth > 0 or self.math_depth > 0):
+        # HTMLParser cannot tell which end tags a browser ignores at integration
+        # points. Never let an end tag restore trust in a later document base.
+        if tag in ('svg', 'math'):
+            self.saw_foreign = True
+        elif tag == 'template':
+            self.saw_template = True
+        elif tag == 'base':
+            for key, value in attrs:
+                if key == 'href':
+                    require(
+                        self.base_href is None and not self.saw_template and not self.saw_foreign,
+                        'Ambiguous document base',
+                    )
+                    self.base_href = value or ''
+        elif tag == 'a':
+            for key, value in attrs:
+                if key == 'href' or (self.saw_foreign and key == 'xlink:href'):
+                    self.hrefs.append(value or '')
+
+    def handle_data(self, data):
+        # HTMLParser can deliver a foreign element's children (e.g. SVG title)
+        # as text. Reject ambiguous tokenization without inferring URLs from text.
+        if self.saw_foreign and re.search(r'<(?:a|base)(?=[\t\n\f\r />])', data, re.IGNORECASE):
             raise CheckFailed('Ambiguous foreign markup')
-        elif name == 'template':
-            self.template_depth += 1
-        elif name == 'base' and self.template_depth == 0 and not self.has_base_href:
-            for key, value in attrs:
-                if key.lower() == 'href' and value is not None:
-                    self.base_href = value
-                    self.has_base_href = True
-                    break
-            return
-        if name == 'a':
-            for key, value in attrs:
-                if key.lower() == 'href' and value is not None:
-                    self.hrefs.append(value)
-
-    def handle_endtag(self, tag):
-        name = tag.lower()
-        if name == 'svg' and self.svg_depth > 0:
-            self.svg_depth -= 1
-        elif name == 'math' and self.math_depth > 0:
-            self.math_depth -= 1
-        elif name == 'template' and self.template_depth > 0:
-            self.template_depth -= 1
-
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        name = tag.lower()
-        if name == 'svg' and self.svg_depth > 0:
-            self.svg_depth -= 1
-        elif name == 'math' and self.math_depth > 0:
-            self.math_depth -= 1
 
 
 def require(condition, message):
@@ -553,7 +539,7 @@ def verify(args, report):
             except (AssertionError, ValueError):
                 raise CheckFailed('Malformed public page HTML') from None
             document_base = current_url
-            if parser.has_base_href:
+            if parser.base_href is not None:
                 base_target = resolve_reference(
                     parser.base_href,
                     current_url,

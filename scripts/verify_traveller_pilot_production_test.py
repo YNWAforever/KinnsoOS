@@ -496,6 +496,65 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     self.assert_fails(fixture, 'closed')
             self.assertEqual(inert_origin.requests, [])
 
+    def test_foreign_markup_cannot_hide_a_live_base_or_anchor(self):
+        relative_link = (
+            '<base href="/en/workroom/">'
+            '<a href="plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+        )
+        cases = {
+            'stray-svg-end-in-html': (
+                '<svg><foreignObject><div></svg></div></foreignObject>'
+                '<template/></svg>' + relative_link
+            ),
+            'stray-math-end-in-html': (
+                '<math><annotation-xml encoding="text/html"><div></math></div>'
+                '</annotation-xml><template/></math>' + relative_link
+            ),
+            'stray-svg-end-before-inert-base': (
+                '<svg><foreignObject><div></svg></div></foreignObject>'
+                '<base href="/elsewhere/"/></svg>'
+                '<a href="../../workroom/plan?planSource=city">Plan</a>'
+            ),
+            'svg-title-with-html-anchor': (
+                '<svg><title><a href="/en/workroom/plan?planSource=city">Plan</a>'
+                '</title></svg>'
+            ),
+            'svg-xlink-anchor': (
+                '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<a xlink:href="/zh-HK/workroom/plan?planSource=city"><path/></a></svg>'
+            ),
+        }
+        with LoopbackFixture() as fixture:
+            for label, body in cases.items():
+                with self.subTest(label=label):
+                    fixture.reset('closed')
+                    fixture.page_overrides[PAGES[0]] = {
+                        'status': 200,
+                        'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                        'body': body,
+                    }
+                    self.assert_fails(fixture, 'closed')
+                    self.assertEqual([request['path'] for request in fixture.requests], [PAGES[0]])
+
+    def test_inline_svg_and_streaming_template_are_safe(self):
+        with LoopbackFixture() as fixture:
+            fixture.page_overrides[PAGES[0]] = {
+                'status': 200,
+                'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                'body': (
+                    '<!doctype html><html><head><base href="/en/"></head><body>'
+                    '<svg viewBox="0 0 24 24"><title>Places</title>'
+                    '<g><path d="M0 0h24v24Z"/><svg><circle r="2"/></svg></g></svg>'
+                    '<!--$?--><template id="B:0"></template><!--/$-->'
+                    '<a href="places">Places</a><p>&lt;a href="places"&gt;</p>'
+                    '<script>self.__next_f=[]</script>'
+                    '</body></html>'
+                ),
+            }
+            report = run_verify(fixture, 'closed')
+            self.assertEqual(len(report['checks']), 10)
+            self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
     def test_api_outcome_headers_or_set_cookie_mismatch_fails_closed(self):
         with LoopbackFixture() as fixture:
             cases = (
