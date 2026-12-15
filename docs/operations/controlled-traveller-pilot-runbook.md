@@ -80,8 +80,10 @@ Approval checkpoints:
 | Follow-up software merge | Separate approval for the rebased follow-up changes after green CI and independent review | Merging the follow-up pull request |
 | Production deployment with pilot closed | Approval naming the candidate merge and deployment scope | Any production deployment or production environment change |
 | Hosted Supabase backup and migration | Separate approval for the hosted backup and migration application, with a verified backup or restore point | Starting the authorized backup and migration stage and applying any hosted migration |
-| Production pilot activation | Separate approval for deploying the designated real-run configuration in production after the cohort and running gate in Section 6.2 | Deploying production pilot configuration before the real run is running with four to six eligible consenting required travellers |
-| Real invitations | Explicit approval naming the approved cohort and invitation step | Creating, generating or delivering any real invitation code |
+| Protected preview and rehearsal | Approval for the protected candidate, hosted backend and disposable rehearsal | Starting Section 5 |
+| Real-run creation and configuration | Separate approval for the candidate, completed rehearsal, hosted project, protected enrollment origin and access policy, notices, owners and slot setup | Configuring the enrollment surface, creating or configuring the real run, or moving it to recruiting |
+| Real invitations | Explicit approval for the cohort and protected invitation, claim, consent and activation steps, including any replacement in scope | Granting participant access or generating or delivering any real invitation |
+| Production pilot activation | Separate approval for the designated production configuration, conditional on Section 6.3 passing immediately before deployment | Changing or deploying production configuration |
 | Production shutdown and pilot configuration removal | Explicit owner approval before removing production pilot configuration or restoring pre-pilot values. Immediate Operations pause for containment does not wait for this approval | Removing production pilot variables or capability or restoring pre-pilot values |
 | Application rollback or post-activation deployment change | Explicit owner approval before any application rollback, last-good deployment promotion or post-activation production deployment change. Immediate Operations pause for containment does not wait for this approval | Any application rollback or production deployment change after containment |
 | Restore from backup | Separate explicit authorization after a failed or mismatched migration | Any restore action |
@@ -98,11 +100,11 @@ Use the ignored `traveller-pilot-production-record.md` for the controlled run. L
 - Approvals: each gate above with `<APPROVAL_REFERENCE>`, `<OWNER_REFERENCE>` and approval timestamp.
 - Backup and recovery: `<BACKUP_ID_OR_TIMESTAMP>`, `<BACKUP_CREATED_AT>`, `<PROVIDER_REPORTED_STATUS>` and recovery evidence reference.
 - Migration ledger: ledger before, exact pending candidate versions, dry-run output reference, isolated upgrade and rollback-only evidence, apply approval, ledger after and any unknown-outcome note.
-- Inventories and mappings: published destinations matching Hong Kong and Singapore, anchors, reviewed attraction rows with pre-migration `destination_id`, approvals, memberships, the two reviewed guides with versions, creator status, public visibility, `public.destination_id(guide)` and rendered-language entry checks.
+- Inventories and mappings: published destinations matching Hong Kong and Singapore, place occupancy by UUID and provider identity, anchors, reviewed attraction rows with pre-migration `destination_id`, approvals, memberships, the two reviewed guides with versions, creator status, public visibility, `public.destination_id(guide)` and rendered-language entry checks.
 - Protected preview and rehearsal: preview deployment, preview settings, three disposable accounts, pause and withdrawal denial, non-reactivation, replacement flow, `<REHEARSAL_RUN_ID>` recorded privately only after completion, completion status and zero journey-flow delta.
-- Real run and notices: `<REAL_RUN_UUID>`, run status timestamps, `<PARTICIPATION_NOTICE_VERSION>`, `<PARTICIPATION_NOTICE_DIGEST>`, `<PRIVACY_NOTICE_VERSION>`, `<PRIVACY_NOTICE_DIGEST>`, `<CONTENT_NOTICE_VERSION>`, `<COORDINATOR_OWNER_REFERENCE>`, `<SUPPORT_OWNER_REFERENCE>`, `<PRIVACY_OWNER_REFERENCE>`, `<ALERT_OWNER_REFERENCE>`, `<PRIVATE_CHANNEL_REFERENCE>`, aggregate cohort counts, the Operations snapshot recorded before the run moves to `running`, the fresh pre-deploy Operations snapshot immediately before the production configuration change, and the later production deployment timestamp.
+- Real run and notices: `<REAL_RUN_UUID>`, run status timestamps, `<PARTICIPATION_NOTICE_VERSION>`, `<PARTICIPATION_NOTICE_DIGEST>`, `<PRIVACY_NOTICE_VERSION>`, `<PRIVACY_NOTICE_DIGEST>`, `<COORDINATOR_OWNER_REFERENCE>`, `<SUPPORT_OWNER_REFERENCE>`, `<PRIVACY_OWNER_REFERENCE>`, `<ALERT_OWNER_REFERENCE>`, `<PRIVATE_CHANNEL_REFERENCE>`, aggregate cohort counts, protected enrollment checks, the recruiting and running transitions, the aggregate SQL checks in Sections 6.2 and 6.3 and the later production deployment timestamp.
 - Configuration switches: closed values, preview values, production activation values, shutdown values and the recorded pre-pilot capability list and loop and matching values.
-- Verification outputs: `verify-journeys-production.py` and `verify-traveller-pilot-production.py` JSON references for initial closed, post-migration closed before rehearsal, preview, configured pilot, pause, resume and final closed states. Record the separate authenticated outsider denial, same-eligible-active-traveller approved-city pass and nonpilot-city denial with actor/run binding, running-state withdrawal denial, device and account recovery after pause and withdrawal, both-language active-consenting-traveller real paths, conditional request-form reachability, and optional genuine request evidence privately. Record sitemap and robots hashes, legacy-site results, exact journey-flow count checks and final baseline.
+- Verification outputs: `verify-journeys-production.py` and `verify-traveller-pilot-production.py` JSON references for production only, covering initial closed, post-migration closed, pre-activation closed, configured pilot and final closed states. Keep protected-preview manual evidence separate from production JSON. Record the journey-flow rejection alongside the event count at every production check. Record the separate authenticated outsider denial, same-eligible-active-traveller approved-city pass and nonpilot-city denial with actor/run binding, running-state withdrawal denial, device and account recovery after pause and withdrawal, both-language active-consenting-traveller real paths, conditional request-form reachability, and optional genuine request evidence privately. Record sitemap and robots hashes, legacy-site results, exact journey-flow count checks and final baseline.
 - Completion and handoff: completion or cancellation outcome, any unmet gate, all seven manual-check outcomes, shutdown time, data-preservation checks and the next-phase recommendation.
 
 ## 3. Hosted backup, read-only inventory and migration ledger
@@ -271,6 +273,29 @@ left join public.places p on p.id = r.attraction_id
 order by r.city;
 ```
 
+Independently check both unique keys in `public.places` before applying **any** migration in the stream. For each expected place the `OR` returns an occupant of either key, including a different UUID holding the provider identity. Two occupants indicate a split identity. A null actual ID means both keys are free. Run this even when approval or membership tables are absent.
+
+```sql
+with expected(id, provider, provider_place_id) as (
+  values
+    ('bd48e2c9-155f-4b7c-bc5d-25ca1af872b3'::uuid, 'manual', 'wikidata:Q8646'),
+    ('f3fb3dc1-9957-4435-bc38-0a5b596cdb6e'::uuid, 'manual', 'wikidata:Q334'),
+    ('3af0653c-6581-5936-a774-9677579e1e4f'::uuid, 'manual', 'wikidata:Q2900726'),
+    ('902c7717-af27-580d-b516-28d69efd2b18'::uuid, 'manual', 'wikidata:Q17750009')
+)
+select e.id as expected_id, e.provider as expected_provider,
+       e.provider_place_id as expected_provider_place_id,
+       p.id, p.provider, p.provider_place_id, p.status, p.destination_id,
+       p.name, p.timezone
+from expected e
+left join public.places p
+  on p.id = e.id
+  or (p.provider = e.provider and p.provider_place_id = e.provider_place_id)
+order by e.provider_place_id, p.id;
+```
+
+**Stop before applying the stream** if either key is occupied unless both keys identify the same single `active` row. An existing anchor must also match the exact city name, timezone and destination below. Free anchor keys allow insertion. For attractions, preserve the existing destination and curated metadata. Section 1 still requires both reviewed public attractions to be present and active for this rollout. The migration can insert missing rows on an empty disposable target. Its `ON CONFLICT DO NOTHING` cannot reconcile mismatched identities and the subsequent check raises `TRAVELLER_PILOT_CITY_CONFLICT`. Record both lookups and the decision privately, then repeat after migration and require all four exact identities.
+
 Next run the occupied-key conflict queries independently for each table that exists. If one table exists and the other is absent, run the available table's query and record only the absent table as `NOT_AVAILABLE`. The full-tuple expected-row query below cannot prove absence when a row occupies a unique key with different values.
 
 Conflict scope. The approval table has unique keys `city_qid` (primary key) and `place_id` (unique). The membership table has unique keys `place_id` (primary key) and `place_qid` (unique). `destination_id` on approvals and `city_qid` on memberships are non-unique context matches.
@@ -415,6 +440,8 @@ Expected approvals, memberships and reviewed places:
 
 Preservation rule: an existing reviewed attraction keeps its pre-migration `destination_id` and every other existing column, including a district destination association. Record the pre-migration `destination_id` from this query and confirm it is unchanged after migration. A newly inserted missing attraction points at the reviewed city destination. Existing destination rows must remain untouched.
 
+**Disposable connected tests only.** The [connected catalogue fixture](../../apps/journeys/tests/e2e/helpers/traveller-pilot-catalog.ts) also requires the literal name `Bayfront Bridge` and timezone `Asia/Singapore` on the reviewed active manual `wikidata:Q17750009` row with its fixed UUID and `Q334` membership. A district association is allowed. A district-curated name or timezone can pass migration preservation and fail this fixture. Record that prerequisite with isolated test evidence. Use a matching disposable fixture for connected tests and never rename, move or edit hosted data to satisfy it.
+
 #### 3.4 Reviewed guide rows, versions and public visibility
 
 Run this after the candidate functions exist. Before migration, record the computed columns as `NOT_AVAILABLE` and capture the base guide, creator and latest-version rows separately without calling absent functions.
@@ -499,19 +526,7 @@ Exact journey-flow count rules:
 - Initial pre-migration closed gate in Section 4.1. When the journey-flow table exists, record the exact returned count `N` and a delta of `0` from that starting count. When the table does not exist, record `NOT_AVAILABLE` for the initial journey-flow count and initial delta. Do not treat absence as zero or fail the initial gate for lacking a count.
 - Post-migration gate and all later checks. When an initial count `N` was recorded, the post-migration, pre-session and final counts must equal `N` exactly with delta `0`. A drop from a nonzero `N` to zero fails. When the migration creates the table after a `NOT_AVAILABLE` initial outcome, the post-migration count must be zero exactly, and all later counts must remain exactly zero with delta `0`.
 
-For the pre-activation cohort gate and later reconciliation, aggregate active and consenting required traveller count for the designated real run:
-
-```sql
-select count(*) as active_consented_required_travellers
-from kinnso_internal.pilot_participants
-where run_id = '<REAL_RUN_UUID>'::uuid
-  and role = 'traveller'
-  and pilot_cohort_role = 'required_traveller'
-  and status = 'active'
-  and consented_at is not null;
-```
-
-Treat the Operations snapshot as authoritative for full cohort eligibility. The SQL count supports reconciliation and must never include names, email addresses or invite codes in the private record.
+These inventory totals include historical slots. Use the designated-run query in Section 6.2 for eligibility once the real run exists.
 
 ### Dry-run and apply the exact pending candidate migrations
 
@@ -519,7 +534,7 @@ Prerequisites:
 
 - The owner approval for the hosted backup and migration application is recorded.
 - The backup ID or timestamp, creation time and provider-reported status are recorded.
-- The read-only inventory is captured.
+- The read-only inventory is captured and both place-key checks in Section 3.3 have passed. Stop on any conflict before applying even the first pending version.
 - Isolated upgrade and rollback-only lifecycle tests passed on the exact candidate migration set.
 - Production `main` still equals `<CANDIDATE_SHA>`.
 
@@ -598,6 +613,7 @@ GET /en/places/q17750009
 GET /zh-HK/places/q17750009
 GET /api/public-guides/matched?destinationId=00000000-0000-4000-8000-000000000001&cityId=Q8646
 POST /api/telemetry/consent
+POST /api/journey-flow
 ```
 
 Closed and pilot verifier states:
@@ -606,11 +622,14 @@ Closed and pilot verifier states:
 | --- | --- | --- |
 | Eight released public pages | `200`, HTML, no parsed same-origin anchor to `/en/workroom/plan` or `/zh-HK/workroom/plan` with `planSource` | Same |
 | Signed-out guide shelf `GET /api/public-guides/matched?...` | `403` | `401` |
-| Guide shelf headers | `Cache-Control` includes `private`, `no-store` and `Vary` includes `Cookie` | Same |
+| Guide shelf headers | `Cache-Control` has standalone `private` and `no-store` directives and `Vary` includes `Cookie` | Same |
 | v2 consent `POST /api/telemetry/consent` with `{"accepted":true,"version":"v2"}` and same-origin `Origin` | `403`, no `Set-Cookie`, JSON failure with `code="FORBIDDEN"` | Same |
+| Journey-flow `POST /api/journey-flow` with JSON `{}` and same-origin `Origin`, no cookie or authorization | `404`, no `Set-Cookie`, JSON `ok=false`, `code="NOT_FOUND"` | Same |
 | Command exit and report status | Exit `0` and `PASS` only when every check passes | Same |
 
-The shelf status distinction is intentional. `403` proves pilot-closed behavior. `401` in `pilot` state confirms the signed-out boundary in configured mode while signed-out callers remain denied. It cannot establish cohort readiness. Any cross-origin redirect, malformed target, hidden contextual anchor, unexpected consent cookie, mismatched cache header or successful v2 consent fails closed.
+Require all 11 checks. The separate `journey-flow-denial` check uses an empty object with no grant, flow ID, stage or context. It cannot form a recordable event even if tracking is enabled. A `403`, a generic HTML `404` or any other mismatch fails. At every production verification, record the result, time and JSON reference together with the independent Section 3.5 count and delta. An initially absent event table allows `NOT_AVAILABLE` only for the count and delta. The HTTP check must still pass.
+
+The shelf status distinction is intentional. `403` proves pilot-closed behavior. `401` in `pilot` state confirms the signed-out boundary in configured mode while signed-out callers remain denied. It cannot establish cohort readiness. Reject header parsing defects, cross-origin redirects, ambiguous or encoded HTTP authorities, hidden contextual anchors, unexpected denial cookies, mismatched cache headers and successful v2 consent.
 
 Capture the closed production baseline privately:
 
@@ -646,14 +665,17 @@ Record this post-migration closed gate privately. Do not start Section 5 rehears
 
 ## 5. Protected preview and synthetic rehearsal
 
-**STOP: Obtain explicit owner approval for production pilot activation and real invitations before this stage.**
+**Stop until the owner approves the protected preview and hosted rehearsal.** Record the required production activation and real invitation approvals before this stage and reconfirm each at its own gate. Creating and configuring the real run requires separate approval in Section 6.1.
 
-Confirm the private record has the approved notice versions and digests, support, privacy and alert owner references, and the private channel. Missing or invented references stop the rollout. The protected preview and synthetic rehearsal start only after the Section 4.2 closed gate passes. They use the same hosted Supabase project and disposable accounts, keep production in the closed Section 4 state and never enroll real participants.
+Confirm the private record has the approved notice versions and digests, support, privacy and alert owner references, and the private channel. Missing or invented references stop the rollout. The protected preview and synthetic rehearsal start only after the Section 4.2 closed gate passes. During rehearsal use only disposable accounts on the same hosted Supabase project. Do not enroll real travellers until Section 6. Keep production closed. Before starting either run, stop if any other run occupies the single `recruiting`, `running` or `paused` registry slot. Preserve that run.
+
+Use manual browser and authenticated application checks behind deployment protection. Record the preview deployment, observations, times and opaque references privately. Neither production verifier accepts a protected preview. Keep their allowlists unchanged and reserve `--allow-loopback` for owned local fixtures. Never disable protection or pass credentials to a verifier.
 
 Preview configuration:
 
 | Setting | Before rehearsal run exists | After rehearsal run exists |
 | --- | --- | --- |
+| `KINNSO_SITE_URL` | `<PROTECTED_PREVIEW_ORIGIN>` | Same protected HTTPS origin used for requests |
 | `KINNSO_ENABLED_CAPABILITIES` | Existing production capabilities plus `pilot` | Same |
 | `KINNSO_TRIP_INTENT_LOOP_ENABLED` | `true` | `true` |
 | `KINNSO_TRIP_GUIDE_MATCHING_ENABLED` | `true` | `true` |
@@ -664,7 +686,7 @@ Preview configuration:
 
 Preview and rehearsal sequence:
 
-1. Deploy a protected preview from `<CANDIDATE_SHA>` connected to the same hosted Supabase project `<SUPABASE_PROJECT_REF>`. Keep deployment protection enabled. Production stays closed.
+1. Deploy a protected preview from `<CANDIDATE_SHA>` connected to the same hosted Supabase project `<SUPABASE_PROJECT_REF>`. Keep deployment protection enabled. Verify the backend, connected `ops` and `pilot` capabilities, sign-in and same-origin settings described in Section 6.1 using the rehearsal origin and disposable accounts. Production stays closed.
 2. On the protected preview, sign in as an authorized Operations member and create a synthetic `traveller` run with candidate SHA `<CANDIDATE_SHA>` and production environment origin `https://kinnso-os.vercel.app`.
 3. Configure the approved notices and owner and channel references. Add two required traveller slots using two distinct disposable acceptance accounts. Move to recruiting, claim both invitations, accept the current notices, activate both slots and move to running.
 4. Set the protected preview's `KINNSO_TRAVELLER_PILOT_RUN_ID` to `<REHEARSAL_RUN_ID>` and `KINNSO_TRAVELLER_PILOT_CITY_IDS=Q8646,Q334`, then redeploy that preview at the same `<CANDIDATE_SHA>`.
@@ -681,7 +703,7 @@ Do not map a production collaboration or walk run into this pilot. Do not insert
 
 ## 6. Real run, invitations and production activation
 
-The approved design §8.5 controls the activation order. Where plan Task 6 differs, design §8.5 is binding. Production remains in the pilot-closed state while the real run is created, real invitations are issued and claimed, travellers accept current notices and are activated, cohort readiness is confirmed at four to six eligible required travellers, and the real run is moved to `running`. Immediately before changing production configuration, reconfirm the run is still `running` with four to six eligible, active and consenting required travellers from a fresh Operations snapshot. Deploy the production pilot configuration only after that fresh cohort and running gate, before the first session.
+The approved design §8.5 controls the activation order. Where plan Task 6 differs, design §8.5 is binding. Production remains in the pilot-closed state while the real run is created, real invitations are issued and claimed, travellers accept current notices and are activated, cohort readiness is confirmed at four to six eligible required travellers, and the real run is moved to `running`. Require the fresh read-only SQL gate in Section 6.3 immediately before the production change and deployment.
 
 Production pilot configuration table from the approved design:
 
@@ -701,21 +723,57 @@ Sequence:
 
 ### 6.1 Create and configure the real run while production stays closed
 
-Using the protected preview Operations workflow, create a `real` `traveller` run for the same `<CANDIDATE_SHA>` and production environment origin `https://kinnso-os.vercel.app`. Reference the completed synthetic rehearsal `<REHEARSAL_RUN_ID>` recorded privately. Configure the current approved notices, owner references and private channel. Add four to six required traveller slots. Leave the run in draft or recruiting. Keep production pilot configuration absent and closed while the real run is created. Confirm no creator or merchant slots and no content or collaboration records exist in the traveller run.
+**Stop until the owner explicitly approves real-run creation and configuration, including use of the protected preview for real enrollment.** Record the scope, time and reference separately from invitation and production activation approvals. Rehearsal access alone is insufficient.
+
+Use the exact candidate on `<PROTECTED_PREVIEW_ORIGIN>` as the enrollment surface. Complete these checks before creating the run and repeat them for any replacement enrollment.
+
+- Keep deployment protection enabled on the pages, sign-in, callback and APIs. Restrict access to authorized Operations staff and, only after invitation approval, individually approved travellers for the enrollment window. Confirm an unapproved visitor is blocked. Use individual access and each person's own Journeys session. Never distribute bypass credentials, share sessions or grant travellers Operations privileges.
+- Set preview `KINNSO_SITE_URL` to the exact protected HTTPS origin without a path, query or fragment. Verify that sign-in and any `/callback` return stay on that approved origin. For UI writes, `Origin` must equal the configured origin and `Host` must equal its host. Stop on cross-site forwarding. The run's `environmentOrigin` remains `https://kinnso-os.vercel.app`.
+- Confirm `KINNSO_SUPABASE_URL`, `KINNSO_APPROVED_SUPABASE_ORIGIN` and `KINNSO_LEGACY_AUTH_ORIGIN` identify the same approved hosted project origin used by production. Verify `KINNSO_SUPABASE_PUBLISHABLE_KEY` is configured without copying its value. Confirm `KINNSO_ENABLED_CAPABILITIES` includes `pilot` for enrollment and `ops` for the control room, with both connected. Run mutations require an active Operations `admin` or `owner`.
+- Apply the Section 5 **Before rehearsal run exists** settings to a protected deployment of the same candidate for enrollment. Confirm it serves the approved origin with no rehearsal bindings. Keep `KINNSO_TRAVELLER_PILOT_RUN_ID` and `KINNSO_TRAVELLER_PILOT_CITY_IDS` absent, `KINNSO_TRIP_INTENT_PUBLIC_ENABLED=false` and `KINNSO_JOURNEY_FLOW_ENABLED=false`. Registry writes need the connected `pilot` capability. Production lacks it during initial enrollment and cannot accept these writes. Stop on any failed access, origin, project or configuration check.
+
+In protected Operations (`/en/ops?view=pilot` or `/zh-HK/ops?view=pilot`, backed by `/api/ops/pilot`), use `createRun` to create a `real` `traveller` run for `<CANDIDATE_SHA>` and the production environment origin. In `draft`, use `configureRun` to reference the completed same-type rehearsal `<REHEARSAL_RUN_ID>`, pin both approved notice versions and digests, and supply owner and private channel references. Use `addParticipant` to add four to six `required_traveller` slots. Confirm there are no other roles, content intakes or collaboration records.
+
+Move the run from `draft` to `recruiting` with `setRunStatus`. Confirm the status and `acceptanceStartedAt` before issuing invitations. Claims and consent require `recruiting` or `running`. Neither `draft` nor `paused` accepts them.
 
 ### 6.2 Invite, claim, accept and activate the cohort while production stays closed
 
-Obtain explicit owner approval for real invitations before generating or delivering any invitation. Through the Operations workflow, generate one-time invitations and deliver each through the approved private channel. Never paste invite codes into chat, shell history, logs or repository files.
+1. **Stop until the owner explicitly approves real invitations and protected participant access.** Confirm the candidate, origin, cohort, mapped entries, notices and channel. Check the designated run is `recruiting` and ready to begin with four to six current required slots.
+2. On protected Operations use `createInvite` for each approved slot. Deliver each expiring single-use code, the protected page address and the approved notices through the approved private channel. Never put codes in URLs, records, logs, shell history, chat or repository files.
+3. Each traveller passes deployment protection, signs in with their own eligible account at `/en/pilot` or `/zh-HK/pilot` on that same protected origin, and uses **Claim invitation**. The page reads `GET /api/pilot` and submits `claimInvite` via `POST /api/pilot`. Confirm the correct run and a joined slot. The traveller reviews both supplied notices, compares the displayed versions and SHA-256 digests, then chooses **Accept these notices** (`acceptConsent` on the same API) only if they agree. This is participation and privacy consent. Keep v2 tracking off.
+4. Protected Operations refreshes the designated run, confirms account linkage and consent, then uses `setParticipantStatus` to make that slot `active`. Never claim or accept on a traveller's behalf. Resolve failures or withdrawals through the registry. End participant preview access after enrollment and verify protection remains in place.
+5. Check the Operations snapshot for the intended run, current slot states and absence of other roles, content or collaboration. Run the aggregate query below with status `recruiting`. Only when it passes, move the run to `running` and record the time. Keep production closed throughout.
 
-Keep production in the pilot-closed Section 4 state while invitations are issued and claimed, travellers accept current notices and the cohort is activated. The production verifier in `closed` mode remains the expected public boundary during these registry steps. Travellers claim their own invitations, accept the current notices and are activated in the real run.
+#### Authoritative cohort check
 
-Confirm cohort readiness from the authoritative Operations snapshot before changing the run status:
+Use a fresh statement on the authorized read-only operator connection to the shared hosted project. Use the designated real UUID and exact candidate SHA privately. The operator needs existing permission to evaluate the internal function and its underlying data. Stop on denied access, missing evidence or a query error. Never expose or grant the function to application clients.
 
-- Every current required traveller slot is active, consented after acceptance started, using the current participation notice version and digest, backed by an eligible account and not withdrawn.
-- The eligible, active and consenting required traveller count is four to six.
-- No creator or merchant slots, content intakes or collaboration records exist in the traveller run.
+```sql
+select r.status as run_status,
+       counts.current_slots,
+       counts.active_required_travellers,
+       kinnso_internal.pilot_traveller_cohort_ready(r) as cohort_ready
+from kinnso_internal.pilot_runs r
+cross join lateral (
+  select count(*) as current_slots,
+         count(*) filter (
+           where p.role = 'traveller'
+             and p.pilot_cohort_role = 'required_traveller'
+             and p.status = 'active'
+         ) as active_required_travellers
+  from kinnso_internal.pilot_participants p
+  where p.run_id = r.id and p.status <> 'withdrawn'
+) counts
+where r.id = '<REAL_RUN_UUID>'::uuid
+  and r.run_type = 'traveller'
+  and r.data_classification = 'real'
+  and r.candidate_release_sha = '<CANDIDATE_SHA>'
+  and r.environment_origin = 'https://kinnso-os.vercel.app';
+```
 
-Record the Operations snapshot reference, time and aggregate counts privately. This is the cohort readiness gate. The credential-free production verifier cannot establish it. Only after this gate passes, move the real run to `running` and record the move-to-running time. If a slot is not eligible or the count is outside four to six, keep the run out of running and production closed, add a replacement through the ordinary invitation, claim, current-notice acceptance and activation path, or pause or cancel and record the gap.
+Require exactly one row with the expected status, `cohort_ready = true` and equal `current_slots` and `active_required_travellers` counts between four and six inclusive. Only with that true result does the active count prove four to six eligible consenting required travellers. The function checks distinct eligible accounts, consent strictly after acceptance started and the current participation version and combined participation/privacy consent digest for every non-withdrawn slot. Operations displays linkage and consent indicators but cannot prove those conditions. Preserve historical withdrawn rows and exclude them from both counts.
+
+Record only status, both aggregate counts, readiness, observation time and an opaque evidence reference for each query. If any condition fails, stop. Keep production closed before activation or pause the configured run immediately. Resolve the issue through the approved registry workflow or cancel and record the gap.
 
 Before Section 6.3, confirm production pilot configuration is still closed:
 
@@ -729,19 +787,11 @@ Both commands must exit `0` with `PASS`. Record the JSON privately. Only then pr
 
 ### 6.3 Deploy the approved production pilot configuration after the cohort and running gate
 
-Immediately before changing production configuration, after the required approval and closed verification, take a fresh authoritative Operations snapshot for the designated real run. Confirm the run is currently `running` and every current required traveller slot remains eligible, active and consenting:
+**Stop until the owner separately approves production pilot activation.** Reconfirm the completed rehearsal, notices, owners, verified hosted schema and mappings, provider backup and closed production evidence. Refresh Operations for the intended run and absence of other roles, content intakes or collaboration records.
 
-- Consent occurred after acceptance started.
-- Each slot uses the current participation notice version and digest.
-- Each account is eligible and the slot is not withdrawn.
-- The eligible, active and consenting required traveller count is four to six.
-- No creator or merchant slots, content intakes or collaboration records exist in the traveller run.
+Immediately before changing production configuration, rerun the Section 6.2 SQL in a fresh read-only snapshot. Require exactly one designated row, `run_status = running`, `cohort_ready = true` and equal current and active required counts of four to six. Record the aggregate result, time and reference privately. An earlier successful transition to `running`, an Operations snapshot or a signed-out HTTP result alone is insufficient. Stop on drift, missing evidence or any failed condition.
 
-Record the fresh pre-deploy snapshot reference, time and aggregate counts privately. If status, eligibility or count drifted since Section 6.2, stop and do not change production configuration. Resolve the cohort or run status through the approved lifecycle, or pause or cancel and record the gap.
-
-Also confirm the completed rehearsal, approved notices and owners, verified hosted schema and mappings, recorded provider backup, and explicit owner approval for production pilot activation.
-
-Only then set production configuration for the designated real run `<REAL_RUN_UUID>` using the exact table above. Deploy the same `<CANDIDATE_SHA>` with these values through the normal Vercel production deployment flow. The candidate commit and source archive stay unchanged. Save the verification JSON privately.
+Only then set the exact production configuration above for `<REAL_RUN_UUID>`. If configuration and deployment are separate steps, repeat the same SQL gate immediately before deployment. Stop on any change or failed check. Deploy the same `<CANDIDATE_SHA>` through the normal production flow with the unchanged source archive and save the production verification JSON privately.
 
 ```powershell
 $CandidateSha = '<CANDIDATE_SHA>'
@@ -749,9 +799,9 @@ python scripts/verify-journeys-production.py --expected-sha $CandidateSha
 python scripts/verify-traveller-pilot-production.py --base-url https://kinnso-os.vercel.app --state pilot
 ```
 
-Expected result: both commands exit `0` with `PASS`. Public pages remain clean with no signed-out contextual Plan anchor. The signed-out guide shelf returns `401` in configured pilot state, with `private`, `no-store` in `Cache-Control` and `Cookie` in `Vary`. v2 consent returns `403` with no `Set-Cookie` and JSON `code="FORBIDDEN"`. Confirm journey-flow delta exactly `0`.
+Expected result: both commands exit `0` with `PASS`. Public pages remain clean with no signed-out contextual Plan anchor. The signed-out guide shelf returns `401` in configured pilot state, with `private`, `no-store` in `Cache-Control` and `Cookie` in `Vary`. v2 consent returns `403` with no `Set-Cookie` and JSON `code="FORBIDDEN"`. Require `journey-flow-denial` to report `404` and confirm journey-flow delta exactly `0`.
 
-The `401` result confirms the signed-out boundary in configured mode. It cannot establish cohort readiness. Cohort readiness at deployment is the fresh pre-deploy Operations snapshot recorded immediately before this production change. Do not begin the first session until Section 6.4 passes.
+The `401` result confirms the signed-out boundary in configured mode. It cannot establish cohort readiness. The fresh pre-deployment SQL result establishes cohort readiness. Do not begin the first session until Section 6.4 passes.
 
 ### 6.4 Pre-session authenticated, recovery and real-path verification
 
@@ -761,13 +811,13 @@ These are separate authenticated or manual checks. The credential-free productio
 | --- | --- |
 | Authenticated outsider denial | Sign in with an approved authenticated outsider account that is not a participant in the designated real run. Confirm the account receives no contextual pilot controls or guide shelf, and direct pilot or matching requests are denied. Record the account role reference, time, request outcome and evidence reference privately. |
 | Authenticated nonpilot-city denial with the same eligible active traveller | Use the same eligible, active, consenting required traveller bound to the designated real run. First confirm an approved-city pilot check (`Q8646` or `Q334`) passes and reaches the pilot entry or shelf. Then, as that same traveller, request a nonpilot city or destination and confirm denial with no pilot controls or shelf. Confirm the configured city list contains only `Q8646,Q334`. Record both results, the opaque actor/run binding reference, time and configured cities privately without private content. |
-| Withdrawal denial and non-reuse while running | Use an approved pre-session withdrawal check that leaves four to six eligible required travellers. Confirm the run is running and eligible active accounts have access. Record the withdrawal in the registry. Confirm while the run is running, or after returning to running with a replacement, that eligible accounts regain or retain access and the withdrawn account is denied contextual controls, guide shelf and matching and cannot be reactivated or reused in that run. Pause-only denial does not prove withdrawn-slot denial. If the check reduces the eligible cohort below four, pause the run and do not start the first session until a replacement is added through the ordinary invitation, claim, current-notice acceptance and activation path, four to six eligible required travellers are re-confirmed, the run is returned to `running`, and production pilot configuration is re-verified. Record both results, the opaque actor/run binding reference and time privately without private content. |
+| Withdrawal denial and non-reuse while running | Use an approved pre-session withdrawal check that leaves four to six eligible required travellers. Confirm the run is running and eligible active accounts have access. Record the withdrawal in the registry. Confirm while the run is running, or after returning to running with a replacement, that eligible accounts regain or retain access and the withdrawn account is denied contextual controls, guide shelf and matching and cannot be reactivated or reused in that run. Pause-only denial does not prove withdrawn-slot denial. If the check reduces the eligible cohort below four, pause immediately and complete the Section 10 replacement procedure before the first session. Record both results, the opaque actor/run binding reference and time privately without private content. |
 | Device and account recovery after pause and on resume | With active participant cooperation, confirm a device draft survives a pause and reopens in the same browser. Confirm an already imported or saved account trip opens through the ordinary trip page or My trips without the original link, and that bookmarks and request history remain available. Confirm active-participant contextual actions and matching return `403` while paused. Resume `running` and confirm pilot access returns. Record the evidence without storing trip text. |
 | Device and account recovery after withdrawal | With the withdrawn account from the withdrawal check, confirm the existing device draft and saved account trip still open through ordinary device and account recovery, and that bookmarks and request history remain available. Confirm contextual pilot access and matching stay denied. Record the evidence without storing trip text. |
 | Eligible active traveller real path in English | With an eligible active, consenting required traveller bound to the designated real run and approved for English, confirm the mapped entry appears in their requested account language, the contextual action opens Studio with the selected place or question without an automatic AI model call, a device draft saves and reopens, a confirmed account import opens from the receipt, the saved trip reopens from My trips, the mapped guide shelf lists up to three eligible guides, and a guide opens. If the opened eligible guide offers a request option, record a `pass` only when the request-only form is reachable. An offered but unreachable form is a failed blocker or gap and does not qualify as passing evidence. When the guide has no request option, record the honest no-request-option outcome as not applicable. A genuine request remains optional and traveller-initiated. Confirm no v2 grant and journey-flow delta exactly `0`. |
 | Eligible active traveller real path in Hong Kong Traditional Chinese | Repeat the real-path check with an eligible active, consenting required traveller bound to the designated real run and approved for Hong Kong Traditional Chinese, in their rendered account language. Confirm the same mapped entry, Studio context, draft save and reopen, account import and receipt, My trips reopen, guide shelf and guide open. If the opened eligible guide offers a request option, record a `pass` only when the request-only form is reachable. An offered but unreachable form is a failed blocker or gap and does not qualify as passing evidence. When the guide has no request option, record the honest no-request-option outcome as not applicable. Keep booking request-only and any genuine request optional and traveller-initiated. Confirm no v2 grant and journey-flow delta exactly `0`. |
 | Request-form reachability when offered and optional genuine request | If the opened eligible guide offers a request option, record a `pass` only when the request-only form is reachable for that guide, separately for English and Hong Kong Traditional Chinese. If the guide offers a request option but the form is unreachable, record a failed check as a blocker or gap. That failure does not qualify as passing evidence or readiness. Resolve it and record current passing evidence before readiness, or explicitly report the unresolved blocker or gap to the owner before any session decision. If the guide offers no request option, record the honest no-request-option outcome as not applicable, not as a failure. A genuine request is optional, requires the traveller's own action and is recorded only when the traveller chooses to submit. Booking remains request-only. |
-| Acceptance tracking and consent boundary | Confirm no v2 consent grant is written and confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`. Confirm v2 consent remains denied without a cookie. When a pre-migration count `N` was recorded, the journey-flow event count equals `N` exactly with delta `0`. When the migration created the table, the count is zero exactly. A drop from a nonzero baseline to zero fails. |
+| Acceptance tracking and consent boundary | Confirm no v2 consent grant is written and confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`. Require the production verifier to show v2 consent denied without a cookie and `journey-flow-denial` passing with `404`. When a pre-migration count `N` was recorded, the journey-flow event count equals `N` exactly with delta `0`. When the migration created the table, the count is zero exactly. A drop from a nonzero baseline to zero fails. |
 
 Record each result, evidence reference and time privately. If any boundary fails, pause the run and stop. Begin the first session only when every applicable gate has current passing evidence, and a guide with no request option has the recorded honest no-request-option or not-applicable outcome. An offered but unreachable request form is a failed blocker or gap, never passing evidence or readiness. Resolve it and record passing evidence before readiness, or explicitly report the unresolved blocker or gap to the owner before any session decision. A session does not begin while any applicable gate lacks current passing evidence. A missing passing evidence item blocks the first session.
 
@@ -793,7 +843,7 @@ Daily control checks:
 
 - Check Operations health, authentication failures, pilot access errors, invitation errors, session or request errors and service availability.
 - Keep the named support and privacy contacts ready through the approved private channel.
-- Confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`, v2 requests remain denied and the journey-flow event count equals the recorded baseline exactly with delta `0` (or zero exactly when the migration created the table).
+- Confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`. Repeat the Section 6.3 production pilot boundary command while configured. Record v2 consent denial and `journey-flow-denial` (`404 NOT_FOUND`, no cookie) alongside the event count and delta. Require the exact Section 3.5 baseline and delta `0`.
 - Pause the running run immediately on any suspected access or privacy failure, wrong-guide match or tracking concern. This immediate pause is containment and requires no new approval. Confirm pilot access closes, record the containment time, escalate through the approved private channel and resume only after correction and passing checks. Obtain explicit owner approval for any extended shutdown, configuration removal or deployment change after containment.
 
 ## 8. Return checks and group readout
@@ -854,10 +904,11 @@ nvda
 
 Evidence rules:
 
-- Record a manual check only after the named review occurred. Use an opaque evidence reference and a current observed summary. Never fabricate evidence, a pass result or an owner reference.
+- After each review, while the designated real run is `running`, first choose **Attach evidence reference** for that specific check in Operations. Confirm `addEvidenceReference` succeeded with the correct `checkCode`, `entityType=manual`, the run ID as both `runId` and `entityId`, no participant ID and an opaque `ref:<ID>`. Record the attachment time privately.
+- Only then choose **Record manual check result** (`setManualCheck`) on the same check. A `pass` requires the **same** `evidenceReference` and a current, non-identifying `observedSummary`. Refresh and verify the result. Stop on missing, stale or mismatched evidence. Never fabricate a review or pass.
 - Leave unperformed checks as `not_run` in the registry and report them as `NOT_RUN` or unavailable. Missing evidence blocks completion.
 - A real run may move to `completed` through Operations only when four to six eligible required travellers remain, all seven manual checks pass with current evidence and the Operations snapshot shows no content or collaboration records in the traveller run.
-- The Operations snapshot is authoritative for cohort eligibility. It requires active or completing required traveller slots, consent after acceptance started, the current notice version and digest, eligible accounts and no withdrawn slots.
+- Immediately before completion repeat the Section 6.2 query for `running` and require the Section 6.3 eligibility result. Every current slot must qualify. Historical `withdrawn` slots remain in the registry, are excluded from current eligibility counts and do not block completion. Never delete or reactivate them.
 - If four to six eligible required travellers do not remain, or any manual check lacks current passing evidence, pause or cancel the real run and record the exact unmet gate.
 - A synthetic rehearsal requires two eligible synthetic travellers and no manual checks.
 - After completion, pause or cancellation, confirm participant pilot access and guide matching are denied. Then capture the group readout, obtain explicit owner approval for production shutdown and configuration removal in Section 10, remove production pilot configuration and verify closed state in Section 10.
@@ -869,10 +920,17 @@ Immediate Operations pause is containment and requires no prior owner approval. 
 - Use Operations to pause the designated running run. Exact-run access and matching close immediately.
 - Confirm active-participant contextual actions and matching return `403`.
 - Confirm an already saved trip still opens through the ordinary trip page. Preserve ordinary saved trips, device drafts, account recovery, bookmarks, request history and existing collaboration and walk pilots.
-- On a participant withdrawal, record the withdrawal in the registry, stop pilot access for that slot and preserve ordinary saved trips, drafts, bookmarks and requests. Add a replacement only through the ordinary invitation and consent path when needed to keep four to six active travellers.
+- On a participant withdrawal, record the withdrawal in the registry, stop pilot access for that slot and preserve ordinary saved trips, drafts, bookmarks and requests. If the cohort falls below four, pause immediately and follow the replacement procedure below.
 - If a guide is withdrawn during the pilot, show the honest empty or unavailable state. Do not substitute an unrelated guide.
 - On session or service instability, pause the run, keep ordinary account recovery available and reschedule after the fault is understood.
-- On an accidental tracking concern, confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`, verify v2 consent is rejected, inspect new-row counts and keep the run paused until the boundary is verified.
+- On an accidental tracking concern, confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`, verify both v2 consent and journey-flow rejection, reconcile event counts and keep the run paused until the boundary is verified.
+
+### Replacement after withdrawal
+
+1. Keep sessions stopped. Confirm the withdrawal, preserve its history and obtain explicit approval covering the replacement, protected enrollment access and invitation. Recheck the Section 6.1 enrollment surface. During initial enrollment keep production closed. If production is already configured, keep the same run binding and verify contextual access stays denied while the run is paused or recruiting.
+2. Move `paused` to `recruiting` in Operations and confirm the original acceptance start is preserved. While recruiting, add a new required slot for a distinct approved account. Restore four to six current slots and confirm readiness to begin before issuing a code. Never reuse a withdrawn slot or account in that run.
+3. Repeat the Section 6.2 protected invitation, claim, current-notice consent and Operations activation sequence. Require the recruiting SQL gate before returning to `running`. Verify the fresh running SQL gate again. Record only aggregate results, times and opaque references.
+4. Before initial activation, resume the closed verification and Section 6.3 approval sequence. For an already configured pilot, rerun both Section 6.3 production verifiers and refresh Section 6.4 access and recovery evidence using the existing withdrawal. Confirm denial for the withdrawn account while eligible accounts have access. This check requires no new withdrawal or redeployment. On failure pause or cancel and record the gap. Resume sessions only after all applicable checks pass.
 
 Longer shutdown after the readout:
 
@@ -890,7 +948,7 @@ python scripts/verify-journeys-production.py --expected-sha $CandidateSha
 python scripts/verify-traveller-pilot-production.py --base-url https://kinnso-os.vercel.app --state closed
 ```
 
-Expected result: both commands exit `0` with `PASS`, the guide shelf returns `403`, public pages have no signed-out contextual Plan anchors and v2 consent returns `403` without a cookie. Confirm the recorded sitemap and robots hashes remain at baseline and Kinnso.ai and Remix remain live. Confirm the journey-flow event count equals the recorded pre-migration baseline `N` exactly with delta `0`, or is zero exactly when the migration created the table. A drop from a nonzero baseline fails. Confirm saved participant trips and ordinary account data remain available through normal Journeys access. Record the shutdown time and outputs privately.
+Expected result: both commands exit `0` with `PASS`, the guide shelf returns `403`, public pages have no signed-out contextual Plan anchors and v2 consent returns `403` without a cookie. Require `journey-flow-denial` to pass with `404 NOT_FOUND` and no cookie. Confirm the recorded sitemap and robots hashes remain at baseline and Kinnso.ai and Remix remain live. Confirm the journey-flow event count equals the recorded pre-migration baseline `N` exactly with delta `0`, or is zero exactly when the migration created the table. A drop from a nonzero baseline fails. Confirm saved participant trips and ordinary account data remain available through normal Journeys access. Record the shutdown time and outputs privately.
 
 Rollback and failure handling:
 
@@ -901,7 +959,7 @@ Rollback and failure handling:
 | Suspected access leak or wrong-guide match | Pause the designated run immediately. Confirm pilot controls and shelf reads return `403`, then investigate. |
 | Guide withdrawn during the pilot | Show the honest empty or unavailable state. Do not substitute an unrelated guide. |
 | Session or service instability | Pause the run, keep ordinary account recovery available and reschedule after the fault is understood. |
-| Accidental tracking concern | Confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`, reject v2 consent, inspect new-row counts and pause until the boundary is verified. |
+| Accidental tracking concern | Confirm `KINNSO_JOURNEY_FLOW_ENABLED=false`, check v2 consent and journey-flow rejection, reconcile event counts and pause until the boundary is verified. |
 | Production shutdown or configuration removal | Immediate Operations pause for containment requires no new approval. Record the containment time, then obtain explicit owner approval for the longer shutdown or configuration removal and follow the steps above. |
 | Application rollback or post-activation deployment change | **STOP: Obtain explicit owner approval for any application rollback or post-activation deployment change after containment.** Pause the pilot immediately through Operations, record the containment time, then with approval restore the recorded last-good application deployment or approved revision and recheck ordinary Journeys recovery. Preserve database data and additive migrations. Never reset, reseed or clear shared data. |
 
