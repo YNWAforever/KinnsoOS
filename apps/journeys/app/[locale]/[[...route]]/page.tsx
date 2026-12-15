@@ -50,6 +50,7 @@ import{readPrivateMerchantEntry}from '../../../lib/merchants/private-entry';
 import{readPrivateCreatorMissionEntry}from '../../../lib/creators/private-mission-entry';
 import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
 import {demoModeEnabled} from '../../../lib/demo-mode';
+import {travellerPilotConfigured} from '../../../lib/pilot/traveller-config';
 type Props = { params: Promise<{ locale: string; route?: string[] }>;searchParams?:Promise<Record<string,string|string[]|undefined>> };
 const publishedGuide=cache(async(reference:string)=>{
  const id=isGuideSlug(reference)?await resolvePublishedGuideId(reference,process.env):reference;
@@ -268,6 +269,8 @@ export default async function Page({ params,searchParams }: Props) {
         readTravellerPilotStudioIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
       : null,
   ]);
+  const pilotStudioIntent = studioTripIntent !== null && travellerPilotConfigured(process.env);
+  const visibleStudioTripIntent = pilotStudioIntent && !actor ? null : studioTripIntent;
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
   if (!demo && !actor && !['merchant/invitation','ops/accept-invite'].includes(path) && /^(?:(?:studio|merchant|ops)(?:\/|$)|merchants\/dashboard(?:\/|$)|admin$)/.test(path)) {
@@ -302,7 +305,8 @@ export default async function Page({ params,searchParams }: Props) {
         publicEntryContent={entry !== null && entry !== '' && entry !== 'explore' &&
           (!['creators','merchants'].includes(entry) || capabilities(process.env).catalog.mode === 'connected')
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
-        studioTripIntent={studioTripIntent}
+        studioTripIntent={visibleStudioTripIntent}
+        studioTripIntentActorId={pilotStudioIntent ? actor?.id ?? null : null}
         journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
         tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
         tripHeading={tripHeading}

@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import ts from 'typescript';
 import {capabilities} from '../lib/contracts/capabilities.ts';
 import * as localizedEntries from '../lib/routing/localized-entries.ts';
+import {travellerPilotConfigured} from '../lib/pilot/traveller-config.ts';
 
 // Exercise the actual server route and route validator without starting Next or contacting Auth.
 function load(file, dependencies, env={}, window) {
@@ -36,6 +37,7 @@ const pageDependencies = {
   '../../../lib/routing/localized-entries':localizedEntries,
   '../../../lib/catalog-results': {connectedCatalogRedirect:()=>null},
   '../../../lib/auth/actor': {currentActor: async () => null},
+  '../../../lib/pilot/traveller-config': {travellerPilotConfigured},
   '../../../lib/contracts/capabilities': {capabilities},
   '../../../lib/journey-flow/consent': {journeyMeasurementEnabled: () => false},
   '../../../lib/walks/shop-notes': {shopNotesEnabled: () => false},
@@ -92,7 +94,7 @@ function elements(node) {
 // Drive effects and state at the actual component boundaries. Only Next's
 // router/dynamic loading, unrelated UI, and external repositories are stubbed.
 async function integration({locale='en', route, query='', flags='trips,ops,pilot', actor=operator,
-  participantRead=unavailable, controlRead=unavailable} = {}) {
+  participantRead=unavailable, controlRead=unavailable, studioIntent=null, pilotStudio=false} = {}) {
   const reads = [], listeners = new Set();
   const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
   const search = new URLSearchParams(query);
@@ -168,13 +170,32 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
   const participant = load('../app/travel/pilot/PilotWorkspace.tsx',common);
   const control = load('../app/travel/pilot/PilotControlRoom.tsx',common);
   const coordinator = load('../app/travel/OpsWorkspace.tsx',{...common,'./pilot/PilotControlRoom':control,'./OpsEmailWorkspace':{OpsEmailWorkspace:'booking-email'}}, {}, {location:{search:query}});
+  const plannerCalls=[];
+  const conversation = load('../app/workroom/ConversationHome.tsx', {
+    react, 'react/jsx-runtime': common['react/jsx-runtime'], 'next/link': common['next/link'],
+    'next/navigation': common['next/navigation'], '../travel/ui': common['../ui'],
+    '../../lib/studio/templates': {suggestTemplates:()=>({ids:['T1'],needsClarification:false}),templateById:id=>({en:id,title:id})},
+    '../../lib/studio/guest-draft': {stageGuestQuestion(){},clearGuestQuestion(){}},
+    '../../lib/trips/local-drafts': common['../../lib/trips/local-drafts'],
+    '../../lib/journey-flow/contracts': {sameTripIntentSelection:()=>true},
+    '../../lib/journey-flow/client': {
+      hasJourneyConsent:()=>plannerCalls.push('consent'),
+      recordPlannerOpened:context=>plannerCalls.push(context),
+      discardJourneySelection:()=>{},
+    },
+    './TripIntentContextCard': {TripIntentContextCard:'TripIntentContextCard'},
+    './useTripIntentContext': {useTripIntentContext:()=>studioIntent?.context??null},
+  }, {}, new EventTarget());
   const workbench = load('../app/travel/Workbench.tsx',{
     ...common,'./pilot/PilotWorkspace':participant,'./OpsWorkspace':coordinator,
+    '../workroom/ConversationHome':{__esModule:true,ConversationHome:conversation.ConversationHome},
   });
   const {default: page} = load('../app/[locale]/[[...route]]/page.tsx',{
     ...pageDependencies,...common,'../../travel/Workbench':workbench,
     '../../../lib/auth/actor':{currentActor:async()=>actor},
-  }, {...connected,KINNSO_ENABLED_CAPABILITIES:flags});
+    '../../../lib/pilot/traveller-request':{readTravellerPilotStudioIntent:async()=>studioIntent},
+  }, {...connected,KINNSO_ENABLED_CAPABILITIES:flags,KINNSO_TRIP_INTENT_LOOP_ENABLED:'true',
+    ...(studioIntent?(pilotStudio?{KINNSO_TRAVELLER_PILOT_RUN_ID:'11111111-1111-4111-8111-111111111111'}:{KINNSO_TRIP_INTENT_PUBLIC_ENABLED:'true'}):{})});
   const {props:{children}} = await page({
     params:Promise.resolve({locale,route}), searchParams:Promise.resolve(Object.fromEntries(search)),
   });
@@ -188,9 +209,58 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
   }
   return {
     root, reads, mount, branch, ...participant, ...control, ...coordinator,
+    conversation, plannerCalls,
     invalidate(next) { for (const fn of [...listeners]) fn(next); },
   };
 }
+
+const studioIntent={context:{planSource:'place',cityId:'Q1490',placeId:'Q615183',destinationId:null,locale:'en'},label:'Sensō-ji'};
+const studioQuery='planSource=place&cityId=Q1490&placeId=Q615183';
+
+test('ConversationHome drops actor-bound pilot context on invalidation and preserves explicit public fixtures', async () => {
+  const pilot=await integration({route:['workroom','plan'],query:studioQuery,flags:'trips',actor:ordinary,studioIntent,pilotStudio:true});
+  const boundOuter=pilot.mount({type:pilot.conversation.ConversationHome,props:{
+    actorId:ordinary.id,tripIntent:studioIntent,tripIntentActorId:ordinary.id,journeyFlowEnabled:true,
+  }});
+  const bound=pilot.mount(boundOuter.render());
+  assert.ok(elements(bound.render()).some(node=>node.type==='TripIntentContextCard'));
+  pilot.invalidate('replacement');
+  assert.ok(!elements(bound.render(boundOuter.render().props)).some(node=>node.type==='TripIntentContextCard'));
+  boundOuter.unmount();
+  bound.unmount();
+
+  const pub=await integration({route:['workroom','plan'],query:studioQuery,flags:'trips',actor:ordinary,studioIntent});
+  const publicOuter=pub.mount({type:pub.conversation.ConversationHome,props:{
+    actorId:ordinary.id,tripIntent:studioIntent,tripIntentActorId:null,journeyFlowEnabled:true,
+  }});
+  const publicFixture=pub.mount(publicOuter.render());
+  assert.ok(elements(publicFixture.render()).some(node=>node.type==='TripIntentContextCard'));
+  pub.invalidate('replacement');
+  assert.ok(elements(publicFixture.render(publicOuter.render().props)).some(node=>node.type==='TripIntentContextCard'));
+  publicOuter.unmount();
+  publicFixture.unmount();
+});
+
+test('Workbench clears pilot context for an invalidated actor and keeps explicit public fixture context', async () => {
+  const pilot=await integration({route:['workroom','plan'],query:studioQuery,flags:'trips',actor:ordinary,studioIntent,pilotStudio:true});
+  const bound=await pilot.branch(pilot.root.render(),pilot.conversation.ConversationHome);
+  assert.equal(bound.props.tripIntent,studioIntent);
+  assert.equal(bound.props.tripIntentActorId,ordinary.id);
+  pilot.invalidate('replacement');
+  const cleared=await pilot.branch(pilot.root.render(),pilot.conversation.ConversationHome);
+  assert.equal(cleared.props.actorId,null);
+  assert.equal(cleared.props.tripIntent,null);
+  assert.equal(cleared.props.tripIntentActorId,ordinary.id);
+
+  const pub=await integration({route:['workroom','plan'],query:studioQuery,flags:'trips',actor:ordinary,studioIntent});
+  const publicBound=await pub.branch(pub.root.render(),pub.conversation.ConversationHome);
+  assert.equal(publicBound.props.tripIntent,studioIntent);
+  assert.equal(publicBound.props.tripIntentActorId,null);
+  pub.invalidate('replacement');
+  const publicCleared=await pub.branch(pub.root.render(),pub.conversation.ConversationHome);
+  assert.equal(publicCleared.props.tripIntent,studioIntent);
+  assert.equal(publicCleared.props.tripIntentActorId,null);
+});
 
 test('connected canonical entry mounts the real participant workspace in both locales', async () => {
   for (const [locale,heading] of [['en','Pilot participation'],['zh-HK','試行計劃參與']]) {
