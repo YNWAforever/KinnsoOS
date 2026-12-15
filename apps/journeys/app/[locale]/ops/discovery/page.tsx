@@ -2,6 +2,7 @@ import {notFound} from 'next/navigation';
 import {PicksWordmark} from '../../../travel/PicksHero';
 import {currentActor} from '../../../../lib/auth/actor';
 import {capabilities} from '../../../../lib/contracts/capabilities';
+import {journeyMeasurementEnabled} from '../../../../lib/journey-flow/consent';
 import {DiscoveryDashboard} from './DiscoveryDashboard';
 import styles from './discovery.module.css';
 
@@ -34,7 +35,7 @@ export default async function Page({params}: Props) {
   } else {
     content = <DiscoveryDashboard key={actor.id} actorId={actor.id} locale={locale}
       discoveryEnabled={process.env.KINNSO_DISCOVERY_METRICS_ENABLED === 'true'}
-      journeyEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}/>;
+      journeyEnabled={journeyMeasurementEnabled(process.env)}/>;
   }
 
   return <div lang={locale} className={styles.page}>

@@ -5,7 +5,7 @@ import {delJourneyFlow} from '../../../../lib/journey-flow/write';
 import {uuid} from '../../../../lib/telemetry/events';
 import {capabilities} from '../../../../lib/contracts/capabilities';
 import {
-  analyticsConsentCookie, analyticsConsentMaxAge, journeyConsentVersion, journeyTrackingKeys,
+  analyticsConsentCookie, analyticsConsentMaxAge, journeyConsentVersion, journeyMeasurementEnabled, journeyTrackingKeys,
 } from '../../../../lib/journey-flow/consent';
 
 export async function POST(request: Request) {
@@ -22,11 +22,20 @@ export async function POST(request: Request) {
     const response = NextResponse.json({ok:true}, {headers:{'Cache-Control':'private, no-store'}});
     const cookieOptions = {httpOnly:true, secure:new URL(request.url).protocol === 'https:', sameSite:'strict', path:'/'} as const;
     // Cached clients without the new notice can still grant aggregate consent.
-    const decision = accepted ? (version ?? 'v1') + ':accepted' : journeyConsentVersion + ':denied';
-    response.cookies.set(analyticsConsentCookie, decision, {
-      ...cookieOptions, maxAge:analyticsConsentMaxAge,
-    });
-    if (!accepted) {
+    if (accepted && version === undefined) {
+      response.cookies.set(analyticsConsentCookie, 'v1:accepted', {
+        ...cookieOptions, maxAge:analyticsConsentMaxAge,
+      });
+    } else if (accepted) {
+      if (journeyMeasurementEnabled(process.env)) {
+        response.cookies.set(analyticsConsentCookie, journeyConsentVersion + ':accepted', {
+          ...cookieOptions, maxAge:analyticsConsentMaxAge,
+        });
+      }
+    } else {
+      response.cookies.set(analyticsConsentCookie, journeyConsentVersion + ':denied', {
+        ...cookieOptions, maxAge:analyticsConsentMaxAge,
+      });
       if (typeof flowId === 'string') await delJourneyFlow(flowId);
       for (const key of journeyTrackingKeys) response.cookies.set(key, '', {...cookieOptions, maxAge:0});
     }

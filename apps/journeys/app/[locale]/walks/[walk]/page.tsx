@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { capabilities } from '../../../../lib/contracts/capabilities';
+import { journeyMeasurementEnabled } from '../../../../lib/journey-flow/consent';
 import { DestinationWalk, previewWalk, resolvedWalk } from '../../../../lib/walks/DestinationWalk';
 import { authoredLanguage } from '../../../../lib/seo/public-language';
 import { readPublicDestination, type PublicDestination } from '../../../../lib/seo/public-destinations';
@@ -55,10 +56,11 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 export default async function WalkPage(props: Props) {
   const { locale, walkId, destinationName, reviewed, result } = await routePlan(props);
   const measuring = capabilities(process.env).telemetry.mode === 'connected' && process.env.KINNSO_SYNTHETIC_RUN !== 'true';
+  const journeyEnabled = journeyMeasurementEnabled(process.env);
   return <main className="k-page" data-offline-walk={result.state === 'ready' ? walkId : undefined}>
     <nav aria-label="目的地"><Link className="k-text-btn" href={`/${locale}/destinations`}>← 目的地</Link> <Link className="k-text-btn" href={`/${locale}/walks`}>我的路線</Link></nav>
     <h1>{destinationName}</h1>
-    <WalkMeasurementConsent enabled={measuring} />
+    <WalkMeasurementConsent enabled={measuring} journeyMeasurementEnabled={journeyEnabled} />
     {result.state === 'ready' && result.source === 'reviewed' && <p>已審核示範路線 · 未連結營運核對的創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && <p>營運已核對創作者版本</p>}
     {result.state === 'ready' && result.source === 'approved' && result.walk.credit && <WalkUpdateNotice walkId={result.walk.id} version={result.walk.credit.version} />}

@@ -15,6 +15,7 @@ type Props = {
   cityId?: string;
   destinationId?: string | null;
   actorId?: string;
+  measurementEnabled?: boolean;
 };
 
 const copy = {
@@ -55,7 +56,7 @@ export function TripIntentGuides(props: Props) {
   return <GuideShelf key={endpoint + ':' + (actorId ?? '') + ':' + (destinationId ?? '')} {...props} endpoint={endpoint}/>;
 }
 
-function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {endpoint: string}) {
+function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = true, endpoint}: Props & {endpoint: string}) {
   const labels = locale === 'zh-HK' ? copy['zh-HK'] : copy.en;
   const heading = useId();
   const requestNavigation = useDraftNavigation();
@@ -81,8 +82,8 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {en
   const status = shelf?.status ?? 'loading';
   const loading = result?.attempt !== attempt;
   useEffect(() => {
-    if (!loading) recordShelf(tripId,status);
-  }, [loading,tripId,status]);
+    if (!loading) recordShelf(tripId,status,measurementEnabled);
+  }, [loading,tripId,status,measurementEnabled]);
 
   return <section className={styles.shelf} aria-labelledby={heading}>
     <h2 id={heading}>{deviceOnly ? labels.device : labels.account}</h2>
@@ -107,7 +108,7 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, endpoint}: Props & {en
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               if (locale !== 'en' && locale !== 'zh-HK') return;
               event.preventDefault();
-              requestNavigation(href, destination => destination + recordMatchedGuideOpened(tripId, guide.id));
+              requestNavigation(href, destination => destination + recordMatchedGuideOpened(tripId, guide.id, measurementEnabled));
             }}>{labels.open}</a>
         </li>;
       })}

@@ -14,7 +14,7 @@ const response = {
   topGuides: [{guideId: 'a1111111-1111-4111-8111-111111111111', opens: 1, bookmarks: 1, bookingRequests: 1}],
 };
 
-async function harness({roles = ['ops'], data = response, enabled = 'true', contextResponse, error = null} = {}) {
+async function harness({roles = ['ops'], data = response, enabled = 'true', contextResponse, error = null, pilotRunId} = {}) {
   const source = await readFile(new URL('../app/api/ops/discovery/trip-intent/route.ts', import.meta.url), 'utf8');
   const compiled = await transform(source, {loader:'ts', format:'cjs', target:'es2022'});
   const calls = [];
@@ -34,10 +34,13 @@ async function harness({roles = ['ops'], data = response, enabled = 'true', cont
     backendFailure: err => err.code === '42501' ? failure('FORBIDDEN',403) : failure('UNAVAILABLE',503),
   };
   const report = await import('../lib/journey-flow/report.ts');
+  const consent = await import('../lib/journey-flow/consent.ts');
   runInContext(compiled.code, createContext({module, exports: module.exports, URL,
-    process:{env:{KINNSO_JOURNEY_FLOW_ENABLED:enabled}}, require: name => {
+    process:{env:{KINNSO_JOURNEY_FLOW_ENABLED:enabled, ...(pilotRunId ? {KINNSO_TRAVELLER_PILOT_RUN_ID:pilotRunId} : {})}},
+    require: name => {
       if (name.endsWith('/lib/api/server')) return server;
       if (name.endsWith('/lib/journey-flow/report')) return report;
+      if (name.endsWith('/lib/journey-flow/consent')) return consent;
       throw new Error('Unexpected dependency ' + name);
     }}));
   return {calls, get: query => module.exports.GET(new Request('https://local.test/api/ops/discovery/trip-intent' + query))};
@@ -50,6 +53,47 @@ test('only Operations can read, even while measurement is disabled', async () =>
   const anonymous = await harness({contextResponse:Response.json({ok:false},{status:401})});
   assert.equal((await anonymous.get('')).status, 401);
   assert.equal(anonymous.calls.length, 0);
+});
+
+test('pilot configuration keeps the private funnel endpoint unavailable even when enabled', async () => {
+  const {get,calls} = await harness({enabled:'true', pilotRunId:'99999999-9999-4999-8999-999999999999'});
+  assert.equal((await get('?days=7')).status, 503);
+  assert.equal(calls.length, 0);
+});
+
+test('the Operations funnel view receives the pilot-off server decision', async () => {
+  const source = await readFile(new URL('../app/[locale]/ops/discovery/page.tsx', import.meta.url), 'utf8');
+  const compiled = await transform(source, {loader:'tsx', format:'cjs', jsx:'automatic', target:'es2022'});
+  const module = {exports: {}};
+  const env = {
+    KINNSO_JOURNEY_FLOW_ENABLED:'true',
+    KINNSO_TRAVELLER_PILOT_RUN_ID:'99999999-9999-4999-8999-999999999999',
+    KINNSO_DISCOVERY_METRICS_ENABLED:'true',
+  };
+  const consent = await import('../lib/journey-flow/consent.ts');
+  const runtime = {jsx:(type,props)=>({type,props}), jsxs:(type,props)=>({type,props}), Fragment:'fragment'};
+  new Function('module', 'exports', 'process', 'require', compiled.code)(module, module.exports, {env}, name => {
+    if (name === 'next/navigation') return {notFound(){throw Error('NOT_FOUND')}};
+    if (name === 'react/jsx-runtime') return runtime;
+    if (name.endsWith('/lib/journey-flow/consent')) return consent;
+    if (name.endsWith('/travel/PicksHero')) return {PicksWordmark:()=>null};
+    if (name.endsWith('/lib/auth/actor')) return {currentActor:async()=>({id:'ops-actor', roles:['ops']})};
+    if (name.endsWith('/lib/contracts/capabilities')) return {capabilities:()=>({ops:{mode:'connected'}})};
+    if (name === './DiscoveryDashboard') return {DiscoveryDashboard:'dashboard'};
+    if (name.endsWith('.module.css')) return {};
+    throw new Error('Unexpected dependency ' + name);
+  });
+  const tree = await module.exports.default({params:Promise.resolve({locale:'en'})});
+  const find = node => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props && 'journeyEnabled' in node.props) return node.props;
+    for (const child of [node.props?.children].flat(Infinity)) {
+      const match = find(child);
+      if (match) return match;
+    }
+    return null;
+  };
+  assert.equal(find(tree)?.journeyEnabled, false);
 });
 
 test('the route validates report query parameters before the RPC', async () => {

@@ -4,6 +4,7 @@ import {cache} from 'react';
 import {readWorldPlace} from '../../../../lib/places/world';
 import type {WorldPlace} from '../../../../lib/places/world-types';
 import type {TripIntentContext} from '../../../../lib/journey-flow/contracts';
+import {journeyMeasurementEnabled} from '../../../../lib/journey-flow/consent';
 import {resolveDestinationIdForCity} from '../../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../../travel/TripIntentAction';
 import {migrationRobots} from '../../../../lib/seo/migration-policy';
@@ -42,7 +43,9 @@ const visitNote: Record<PublicLanguage, string> = {
   th: 'ก่อนเดินทาง โปรดตรวจสอบเวลาเปิดและเงื่อนไขการเข้าชมกับสถานที่โดยตรง',
 };
 
-function Place({place, locale, plan}: {place: WorldPlace; locale: PublicLanguage; plan: TripIntentContext | null}) {
+function Place({place, locale, plan, measurementEnabled}: {
+  place: WorldPlace; locale: PublicLanguage; plan: TripIntentContext | null; measurementEnabled: boolean;
+}) {
   const text = labels[locale];
   const coordinates = place.lat + ',' + place.lng;
   const map = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(coordinates);
@@ -59,7 +62,7 @@ function Place({place, locale, plan}: {place: WorldPlace; locale: PublicLanguage
       </a>}
       <div className={styles.action}>
         {plan && <TripIntentAction context={plan} label={discoveryCopy[locale].planPlace} className={styles.primary}
-          measurementEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}/>}
+          measurementEnabled={measurementEnabled}/>}
         <a className={plan ? styles.link : styles.primary} data-testid="place-guide" aria-describedby="guide-account"
           href={`/${account}/studio/guides/new?place=${encodeURIComponent(place.id)}`}>
           <Icon name="book"/>{text.guide}
@@ -92,15 +95,16 @@ export default async function PlacePage({params, searchParams}: Props) {
   const query = browseQuery(locale, fields) ?? {locale};
   const path = placesPath(query, slug);
   const place = await lookup(slug, locale);
+  const measurementEnabled = journeyMeasurementEnabled(process.env);
   const plan: TripIntentContext | null = place?.cityId && Object.keys(fields).length === 0 &&
     process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true' ? {
       planSource: 'place', cityId: place.cityId, placeId: place.slug.toUpperCase(), locale,
       destinationId: await resolveDestinationIdForCity(place.cityId, process.env),
     } : null;
-  return <PlacesFrame locale={locale} path={path}>
+  return <PlacesFrame locale={locale} path={path} journeyMeasurementEnabled={measurementEnabled}>
     <main data-testid="place-detail">
       <a className={styles.link} href={'/' + locale + placesPath(query)}><Icon name="back"/>{labels[locale].back}</a>
-      {place ? <Place place={place} locale={locale} plan={plan}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
+      {place ? <Place place={place} locale={locale} plan={plan} measurementEnabled={measurementEnabled}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
       {place && await renderArticleRoutes({locale, articles: await archiveRows(locale), placeId: place.id})}
       {place?.cityId && <Related articles={await relatedReadings(locale, place.cityId)} locale={locale} cityId={place.cityId} city={place.city}/>}
     </main>

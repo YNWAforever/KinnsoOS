@@ -1,11 +1,12 @@
 import {apiContext, backendFailure, failure, reply} from '../../../../../lib/api/server';
+import {journeyMeasurementEnabled} from '../../../../../lib/journey-flow/consent';
 import {isJourneyReportDay, journeyFlowWindowMatches, parseJourneyFlowReport} from '../../../../../lib/journey-flow/report';
 
 async function read(request: Request) {
   const ctx = await apiContext(request, 'ops');
   if (ctx.response) return ctx.response;
   if (!Array.isArray(ctx.actor.roles) || !ctx.actor.roles.includes('ops')) return failure('FORBIDDEN',403);
-  if (process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'true') return failure('UNAVAILABLE',503);
+  if (!journeyMeasurementEnabled(process.env)) return failure('UNAVAILABLE',503);
 
   const query = new URL(request.url).searchParams;
   const days = query.get('days') ?? '7';

@@ -9,7 +9,7 @@ import {GuestPlanner} from './GuestPlanner';
 import {uuid} from '../../lib/api/validation';
 import {tripScheduleErrors} from '../../lib/trips/input-validation';
 export function ImportPreview({actorId}:{actorId:string|null}) {
- const {t,href}=useApp(),[guests,setGuests]=useState<GuestTrip[]>([]),[candidates,setCandidates]=useState<demo.Trip[]>([]),[owner,setOwner]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const {t,href,journeyFlowEnabled=true}=useApp(),[guests,setGuests]=useState<GuestTrip[]>([]),[candidates,setCandidates]=useState<demo.Trip[]>([]),[owner,setOwner]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const intent=useRef<{key:string;requestId:string;sourceId:string;payload:Extract<Preview,{ok:true}>['payload']}|null>(null),writeLock=useRef(false);
  const [confirmed,setConfirmed]=useState<string|null>(null);
  const [readFailed,setReadFailed]=useState(false);
@@ -50,11 +50,11 @@ export function ImportPreview({actorId}:{actorId:string|null}) {
   const generation=epoch.current;writeLock.current=true;setBusy(true);setConfirmed(null);
   if(!intent.current)intent.current={key:JSON.stringify(preview.payload),requestId:crypto.randomUUID(),sourceId:preview.sourceId,payload:preview.payload};
   const command=intent.current;
-  const journey=selectedDevice && command.payload.tripIntent ? readTripFlow(selectedDevice.id) : null;
-  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId,journey ? journeyFlowHeaders(journey) : undefined);
+  const journey=selectedDevice && command.payload.tripIntent && journeyFlowEnabled ? readTripFlow(selectedDevice.id,journeyFlowEnabled) : null;
+  const result=await request<TripSnapshot&{pendingPhotos:unknown[]}>('/api/trips/import','POST',{requestId:command.requestId,sourceId:command.sourceId,payload:command.payload},undefined,actorId,journey ? journeyFlowHeaders(journey,journeyFlowEnabled) : undefined);
   if(generation!==epoch.current)return;
   if(result.ok && uuid(result.data.id) && Number.isSafeInteger(result.data.revision) && result.data.revision>0){
-   if(journey)bindTripFlow(result.data.id,journey);
+   if(journey)bindTripFlow(result.data.id,journey,journeyFlowEnabled);
    setConfirmed(result.data.id);
   }
   if(result.ok){setMessage(result.data.pendingPhotos.length?t('Trip imported; photos are still pending. Original files are kept.','行程已匯入；照片仍待處理，原檔保留。'):t('Trip imported to your account.','行程已匯入你的帳戶。'));intent.current=null;}

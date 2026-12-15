@@ -4,6 +4,7 @@ import {cache} from 'react';
 import {categories, type WorldPlace} from '../../../../../lib/places/world-types';
 import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib/seo/discovery-index';
 import type {TripIntentContext} from '../../../../../lib/journey-flow/contracts';
+import {journeyMeasurementEnabled} from '../../../../../lib/journey-flow/consent';
 import {resolveDestinationIdForCity} from '../../../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../../../travel/TripIntentAction';
 import type {PublicLanguage} from '../../../../../lib/seo/public-language';
@@ -98,6 +99,7 @@ export default async function CityPage({params, searchParams}: Props) {
   const locale = languageOf(value);
   const data = await collection(locale, city);
   const clean = Object.keys(await searchParams).length === 0;
+  const journeyEnabled = journeyMeasurementEnabled(process.env);
   const plan: TripIntentContext | null = clean && data?.eligible &&
     process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true' ? {
       planSource: 'city', cityId: data.id, locale,
@@ -111,7 +113,7 @@ export default async function CityPage({params, searchParams}: Props) {
   const groups = categories.map(category => ({
     category, members: data?.places.filter(place => place.category === category) ?? [],
   })).filter(group => group.members.length);
-  return <PlacesFrame locale={locale} path={path}>
+  return <PlacesFrame locale={locale} path={path} journeyMeasurementEnabled={journeyEnabled}>
     <main data-testid="city-collection">
       <div className={styles.row}>
         <a className={styles.link} href={'/' + locale + '/places'}><Icon name="back"/>{text.title}</a>
@@ -130,7 +132,7 @@ export default async function CityPage({params, searchParams}: Props) {
               </a>
             </p>
             {plan && <TripIntentAction context={plan} label={discoveryCopy[locale].planCity(data.places[0].city)}
-              className={styles.primary} measurementEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}/>}
+              className={styles.primary} measurementEnabled={journeyEnabled}/>}
           </div>
           <nav className={styles.links} aria-label={text.category}>
             {groups.map(({category, members}) => <a key={category} className={styles.link} href={'#' + category}>

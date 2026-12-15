@@ -741,6 +741,7 @@ export function Workbench({
         store,
         ready,
         tripGuideMatchingEnabled,
+        journeyFlowEnabled,
         open,
         close,
         notify,
@@ -885,7 +886,7 @@ export function Workbench({
           </div>
           {publicEntryLanguages}
         </footer>
-        {mode==='connected'&&!path.startsWith('ops')&&<TelemetryConsent enabled={features.telemetry===true} fieldEnabled={features.fieldMetrics===true}/>}
+        {mode==='connected'&&!path.startsWith('ops')&&<TelemetryConsent enabled={features.telemetry===true} fieldEnabled={features.fieldMetrics===true} journeyMeasurementEnabled={journeyFlowEnabled}/>}
         <nav
           className="k-bottom-nav"
           aria-label={t("Mobile navigation", "手機導航")}

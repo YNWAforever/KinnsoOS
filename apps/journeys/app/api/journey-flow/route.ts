@@ -1,10 +1,11 @@
 import {boundedBody, failure} from '../../../lib/api/server';
 import {sameOrigin} from '../../../lib/api/validation';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {hasJourneyGrant, parseJourneyStage} from '../../../lib/journey-flow/server';
 import {writeJourneyStage} from '../../../lib/journey-flow/write';
 
 export async function POST(request: Request) {
-  if (process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'true') return failure('NOT_FOUND', 404);
+  if (!journeyMeasurementEnabled(process.env)) return failure('NOT_FOUND', 404);
   if (!sameOrigin(request, process.env.KINNSO_SITE_URL) || !hasJourneyGrant(request.headers)) {
     return failure('FORBIDDEN', 403);
   }

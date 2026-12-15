@@ -46,7 +46,7 @@ function clearLocalConsent() {
   } catch { /* Keep withdrawal pending in this document. */ }
 }
 
-async function choose(accepted: boolean) {
+async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
   if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal() !== false))) return;
 
   let existingGrant = false;
@@ -76,7 +76,10 @@ async function choose(accepted: boolean) {
       }
 
       const response = await fetch('/api/telemetry/consent', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({accepted, version:journeyConsentVersion, flowId}),
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(accepted && !journeyMeasurementEnabled
+          ? {accepted:true}
+          : {accepted, version:journeyConsentVersion, ...(flowId ? {flowId} : {})}),
         keepalive:true, signal:AbortSignal.timeout(requestTimeout),
       });
       if (!response.ok) return;
@@ -86,7 +89,8 @@ async function choose(accepted: boolean) {
         clearPendingWithdrawal();
       } else if (!withdrawal && readPendingWithdrawal() === false) {
         localStorage.setItem(analyticsConsentSessionKey, crypto.randomUUID());
-        localStorage.setItem(analyticsConsentVersionKey, journeyConsentVersion + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
+        localStorage.setItem(analyticsConsentVersionKey,
+          (journeyMeasurementEnabled ? journeyConsentVersion : 'v1') + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
         localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
       }
     };
@@ -98,15 +102,17 @@ async function choose(accepted: boolean) {
           return applyChoice();
         });
       } catch {
-        if (!entered && existingGrant) await applyChoice();
+        if (!entered && (existingGrant || !journeyMeasurementEnabled)) await applyChoice();
       }
-    } else if (existingGrant) await applyChoice();
+    } else if (existingGrant || !journeyMeasurementEnabled) await applyChoice();
   } catch { /* An unavailable lock, storage or network leaves consent unconfirmed. */ }
   if (!accepted && withdrawal) withdrawal.status = 'withdrawal-failed';
   notify();
 }
 
-export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fieldEnabled: boolean}) {
+export function TelemetryConsent({enabled, fieldEnabled, journeyMeasurementEnabled = true}: {
+  enabled: boolean; fieldEnabled: boolean; journeyMeasurementEnabled?: boolean;
+}) {
   const t = useApp()?.t ?? ((_en: string, zh: string) => zh);
   const [decision, setDecision] = useState<Decision>('unknown');
   const seen = useRef(new Set<string>());
@@ -140,9 +146,9 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
       try {
         const stored = localStorage.getItem(analyticsConsentDecisionKey);
         const now = Date.now();
-        const accepted = readJourneyConsent(localStorage, now);
+        const journeyAccepted = readJourneyConsent(localStorage, now);
         const [version, expiry] = localStorage.getItem(analyticsConsentVersionKey)?.split(':') ?? [];
-        if (accepted) {
+        if (journeyAccepted) {
           expiryTimer = setTimeout(sync, Number(expiry) - now);
         } else {
           clearJourneyTracking(localStorage);
@@ -152,8 +158,10 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
           }
         }
         const legacy = version === 'v1' && readConsent(localStorage,now).consent === 'accepted';
-        const current = accepted ? 'accepted' : legacy ? (navigator.locks ? 'legacy' : 'accepted') :
-          !navigator.locks ? 'unavailable' : stored === 'denied' ? 'denied' : 'unknown';
+        const current = journeyAccepted ? 'accepted' :
+          legacy ? (journeyMeasurementEnabled && navigator.locks ? 'legacy' : 'accepted') :
+          journeyMeasurementEnabled ? (navigator.locks ? stored === 'denied' ? 'denied' : 'unknown' : 'unavailable') :
+          stored === 'denied' ? 'denied' : 'unknown';
         setDecision(pending ?? current);
       } catch { setDecision(pending ?? 'unknown'); }
     }
@@ -168,23 +176,31 @@ export function TelemetryConsent({enabled, fieldEnabled}: {enabled: boolean; fie
       window.removeEventListener('storage', sync);
       window.removeEventListener('pageshow', restore);
     };
-  }, [enabled]);
+  }, [enabled, journeyMeasurementEnabled]);
 
   if (!enabled || decision === 'unavailable') return null;
   const pending = decision === 'withdrawing' || decision === 'withdrawal-failed';
-  return <aside className="k-card" aria-label={t('Measurement preference', '量測選擇')}>
-    <p>{t(
+  const copy = journeyMeasurementEnabled
+    ? t(
       'With your permission, we collect anonymous activity counts and performance measurements. We also use a pseudonymous identifier to count planning steps across public pages and your signed-in session for up to seven days. If you also allow referral counts, we include the search engine or AI service that referred you. Private trip text and messages are excluded. You can withdraw permission at any time.',
       '經你同意後，我們會匿名統計活動次數及量測效能，並使用假名識別碼統計你在公開頁面及登入後的行程規劃步驟，最長七天。如你亦允許統計流量來源，我們會記錄引薦你的搜尋引擎或 AI 服務。不包括私人行程文字及訊息。你可隨時撤回同意。',
-    )}</p>
-    {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose(true)}>{t('Allow measurement', '允許量測')}</button>}
-    {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose(false)}>
+    )
+    : decision === 'unknown'
+      ? t(
+        'Allow anonymous activity counts and performance measurements? Private trip text and messages are excluded.',
+        '允許匿名活動次數與效能量測？不包括私人行程文字及訊息。',
+      )
+      : t('You can change your measurement preference.', '你可以更改量測選擇。');
+  return <aside className="k-card" aria-label={t('Measurement preference', '量測選擇')}>
+    <p>{copy}</p>
+    {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose(true, journeyMeasurementEnabled)}>{t('Allow measurement', '允許量測')}</button>}
+    {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose(false, journeyMeasurementEnabled)}>
       {decision === 'accepted' || decision === 'legacy' ? t('Withdraw permission', '撤回同意') : t('Decline measurement', '拒絕量測')}
     </button>}
     {decision === 'withdrawing' && <p role="status">{t('Withdrawing measurement permission…', '正在撤回量測同意…')}</p>}
     {decision === 'withdrawal-failed' && <>
       <p role="alert">{t('The server couldn’t confirm withdrawal. Please try again.', '伺服器未能確認已撤回同意，請重試。')}</p>
-      <button type="button" className="k-btn" onClick={() => void choose(false)}>{t('Retry withdrawal', '重試撤回')}</button>
+      <button type="button" className="k-btn" onClick={() => void choose(false, journeyMeasurementEnabled)}>{t('Retry withdrawal', '重試撤回')}</button>
     </>}
   </aside>;
 }

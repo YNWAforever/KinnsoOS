@@ -1,3 +1,5 @@
+import type {Environment} from '../contracts/capabilities.ts';
+
 export const journeyConsentVersion = 'v2';
 export const analyticsConsentCookie = 'kinnso-analytics-consent';
 export const journeyConsentWithdrawalKey = 'kinnso.analytics.withdrawal-pending';
@@ -5,6 +7,11 @@ export const analyticsConsentMaxAge = 7 * 86400;
 export const journeyTrackingKeys = [
   'kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1', 'kinnso.trip-intent.returns.v1',
 ] as const;
+
+export function journeyMeasurementEnabled(env: Environment): boolean {
+  const pilotRun = env.KINNSO_TRAVELLER_PILOT_RUN_ID;
+  return env.KINNSO_JOURNEY_FLOW_ENABLED === 'true' && (typeof pilotRun !== 'string' || pilotRun.length === 0);
+}
 
 export function readConsent(value: string | null | undefined): boolean {
   return value === journeyConsentVersion + ':accepted';

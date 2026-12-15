@@ -39,7 +39,7 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent}:Props){
 }
 
 function TripDraftForm({actorId,initialNote,tripIntent,onSaved}:Props&{onSaved:(trip:GuestTrip)=>void}){
- const {t}=useApp();
+ const {t,journeyFlowEnabled=true}=useApp();
  const [identity]=useState(()=>({id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()}));
  const [title,setTitle]=useState(''),[timezone,setTimezone]=useState('UTC'),[date,setDate]=useState(''),[note,setNote]=useState(initialNote);
  const [days,setDays]=useState<FormDay[]>(()=>[{key:crypto.randomUUID(),title:t('Day 1','第 1 天'),stops:''}]);
@@ -90,7 +90,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,onSaved}:Props&{onSaved:(
    const rows=await readGuestTrips();if(!active())return false;
    const copy=rows.find(row=>row.id===preview.id&&row.ownerId===preview.ownerId);
    if(!sameValue(copy,preview))throw Error('READBACK');
-   if(copy?.tripIntent)void recordDeviceTripSaved(copy.tripIntent,copy.id);
+   if(copy?.tripIntent&&journeyFlowEnabled)void recordDeviceTripSaved(copy.tripIntent,copy.id,journeyFlowEnabled);
    onSaved(copy!);return true;
   }catch{
    if(active())setError(t('Could not confirm the device save. Your input is kept; retry saves the same copy.','未能確認裝置保存結果。輸入已保留，重試會沿用同一副本。'));

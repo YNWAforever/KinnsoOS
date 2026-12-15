@@ -4,7 +4,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {createWebLocks} from './helpers/web-locks.mjs';
-import {clearJourneyTracking, journeyConsentVersion, readConsent} from '../lib/journey-flow/consent.ts';
+import {clearJourneyTracking, journeyConsentVersion, journeyMeasurementEnabled, readConsent} from '../lib/journey-flow/consent.ts';
 
 import {expiresAt, preference, preferenceCookie} from '../lib/discovery-metrics/referral.ts';
 import {
@@ -15,6 +15,7 @@ import {
 const origin = 'https://journeys.example';
 const lifetime = 604800;
 const trackingKeys = ['kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1', 'kinnso.trip-intent.returns.v1'];
+const generationKey = 'kinnso.trip-intent.generation';
 const withdrawalPendingKey = 'kinnso.analytics.withdrawal-pending';
 
 test('journey flow requires an explicit v2 acceptance', () => {
@@ -23,6 +24,19 @@ test('journey flow requires an explicit v2 acceptance', () => {
   for (const value of [undefined, 'v2:denied', 'v1:accepted', 'v1:denied', 'v2:accepted:extra']) {
     assert.equal(readConsent(value), false);
   }
+});
+
+test('pilot run configuration suppresses v2 even when its feature flag is enabled', () => {
+  const runId = '11111111-1111-4111-8111-111111111111';
+  assert.equal(journeyMeasurementEnabled({KINNSO_JOURNEY_FLOW_ENABLED: 'true'}), true);
+  assert.equal(journeyMeasurementEnabled({KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: ''}), true);
+  for (const env of [
+    {}, {KINNSO_JOURNEY_FLOW_ENABLED: 'false'},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: runId},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: 'invalid'},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '   '},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'false', KINNSO_TRAVELLER_PILOT_RUN_ID: runId},
+  ]) assert.equal(journeyMeasurementEnabled(env), false);
 });
 
 test('active browser v1 grants stay aggregate-only and v2 expires at seven days', () => {
@@ -84,7 +98,13 @@ function findButton(node, name) {
   }
 }
 
-function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
+function renderText(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (!node || typeof node !== 'object') return '';
+  return [node.props?.children].flat(Infinity).map(renderText).join(' ');
+}
+
+function consentBrowser(entries, post, navigator = {locks: createWebLocks()}, measurementEnabled = true) {
   const require = createRequire(import.meta.url);
   const window = new EventTarget();
   const localStorage = {
@@ -115,8 +135,8 @@ function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
     async (url, options) => {
       assert.equal(url, '/api/telemetry/consent');
       const {accepted, version, flowId} = JSON.parse(options.body);
-      assert.equal(version, 'v2');
-      return post(accepted, flowId);
+      if (measurementEnabled) assert.equal(version, 'v2');
+      return post(accepted, flowId, version);
     },
   );
   return {
@@ -127,7 +147,7 @@ function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
       const mount = {};
       const render = () => {
         activeMount = mount;
-        return module.exports.TelemetryConsent({enabled: true, fieldEnabled: false});
+        return module.exports.TelemetryConsent({enabled: true, fieldEnabled: false, journeyMeasurementEnabled: measurementEnabled});
       };
       render();
       const unmount = mount.effect();
@@ -135,6 +155,7 @@ function consentBrowser(entries, post, navigator = {locks: createWebLocks()}) {
       return {
         unmount,
         button,
+        text: () => renderText(render()),
         click(name) {
           const control = button(name);
           assert.ok(control && !control.props.disabled, 'Expected an enabled ' + name + ' button');
@@ -152,6 +173,115 @@ const browserGrant = expiry => new Map([
   [analyticsConsentVersionKey, 'v2:' + expiry],
   ...trackingKeys.map(key => [key, 'tracking']),
 ]);
+
+test('pilot notice keeps v1 aggregate consent and creates no journey storage', async t => {
+  const entries = new Map();
+  const posts = [];
+  const notice = consentBrowser(entries, (accepted, flowId, version) => {
+    posts.push({accepted, flowId, version});
+    return new Response(null, {status: 200});
+  }, {}, false).mount();
+  t.after(notice.unmount);
+  assert.match(notice.text(), /Allow anonymous activity counts and performance measurements/);
+  assert.doesNotMatch(notice.text(), /pseudonymous identifier/);
+  assert.ok(notice.button('Allow measurement'));
+  notice.click('Allow measurement');
+  await nextTurn();
+  assert.deepEqual(posts, [{accepted: true, flowId: undefined, version: undefined}]);
+  assert.match(entries.get(analyticsConsentVersionKey) ?? '', /^v1:\d+$/);
+  assert.equal(entries.get(analyticsConsentDecisionKey), 'accepted');
+  assert.ok(entries.has(analyticsConsentSessionKey));
+  const storage = {getItem: key => entries.get(key) ?? null};
+  assert.equal(readJourneyConsent(storage), false);
+  assert.equal(readAggregateConsent(storage).consent, 'accepted');
+  for (const key of [...trackingKeys, generationKey]) assert.equal(entries.has(key), false);
+});
+
+test('pilot leaves a warm v2 browser idle until withdrawal clears and deletes its flow', async t => {
+  const expiresAt = Date.now() + 60000;
+  const entries = browserGrant(expiresAt);
+  const flowId = crypto.randomUUID();
+  entries.set(trackingKeys[0], JSON.stringify({
+    id: flowId, createdAt: new Date().toISOString(), expiresAt, source: 'google',
+    context: {planSource: 'city', cityId: 'Q1490', locale: 'en', destinationId: null},
+  }));
+  const before = new Map(entries);
+  const posts = [];
+  const notice = consentBrowser(entries, (accepted, id, version) => {
+    posts.push({accepted, flowId: id, version, cleared: trackingKeys.every(key => !entries.has(key))});
+    return new Response(null, {status: 200});
+  }, {}, false).mount();
+  t.after(notice.unmount);
+  await nextTurn();
+  assert.deepEqual(posts, []);
+  assert.deepEqual([...entries], [...before]);
+  assert.equal(notice.button('Allow measurement'), undefined);
+  assert.ok(notice.button('Withdraw permission'));
+  notice.click('Withdraw permission');
+  await nextTurn();
+  assert.deepEqual(posts, [{accepted: false, flowId, version: 'v2', cleared: true}]);
+  for (const key of [...trackingKeys, analyticsConsentSessionKey, analyticsConsentVersionKey, generationKey]) {
+    assert.equal(entries.has(key), false, 'Expected removal of ' + key);
+  }
+  assert.equal(entries.get(analyticsConsentDecisionKey), 'denied');
+});
+
+test('pilot keeps an existing v1 grant withdrawable without offering a v2 upgrade', async t => {
+  const entries = new Map([
+    [analyticsConsentDecisionKey, 'accepted'],
+    [analyticsConsentSessionKey, '11111111-1111-4111-8111-111111111111'],
+    [analyticsConsentVersionKey, 'v1:' + (Date.now() + 60000)],
+  ]);
+  const notice = consentBrowser(entries, () => new Response(null, {status: 200}), {}, false).mount();
+  t.after(notice.unmount);
+  assert.equal(notice.button('Allow measurement'), undefined);
+  assert.ok(notice.button('Withdraw permission'));
+  assert.match(notice.text(), /You can change your measurement preference/);
+});
+
+test('disabled journey client leaves warm v2 storage and network untouched', async () => {
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('../lib/journey-flow/client.ts', import.meta.url))],
+    bundle: true, write: false, platform: 'browser', format: 'cjs',
+  });
+  const expiresAt = Date.now() + 60000;
+  const storage = browserGrant(expiresAt);
+  const flowId = crypto.randomUUID();
+  const tripId = '22222222-2222-4222-8222-222222222222';
+  const guideId = '33333333-3333-4333-8333-333333333333';
+  const actor = '44444444-4444-4444-8444-444444444444';
+  const context = {planSource: 'city', cityId: 'Q1490', locale: 'en', destinationId: null};
+  storage.set(trackingKeys[0], JSON.stringify({
+    id: flowId, createdAt: new Date().toISOString(), expiresAt, source: 'google', context,
+  }));
+  const before = new Map(storage);
+  const calls = [];
+  const localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+  const window = {localStorage, location: {hash: ''}};
+  const module = {exports: {}};
+  new Function('module', 'exports', 'localStorage', 'navigator', 'fetch', 'window', 'Date', bundle.outputFiles[0].text)(
+    module, module.exports, localStorage, {locks: createWebLocks()},
+    async (...args) => { calls.push(args); throw Error('disabled journey client must not fetch'); }, window, Date,
+  );
+  const api = module.exports;
+  assert.equal(api.hasJourneyConsent(false), false);
+  assert.equal(api.readTripFlow(tripId, false), null);
+  assert.deepEqual(api.journeyFlowHeaders(flowId, false), {});
+  assert.equal(api.bindTripFlow(tripId, flowId, false), undefined);
+  await api.startJourneyFlow(context, 'google', false);
+  await api.recordPlannerOpened(context, false);
+  api.recordShelf(tripId, 'ready', false);
+  api.recordMatchedGuideOpened(tripId, guideId, false);
+  assert.deepEqual(api.guideJourneyHeaders(guideId, undefined, false, undefined, false), {});
+  await api.recordDeviceTripSaved(context, tripId, false);
+  await api.recordTripReturn(tripId, actor, new Date(Date.now() - 86400000).toISOString(), false);
+  assert.deepEqual([...storage], [...before]);
+  assert.deepEqual(calls, []);
+});
 
 test('withdrawal sends just the current active flow ID after clearing local tracking', async t => {
   const expiresAt = Date.now() + 60000;
@@ -412,6 +542,7 @@ test('the telemetry consent route sets a seven-day v2 decision and expires track
     KINNSO_LEGACY_AUTH_ORIGIN: backend,
     KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
     KINNSO_ENABLED_CAPABILITIES: 'telemetry',
+    KINNSO_JOURNEY_FLOW_ENABLED: 'true',
   };
   new Function('require', 'module', 'exports', 'process', result.outputFiles[0].text)(
     createRequire(import.meta.url), module, module.exports, {env},

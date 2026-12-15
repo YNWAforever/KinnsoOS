@@ -35,7 +35,7 @@ function AccountConversationHome({discoveryEnabled=false,actorId=null,tripIntent
  useEffect(()=>{
   function checkFlow(){
    if(context&&journeyFlowEnabled)void recordPlannerOpened(context);
-   else hasJourneyConsent();
+   else hasJourneyConsent(journeyFlowEnabled);
   }
   checkFlow();
   window.addEventListener('pageshow',checkFlow);

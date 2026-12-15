@@ -31,7 +31,8 @@ function persist(key: string, value: {generation?: string; expiresAt: number}) {
   return false;
 }
 
-export function hasJourneyConsent(): boolean {
+export function hasJourneyConsent(enabled = true): boolean {
+  if (!enabled) return false;
   try {
     if (navigator.locks && localStorage.getItem(journeyConsentWithdrawalKey) === null && readJourneyConsent(localStorage)) return true;
     clearJourneyTracking(localStorage);
@@ -47,7 +48,8 @@ function postStage(flow: JourneyFlow, stage: JourneyStage | 'shelf_observed', su
   }).catch(() => {});
 }
 
-export async function startJourneyFlow(context: TripIntentContext, referral: Source | (() => Source)) {
+export async function startJourneyFlow(context: TripIntentContext, referral: Source | (() => Source), enabled = true) {
+  if (!enabled) return;
   try {
     // Let public navigation proceed if a consent change already owns the lock.
     await navigator.locks.request(journeyConsentWithdrawalKey, {ifAvailable: true}, lock => {
@@ -89,12 +91,15 @@ function validFlow(flow?: Partial<JourneyFlow> | null): JourneyFlow | null {
 }
 
 export function flowIdForWithdrawal(): string | undefined {
-  try { return hasJourneyConsent() ? readActiveFlow()?.id : undefined; }
+  try {
+    if (localStorage.getItem(journeyConsentWithdrawalKey) !== null || !readJourneyConsent(localStorage)) return undefined;
+    return readActiveFlow()?.id;
+  }
   catch { return undefined; }
 }
 
-async function withSelectedFlow(context: TripIntentContext, action: (flow: JourneyFlow) => void) {
-  if (!hasJourneyConsent()) return;
+async function withSelectedFlow(context: TripIntentContext, action: (flow: JourneyFlow) => void, enabled = true) {
+  if (!enabled || !hasJourneyConsent()) return;
   try {
     await navigator.locks.request(journeyConsentWithdrawalKey, () => {
       if (!hasJourneyConsent()) return;
@@ -107,17 +112,17 @@ async function withSelectedFlow(context: TripIntentContext, action: (flow: Journ
   } catch { /* Studio keeps working without consent storage or a writer. */ }
 }
 
-export function recordPlannerOpened(context: TripIntentContext) {
+export function recordPlannerOpened(context: TripIntentContext, enabled = true) {
   return withSelectedFlow(context, flow => {
     if (flow.plannerOpened) return;
     const opened: JourneyFlow = {...flow, plannerOpened: true, context: {...context, locale: flow.context.locale}};
     if (!persist(flowKey, opened)) return;
     postStage(opened, 'planner_opened');
-  });
+  }, enabled);
 }
 
-export function discardJourneySelection(context: TripIntentContext) {
-  return withSelectedFlow(context, () => localStorage.removeItem(flowKey));
+export function discardJourneySelection(context: TripIntentContext, enabled = true) {
+  return withSelectedFlow(context, () => localStorage.removeItem(flowKey), enabled);
 }
 
 type GuideRequestAttribution =
@@ -158,9 +163,9 @@ function selectedFlow(id: string, saved: TripBindings) {
   return flow?.plannerOpened ? flow : null;
 }
 
-export function bindTripFlow(tripId: string, flowId: string) {
+export function bindTripFlow(tripId: string, flowId: string, enabled = true) {
   try {
-    if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(flowId)) return;
+    if (!enabled || !hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(flowId)) return;
     const saved = bindings();
     const flow = selectedFlow(flowId, saved);
     if (!flow) return false;
@@ -170,17 +175,17 @@ export function bindTripFlow(tripId: string, flowId: string) {
   } catch { /* A failed binding cannot change the save receipt. */ }
 }
 
-export function readTripFlow(tripId: string): string | null {
+export function readTripFlow(tripId: string, enabled = true): string | null {
   try {
-    if (!hasJourneyConsent() || !uuid.test(tripId)) return null;
+    if (!enabled || !hasJourneyConsent() || !uuid.test(tripId)) return null;
     const flow = validFlow(bindings().trips[tripId]);
     return flow?.plannerOpened ? flow.id : null;
   } catch { return null; }
 }
 
-export function journeyFlowHeaders(flowId?: string): Record<string,string> {
+export function journeyFlowHeaders(flowId?: string, enabled = true): Record<string,string> {
   try {
-    if (!hasJourneyConsent() || !flowId || !uuid.test(flowId)) return {};
+    if (!enabled || !hasJourneyConsent() || !flowId || !uuid.test(flowId)) return {};
     const flow = selectedFlow(flowId, bindings());
     if (flow) return {
       'X-Kinnso-Journey-Flow':flow.id,
@@ -190,19 +195,19 @@ export function journeyFlowHeaders(flowId?: string): Record<string,string> {
   return {};
 }
 
-export function recordDeviceTripSaved(context: TripIntentContext, tripId: string) {
+export function recordDeviceTripSaved(context: TripIntentContext, tripId: string, enabled = true) {
   return withSelectedFlow(context, flow => {
     if (!flow.plannerOpened || !uuid.test(tripId)) return;
     if (!bindTripFlow(tripId, flow.id)) return;
     postStage(flow, 'device_trip_saved', {subjectId:tripId});
-  });
+  }, enabled);
 }
 
 // One definitive, successfully rendered outcome per saved trip, even on reload.
 // Partial/unavailable reads are not evidence of an empty destination.
-export function recordShelf(tripId: string, status: string) {
+export function recordShelf(tripId: string, status: string, enabled = true) {
   try {
-    if ((status !== 'empty' && status !== 'ready') || !uuid.test(tripId) || !hasJourneyConsent()) return;
+    if (!enabled || (status !== 'empty' && status !== 'ready') || !uuid.test(tripId) || !hasJourneyConsent()) return;
     const saved = bindings();
     const flow = validFlow(saved.trips[tripId]);
     if (!flow?.plannerOpened || saved.observedShelves?.[tripId]) return;
@@ -221,9 +226,9 @@ function guideSelection(saved: TripBindings, guideId: string, fragment: string) 
   return selection?.guideId === guideId ? validFlow(saved.trips[selection.tripId]) : null;
 }
 
-export function recordMatchedGuideOpened(tripId: string, guideId: string): string {
+export function recordMatchedGuideOpened(tripId: string, guideId: string, enabled = true): string {
   try {
-    if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(guideId)) return '';
+    if (!enabled || !hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(guideId)) return '';
     const saved = bindings();
     const flow = validFlow(saved.trips[tripId]);
     if (!flow?.plannerOpened) return '';
@@ -238,8 +243,9 @@ export function recordMatchedGuideOpened(tripId: string, guideId: string): strin
   } catch { return ''; }
 }
 
-export function currentGuideJourney(guideId: string): string {
+export function currentGuideJourney(guideId: string, enabled = true): string {
   try {
+    if (!enabled) return '';
     const fragment = window.location.hash;
     return fragment.startsWith(guideJourneyPrefix) && hasJourneyConsent() &&
       guideSelection(bindings(), guideId, fragment)?.plannerOpened ? fragment : '';
@@ -248,9 +254,9 @@ export function currentGuideJourney(guideId: string): string {
 
 // The sign-in hop carries the original guide entry. Only a submission can
 // turn that selection into an attribution decision for subsequent retries.
-export function prepareGuideBookmarkSignIn(guideId: string, requestId: string, selection: string) {
+export function prepareGuideBookmarkSignIn(guideId: string, requestId: string, selection: string, enabled = true) {
   try {
-    if (!selection || !hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
+    if (!enabled || !selection || !hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
     const saved = bindings();
     const key = guideId + ':' + requestId;
     if (key in saved.guideRequests || !guideSelection(saved, guideId, selection)?.plannerOpened) return;
@@ -260,9 +266,9 @@ export function prepareGuideBookmarkSignIn(guideId: string, requestId: string, s
 }
 
 // A failed account check pins the first submitted attempt as unmeasured.
-export function rememberUnlinkedGuideRequest(guideId: string, requestId: string) {
+export function rememberUnlinkedGuideRequest(guideId: string, requestId: string, enabled = true) {
   try {
-    if (!hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
+    if (!enabled || !hasJourneyConsent() || !uuid.test(guideId) || !uuid.test(requestId)) return;
     const saved = bindings();
     const key = guideId + ':' + requestId;
     if (saved.guideRequests[key]?.state === 'submitted') return;
@@ -272,12 +278,13 @@ export function rememberUnlinkedGuideRequest(guideId: string, requestId: string)
 }
 
 export function guideJourneyHeaders(
-  guideId: string, requestId?: string, retry = false, selection = currentGuideJourney(guideId),
+  guideId: string, requestId?: string, retry = false, selection?: string, enabled = true,
 ): Record<string,string> {
   try {
-    if (!hasJourneyConsent() || !uuid.test(guideId)) return {};
+    if (!enabled || !hasJourneyConsent() || !uuid.test(guideId)) return {};
     const saved = bindings();
-    let fragment: string | null = selection;
+    const selected = selection ?? currentGuideJourney(guideId, enabled);
+    let fragment: string | null = selected;
     if (requestId && uuid.test(requestId)) {
       const key = guideId + ':' + requestId;
       const previous = saved.guideRequests[key];
@@ -285,8 +292,8 @@ export function guideJourneyHeaders(
         fragment = previous.selection;
       } else {
         // Older bindings did not distinguish a sign-in hop from a submission.
-        const matchesSignIn = previous?.state === 'sign-in' && previous.selection === selection;
-        fragment = (!retry || matchesSignIn) && guideSelection(saved, guideId, selection)?.plannerOpened ? selection : null;
+        const matchesSignIn = previous?.state === 'sign-in' && previous.selection === selected;
+        fragment = (!retry || matchesSignIn) && guideSelection(saved, guideId, selected)?.plannerOpened ? selected : null;
         saved.guideRequests[key] = {state: 'submitted', selection: fragment};
         saveBindings(saved);
       }
@@ -296,9 +303,9 @@ export function guideJourneyHeaders(
   } catch { return {}; }
 }
 
-export async function recordTripReturn(tripId: string, actorId: string, createdAt?: string) {
+export async function recordTripReturn(tripId: string, actorId: string, createdAt?: string, enabled = true) {
   try {
-    if (!hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(actorId) ||
+    if (!enabled || !hasJourneyConsent() || !uuid.test(tripId) || !uuid.test(actorId) ||
         !createdAt || !(Date.parse(createdAt) <= Date.now() - 86400000)) return;
     await navigator.locks.request(journeyConsentWithdrawalKey, () => {
       if (!hasJourneyConsent()) return;

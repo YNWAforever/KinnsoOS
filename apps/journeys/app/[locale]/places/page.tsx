@@ -1,6 +1,7 @@
 import type {Metadata} from 'next';
 import {redirect} from 'next/navigation';
 import {searchWorldPlaces} from '../../../lib/places/world';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {publicLanguages} from '../../../lib/seo/public-language';
 import {categories, regions, type WorldQuery, type WorldResult} from '../../../lib/places/world-types';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
@@ -115,7 +116,7 @@ export default async function PlacesPage({params, searchParams}: Props) {
     result = await searchWorldPlaces(query, process.env).catch(() => ({status: 'unavailable'} as const));
   }
   const current = query ?? {locale};
-  return <PlacesFrame locale={locale} path={placesPath(current)}>
+  return <PlacesFrame locale={locale} path={placesPath(current)} journeyMeasurementEnabled={journeyMeasurementEnabled(process.env)}>
     <main data-testid="places-library">
       <Search query={current} hasCities={cities.length > 0}/>
       <Results query={current} result={result}/>

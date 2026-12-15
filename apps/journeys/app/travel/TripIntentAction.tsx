@@ -12,12 +12,14 @@ type Props = {
   measurementEnabled?: boolean;
 };
 
-export function TripIntentTrackingCleanup() {
+export function TripIntentTrackingCleanup({measurementEnabled = true}: {measurementEnabled?: boolean} = {}) {
   useEffect(() => {
-    hasJourneyConsent();
-    window.addEventListener('pageshow', hasJourneyConsent);
-    return () => window.removeEventListener('pageshow', hasJourneyConsent);
-  }, []);
+    if (!measurementEnabled) return;
+    const check = () => hasJourneyConsent();
+    check();
+    window.addEventListener('pageshow', check);
+    return () => window.removeEventListener('pageshow', check);
+  }, [measurementEnabled]);
   return null;
 }
 
@@ -26,8 +28,9 @@ export function TripIntentAction({context, label, className, measurementEnabled 
   if (!href.includes('?')) return null;
 
   async function startFlow(event: MouseEvent<HTMLAnchorElement>) {
-    if (!hasJourneyConsent() || !measurementEnabled || event.defaultPrevented ||
+    if (!measurementEnabled || event.defaultPrevented ||
         event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!hasJourneyConsent()) return;
 
     event.preventDefault();
     await startJourneyFlow(context, planningSource);

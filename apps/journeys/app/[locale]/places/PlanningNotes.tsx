@@ -3,6 +3,7 @@ import {nativePath} from '../../../lib/editorial/copies';
 import {originalNotes, taiwanNotes, type Note} from '../../../lib/places/planning-notes-data';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import type {TripIntentContext} from '../../../lib/journey-flow/contracts';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {resolveDestinationIdForCity} from '../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../travel/TripIntentAction';
 import styles from './places.module.css';
@@ -46,7 +47,7 @@ export async function renderPlanningNotes({items, locale, cityPlan}: {
       destinations.set(city, await resolveDestinationIdForCity(city, process.env));
     }));
   }
-  const measurementEnabled = process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true';
+  const measurementEnabled = journeyMeasurementEnabled(process.env);
   const text = copy[locale];
   return <section aria-labelledby="planning-heading" data-testid="planning-notes">
     <div className={styles.summary}><h2 id="planning-heading">{text.heading}</h2></div>

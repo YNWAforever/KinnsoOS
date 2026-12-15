@@ -5,6 +5,7 @@ import {readTripIntentContext, sameTripIntentSelection, type TripIntentContext} 
 import {uuid} from '../telemetry/events';
 import {rpc} from '../telemetry/repository';
 import {telemetryService} from '../telemetry/server';
+import {journeyMeasurementEnabled} from './consent';
 import {hasJourneyGrant, parseJourneyStage, type WriteJourneyStage} from './server';
 
 export type {WriteJourneyStage} from './server';
@@ -12,7 +13,7 @@ export type {WriteJourneyStage} from './server';
 export async function writeJourneyStage(input: WriteJourneyStage, deadline?: AbortSignal): Promise<boolean> {
   try {
     const requestHeaders = await headers();
-    if (process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'true' || !hasJourneyGrant(requestHeaders)) return false;
+    if (!journeyMeasurementEnabled(process.env) || !hasJourneyGrant(requestHeaders)) return false;
     const {flowId, stage, context, source, subjectId, guideId, outcome} = parseJourneyStage(input, false);
     const service = telemetryService(process.env,deadline);
     if (!service || deadline?.aborted) return false;
@@ -57,7 +58,7 @@ export async function confirmedJourney(request: Request, stage: ConfirmedStage, 
   try {
     const flowId = request.headers.get('X-Kinnso-Journey-Flow');
     const raw = request.headers.get('X-Kinnso-Journey-Context');
-    if (process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'true' || !hasJourneyGrant(request.headers) ||
+    if (!journeyMeasurementEnabled(process.env) || !hasJourneyGrant(request.headers) ||
         !request.headers.has('X-Kinnso-Intent-Actor') || !subjectId || !uuid.test(subjectId) ||
         !flowId || !uuid.test(flowId) || !raw || raw.length > 512) return {};
     const context = readTripIntentContext(JSON.parse(raw));
@@ -74,7 +75,7 @@ export async function confirmedJourney(request: Request, stage: ConfirmedStage, 
 // The snapshot RPC omits creation time. Only expose it for a consented owner.
 export async function journeyTripCreatedAt(request: Request, client: SupabaseClient, owner: string, tripId: string) {
   try {
-    if (process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'true' || !hasJourneyGrant(request.headers) || !uuid.test(tripId)) return;
+    if (!journeyMeasurementEnabled(process.env) || !hasJourneyGrant(request.headers) || !uuid.test(tripId)) return;
     const result = await boundedMeasurement(signal => client.from('trips').select('created_at').eq('id',tripId)
       .eq('owner_user_id',owner).abortSignal(signal).maybeSingle());
     if (!result) return;

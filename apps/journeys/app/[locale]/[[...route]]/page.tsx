@@ -11,6 +11,7 @@ import {PublicEntryLanguages} from '../../integration/PublicEntryLanguages';
 import {actionAvailable} from '../../../lib/public-actions/policy';
 import {currentActor} from '../../../lib/auth/actor';
 import {capabilities} from '../../../lib/contracts/capabilities';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {readPublicGuidePage,guidePageMetadata} from '../../../lib/seo/guide-publication';
 import {isGuideSlug,resolvePublishedGuideId} from '../../../lib/seo/legacy-guide';
 import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-creator';
@@ -228,14 +229,15 @@ export default async function Page({ params,searchParams }: Props) {
   }
   if(publicRoute?.kind==='guide') {
     const tripGuideMatchingEnabled = process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true';
+    const journeyEnabled = journeyMeasurementEnabled(process.env);
     const guide=await publishedGuide(publicRoute.reference);
     if(!guide)notFound();
     if(isGuideSlug(publicRoute.reference))redirect(`/${locale}/g/${guide.id}`);
     if(guide.kind==='itinerary'&&['en','zh-HK'].includes(locale)){
       const actor=await currentActor();
-      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} tripGuideMatchingEnabled={tripGuideMatchingEnabled} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
+      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} journeyFlowEnabled={journeyEnabled} tripGuideMatchingEnabled={tripGuideMatchingEnabled} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
     }
-    return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale} matchingHandoff={tripGuideMatchingEnabled}/></main>));
+    return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale} journeyMeasurementEnabled={journeyEnabled}/><BookingRequestPanel guideId={guide.id} locale={locale} matchingHandoff={tripGuideMatchingEnabled} measurementEnabled={journeyEnabled}/></main>));
   }
   const demo=route[0]==='demo';
   const path = (demo?route.slice(1):route).join("/");
@@ -301,7 +303,7 @@ export default async function Page({ params,searchParams }: Props) {
           (!['creators','merchants'].includes(entry) || capabilities(process.env).catalog.mode === 'connected')
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
         studioTripIntent={studioTripIntent}
-        journeyFlowEnabled={process.env.KINNSO_JOURNEY_FLOW_ENABLED === 'true'}
+        journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
         tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}

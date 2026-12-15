@@ -7,9 +7,11 @@ import {TripIntentTrackingCleanup} from '../../travel/TripIntentAction';
 import {labels} from './labels';
 import styles from './places.module.css';
 
-export function PlacesFrame({locale, path, children}: {locale: PublicLanguage; path: string; children: ReactNode}) {
+export function PlacesFrame({locale, path, children, journeyMeasurementEnabled = true}: {
+  locale: PublicLanguage; path: string; children: ReactNode; journeyMeasurementEnabled?: boolean;
+}) {
   return <PublicEntryFrame locale={locale}>
-    <TripIntentTrackingCleanup key={path}/>
+    <TripIntentTrackingCleanup key={path} measurementEnabled={journeyMeasurementEnabled}/>
     <div lang={contentLanguage(locale)} className={styles.places}>
       {children}
       <PublicEntryLanguages locale={locale} path="" suffix={path}/>

@@ -8,7 +8,7 @@ import {bookmarks} from '../bookmarks/repository.ts';
 import {publicAccountLanguage} from './public-language.ts';
 import {publicLabels} from './public-labels.ts';
 
-export function PublicGuideActions({guideId,locale}:{guideId:string;locale:string}){
+export function PublicGuideActions({guideId,locale,measurementEnabled=true}:{guideId:string;locale:string;measurementEnabled?:boolean}){
  const labels=publicLabels(locale);if(!labels)throw new Error('unsupported_public_language');
  const [state,setState]=useState<'checking'|'anonymous'|'ready'|'readError'|'writeError'>('anonymous'),[saved,setSaved]=useState(false),[saving,setSaving]=useState(false),[attempt,setAttempt]=useState(0);
  const intent=useRef<{id:string;desired:boolean}|null>(null),busy=useRef(false),owner=useRef<string|null>(null),generation=useRef(0),readTicket=useRef(0);
@@ -51,12 +51,12 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
   const pending=intent.current;
   busy.current=true;readTicket.current++;setSaving(true);setState('ready');
   let journey;
-  const selection=currentGuideJourney(guideId);
-  if(pending.desired && hasJourneyConsent()){
+  const selection=measurementEnabled?currentGuideJourney(guideId):'';
+  if(pending.desired && measurementEnabled && hasJourneyConsent()){
    const synced=await synchronizeAccountCache(actorId).then(()=>true,()=>false);
    if(scope!==generation.current||owner.current!==actorId)return;
-   if(synced)journey=guideJourneyHeaders(guideId,pending.id,retry,selection);
-   else rememberUnlinkedGuideRequest(guideId,pending.id);
+   if(synced)journey=guideJourneyHeaders(guideId,pending.id,retry,selection,measurementEnabled);
+   else rememberUnlinkedGuideRequest(guideId,pending.id,measurementEnabled);
   }
   const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId,journey);
   if(scope!==generation.current||owner.current!==actorId)return;
@@ -75,7 +75,7 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
  const authLocale=publicAccountLanguage(locale);
  const signIn=(fragment='')=>`/${authLocale}/sign-in?next=${encodeURIComponent(`/${locale}/g/${guideId}?bookmark=1`+fragment)}`;
  if(state==='anonymous')return <a className="k-btn" href={signIn()} hrefLang={authLocale}
-  onClick={event=>{event.currentTarget.href=signIn(currentGuideJourney(guideId));}}>{labels.guides.signInToBookmark}</a>;
+  onClick={event=>{event.currentTarget.href=signIn(measurementEnabled?currentGuideJourney(guideId):'');}}>{labels.guides.signInToBookmark}</a>;
  if(state==='checking')return <p role="status">{labels.guides.checkingBookmark}</p>;
  if(state==='readError')return <div><p role="alert">{labels.guides.bookmarkStatusError}</p><button className="k-btn" type="button" onClick={()=>{setState('checking');setAttempt(n=>n+1)}}>{labels.guides.retryBookmarkStatus}</button></div>;
  return <div><button className="k-btn" type="button" disabled={saving} aria-pressed={saved} onClick={()=>void change(!saved)}>{state==='writeError'?labels.guides.retryBookmark:saving?labels.guides.updatingBookmark:saved?labels.guides.removeBookmark:labels.guides.bookmarkGuide}</button>{state==='writeError'&&<p role="alert">{labels.guides.bookmarkError}</p>}</div>;
