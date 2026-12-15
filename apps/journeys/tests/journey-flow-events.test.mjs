@@ -16,15 +16,19 @@ const day=86400000;
 const header='X-Kinnso-Journey-Flow';
 
 function broadcastBus(){
-  const channels=[];
-  return class {
+  const channels=[],pending=[],messages=[];
+  class Channel{
     constructor(name){this.name=name;this.onmessage=null;channels.push(this);}
     postMessage(data){
       const cloned=JSON.parse(JSON.stringify(data));
-      for(const peer of [...channels])if(peer!==this&&peer.name===this.name)peer.onmessage?.({data:cloned});
+      messages.push(cloned);
+      pending.push(()=>{
+        for(const peer of [...channels])if(peer!==this&&peer.name===this.name)peer.onmessage?.({data:cloned});
+      });
     }
     close(){const index=channels.indexOf(this);if(index>=0)channels.splice(index,1);}
-  };
+  }
+  return {Channel,pending,messages,deliver(){while(pending.length)pending.shift()();}};
 }
 
 async function browser({consented=true,shared,broadcast,generation:initialGeneration}={}){
@@ -37,7 +41,7 @@ async function browser({consented=true,shared,broadcast,generation:initialGenera
   const fetch=async (url,init)=>{calls.push({url,...init,body:init.body && JSON.parse(init.body)});return Response.json({ok:true})};
   const module={exports:{}};
   const BrowserDate=class extends Date{static now(){return clock.now}};
-  const window={localStorage,location:{hash:''},addEventListener(){},removeEventListener(){},dispatchEvent(){}};
+  const window={localStorage,location:{hash:''},BroadcastChannel:broadcast,addEventListener(){},removeEventListener(){},dispatchEvent(){}};
   new Function('module','exports','localStorage','navigator','fetch','window','Date','BroadcastChannel',bundle.outputFiles[0].text)(
     module,module.exports,localStorage,navigator,fetch,window,BrowserDate,broadcast);
   const api=module.exports;
@@ -485,15 +489,16 @@ test('another tab hitting quota during account invalidation disables the stale g
 
 for(const removalFailure of ['silent','throw']){
   test('failed generation rotation with '+removalFailure+' grant removal fences the old grant across tabs',async()=>{
-    const broadcast=broadcastBus();
-    const writer=await browser({consented:false,broadcast,generation:'1'});
+    const bus=broadcastBus();
+    const writer=await browser({consented:false,broadcast:bus.Channel,generation:'1'});
     const storage=writer.storage;
+    const grantExpiry=writer.clock.now+7*day;
     storage.set(analyticsConsentDecisionKey,'accepted');
-    storage.set(analyticsConsentVersionKey,'v2:'+(writer.clock.now+7*day));
+    storage.set(analyticsConsentVersionKey,'v2:'+grantExpiry);
     const id=await writer.grantAndPlan();
     assert.equal(writer.api.bindTripFlow(tripId,id),true);
     assert.equal(writer.api.journeyFlowHeaders(id)[header],id);
-    const other=await browser({consented:false,shared:storage,broadcast});
+    const other=await browser({consented:false,shared:storage,broadcast:bus.Channel});
     const invalidateWrite=other.localStorage.setItem;
     other.localStorage.setItem=(key,value)=>{
       if(key===accountGenerationKey)throw new DOMException('Storage full','QuotaExceededError');
@@ -516,6 +521,8 @@ for(const removalFailure of ['silent','throw']){
     assert.equal(writer.api.bindTripFlow(nextTrip,id),false);
     assert.equal(storage.get(accountGenerationKey),'1');
     assert.equal(typeof storage.get(analyticsConsentVersionKey),'string');
+    assert.equal(storage.get(writer.api.journeyFenceDeniedKey),String(grantExpiry));
+    assert.equal(bus.pending.length,1);
     assert.equal(writer.api.hasJourneyConsent(),false);
     assert.equal(other.api.hasJourneyConsent(),false);
     assert.equal(writer.api.readTripFlow(tripId),null);
@@ -529,6 +536,9 @@ for(const removalFailure of ['silent','throw']){
     assert.equal(writer.calls[0].headers[header],undefined);
     assert.equal(writer.calls[0].headers['X-Kinnso-Intent-Actor'],actor);
     writer.calls.length=0;
+    bus.deliver();
+    assert.equal(writer.api.hasJourneyConsent(),false);
+    assert.equal(other.api.hasJourneyConsent(),false);
     writer.localStorage.removeItem=restoreWriterRemove;
     other.localStorage.removeItem=restoreOtherRemove;
     storage.set(analyticsConsentDecisionKey,'denied');
@@ -539,6 +549,7 @@ for(const removalFailure of ['silent','throw']){
     other.clock.now=writer.clock.now;
     const regranted=await writer.grantAndPlan();
     assert.notEqual(regranted,id);
+    assert.equal(storage.has(writer.api.journeyFenceDeniedKey),false);
     assert.equal(writer.api.hasJourneyConsent(),true);
     assert.equal(other.api.hasJourneyConsent(),true);
     assert.equal(writer.api.readTripFlow(tripId),null);
@@ -547,6 +558,71 @@ for(const removalFailure of ['silent','throw']){
     assert.equal(writer.api.bindTripFlow(nextTrip,regranted),true);
   });
 }
+
+test('delayed account broadcast and reload observe the durable denial marker',async()=>{
+  const bus=broadcastBus();
+  const writer=await browser({consented:false,broadcast:bus.Channel,generation:'1'});
+  const storage=writer.storage,grantExpiry=writer.clock.now+7*day;
+  storage.set(analyticsConsentDecisionKey,'accepted');
+  storage.set(analyticsConsentVersionKey,'v2:'+grantExpiry);
+  const id=await writer.grantAndPlan();
+  assert.equal(writer.api.bindTripFlow(tripId,id),true);
+  const other=await browser({consented:false,shared:storage,broadcast:bus.Channel});
+  const invalidateWrite=other.localStorage.setItem;
+  other.localStorage.setItem=(key,value)=>{
+    if(key===accountGenerationKey)throw new DOMException('Storage full','QuotaExceededError');
+    invalidateWrite(key,value);
+  };
+  const failedRemove=_key=>{};
+  const restoreWriterRemove=writer.localStorage.removeItem,restoreOtherRemove=other.localStorage.removeItem;
+  writer.localStorage.removeItem=failedRemove;
+  other.localStorage.removeItem=failedRemove;
+  const write=writer.localStorage.setItem;
+  writer.localStorage.setItem=(key,value)=>{
+    writer.localStorage.setItem=write;
+    other.api.invalidateAccountViews(null);
+    write(key,value);
+  };
+  const nextTrip='55555555-5555-4555-8555-555555555555';
+  assert.equal(writer.api.bindTripFlow(nextTrip,id),false);
+  const marker=writer.api.journeyFenceDeniedKey;
+  assert.equal(storage.get(marker),String(grantExpiry));
+  assert.equal(storage.get(accountGenerationKey),'1');
+  assert.equal(typeof storage.get(analyticsConsentVersionKey),'string');
+  assert.equal(bus.pending.length,1);
+  assert.deepEqual(writer.calls,[]);
+  const reloaded=await browser({consented:false,shared:storage,broadcast:bus.Channel});
+  const restoreReloadedRemove=reloaded.localStorage.removeItem;
+  reloaded.localStorage.removeItem=failedRemove;
+  assert.equal(reloaded.api.hasJourneyConsent(),false);
+  assert.equal(reloaded.api.readTripFlow(tripId),null);
+  assert.deepEqual(reloaded.api.journeyFlowHeaders(id),{});
+  assert.equal(reloaded.api.flowIdForWithdrawal(),undefined);
+  await reloaded.api.startJourneyFlow(context,'google');
+  assert.deepEqual(reloaded.calls,[]);
+  bus.deliver();
+  assert.equal(writer.api.hasJourneyConsent(),false);
+  assert.equal(other.api.hasJourneyConsent(),false);
+  assert.equal(reloaded.api.hasJourneyConsent(),false);
+  assert.equal(storage.get(marker),String(grantExpiry));
+  writer.localStorage.removeItem=restoreWriterRemove;
+  other.localStorage.removeItem=restoreOtherRemove;
+  reloaded.localStorage.removeItem=restoreReloadedRemove;
+  storage.set(analyticsConsentDecisionKey,'denied');
+  storage.delete(analyticsConsentVersionKey);
+  assert.equal(writer.api.hasJourneyConsent(),false);
+  assert.equal(reloaded.api.hasJourneyConsent(),false);
+  writer.clock.now++;
+  other.clock.now=reloaded.clock.now=writer.clock.now;
+  const regranted=await writer.grantAndPlan();
+  assert.notEqual(regranted,id);
+  assert.equal(storage.has(marker),false);
+  assert.equal(writer.api.hasJourneyConsent(),true);
+  assert.equal(reloaded.api.hasJourneyConsent(),true);
+  assert.equal(writer.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(reloaded.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(reloaded.api.bindTripFlow(nextTrip,regranted),true);
+});
 
 test('invalidation without v2 consent leaves new browsers and v1 grants untouched',async()=>{
   const fresh=await browser({consented:false});
@@ -569,13 +645,13 @@ test('invalidation without v2 consent leaves new browsers and v1 grants untouche
   assert.equal(v1.storage.get(analyticsConsentDecisionKey),'accepted');
   assert.equal(v1.storage.get(analyticsConsentVersionKey),v1Grant);
   assert.equal(v1.storage.has(accountGenerationKey),false);
+  assert.equal(v1.storage.has(v1.api.journeyFenceDeniedKey),false);
   assert.equal(v1.api.hasJourneyConsent(),false);
 });
 
 test('unreadable storage signs a fence failure without touching a v1 grant',async()=>{
-  const Base=broadcastBus(),messages=[];
-  const Recording=class extends Base{postMessage(data){messages.push(data);super.postMessage(data)}};
-  const v1=await browser({consented:false,broadcast:Recording});
+  const bus=broadcastBus(),messages=bus.messages;
+  const v1=await browser({consented:false,broadcast:bus.Channel});
   const v1Grant='v1:'+(v1.clock.now+day);
   v1.storage.set(analyticsConsentDecisionKey,'accepted');
   v1.storage.set(analyticsConsentVersionKey,v1Grant);
@@ -587,5 +663,6 @@ test('unreadable storage signs a fence failure without touching a v1 grant',asyn
   assert.equal(v1.storage.get(analyticsConsentDecisionKey),'accepted');
   assert.equal(v1.storage.get(analyticsConsentVersionKey),v1Grant);
   assert.equal(v1.storage.has(accountGenerationKey),false);
+  assert.equal(v1.storage.has(v1.api.journeyFenceDeniedKey),false);
   assert.deepEqual(messages.map(message=>message.journeyFenceFailed),[true]);
 });

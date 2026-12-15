@@ -19,6 +19,7 @@ async function storage(){
  const source=await transform(await readFile(new URL('../lib/trips/local-drafts.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs'}),module={exports:{}};
  runInContext(source.code,createContext({module,exports:module.exports,require:name=>{
   if(name==='../telemetry/events.ts')return telemetry;
+  if(name==='../journey-flow/client.ts')return {disableJourneyMeasurementForGrant(){}};
   assert.equal(name,'../journey-flow/consent.ts');
   return consent;
  },indexedDB,crypto:webcrypto,TextEncoder,window:{dispatchEvent(){}},CustomEvent:class{},structuredClone}));return module.exports;

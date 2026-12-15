@@ -19,22 +19,56 @@ type JourneyFlow = {
 
 const [flowKey, tripsKey, returnsKey] = journeyTrackingKeys;
 
+export const journeyFenceDeniedKey = 'kinnso.trip-intent.fence-denied.v1';
 const generation = () => localStorage.getItem(accountGenerationKey) ?? undefined;
 let fenceDisabled = false;
 let disabledGrant: string | null | undefined;
 let disabledAt = 0;
 let lifecycleChannel: BroadcastChannel | undefined;
 
+function journeyGrantExpiry(grant: string | null | undefined): number | null {
+  const [version, expiry, ...extra] = (grant ?? '').split(':');
+  if (version !== journeyConsentVersion || extra.length || !expiry || !/^\d+$/.test(expiry)) return null;
+  return Number(expiry);
+}
+
+function journeyDenialAllows(storage: Storage): boolean {
+  let marker: string | null;
+  try { marker = storage.getItem(journeyFenceDeniedKey); }
+  catch { return false; }
+  if (marker === null) return true;
+  const deniedExpiry = /^\d+$/.test(marker) ? Number(marker) : Number.MAX_SAFE_INTEGER;
+  let current: string | null;
+  try { current = storage.getItem(analyticsConsentVersionKey); }
+  catch { return false; }
+  const expiry = journeyGrantExpiry(current);
+  if (expiry === null || expiry <= deniedExpiry || !readJourneyConsent(storage)) return false;
+  try { storage.removeItem(journeyFenceDeniedKey); } catch { /* The newer grant remains valid. */ }
+  return true;
+}
+
 export function disableJourneyMeasurementForGrant(): void {
   if (fenceDisabled) return;
   fenceDisabled = true;
-  try { disabledGrant = localStorage.getItem(analyticsConsentVersionKey); }
-  catch { disabledGrant = undefined; }
+  let grant: string | null | undefined;
+  let confirmed = false;
+  try {
+    grant = localStorage.getItem(analyticsConsentVersionKey);
+    confirmed = typeof grant === 'string' && journeyGrantExpiry(grant) !== null && readJourneyConsent(localStorage);
+  } catch { grant = undefined; }
+  disabledGrant = grant;
   disabledAt = Date.now();
-  try { clearJourneyTracking(localStorage); } catch { /* The in-memory fence still blocks this grant. */ }
+  if (!confirmed) return;
+  try { clearJourneyTracking(localStorage); } catch { /* The marker and in-memory fence still block this grant. */ }
+  const expiry = journeyGrantExpiry(grant);
+  if (expiry !== null) {
+    try { localStorage.setItem(journeyFenceDeniedKey, String(expiry)); }
+    catch { /* In-memory and broadcast fences remain best effort. */ }
+  }
 }
 
 function journeyFenceAllows(storage: Storage): boolean {
+  if (!journeyDenialAllows(storage)) return false;
   if (!fenceDisabled) return true;
   let current: string | null;
   try { current = storage.getItem(analyticsConsentVersionKey); }
@@ -47,9 +81,8 @@ function journeyFenceAllows(storage: Storage): boolean {
     return true;
   }
   if (current === null) return false;
-  const [version, expiry, ...extra] = current.split(':');
-  if (version !== journeyConsentVersion || extra.length || !expiry || !/^\d+$/.test(expiry) ||
-      Number(expiry) <= disabledAt + analyticsConsentMaxAge * 1000) return false;
+  const expiry = journeyGrantExpiry(current);
+  if (expiry === null || expiry <= disabledAt + analyticsConsentMaxAge * 1000) return false;
   fenceDisabled = false;
   disabledGrant = undefined;
   disabledAt = 0;
@@ -63,14 +96,20 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('storage', event => {
     if (event.key === accountInvalidationChannel && event.newValue === journeyFenceFailureSignal) disableJourneyMeasurementForGrant();
   });
-  if (typeof BroadcastChannel !== 'undefined') {
+  const Channel = (window as typeof window & {BroadcastChannel?: typeof BroadcastChannel}).BroadcastChannel;
+  if (typeof Channel === 'function') {
     try {
-      lifecycleChannel = new BroadcastChannel(accountInvalidationChannel);
+      lifecycleChannel = new Channel(accountInvalidationChannel);
       lifecycleChannel.onmessage = event => {
         if (event.data?.journeyFenceFailed === true) disableJourneyMeasurementForGrant();
       };
+      (lifecycleChannel as BroadcastChannel & {unref?: () => void}).unref?.();
     } catch { /* Account broadcast is optional. */ }
   }
+  window.addEventListener('pagehide', () => {
+    lifecycleChannel?.close();
+    lifecycleChannel = undefined;
+  }, {once: true});
 }
 
 // Fence synchronous navigation hooks as well as locked mutations. A tab may
