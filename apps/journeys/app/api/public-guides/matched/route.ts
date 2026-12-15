@@ -2,16 +2,17 @@ import { apiContext, failure, reply } from '../../../../lib/api/server';
 import { uuid } from '../../../../lib/api/validation';
 import { getTravellerPilotDestinations } from '../../../../lib/pilot/traveller-access';
 import {
-  approvedTravellerPilotDestination, travellerPilotConfigured,
+  approvedTravellerPilotDestination, travellerTripIntentMode,
 } from '../../../../lib/pilot/traveller-request';
 import type { RpcClient } from '../../../../lib/telemetry/repository';
 import { resolveDestinationIdForCity } from '../../../../lib/seo/public-destinations';
 import { readTripGuideMatches } from '../../../../lib/seo/trip-guide-matches';
 
 export async function GET(request: Request) {
-  const pilot = travellerPilotConfigured(process.env);
+  const mode = travellerTripIntentMode(process.env);
+  if (mode === 'closed') return failure('FORBIDDEN', 403);
   let client: RpcClient | null = null;
-  if (pilot) {
+  if (mode === 'pilot') {
     const site = request.headers.get('sec-fetch-site');
     if (site !== null && site !== 'same-origin') return failure('FORBIDDEN', 403);
     const ctx = await apiContext(request, 'trips');
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
     return reply({ok:true, data:{status:'unavailable',items:[]}});
   }
   let approved = destinationId;
-  if (pilot) {
+  if (mode === 'pilot') {
     const destinations = await getTravellerPilotDestinations(client, process.env);
     if (!destinations) return failure('FORBIDDEN', 403);
     const current = approvedTravellerPilotDestination(destinations, cityId, destinationId);

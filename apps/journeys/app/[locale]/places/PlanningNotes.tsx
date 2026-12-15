@@ -4,6 +4,7 @@ import {originalNotes, reviewedPlanningTopic, taiwanNotes, type Note} from '../.
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import type {TripIntentContext} from '../../../lib/journey-flow/contracts';
 import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
+import {travellerTripIntentMode} from '../../../lib/pilot/traveller-request';
 import {resolveDestinationIdForCity} from '../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../travel/TripIntentAction';
 import styles from './places.module.css';
@@ -42,16 +43,15 @@ export async function renderPlanningNotes({items, locale, cityPlan, pilotDestina
   if (!items.length) return null;
   const destinations = new Map<string, string | null>();
   if (process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true') {
-    if (pilotDestinations !== undefined) {
-      if (pilotDestinations) {
-        for (const note of items) {
-          const destinationId = pilotDestinations.get(note.city);
-          if (destinationId && reviewedPlanningTopic(note.city, note.slug)) {
-            destinations.set(note.city, destinationId);
-          }
+    const mode = travellerTripIntentMode(process.env);
+    if (mode === 'pilot' && pilotDestinations) {
+      for (const note of items) {
+        const destinationId = pilotDestinations.get(note.city);
+        if (destinationId && reviewedPlanningTopic(note.city, note.slug)) {
+          destinations.set(note.city, destinationId);
         }
       }
-    } else {
+    } else if (mode === 'public') {
       if (cityPlan) destinations.set(cityPlan.cityId, cityPlan.destinationId);
       const cities = [...new Set(items.map(note => note.city))].filter(city => !destinations.has(city));
       await Promise.all(cities.map(async city => {

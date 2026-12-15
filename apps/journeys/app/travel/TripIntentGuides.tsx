@@ -16,6 +16,7 @@ type Props = {
   destinationId?: string | null;
   actorId?: string | null;
   measurementEnabled?: boolean;
+  refreshKey?: number;
 };
 
 const copy = {
@@ -54,47 +55,64 @@ export function TripIntentGuides(props: Props) {
   const endpoint = deviceOnly
     ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!) + '&cityId=' + cityId
     : '/api/trips/' + encodeURIComponent(tripId) + '/matched-guides';
-  return <GuideShelf key={endpoint + ':' + (actorId ?? '') + ':' + (destinationId ?? '')} {...props} endpoint={endpoint}/>;
+  const scope = [endpoint, tripId, actorId, cityId, destinationId].join(':');
+  return <GuideShelf key={scope} {...props} endpoint={endpoint} scope={scope}/>;
 }
 
-function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = true, endpoint}: Props & {endpoint: string}) {
+function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope}: Props & {
+  endpoint: string;
+  scope: string;
+}) {
   const labels = locale === 'zh-HK' ? copy['zh-HK'] : copy.en;
   const heading = useId();
   const requestNavigation = useDraftNavigation();
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{attempt: number; shelf: TripGuideShelf} | null>(null);
+  const [result, setResult] = useState<{attempt: number; refreshKey: number; scope: string; shelf: TripGuideShelf | 'denied'} | null>(null);
+
+  useEffect(() => {
+    const resume = (event: PageTransitionEvent) => {
+      if (event.persisted) setAttempt(value => value + 1);
+    };
+    window.addEventListener('pageshow', resume);
+    return () => window.removeEventListener('pageshow', resume);
+  }, []);
 
   useEffect(() => {
     const request = new AbortController();
-    const complete = (shelf: TripGuideShelf) => {
-      if (!request.signal.aborted) setResult({attempt, shelf});
+    const complete = (shelf: TripGuideShelf | 'denied') => {
+      if (!request.signal.aborted) setResult({attempt, refreshKey, scope, shelf});
     };
     void fetch(endpoint, {
       cache: 'no-store',
       mode: 'same-origin',
       credentials: 'same-origin',
       redirect: 'error',
-      headers: !deviceOnly && actorId ? {'X-Kinnso-Intent-Actor': actorId} : undefined,
+      headers: uuid(actorId) ? {'X-Kinnso-Intent-Actor': actorId} : undefined,
       signal: request.signal,
-    }).then(async response => complete(response.ok ? readShelf(await response.json()) : unavailable))
+    }).then(async response => {
+      if ([401, 403, 404].includes(response.status)) complete('denied');
+      else complete(response.ok ? readShelf(await response.json()) : unavailable);
+    })
       .catch(() => complete(unavailable));
     return () => request.abort();
-  }, [actorId, attempt, deviceOnly, endpoint]);
+  }, [actorId, attempt, endpoint, refreshKey, scope]);
 
-  const shelf = result?.shelf;
-  const status = shelf?.status ?? 'loading';
-  const loading = result?.attempt !== attempt;
+  const current = result?.attempt === attempt && result.refreshKey === refreshKey && result.scope === scope
+    ? result.shelf : null;
+  const shelf = current === 'denied' ? null : current;
+  const status = shelf?.status;
   useEffect(() => {
-    if (!loading) recordShelf(tripId,status,measurementEnabled);
-  }, [loading,tripId,status,measurementEnabled]);
+    if (status) recordShelf(tripId,status,measurementEnabled);
+  }, [tripId,status,measurementEnabled]);
 
+  if (current === 'denied') return null;
   return <section className={styles.shelf} aria-labelledby={heading}>
     <h2 id={heading}>{deviceOnly ? labels.device : labels.account}</h2>
     <div role="status">
-      {loading ? <p>{labels.loading}</p> : status !== 'ready' && <p>{labels[status]}</p>}
+      {!status ? <p>{labels.loading}</p> : status !== 'ready' && <p>{labels[status]}</p>}
     </div>
     {(status === 'partial' || status === 'unavailable') &&
-      <button type="button" className="k-btn" disabled={loading} onClick={() => setAttempt(value => value + 1)}>
+      <button type="button" className="k-btn" onClick={() => setAttempt(value => value + 1)}>
         {labels.retry}
       </button>}
     {!!shelf?.items.length && <ul className={styles.cards}>

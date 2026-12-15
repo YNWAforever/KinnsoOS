@@ -6,7 +6,7 @@ import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib
 import type {TripIntentContext} from '../../../../../lib/journey-flow/contracts';
 import {journeyMeasurementEnabled} from '../../../../../lib/journey-flow/consent';
 import {
-  readTravellerPilotRequestAccess, travellerPilotConfigured,
+  readTravellerPilotRequestAccess, travellerTripIntentMode,
 } from '../../../../../lib/pilot/traveller-request';
 import {resolveDestinationIdForCity} from '../../../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../../../travel/TripIntentAction';
@@ -103,15 +103,15 @@ export default async function CityPage({params, searchParams}: Props) {
   const data = await collection(locale, city);
   const clean = Object.keys(await searchParams).length === 0;
   const journeyEnabled = journeyMeasurementEnabled(process.env);
-  const pilotActive = travellerPilotConfigured(process.env);
-  const entryAllowed = clean && data?.eligible === true &&
+  const mode = travellerTripIntentMode(process.env);
+  const entryAllowed = mode !== 'closed' && clean && data?.eligible === true &&
     process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true';
-  const pilotAccess = pilotActive && entryAllowed
+  const pilotAccess = mode === 'pilot' && entryAllowed
     ? await readTravellerPilotRequestAccess(process.env)
     : undefined;
   let plan: TripIntentContext | null = null;
   if (entryAllowed && data) {
-    if (pilotActive) {
+    if (mode === 'pilot') {
       const destinationId = pilotAccess?.destinations.get(data.id);
       if (destinationId) plan = {planSource: 'city', cityId: data.id, locale, destinationId};
     } else {
@@ -159,7 +159,7 @@ export default async function CityPage({params, searchParams}: Props) {
         <Nearby places={data.places} locale={locale}/>
         {await renderPlanningNotes({
           items: notes, locale, cityPlan: plan,
-          ...(pilotActive ? {pilotDestinations: pilotAccess?.destinations ?? null} : {}),
+          pilotDestinations: pilotAccess?.destinations,
         })}
         <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>

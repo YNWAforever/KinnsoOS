@@ -34,7 +34,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
  runInContext((name==='ImportPreview'?compiledImport:compiled).code,createContext({module,exports:module.exports,Error,crypto,Intl,URLSearchParams,confirm:()=>true,navigator:{onLine:true},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},fetch:()=>{throw Error('Unexpected network');},require(path){
   if(path==='../../lib/api/validation')return validation;
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
-  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p})};
+  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled})};
   if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};
   if(path==='../../lib/journey-flow/client')return {creationJourney:()=>null,readTripFlow:()=>null,recordTripReturn:async()=>{}};
   if(path==='../../lib/trips/repository')return{trips:tripPorts,request:ports.request??(async(...args)=>{writes.push(clone(args));return{ok:false,code:'UNAVAILABLE',retryable:true};})};
@@ -47,7 +47,8 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/trips/input-validation')return schedule;
   if(path==='../../lib/guides/adoption-intent')return adoptionIntent;
   if(path==='../../lib/guides/repository')return{guides:ports.guides??{get:async()=>({ok:false,code:'NOT_FOUND',retryable:false})}};
-  if(['./TripIntentGuides','./ImportPreview','./RecordCapture','./SharePreview','./TripWarnings','./TodayItinerary','./PendingAdoptionRecovery','./TripIndexShareHolds','../../lib/trips/export'].includes(path))return{};
+  if(path==='./TripIntentGuides')return{TripIntentGuides:()=>null};
+  if(['./ImportPreview','./RecordCapture','./SharePreview','./TripWarnings','./TodayItinerary','./PendingAdoptionRecovery','./TripIndexShareHolds','../../lib/trips/export'].includes(path))return{};
   throw Error(path);
  }}));
  function render(){cursor=0;changed=false;tree=module.exports[name](inputProps);for(const e of effects)if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.work();}}
@@ -61,6 +62,30 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
  render();await settle();
  return{render,settle,nodes,field,button,edit,submit,writes,navigation,localWrites,text:()=>text(tree),status:()=>nodes().find(n=>n.props?.['data-testid']==='trip-save-state')?.props.children,async invalidate(owner=null){for(const fn of invalidators)fn(owner);render();await settle();},async props(next){inputProps={...inputProps,...next};render();await settle();},unmount(){for(const e of effects)e?.cleanup?.();}};
 }
+
+test('Load current version refreshes the shelf for the same actor, trip and destination while preserving edits', async () => {
+ const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const destinationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ let reads = 0;
+ const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports: {
+  tripGuideMatchingEnabled: true,
+  trips: {get: async () => { reads++; return {ok: true, data: {...snapshot(), destinationId}}; }},
+ }});
+ const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
+ const before = shelf();
+ await h.edit('Trip title', 'Unsaved title');
+ h.button('Load current version').props.onClick();
+ h.render();
+ assert.equal(shelf().refreshKey, before.refreshKey + 1);
+ await h.settle();
+ assert.equal(reads, 2);
+ assert.equal(shelf().actorId, actorId);
+ assert.equal(shelf().tripId, tripId);
+ assert.equal(shelf().destinationId, destinationId);
+ assert.equal(h.field('Trip title').props.value, 'Unsaved title');
+ assert.deepEqual(h.navigation, []);
+});
+
 for(const locale of ['en','zh-HK']){
  const label=(en,zh)=>locale==='en'?en:zh;
  test('TC01 '+locale+': unknown create retains original payload and request after form edits',async()=>{

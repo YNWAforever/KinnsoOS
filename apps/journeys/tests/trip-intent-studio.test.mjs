@@ -7,6 +7,7 @@ const destinationId = '11111111-1111-4111-8111-111111111111';
 const staleId = '22222222-2222-4222-8222-222222222222';
 const place = 'planSource=place&cityId=Q1490&placeId=Q615183';
 const env = {KINNSO_ENVIRONMENT:'local', KINNSO_SUPABASE_URL:'http://127.0.0.1:3496',
+  KINNSO_TRIP_INTENT_LOOP_ENABLED:'true',
   KINNSO_APPROVED_SUPABASE_ORIGIN:'http://127.0.0.1:3496', KINNSO_LEGACY_AUTH_ORIGIN:'http://127.0.0.1:3496',
   KINNSO_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture'};
 const activePlace = {id:'edade34e-75b1-5aba-a31b-da600c8789c4', provider_place_id:'wikidata:Q615183', status:'active'};
@@ -125,10 +126,26 @@ function pilotCatalogue({ places = [activePlace], mappings } = {}) {
   return { cities, transport };
 }
 
-test('outside the pilot the Studio resolver preserves the anonymous stale-UUID replacement', async () => {
+test('Studio falls back to generic planning without an enabled contextual mode', async () => {
+  for (const overrides of [
+    {},
+    { KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '  ' },
+    { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'True' },
+    { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRIP_INTENT_LOOP_ENABLED: 'false' },
+  ]) {
+    let reads = 0;
+    assert.equal(await readTravellerPilotStudioIntent(
+      new URLSearchParams(place), 'en', { ...env, ...overrides }, async () => { reads++; }, null,
+    ), null);
+    assert.equal(reads, 0);
+  }
+});
+
+test('explicit public mode preserves the anonymous stale-UUID replacement', async () => {
   const catalogue = pilotCatalogue();
   const result = await readTravellerPilotStudioIntent(
-    new URLSearchParams(place + '&destinationId=' + staleId), 'en', env, catalogue.transport, null,
+    new URLSearchParams(place + '&destinationId=' + staleId), 'en',
+    { ...env, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true' }, catalogue.transport, null,
   );
   assert.deepEqual(result.context, placeContext);
   assert.deepEqual(catalogue.cities, ['Q1490']);
@@ -169,7 +186,7 @@ test('pilot Studio handoff lets a reviewed answer through without a place-review
 test('pilot Studio denies signed-out, nonparticipant, removed, unreviewed and stale contexts without a contextual handoff', async () => {
   const signedOut = pilotCatalogue();
   assert.equal(await readTravellerPilotStudioIntent(
-    new URLSearchParams(place), 'en', pilotEnv, signedOut.transport, null,
+    new URLSearchParams(place), 'en', { ...pilotEnv, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true' }, signedOut.transport, null,
   ), null);
 
   const state = { member: true, reviewed: true };

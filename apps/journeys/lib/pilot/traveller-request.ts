@@ -10,11 +10,12 @@ export type TravellerPilotRequestAccess = {
   destinations: ReadonlyMap<string, string>;
 };
 
-/** Empty configuration keeps the ordinary public experience; any configured pilot fails closed. */
-export function travellerPilotConfigured(env: Environment): boolean {
-  return [env.KINNSO_TRAVELLER_PILOT_RUN_ID, env.KINNSO_TRAVELLER_PILOT_CITY_IDS].some(
+export function travellerTripIntentMode(env: Environment): 'closed' | 'pilot' | 'public' {
+  const pilotConfigured = [env.KINNSO_TRAVELLER_PILOT_RUN_ID, env.KINNSO_TRAVELLER_PILOT_CITY_IDS].some(
     value => typeof value === 'string' && value.trim().length > 0,
   );
+  if (pilotConfigured) return 'pilot';
+  return env.KINNSO_TRIP_INTENT_PUBLIC_ENABLED === 'true' ? 'public' : 'closed';
 }
 
 export function approvedTravellerPilotDestination(
@@ -48,7 +49,7 @@ export async function readTravellerPilotRequestAccess(
   transport: typeof fetch = fetch,
   client?: RpcClient | null,
 ): Promise<TravellerPilotRequestAccess | null> {
-  if (!travellerPilotConfigured(env)) return null;
+  if (travellerTripIntentMode(env) !== 'pilot') return null;
   try {
     const session = client === undefined ? await requestClient() : client;
     const destinations = await getTravellerPilotDestinations(session, env, transport);
@@ -65,8 +66,10 @@ export async function readTravellerPilotStudioIntent(
   transport: typeof fetch = fetch,
   client?: RpcClient | null,
 ): Promise<StudioTripIntent | null> {
+  const mode = travellerTripIntentMode(env);
+  if (mode === 'closed' || env.KINNSO_TRIP_INTENT_LOOP_ENABLED !== 'true') return null;
   const entry = await readStudioTripIntent(searchParams, locale, env, transport);
-  if (!travellerPilotConfigured(env)) return entry;
+  if (mode === 'public') return entry;
   if (!entry?.context.destinationId) return null;
   try {
     const session = client === undefined ? await requestClient() : client;

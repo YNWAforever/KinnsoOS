@@ -490,6 +490,9 @@ test('original travel answers appear in the matching eligible city and archive w
 
 const tripIntentEnv = {
   KINNSO_TRIP_INTENT_LOOP_ENABLED: 'true',
+  KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true',
+  KINNSO_TRAVELLER_PILOT_RUN_ID: '',
+  KINNSO_TRAVELLER_PILOT_CITY_IDS: '',
   KINNSO_JOURNEY_FLOW_ENABLED: 'false',
   KINNSO_SUPABASE_URL: 'https://approved.supabase.co',
   KINNSO_APPROVED_SUPABASE_ORIGIN: 'https://approved.supabase.co',
@@ -497,6 +500,24 @@ const tripIntentEnv = {
   KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
 };
 const tripDestination = '11111111-1111-4111-8111-111111111111';
+
+test('blank pilot settings keep contextual actions closed on public place and city pages', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  const places = paris.map(candidate => ({...candidate, cityId: 'Q334', city: 'Singapore', country: 'Singapore'}));
+  const env = {...tripIntentEnv, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: undefined};
+  const calls = [];
+  const fetch = async url => { calls.push(url); return Response.json([]); };
+  const placePage = await html(detail({...routes, env, fetch}));
+  const cityPage = await html(city({
+    env, fetch, activeWorldDirectory: async () => places,
+    readings: readings().map(row => ({...row, cityIds: ['Q334']})),
+  }), 'en', {}, 'q334');
+  assert.doesNotMatch(placePage, /workroom\/plan/);
+  assert.match(placePage, /data-testid="place-guide"/);
+  assert.doesNotMatch(cityPage, /workroom\/plan/);
+  assert.match(cityPage, /Which MRT exit should I use for Gardens by the Bay/);
+  assert.deepEqual(calls, []);
+});
 
 test('place names and trip actions use the Wikidata IDs and retain the creator action', async () => {
   const calls = [];

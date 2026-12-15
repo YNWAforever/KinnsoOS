@@ -7,7 +7,7 @@ import type {TripIntentContext} from '../../../../lib/journey-flow/contracts';
 import {journeyMeasurementEnabled} from '../../../../lib/journey-flow/consent';
 import {isReviewedTravellerPilotPlace} from '../../../../lib/pilot/traveller-access';
 import {
-  readTravellerPilotRequestAccess, travellerPilotConfigured,
+  readTravellerPilotRequestAccess, travellerTripIntentMode,
 } from '../../../../lib/pilot/traveller-request';
 import {resolveDestinationIdForCity} from '../../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../../travel/TripIntentAction';
@@ -100,13 +100,14 @@ export default async function PlacePage({params, searchParams}: Props) {
   const path = placesPath(query, slug);
   const place = await lookup(slug, locale);
   const measurementEnabled = journeyMeasurementEnabled(process.env);
+  const mode = travellerTripIntentMode(process.env);
   let plan: TripIntentContext | null = null;
-  if (place?.cityId && Object.keys(fields).length === 0 &&
+  if (mode !== 'closed' && place?.cityId && Object.keys(fields).length === 0 &&
       process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true') {
     const selection: TripIntentContext = {
       planSource: 'place', cityId: place.cityId, placeId: place.slug.toUpperCase(), locale, destinationId: null,
     };
-    if (travellerPilotConfigured(process.env)) {
+    if (mode === 'pilot') {
       const access = await readTravellerPilotRequestAccess(process.env);
       const destinationId = access?.destinations.get(place.cityId);
       if (access && destinationId) {

@@ -106,7 +106,7 @@ export async function workspaceHarness(name,ports={},initial={}) {
   function text(node){if(arguments.length===0)node=tree;return typeof node==='string'||typeof node==='number'?String(node):node&&typeof node==='object'?[node.props?.children].flat(Infinity).map(child=>text(child)).join(' '):'';}
   const find=(type,label)=>elements().find(x=>x.type===type&&(x.props['aria-label']===label||text(x)===label));
   const field=label=>{const row=elements().find(x=>x.type==='label'&&[x.props.children].flat(Infinity).includes(label));return row&&elements(row).find(x=>['input','textarea','select'].includes(x.type));};
-  render();for(let n=0;n<4;n++){await tick();render();}return{props,render,find,field,elements,text,events,location:()=>new URLSearchParams(context.window.location.search),setHash:hash=>{context.window.location.hash=hash;for(const fn of [...(listeners.get('hashchange')??[])])fn();},navigate:search=>{context.window.location.search=search;render();},invalidate:()=>{for(const invalidate of [...invalidators])invalidate(null);render();}};
+  render();for(let n=0;n<4;n++){await tick();render();}return{props,render,find,field,elements,text,events,location:()=>new URLSearchParams(context.window.location.search),setHash:hash=>{context.window.location.hash=hash;for(const fn of [...(listeners.get('hashchange')??[])])fn();},navigate:search=>{context.window.location.search=search;render();},showPage:persisted=>{for(const fn of listeners.get('pageshow')??[])fn({persisted});render();},invalidate:()=>{for(const invalidate of [...invalidators])invalidate(null);render();}};
 }
 
 /** Legacy component suites execute the same recovery hook; persistence remains a device boundary. */

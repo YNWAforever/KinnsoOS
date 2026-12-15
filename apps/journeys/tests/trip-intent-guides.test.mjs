@@ -27,7 +27,7 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     const view = await workspaceHarness('TripIntentGuides', {fetch: async (url, init) => {
       calls.push(url);
       requests.push({url, init});
-      const response = responses.shift();
+      const response = await responses.shift();
       if (response instanceof Error) throw response;
       if (response instanceof Response) return response;
       return Response.json({ok: true, data: response});
@@ -88,7 +88,7 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(requests[0].init.credentials, 'same-origin');
     assert.equal(requests[0].init.mode, 'same-origin');
     assert.equal(requests[0].init.cache, 'no-store');
-    assert.equal(requests[0].init.headers, undefined);
+    assert.equal(requests[0].init.headers['X-Kinnso-Intent-Actor'], '11111111-1111-4111-8111-111111111111');
     assert.ok(view.find('p', empty));
   });
 
@@ -105,13 +105,91 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(allowed.requests[0].init.headers['X-Kinnso-Intent-Actor'], memberId);
   });
 
-  test(locale + ' denied pilot shelf renders unavailable without guide cards', async () => {
-    const {view} = await mount([
-      Response.json({ok: false, code: 'FORBIDDEN'}, {status: 403}),
-    ], true, destinationId, { actorId: '11111111-1111-4111-8111-111111111111' });
-    assert.ok(view.find('p', unavailable));
-    assert.equal(view.elements().filter(node => node.type === 'a').length, 0);
-    assert.equal(view.elements().filter(node => node.type === 'button').length, 1);
-    assert.ok(view.find('button', retry));
+  test(locale + ' access denial hides the entire shelf for device and account trips', async () => {
+    for (const [deviceOnly, status] of [[true, 401], [true, 403], [false, 403], [false, 404]]) {
+      const {view} = await mount([new Response(null, {status})], deviceOnly, destinationId, {actorId});
+      assert.deepEqual(view.elements(), []);
+    }
+  });
+
+  test(locale + ' refresh clears previously loaded cards and hides the shelf if the same actor loses access', async () => {
+    const revoked = Promise.withResolvers();
+    const {view, calls, requests} = await mount([{status: 'ready', items: guides}, revoked.promise]);
+    assert.ok(view.find('a', open));
+    view.props.refreshKey = 1;
+    view.render();
+    assert.equal(view.find('a', open), undefined);
+    assert.equal(view.find('button', retry), undefined);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0], calls[1]);
+    assert.equal(requests[0].init.headers['X-Kinnso-Intent-Actor'], actorId);
+    assert.equal(requests[1].init.headers['X-Kinnso-Intent-Actor'], actorId);
+    revoked.resolve(new Response(null, {status: 403}));
+    await tick();
+    view.render();
+    assert.deepEqual(view.elements(), []);
   });
 }
+
+test('the shelf is scoped to the actor and city even when the trip and destination UUIDs stay the same', async () => {
+  const calls = [];
+  const view = await workspaceHarness('TripIntentGuides', {fetch: async (url, init) => {
+    calls.push({url, actor: init.headers?.['X-Kinnso-Intent-Actor']});
+    return Response.json({ok: true, data: {status: 'ready', items: guides}});
+  }}, {
+    tripId, actorId, destinationId, cityId: 'Q1490', deviceOnly: false,
+  });
+  assert.ok(view.find('a', 'Open matching guide'));
+  assert.deepEqual(calls, [{url: '/api/trips/' + tripId + '/matched-guides', actor: actorId}]);
+  view.props.actorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  view.render();
+  assert.equal(view.find('a', 'Open matching guide'), undefined);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].actor, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+  await tick();
+  view.render();
+  assert.ok(view.find('a', 'Open matching guide'));
+  view.props.cityId = 'Q1867';
+  view.render();
+  assert.equal(view.find('a', 'Open matching guide'), undefined);
+  assert.equal(calls.length, 3);
+  await tick();
+  view.render();
+  assert.ok(view.find('a', 'Open matching guide'));
+});
+
+test('normal page show keeps the existing shelf and a restored history entry revalidates it', async () => {
+  let reads = 0;
+  const view = await workspaceHarness('TripIntentGuides', {fetch: async () => ++reads === 1
+    ? Response.json({ok: true, data: {status: 'ready', items: guides}})
+    : new Response(null, {status: 403}),
+  }, {tripId, actorId, destinationId, deviceOnly: false});
+  view.showPage(false);
+  assert.equal(reads, 1);
+  assert.ok(view.find('a', 'Open matching guide'));
+  view.showPage(true);
+  assert.equal(reads, 2);
+  assert.equal(view.find('a', 'Open matching guide'), undefined);
+  await tick();
+  view.render();
+  assert.deepEqual(view.elements(), []);
+});
+
+test('a superseded shelf response cannot restore cards after a newer refresh is denied', async () => {
+  const old = Promise.withResolvers();
+  const signals = [];
+  const view = await workspaceHarness('TripIntentGuides', {fetch: async (_url, init) => {
+    signals.push(init.signal);
+    return signals.length === 1 ? old.promise : new Response(null, {status: 403});
+  }}, {tripId, actorId, destinationId, deviceOnly: false});
+  view.props.refreshKey = 1;
+  view.render();
+  assert.equal(signals[0].aborted, true);
+  await tick();
+  view.render();
+  assert.deepEqual(view.elements(), []);
+  old.resolve(Response.json({ok: true, data: {status: 'ready', items: guides}}));
+  await tick();
+  view.render();
+  assert.deepEqual(view.elements(), []);
+});

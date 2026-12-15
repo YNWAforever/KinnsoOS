@@ -15,6 +15,8 @@ const runId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const outsider = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const ownerPath = '/api/trips/' + trip + '/matched-guides';
 const publicPath = '/api/public-guides/matched';
+const devicePath = publicPath + '?destinationId=' + destination + '&cityId=Q8646';
+const publicEnv = { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true' };
 
 function bundle(path) {
   return build({
@@ -115,10 +117,11 @@ async function route(bundleRoute, options = {}) {
         KINNSO_TRAVELLER_PILOT_RUN_ID: options.runId ?? runId,
         KINNSO_TRAVELLER_PILOT_CITY_IDS: options.cityIds ?? 'Q8646',
       } : {}),
+      ...options.env,
     } },
   }));
   return {
-    get: (path, id = trip) => module.exports.GET(new Request(origin + path), { params: Promise.resolve({ id }) }),
+    get: (path, id = trip, headers) => module.exports.GET(new Request(origin + path, { headers }), { params: Promise.resolve({ id }) }),
     post: (path, body) => module.exports.POST(new Request(origin + path, {
       method: 'POST',
       headers: { Host: new URL(origin).host, Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
@@ -131,7 +134,7 @@ async function route(bundleRoute, options = {}) {
 }
 
 test('the account endpoint matches the owner snapshot destination even if the caller sends a different one', async () => {
-  const h = await route(ownerRoute);
+  const h = await route(ownerRoute, { env: publicEnv });
   const response = await h.get(ownerPath + '?destinationId=' + otherDestination + '&cityLabel=Taipei');
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
@@ -150,14 +153,14 @@ test('anonymous, nonowner and invalid trip reads cannot reach the guide reader',
     [{ rpcError: { message: 'trip_not_found' } }, trip, 404],
     [{}, 'invalid', 404],
   ]) {
-    const h = await route(ownerRoute, options);
+    const h = await route(ownerRoute, { ...options, env: publicEnv });
     assert.equal((await h.get(ownerPath, id)).status, status);
     assert.equal(h.requests.length, 0);
   }
 });
 
 test('an unlinked account trip cannot use its title or a supplied city to match guides', async () => {
-  const h = await route(ownerRoute, { snapshot: { id: trip, destinationId: null, title: 'Hong Kong' } });
+  const h = await route(ownerRoute, { env: publicEnv, snapshot: { id: trip, destinationId: null, title: 'Hong Kong' } });
   const response = await h.get(ownerPath + '?destinationId=' + destination + '&cityLabel=Hong+Kong');
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).data, { status: 'empty', items: [] });
@@ -166,7 +169,7 @@ test('an unlinked account trip cannot use its title or a supplied city to match 
 
 test('a malformed or mismatched owner snapshot cannot select a destination', async () => {
   for (const snapshot of [{ id: guide, destinationId: destination }, { id: trip, destinationId: 'Q8646' }]) {
-    const h = await route(ownerRoute, { snapshot });
+    const h = await route(ownerRoute, { env: publicEnv, snapshot });
     const response = await h.get(ownerPath);
     assert.equal(response.status, 503);
     assert.equal(h.requests.length, 0);
@@ -174,8 +177,8 @@ test('a malformed or mismatched owner snapshot cannot select a destination', asy
 });
 
 test('the device endpoint confirms the public city mapping before reading cards', async () => {
-  const h = await route(publicRoute, { anonymous: true });
-  const response = await h.get(publicPath + '?destinationId=' + destination + '&cityId=Q8646');
+  const h = await route(publicRoute, { anonymous: true, env: publicEnv });
+  const response = await h.get(devicePath);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('cache-control'), /no-store/);
   assert.deepEqual(await response.json(), {
@@ -192,7 +195,7 @@ test('the device endpoint confirms the public city mapping before reading cards'
 });
 
 test('the public endpoint rejects ambiguous, missing and invalid inputs without reading guides', async () => {
-  const h = await route(publicRoute);
+  const h = await route(publicRoute, { env: publicEnv });
   for (const query of [
     '', '?destinationId=' + destination, '?destinationId=' + destination + '&cityId=Q0', '?destinationId=', '?destinationId=Q8646', '?destinationId=' + 'a'.repeat(1000),
     '?destinationId=' + destination + '&destinationId=' + destination,
@@ -205,9 +208,9 @@ test('the public endpoint rejects ambiguous, missing and invalid inputs without 
 });
 
 test('both endpoints expose unavailable shelves when the reader is disabled or unavailable', async () => {
-  for (const [buildRoute, path] of [[ownerRoute, ownerPath], [publicRoute, publicPath + '?destinationId=' + destination + '&cityId=Q8646']]) {
+  for (const [buildRoute, path] of [[ownerRoute, ownerPath], [publicRoute, devicePath]]) {
     for (const options of [{ disabled: true }, { unavailable: true }]) {
-      const h = await route(buildRoute, options);
+      const h = await route(buildRoute, { ...options, env: publicEnv });
       const response = await h.get(path);
       assert.deepEqual((await response.json()).data, { status: 'unavailable', items: [] });
       assert.equal(h.requests.length, options.disabled ? 0 : buildRoute===publicRoute ? 2 : 1);
@@ -217,7 +220,7 @@ test('both endpoints expose unavailable shelves when the reader is disabled or u
 
 test('consistent forged and revoked device destinations never reach recommendation reads', async()=>{
   for(const approvals of [[],[{destination_id:otherDestination}]]) {
-    const h=await route(publicRoute,{approvals});
+    const h=await route(publicRoute,{approvals,env:publicEnv});
     const [restored]=restorableDeviceDrafts([{
       id:trip,ownerId:'guest-test',purpose:'personal',origin:'manual',title:'My itinerary',timezone:'UTC',
       startDate:null,days:[{offset:0,title:'First day',stops:[]}],pendingPhotos:[],
@@ -230,6 +233,51 @@ test('consistent forged and revoked device destinations never reach recommendati
     assert.equal(h.requests.length,1);
     assert.ok(h.requests[0].pathname.endsWith('/kinnso_trip_destination_approvals'));
   }
+});
+
+test('enabled matching is closed without pilot settings or an exact public opt-in', async () => {
+  for (const [buildRoute, path] of [[publicRoute, devicePath], [ownerRoute, ownerPath]]) {
+    for (const env of [
+      {},
+      { KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '  ' },
+      { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: ' true ' },
+    ]) {
+      const h = await route(buildRoute, { env });
+      const response = await h.get(path);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, 'FORBIDDEN');
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.equal(response.headers.get('vary'), 'Cookie');
+      assert.equal(h.sessions(), 0);
+      assert.equal(h.requests.length, 0);
+    }
+  }
+});
+
+test('any pilot setting takes precedence over the public opt-in for both endpoints', async () => {
+  for (const [buildRoute, path] of [[publicRoute, devicePath], [ownerRoute, ownerPath]]) {
+    for (const env of [
+      { ...publicEnv, KINNSO_TRAVELLER_PILOT_RUN_ID: runId },
+      { ...publicEnv, KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q8646' },
+      { ...publicEnv, KINNSO_TRAVELLER_PILOT_RUN_ID: 'typo', KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q8646' },
+    ]) {
+      const h = await route(buildRoute, { env });
+      assert.equal((await h.get(path)).status, 403);
+      assert.equal(h.requests.length, 0);
+    }
+    const h = await route(buildRoute, { pilot: true, member: false, env: publicEnv });
+    assert.equal((await h.get(path)).status, 403);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.calls.at(-1).name, 'can_use_kinnso_traveller_pilot');
+  }
+});
+
+test('a pilot device request carrying an old actor is denied after an account change', async () => {
+  const h = await route(publicRoute, { pilot: true, session: { id: outsider } });
+  const response = await h.get(devicePath, trip, { 'X-Kinnso-Intent-Actor': owner });
+  assert.equal(response.status, 401);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.requests.length, 0);
 });
 
 test('pilot device matching requires a current member and exact current city mapping', async () => {

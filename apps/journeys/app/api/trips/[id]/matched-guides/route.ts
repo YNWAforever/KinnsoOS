@@ -2,13 +2,14 @@ import { apiContext, backendFailure, failure, reply } from '../../../../../lib/a
 import { uuid } from '../../../../../lib/api/validation';
 import { getTravellerPilotDestinations } from '../../../../../lib/pilot/traveller-access';
 import {
-  approvedTravellerPilotTripDestination, travellerPilotConfigured,
+  approvedTravellerPilotTripDestination, travellerTripIntentMode,
 } from '../../../../../lib/pilot/traveller-request';
 import { readTripGuideMatches } from '../../../../../lib/seo/trip-guide-matches';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const pilot = travellerPilotConfigured(process.env);
-  if (pilot) {
+  const mode = travellerTripIntentMode(process.env);
+  if (mode === 'closed') return failure('FORBIDDEN', 403);
+  if (mode === 'pilot') {
     const site = request.headers.get('sec-fetch-site');
     if (site !== null && site !== 'same-origin') return failure('FORBIDDEN', 403);
   }
@@ -28,7 +29,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return reply({ ok: true, data: { status: 'unavailable', items: [] } });
     }
     let destinationId = trip.destinationId;
-    if (pilot) {
+    if (mode === 'pilot') {
       const destinations = await getTravellerPilotDestinations(ctx.client, process.env);
       if (!destinations) return failure('FORBIDDEN', 403);
       const current = approvedTravellerPilotTripDestination(destinations, destinationId);
