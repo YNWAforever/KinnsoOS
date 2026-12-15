@@ -1,0 +1,617 @@
+"""Owned loopback HTTP fixtures for the traveller pilot production boundary verifier."""
+import contextlib
+import datetime
+import importlib.util
+import io
+import json
+import pathlib
+import sys
+import threading
+import types
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+
+SPEC = importlib.util.spec_from_file_location(
+    'traveller_pilot_verifier',
+    pathlib.Path(__file__).with_name('verify-traveller-pilot-production.py'),
+)
+verifier = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(verifier)
+
+
+PAGES = (
+    '/en/places/cities/q8646',
+    '/zh-HK/places/cities/q8646',
+    '/en/places/cities/q334',
+    '/zh-HK/places/cities/q334',
+    '/en/places/q2900726',
+    '/zh-HK/places/q2900726',
+    '/en/places/q17750009',
+    '/zh-HK/places/q17750009',
+)
+SHELF_PATH = (
+    '/api/public-guides/matched?destinationId='
+    '00000000-0000-4000-8000-000000000001&cityId=Q8646'
+)
+CONSENT_PATH = '/api/telemetry/consent'
+CONSENT_BODY = b'{"accepted":true,"version":"v2"}'
+
+
+class LoopbackFixture:
+    def __init__(self):
+        self.state = 'closed'
+        self.lock = threading.Lock()
+        self.requests = []
+        self.responses = []
+        self.page_overrides = {}
+        self.shelf_status = None
+        self.shelf_body = None
+        self.shelf_headers = None
+        self.consent_status = 403
+        self.consent_body = b'{"ok":false,"code":"FORBIDDEN","retryable":false}'
+        self.consent_headers = None
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def record(self, method):
+                length = int(self.headers.get('Content-Length', '0') or '0')
+                body = self.rfile.read(length) if length else b''
+                headers = {key.lower(): value for key, value in self.headers.items()}
+                with fixture.lock:
+                    fixture.requests.append({
+                        'method': method,
+                        'path': self.path,
+                        'headers': headers,
+                        'body': body,
+                    })
+                return headers
+
+            def respond(self, method, status, headers, body):
+                if isinstance(body, str):
+                    body = body.encode('utf-8')
+                headers = list(headers)
+                if not any(key.lower() == 'content-length' for key, _ in headers):
+                    headers.append(('Content-Length', str(len(body))))
+                self.send_response(status)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+                with fixture.lock:
+                    fixture.responses.append({
+                        'method': method,
+                        'path': self.path,
+                        'status': status,
+                    })
+
+            def do_GET(self):
+                self.record('GET')
+                if self.path in PAGES:
+                    override = fixture.page_overrides.get(self.path)
+                    if override is not None:
+                        self.respond(
+                            'GET',
+                            override['status'],
+                            override.get('headers', []),
+                            override.get('body', b''),
+                        )
+                    else:
+                        self.respond(
+                            'GET',
+                            200,
+                            [('Content-Type', 'text/html; charset=utf-8')],
+                            fixture.clean_page(),
+                        )
+                    return
+                if self.path == SHELF_PATH:
+                    default_status = 403 if fixture.state == 'closed' else 401
+                    default_code = 'FORBIDDEN' if fixture.state == 'closed' else 'AUTH_REQUIRED'
+                    status = fixture.shelf_status if fixture.shelf_status is not None else default_status
+                    body = fixture.shelf_body
+                    if body is None:
+                        body = json.dumps({
+                            'ok': False,
+                            'code': default_code,
+                            'retryable': False,
+                        }).encode('utf-8')
+                    headers = fixture.shelf_headers
+                    if headers is None:
+                        headers = [
+                            ('content-type', 'application/json'),
+                            ('cache-control', 'private, no-store'),
+                            ('vary', 'accept-encoding, cookie'),
+                        ]
+                    self.respond('GET', status, headers, body)
+                    return
+                self.respond('GET', 404, [('Content-Type', 'text/plain')], b'not found')
+
+            def do_POST(self):
+                self.record('POST')
+                if self.path != CONSENT_PATH:
+                    self.respond('POST', 404, [('Content-Type', 'text/plain')], b'not found')
+                    return
+                headers = fixture.consent_headers
+                if headers is None:
+                    headers = [
+                        ('Content-Type', 'application/json'),
+                        ('Cache-Control', 'private, no-store'),
+                        ('Vary', 'Cookie'),
+                    ]
+                self.respond('POST', fixture.consent_status, headers, fixture.consent_body)
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def base_url(self):
+        return f'http://127.0.0.1:{self.server.server_port}'
+
+    @staticmethod
+    def clean_page():
+        return (
+            '<!doctype html><html><head><title>Fixture</title></head><body>'
+            '<a href="/en/places">Places</a>'
+            '<a href="/en/workroom/plan">Ordinary planner</a>'
+            '<a href="/en/workroom/plan?other=planSource">Not contextual</a>'
+            '<script>window.reserved="/en/workroom/plan?planSource=city&cityId=Q8646";</script>'
+            '<p>Text only: /zh-HK/workroom/plan?planSource=place</p>'
+            '</body></html>'
+        )
+
+    def reset(self, state):
+        with self.lock:
+            self.state = state
+            self.requests.clear()
+            self.responses.clear()
+        self.page_overrides = {}
+        self.shelf_status = None
+        self.shelf_body = None
+        self.shelf_headers = None
+        self.consent_status = 403
+        self.consent_body = b'{"ok":false,"code":"FORBIDDEN","retryable":false}'
+        self.consent_headers = None
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+
+
+def run_verify(fixture, state, base_url=None, allow_loopback=True):
+    args = types.SimpleNamespace(
+        base_url=fixture.base_url if base_url is None else base_url,
+        allow_loopback=allow_loopback,
+        state=state,
+    )
+    report = {
+        'status': 'FAIL',
+        'state': state if state in ('closed', 'pilot') else 'INVALID',
+        'observedAt': '2026-12-16T00:00:00+00:00',
+        'scope': 'fixture',
+        'checks': [],
+    }
+    verifier.verify(args, report)
+    return report
+
+
+def invoke_main(arguments):
+    output = io.StringIO()
+    with mock.patch.object(
+        sys,
+        'argv',
+        ['verify-traveller-pilot-production.py', *arguments],
+    ), contextlib.redirect_stdout(output):
+        code = verifier.main()
+    return code, output.getvalue()
+
+
+class TravellerPilotProductionVerifierTest(unittest.TestCase):
+    def assert_fails(self, fixture, state, base_url=None, allow_loopback=True):
+        with self.assertRaises(verifier.CheckFailed) as caught:
+            run_verify(
+                fixture,
+                state,
+                base_url=base_url,
+                allow_loopback=allow_loopback,
+            )
+        return str(caught.exception)
+
+    def test_closed_state_keeps_pages_clean_and_returns_forbidden_for_the_shelf(self):
+        with LoopbackFixture() as fixture:
+            self.assertGreater(fixture.server.server_port, 1024)
+            fixture.reset('closed')
+
+            report = run_verify(fixture, 'closed')
+
+            self.assertEqual(len(report['checks']), 10)
+            self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+            self.assertEqual(
+                [request['path'] for request in fixture.requests if request['method'] == 'GET'],
+                [*PAGES, SHELF_PATH],
+            )
+            posts = [request for request in fixture.requests if request['method'] == 'POST']
+            self.assertEqual([request['path'] for request in posts], [CONSENT_PATH])
+            self.assertEqual(posts[0]['body'], CONSENT_BODY)
+            self.assertEqual(posts[0]['headers']['origin'], fixture.base_url)
+            self.assertEqual(posts[0]['headers']['content-type'], 'application/json')
+            statuses = {
+                (response['method'], response['path']): response['status']
+                for response in fixture.responses
+            }
+            self.assertEqual(statuses[('GET', SHELF_PATH)], 403)
+            self.assertEqual(statuses[('POST', CONSENT_PATH)], 403)
+
+    def test_configured_pilot_state_keeps_signed_out_shelf_unauthorized(self):
+        with LoopbackFixture() as fixture:
+            fixture.reset('pilot')
+            fixture.shelf_headers = [
+                ('CoNtEnT-TyPe', 'application/json'),
+                ('CACHE-CONTROL', 'PRIVATE, NO-STORE'),
+                ('VARY', 'Accept-Encoding, cOoKiE'),
+            ]
+
+            report = run_verify(fixture, 'pilot')
+
+            self.assertEqual(len(report['checks']), 10)
+            self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+            statuses = {
+                (response['method'], response['path']): response['status']
+                for response in fixture.responses
+            }
+            self.assertEqual(statuses[('GET', SHELF_PATH)], 401)
+            self.assertEqual(statuses[('POST', CONSENT_PATH)], 403)
+            self.assertEqual(
+                [request['path'] for request in fixture.requests],
+                [*PAGES, SHELF_PATH, CONSENT_PATH],
+            )
+
+    def test_contextual_link_or_successful_v2_consent_fails_closed(self):
+        with LoopbackFixture() as fixture:
+            target_page = PAGES[-1]
+            destination = '00000000-0000-4000-8000-000000000001'
+            contextual_links = {
+                'relative': (
+                    f'<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646'
+                    f'&amp;destinationId={destination}">Plan</a>'
+                ),
+                'same-origin-absolute': (
+                    f'<a href="{fixture.base_url}/zh-HK/workroom/plan?cityId=Q334'
+                    f'&amp;planSource=place&amp;placeId=Q17750009">Plan</a>'
+                ),
+                'hidden': (
+                    '<a hidden aria-hidden="true" style="display:none" '
+                    'href="/en/workroom/plan?planSource=answer&amp;cityId=Q8646">.</a>'
+                ),
+                'percent-encoded-key': (
+                    '<A HREF="/zh-HK/workroom/plan?%70lanSource=city&amp;cityId=Q334">Plan</A>'
+                ),
+                'trailing-slash': (
+                    '<a href=" /en/workroom/plan/?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ),
+                'template-hidden': (
+                    '<template><a href="/en/workroom/plan?planSource=place'
+                    '&amp;cityId=Q8646">Plan</a></template>'
+                ),
+            }
+            for label, anchor in contextual_links.items():
+                with self.subTest(label=label):
+                    fixture.reset('closed')
+                    fixture.page_overrides[target_page] = {
+                        'status': 200,
+                        'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                        'body': fixture.clean_page() + anchor,
+                    }
+                    with self.assertRaises(verifier.CheckFailed):
+                        run_verify(fixture, 'closed')
+                    self.assertFalse(
+                        any(request['path'] == CONSENT_PATH for request in fixture.requests)
+                    )
+
+            with self.subTest(label='successful-v2-consent'):
+                fixture.reset('closed')
+                fixture.consent_status = 200
+                fixture.consent_body = b'{"ok":true}'
+                fixture.consent_headers = [
+                    ('Content-Type', 'application/json'),
+                    ('Set-Cookie', 'analytics=v2:accepted'),
+                ]
+                with self.assertRaises(verifier.CheckFailed):
+                    run_verify(fixture, 'closed')
+
+    def test_api_outcome_headers_or_set_cookie_mismatch_fails_closed(self):
+        with LoopbackFixture() as fixture:
+            cases = (
+                ('closed shelf returned unauthorized', 'closed', {
+                    'shelf_status': 401,
+                }),
+                ('pilot shelf returned forbidden', 'pilot', {
+                    'shelf_status': 403,
+                }),
+                ('cache control missing private', 'closed', {
+                    'shelf_headers': [
+                        ('Content-Type', 'application/json'),
+                        ('cache-control', 'no-store'),
+                        ('vary', 'Cookie'),
+                    ],
+                }),
+                ('cache control missing no-store', 'closed', {
+                    'shelf_headers': [
+                        ('Content-Type', 'application/json'),
+                        ('cache-control', 'private'),
+                        ('vary', 'Cookie'),
+                    ],
+                }),
+                ('vary missing cookie', 'closed', {
+                    'shelf_headers': [
+                        ('Content-Type', 'application/json'),
+                        ('cache-control', 'private, no-store'),
+                        ('vary', 'Accept-Encoding'),
+                    ],
+                }),
+                ('shelf reported success', 'closed', {
+                    'shelf_body': b'{"ok":true,"code":"FORBIDDEN"}',
+                }),
+                ('consent accepted', 'closed', {
+                    'consent_status': 200,
+                    'consent_body': b'{"ok":true}',
+                }),
+                ('consent denial set cookie', 'closed', {
+                    'consent_headers': [
+                        ('Content-Type', 'application/json'),
+                        ('SeT-CoOkIe', 'session=private-cookie'),
+                    ],
+                }),
+                ('consent returned wrong code', 'closed', {
+                    'consent_body': b'{"ok":false,"code":"AUTH_REQUIRED"}',
+                }),
+                ('consent response was not JSON', 'closed', {
+                    'consent_body': b'private-body-not-json',
+                }),
+            )
+            for label, state, overrides in cases:
+                with self.subTest(label=label):
+                    fixture.reset(state)
+                    for name, value in overrides.items():
+                        setattr(fixture, name, value)
+                    message = self.assert_fails(fixture, state)
+                    self.assertNotIn('private-body', message)
+                    self.assertNotIn('private-cookie', message)
+
+    def test_foreign_redirect_and_unapproved_origin_fail_without_following(self):
+        with LoopbackFixture() as foreign, LoopbackFixture() as fixture:
+            with self.subTest(label='foreign-absolute-redirect'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', foreign.base_url + PAGES[0])],
+                    'body': b'',
+                }
+                message = self.assert_fails(fixture, 'closed')
+                self.assertEqual(foreign.requests, [])
+                self.assertEqual(len(fixture.requests), 1)
+                self.assertNotIn(foreign.base_url, message)
+
+            with self.subTest(label='foreign-scheme-relative-redirect'):
+                foreign.reset('closed')
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 307,
+                    'headers': [('Location', '//' + foreign.base_url.split('//', 1)[1] + PAGES[0])],
+                    'body': b'',
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(foreign.requests, [])
+                self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='redirect-with-credentials'):
+                fixture.reset('closed')
+                port = fixture.server.server_port
+                authority = 'fixture-user' + ':' + 'fixture-password' + '@'
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [
+                        ('Location', f'http://{authority}127.0.0.1:{port}{PAGES[0]}'),
+                    ],
+                    'body': b'',
+                }
+                message = self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+                self.assertNotIn('fixture-user', message)
+                self.assertNotIn('fixture-password', message)
+
+            with self.subTest(label='malformed-redirect'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', 'http://[::1')],
+                    'body': b'',
+                }
+                message = self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+                self.assertNotIn('[::1', message)
+
+            with self.subTest(label='same-origin-redirect-followed'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', PAGES[3])],
+                    'body': b'',
+                }
+                report = run_verify(fixture, 'closed')
+                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+                self.assertGreater(len(fixture.requests), len(PAGES) + 2)
+
+            with self.subTest(label='oversized-response'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                    'body': b'x' * (4 * 1024 * 1024 + 1),
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+
+            bad_targets = (
+                (fixture.base_url + '/extra', True),
+                (fixture.base_url + '?query=marker', True),
+                (fixture.base_url + '#fragment', True),
+                (fixture.base_url + '//', True),
+                (fixture.base_url.replace(
+                    'http://',
+                    'http://' + 'fixture-user' + ':' + 'fixture-password' + '@',
+                ), True),
+                (fixture.base_url.replace('http://', 'https://'), True),
+                (fixture.base_url, False),
+                ('http://127.0.0.1:1024', True),
+                (f'http://localhost:{fixture.server.server_port}', True),
+                ('http://127.0.0.1:not-a-port', True),
+                ('', True),
+            )
+            for base_url, allow_loopback in bad_targets:
+                with self.subTest(label='unapproved-origin', base_url=base_url):
+                    fixture.reset('closed')
+                    message = self.assert_fails(
+                        fixture,
+                        'closed',
+                        base_url=base_url,
+                        allow_loopback=allow_loopback,
+                    )
+                    self.assertEqual(fixture.requests, [])
+                    self.assertNotIn('fixture-user', message)
+                    self.assertNotIn('fixture-password', message)
+
+            for state in ('public', 'CLOSED', ''):
+                with self.subTest(label='invalid-state', state=state):
+                    fixture.reset('closed')
+                    self.assert_fails(fixture, state)
+                    self.assertEqual(fixture.requests, [])
+
+    def test_report_contains_no_response_body_cookie_or_credentials(self):
+        body_marker = 'private-body-marker'
+        header_marker = 'private-header-marker'
+        cookie_marker = 'private-cookie-marker'
+        credential_user = 'fixture-user'
+        credential_password = 'fixture-password'
+        with LoopbackFixture() as fixture:
+            fixture.reset('closed')
+            fixture.page_overrides[PAGES[0]] = {
+                'status': 200,
+                'headers': [
+                    ('Content-Type', 'text/html; charset=utf-8'),
+                    ('X-Fixture-Private', header_marker),
+                ],
+                'body': (
+                    '<html><body><a href="/en/places">Places</a>'
+                    f'<script>window.private="{body_marker}";</script></body></html>'
+                ),
+            }
+            fixture.shelf_body = json.dumps({
+                'ok': False,
+                'code': 'FORBIDDEN',
+                'private': body_marker,
+            }).encode('utf-8')
+            fixture.shelf_headers = [
+                ('Content-Type', 'application/json'),
+                ('cache-control', 'private, no-store'),
+                ('vary', 'Cookie'),
+                ('X-Fixture-Private', header_marker),
+            ]
+            fixture.consent_body = json.dumps({
+                'ok': False,
+                'code': 'FORBIDDEN',
+                'private': body_marker,
+            }).encode('utf-8')
+            fixture.consent_headers = [
+                ('Content-Type', 'application/json'),
+                ('X-Fixture-Private', header_marker),
+            ]
+
+            code, output = invoke_main([
+                '--base-url', fixture.base_url,
+                '--allow-loopback',
+                '--state', 'closed',
+            ])
+            self.assertEqual(code, 0)
+            report = json.loads(output)
+            self.assertEqual(
+                set(report),
+                {'status', 'state', 'observedAt', 'scope', 'checks'},
+            )
+            self.assertEqual(report['status'], 'PASS')
+            self.assertEqual(report['state'], 'closed')
+            self.assertIsNotNone(datetime.datetime.fromisoformat(report['observedAt']).tzinfo)
+            self.assertIsInstance(report['scope'], str)
+            self.assertTrue(report['scope'])
+            self.assertEqual(len(report['checks']), 10)
+            for marker in (body_marker, header_marker, cookie_marker):
+                self.assertNotIn(marker, output)
+
+            fixture.reset('closed')
+            fixture.consent_status = 200
+            fixture.consent_body = json.dumps({
+                'ok': True,
+                'private': body_marker,
+            }).encode('utf-8')
+            fixture.consent_headers = [
+                ('Content-Type', 'application/json'),
+                ('SeT-CoOkIe', f'session={cookie_marker}'),
+                ('X-Fixture-Private', header_marker),
+            ]
+            code, output = invoke_main([
+                '--base-url', fixture.base_url,
+                '--allow-loopback',
+                '--state', 'closed',
+            ])
+            self.assertEqual(code, 1)
+            report = json.loads(output)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(report['state'], 'closed')
+            self.assertEqual(len(report['checks']), 9)
+            for marker in (body_marker, header_marker, cookie_marker, 'requestId'):
+                self.assertNotIn(marker, output)
+
+            requests_before = len(fixture.requests)
+            authority = credential_user + ':' + credential_password + '@'
+            credentialed_url = (
+                f'http://{authority}127.0.0.1:{fixture.server.server_port}'
+            )
+            code, output = invoke_main([
+                '--base-url', credentialed_url,
+                '--allow-loopback',
+                '--state', 'closed',
+            ])
+            self.assertEqual(code, 1)
+            report = json.loads(output)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(len(fixture.requests), requests_before)
+            self.assertNotIn(credential_user, output)
+            self.assertNotIn(credential_password, output)
+            self.assertNotIn('requestId', output)
+
+            code, output = invoke_main([
+                '--base-url', fixture.base_url,
+                '--allow-loopback',
+                '--state', 'public',
+            ])
+            self.assertEqual(code, 1)
+            report = json.loads(output)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(len(fixture.requests), requests_before)
+            self.assertNotIn(body_marker, output)
+
+
+if __name__ == '__main__':
+    unittest.main()

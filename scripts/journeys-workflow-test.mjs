@@ -42,6 +42,16 @@ test('PR CI runs traveller pilot presentation and rollback-only SQL contracts', 
   assert.match(connected ?? '', /traveller_pilot_access\.sql/);
 });
 
+test('PR CI runs the traveller pilot production boundary contracts in verify', () => {
+  const verify = workflow.split('  verify:')[1]?.split('  connected:')[0];
+  assert.ok(verify, 'verify job must exist');
+  assert.match(verify, /- name: Traveller pilot production boundary contracts \(owned HTTP fixture\)/);
+  assert.ok(
+    verify.includes('run: python -m unittest discover -s ../../scripts -p verify_traveller_pilot_production_test.py -v'),
+    'verify must run the traveller pilot boundary verifier fixture tests',
+  );
+});
+
 test('operations release assessment is required after collection and retains evidence on rejection',()=>{
  const job=workflow.split('  operations-performance:')[1];
  const gate=job?.split('- name: Enforce the source-bound operations assessment')[1]?.split('- uses:')[0];
