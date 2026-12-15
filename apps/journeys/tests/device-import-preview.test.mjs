@@ -9,7 +9,7 @@ import {previewLocalImport} from '../lib/trips/import.ts';
 
 const compiled=await transform(await readFile(new URL('../app/travel/ImportPreview.tsx',import.meta.url),'utf8'),{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const draft=()=>storage.guideDraft({id:'guide-one',version:1,title:'My saved device walk',days:[{offset:0,title:'Day one',stops:[{title:'Temple',startMinuteOfDay:null,durationMinutes:null}]}]},'device-one','guest-one','UTC');
-function surface(rows,actorId=null){
+function surface(rows,actorId=null,readGuestTrips=async()=>rows){
  const states=[],refs=[],effects=[],responses=[],bodies=[],actors=[];let cursor=0,tree,reads=0,requests=0;
  const editor=()=>null;
  const jsx=(type,props,key)=>({type,props:{...props,...(key===undefined?{}:{key})}}),module={exports:{}};
@@ -21,7 +21,7 @@ function surface(rows,actorId=null){
   if(name==='./ui')return{useApp:()=>({t:en=>en,href:path=>'/en/'+path})};
   if(name==='./GuestPlanner')return{GuestPlanner:editor};
   if(name==='../../lib/trips/import')return{previewLocalImport};
-  if(name==='../../lib/trips/guest-drafts')return{...storage,readGuestTrips:async()=>{reads++;return rows}};
+  if(name==='../../lib/trips/guest-drafts')return{...storage,readGuestTrips:async()=>{reads++;return readGuestTrips()}};
   if(name==='../../lib/trips/repository')return{request:(_path,_method,body,_signal,actor)=>{requests++;bodies.push(body);actors.push(actor);return new Promise(resolve=>responses.push(resolve))}};
   return{};
  }}));
@@ -90,7 +90,7 @@ test('a completed account import cannot report the previous actor receipt after 
  const row=draft(),view=surface([row],'account-A');const button=name=>view.nodes().find(el=>el.type==='button'&&el.props.children===name);
  await button('Preview device-only drafts').props.onClick();view.render();button(row.title).props.onClick();view.render();const pending=button('Confirm import to this account').props.onClick();view.render();assert.equal(view.requests(),1);
  assert.equal(view.actors[0],'account-A','bind the import to the actor who confirmed the preview');
- view.actor('account-B');view.responses[0]({ok:true,data:{pendingPhotos:[]}});await pending;view.render();assert.equal(view.nodes().some(el=>el.props?.role==='status'&&/imported to your account/.test(el.props.children)),false,'late A receipt cannot appear in B');assert.equal(button('Confirm import to this account'),undefined,'new actor must make a new explicit selection');
+ view.actor('account-B');view.responses[0]({ok:true,data:{id:'391e64b1-943d-491a-b411-a8456fd39ff3',revision:1,pendingPhotos:[]}});await pending;view.render();assert.equal(view.nodes().some(el=>el.props?.role==='status'&&/imported to your account/.test(el.props.children)),false,'late A receipt cannot appear in B');assert.equal(view.nodes().some(el=>el.type==='a'&&el.props.children==='Open saved trip'),false,'late A receipt link cannot appear in B');assert.equal(button('Confirm import to this account'),undefined,'new actor must make a new explicit selection');
  await button('Preview device-only drafts').props.onClick();view.render();button(row.title).props.onClick();view.render();const next=button('Confirm import to this account').props.onClick();assert.equal(view.actors[1],'account-B');assert.notEqual(view.bodies[0].requestId,view.bodies[1].requestId);view.responses[1]({ok:true,data:{pendingPhotos:[]}});await next;
 });
 
@@ -106,4 +106,38 @@ test('only a confirmed receipt links to the owned trip and the link clears on sw
  assert.equal(link()?.props.href,'/en/trips/'+id);
  view.actor('account-B');
  assert.equal(link(),undefined);
+});
+
+test('selecting another draft clears the previous saved-trip receipt and reselecting does not revive it',async()=>{
+ const first=draft(),second={...structuredClone(first),id:'device-two',title:'Second device walk'};
+ const view=surface([first,second],'account-A'),id='391e64b1-943d-491a-b411-a8456fd39ff3';
+ const button=name=>view.nodes().find(node=>node.type==='button'&&node.props.children===name);
+ const link=()=>view.nodes().find(node=>node.type==='a'&&node.props.children==='Open saved trip');
+ await button('Preview device-only drafts').props.onClick();view.render();
+ button(first.title).props.onClick();view.render();
+ const save=button('Confirm import to this account').props.onClick();view.render();
+ view.responses[0]({ok:true,data:{id,revision:1,pendingPhotos:[]}});await save;view.render();
+ assert.equal(link()?.props.href,'/en/trips/'+id);
+ button(second.title).props.onClick();view.render();
+ assert.equal(link(),undefined,'a receipt for draft A cannot point at A while draft B is selected');
+ button(first.title).props.onClick();view.render();
+ assert.equal(link(),undefined,'the stale receipt is cleared rather than restored on reselection');
+});
+
+test('starting a fresh device read clears a receipt before the read resolves',async()=>{
+ const first=draft(),second={...structuredClone(first),id:'device-two',title:'Second device walk'};
+ const pending=Promise.withResolvers();let reads=0,id='391e64b1-943d-491a-b411-a8456fd39ff3';
+ const view=surface([first],'account-A',async()=>{reads++;return reads===1?[first]:pending.promise});
+ const button=name=>view.nodes().find(node=>node.type==='button'&&node.props.children===name);
+ const link=()=>view.nodes().find(node=>node.type==='a'&&node.props.children==='Open saved trip');
+ await button('Preview device-only drafts').props.onClick();view.render();
+ button(first.title).props.onClick();view.render();
+ const save=button('Confirm import to this account').props.onClick();view.render();
+ view.responses[0]({ok:true,data:{id,revision:1,pendingPhotos:[]}});await save;view.render();
+ assert.equal(link()?.props.href,'/en/trips/'+id);
+ const reread=button('Preview device-only drafts').props.onClick();view.render();
+ assert.equal(link(),undefined,'a new read invalidates the old selection receipt immediately');
+ pending.resolve([first,second]);await reread;view.render();
+ assert.equal(link(),undefined);
+ assert.equal(reads,2);
 });
