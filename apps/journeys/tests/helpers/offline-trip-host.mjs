@@ -18,16 +18,16 @@ const entry=`
  const content=parts[2]==='saved'?<BookmarkWorkspace {...props}/>:parts[2]==='g'?<GuideWorkspace {...props} id={parts[3]} initialGuide={state.guide}/>:<TripWorkspace {...props} id={parts[3]}/>;
  createRoot(document.getElementById('root')).render(content);
 `;
-const ui=`export const useApp=()=>({ready:true,locale:location.pathname.split('/')[1],href:p=>'/'+location.pathname.split('/')[1]+'/'+p,t:(en,zh)=>location.pathname.startsWith('/zh-HK/')?zh:en});`;
+const ui=`export const useApp=()=>({ready:true,locale:location.pathname.split('/')[1],journeyFlowEnabled:!location.search.includes('journeyFlow=off'),href:p=>'/'+location.pathname.split('/')[1]+'/'+p,t:(en,zh)=>location.pathname.startsWith('/zh-HK/')?zh:en});`;
 const navigation=`const router={push:p=>location.assign(p),replace:p=>history.replaceState(null,'',p),refresh:()=>location.reload()};export const useRouter=()=>router;export const useSearchParams=()=>new URLSearchParams(location.search);`;
 const children=`export const GuestPlanner=()=>null;export const ImportPreview=()=>null;export const RecordCapture=()=>null;export const SharePreview=()=>null;export const TripWarnings=()=>null;`;
 export async function offlineTripHost(){
  const bundle=await build({
   stdin:{contents:entry,sourcefile:'offline-entry.tsx',resolveDir:new URL('.',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),loader:'tsx'},
-  bundle:true,write:false,format:'esm',platform:'browser',minify:true,define:{'process.env.NODE_ENV':'"production"'},
+  bundle:true,write:false,format:'esm',platform:'browser',loader:{'.module.css':'empty'},minify:true,define:{'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'offline-boundaries',setup(b){
    b.onResolve({filter:/^(next\/|\.\/ui$|\.\/UnsavedDraftGuard$|\.\/(GuestPlanner|ImportPreview|RecordCapture|SharePreview|TripWarnings)$)/},args=>({path:args.path,namespace:'offline'}));
-   b.onLoad({filter:/.*/,namespace:'offline'},({path})=>({loader:'tsx',resolveDir:new URL('.',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),contents:path==='next/navigation'?navigation:path==='next/link'?`import React from 'react';export default function Link(p){return <a {...p}/>}`:path==='next/image'?`import React from 'react';export default function Image({fill,sizes,...p}){return <img {...p}/>} `:path==='./ui'?ui:path==='./UnsavedDraftGuard'?`export const useDraftNavigation=()=>p=>location.assign(p);`:children}));
+   b.onLoad({filter:/.*/,namespace:'offline'},({path})=>({loader:'tsx',resolveDir:new URL('.',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1'),contents:path==='next/navigation'?navigation:path==='next/link'?`import React from 'react';export default function Link(p){return <a {...p}/>}`:path==='next/image'?`import React from 'react';export default function Image({fill,sizes,...p}){return <img {...p}/>} `:path==='./ui'?ui:path==='./UnsavedDraftGuard'?`export const useDraftNavigation=()=>p=>location.assign(p);export const useUnsavedDraftGuard=()=>()=>false;`:children}));
   }}],
  });
  const guide={kind:'itinerary',id:guideId,title:'Synthetic Kyoto private route',version:1,destinationId:null,publishedAt:'2026-10-16T00:00:00Z',creator:{id:actorB,name:'Synthetic licensed-content stand-in',handle:'synthetic'},days:[{id:randomUUID(),offset:0,title:'Synthetic authored day',stops:[{id:randomUUID(),position:0,title:'Synthetic authored stop',description:'Synthetic public directions',placeId:null,startMinuteOfDay:570,durationMinutes:45,source:null}]}]};

@@ -36,3 +36,44 @@ test('a saved guide whose source was withdrawn can still be unbookmarked', async
   assert.match(toggles[0][2], /^[0-9a-f-]{36}$/, 'the command must carry a request id');
   assert.doesNotMatch(view.text(), /Source unavailable/, 'a confirmed removal must drop the row');
 });
+
+for (const name of ['GuideWorkspace', 'BookmarkWorkspace']) {
+  test(name + ' ignores unavailable visibility checks and invalidates only on confirmed account change', async () => {
+    const listeners = new Map();
+    const document = {
+      visibilityState: 'visible',
+      addEventListener(type, handler) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(handler);
+      },
+      removeEventListener(type, handler) { listeners.get(type)?.delete(handler); },
+    };
+    let response = {ok: false, status: 503, json: async () => ({ok: false, code: 'UNAVAILABLE'})};
+    const invalidations = [];
+    const ports = {
+      guidesGet: async () => ({ok: true, data: guide}),
+      bookmarksList: async () => ({ok: true, data: {items: [], nextCursor: null}}),
+      bookmarksToggle: async () => ({ok: true, data: {saved: true}}),
+      invalidateAccount: (...args) => invalidations.push(args),
+    };
+    const actorId = '11111111-1111-4111-8111-222222222222';
+    const view = await mount(name, name === 'GuideWorkspace'
+      ? {id: guideId, actorId, initialGuide: guide}
+      : {actorId}, ports, '', {
+      browser: {document, navigator: {onLine: true}, fetch: async () => response},
+    });
+    const visible = async () => {
+      for (const handler of [...(listeners.get('visibilitychange') ?? [])]) handler();
+      await new Promise(resolve => setImmediate(resolve));
+      await view.settle();
+    };
+    await visible();
+    assert.deepEqual(invalidations, []);
+    response = {ok: true, status: 200, json: async () => ({ok: true, data: {}})};
+    await visible();
+    assert.deepEqual(invalidations, []);
+    response = {ok: true, status: 200, json: async () => ({ok: true, data: null})};
+    await visible();
+    assert.deepEqual(invalidations, [[null, true]]);
+  });
+}

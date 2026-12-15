@@ -2,15 +2,15 @@
 import {createContext,useCallback,useContext,useInsertionEffect,useLayoutEffect,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {usePathname,useRouter} from 'next/navigation';import {Modal} from './ui';
 import {safeAppDestination} from '../../lib/trips/draft-navigation';
-type Guard={dirty:boolean;busy:boolean;saveLatest:()=>Promise<boolean>;scopeKey:string;kind?:'creator';onContinueEditing?:()=>void};
+type Guard={dirty:boolean;busy:boolean;saveLatest:()=>Promise<boolean>;discard?:()=>Promise<void>|void;scopeKey:string;enabled?:boolean;kind?:'creator'|'account-trip';onContinueEditing?:()=>void};
 type Registered={id:symbol;get:()=>Guard};type Pending={owner:symbol;scopeKey:string;run:()=>void};
-type API={register:(id:symbol,get:()=>Guard)=>()=>void;changed:()=>void;isNavigationPending:(id:symbol)=>boolean;requestNavigation:(destination:string)=>void};
+type API={register:(id:symbol,get:()=>Guard)=>()=>void;changed:()=>void;isNavigationPending:(id:symbol)=>boolean;requestNavigation:(destination:string,prepareDestination?:(destination:string)=>string)=>void};
 const NavigationContext=createContext<API|null>(null);
 export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
  const router=useRouter(),pathname=usePathname(),zh=pathname?.startsWith('/zh-HK');const t=(en:string,cn:string)=>zh?cn:en;
  const registered=useRef<Registered|null>(null),pending=useRef<Pending|null>(null),restoringOwner=useRef<symbol|null>(null),sequence=useRef(0);
- const [shown,setShown]=useState(false),[saving,setSaving]=useState(false),[message,setMessage]=useState(''),[,refresh]=useState(0);
- const cancel=useCallback(()=>{sequence.current++;pending.current=null;setShown(false);setSaving(false);setMessage('');},[]);
+ const [shown,setShown]=useState(false),[saving,setSaving]=useState(false),[discarding,setDiscarding]=useState(false),[message,setMessage]=useState(''),[,refresh]=useState(0);
+ const cancel=useCallback(()=>{sequence.current++;pending.current=null;setShown(false);setSaving(false);setDiscarding(false);setMessage('');},[]);
  const register=useCallback((id:symbol,get:()=>Guard)=>{registered.current={id,get};return()=>{if(registered.current?.id===id){registered.current=null;if(pending.current?.owner===id)cancel();}};},[cancel]);
  const changed=useCallback(()=>{if(!pending.current)return;const state=registered.current?.get();if(!state||state.scopeKey!==pending.current.scopeKey)cancel();else refresh(value=>value+1);},[cancel]);
  const request=useCallback((destination:string,run:()=>void)=>{
@@ -19,7 +19,7 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
   if(!current||!state||(!state.dirty&&!state.busy)){run();return;}
   sequence.current++;pending.current={owner:current.id,scopeKey:state.scopeKey,run};setMessage('');setSaving(false);setShown(true);
  },[]);
- const requestNavigation=useCallback((destination:string)=>{const safe=safeAppDestination(destination);if(safe)request(safe,()=>router.push(safe));},[request,router]);
+ const requestNavigation=useCallback((destination:string,prepareDestination?:(destination:string)=>string)=>{const safe=safeAppDestination(destination);if(safe)request(safe,()=>router.push(safeAppDestination(prepareDestination?.(safe)??safe)??safe));},[request,router]);
  const isNavigationPending=useCallback((id:symbol)=>pending.current?.owner===id||restoringOwner.current===id,[]);
  const api=useMemo(()=>({register,changed,isNavigationPending,requestNavigation}),[register,changed,isNavigationPending,requestNavigation]);
  useEffect(()=>{
@@ -27,6 +27,8 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
    if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
    const anchor=event.target instanceof Element?event.target.closest('a[href]'):null;
    if(!(anchor instanceof HTMLAnchorElement)||anchor.download||(anchor.target&&anchor.target!=='_self')||anchor.origin!==location.origin)return;
+   // These links submit their navigation and callback together through the guard.
+   if(anchor.dataset.draftNavigation==='link')return;
    const safe=safeAppDestination(anchor.pathname+anchor.search+anchor.hash),state=registered.current?.get();
    if(!safe||(!state?.dirty&&!state?.busy)||anchor.pathname+anchor.search===location.pathname+location.search)return;
    event.preventDefault();event.stopPropagation();requestNavigation(safe);
@@ -109,12 +111,22 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
   return()=>{active=false;restored=null;restoringOwner.current=null;window.removeEventListener('popstate',pop,true);window.removeEventListener('hashchange',trackHash);if(history.pushState===wrappedPush)history.pushState=push;if(history.replaceState===wrappedReplace)history.replaceState=replace;};
  },[request,requestNavigation]);
  async function saveAndLeave(){
-  const intent=pending.current,current=registered.current;if(!intent||!current||saving)return;
+  const intent=pending.current,current=registered.current;if(!intent||!current||saving||discarding)return;
   if(current.get().busy){setMessage(t('Saving is still in progress. Keep this editor open.','仍在保存中，請保持編輯器開啟。'));return;}
-  const ticket=++sequence.current;setSaving(true);setMessage('');let ok=false;try{ok=await current.get().saveLatest();}catch{}
+  const ticket=++sequence.current;setDiscarding(false);setSaving(true);setMessage('');let ok=false;try{ok=await current.get().saveLatest();}catch{}
   if(ticket!==sequence.current||pending.current!==intent)return;
   const latest=registered.current;
   if(!ok||latest?.id!==intent.owner||latest.get().scopeKey!==intent.scopeKey){setSaving(false);setMessage(t('Latest edits were not saved. Keep editing or retry.','最新修改尚未保存，請繼續編輯或重試。'));return;}
+  cancel();intent.run();
+ }
+ async function discardAndLeave(){
+  const intent=pending.current,current=registered.current;if(!intent||!current||saving||discarding)return;
+  if(current.get().busy){setMessage(t('Saving is still in progress. Keep this editor open.','仍在保存中，請保持編輯器開啟。'));return;}
+  const ticket=++sequence.current;setSaving(false);setDiscarding(true);setMessage('');let ok=false;
+  try{await current.get().discard?.();ok=true}catch{}
+  if(ticket!==sequence.current||pending.current!==intent)return;
+  const latest=registered.current;
+  if(!ok||latest?.id!==intent.owner||latest.get().scopeKey!==intent.scopeKey){setDiscarding(false);setMessage(t('Unsaved edits could not be discarded. Keep editing or retry.','未能放棄未保存修改，請繼續編輯或重試。'));return;}
   cancel();intent.run();
  }
  function continueEditing(){
@@ -122,25 +134,26 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
   cancel();
   if(intent&&current?.id===intent.owner&&current.get().scopeKey===intent.scopeKey)current.get().onContinueEditing?.();
  }
- const active=registered.current?.get(),creator=active?.kind==='creator';
- return <NavigationContext.Provider value={api}>{children}{shown&&<div className="k-app"><Modal title={creator?t('Unsaved guide draft','未保存的攻略草稿'):t('Unsaved device draft','未保存的裝置草稿')} onClose={continueEditing}><div className="k-modal-body">
-  <p>{creator?t('Save your latest guide edits before leaving, or discard unsaved changes. The last confirmed server draft is kept.','離開前請保存最新攻略修改，或放棄未保存的修改。上次伺服器已確認的草稿會保留。'):t('Save before leaving, or discard only unsaved edits. The last saved device copy is kept.','離開前請保存，或只放棄尚未保存的修改。上次已保存的裝置副本會保留。')}</p>
-  <div className="k-actions"><button className="k-btn primary" disabled={saving||active?.busy} onClick={()=>void saveAndLeave()}>{t('Save and leave','保存後離開')}</button><button className="k-btn" disabled={saving||active?.busy} onClick={()=>{const intent=pending.current;cancel();intent?.run();}}>{t('Discard unsaved edits','放棄未保存修改')}</button><button className="k-btn" onClick={continueEditing}>{t('Continue editing','繼續編輯')}</button></div>
-  <p role="status">{saving?creator?t('Saving latest guide edits…','正在保存最新攻略修改…'):t('Saving latest device edits…','正在保存最新裝置修改…'):message}</p>
+ const active=registered.current?.get(),creator=active?.kind==='creator',accountTrip=active?.kind==='account-trip';
+ const title=creator?t('Unsaved guide draft','未保存的攻略草稿'):accountTrip?t('Unsaved account trip edits','未保存的帳戶行程修改'):t('Unsaved device draft','未保存的裝置草稿');
+ return <NavigationContext.Provider value={api}>{children}{shown&&<div className="k-app"><Modal title={title} onClose={continueEditing}><div className="k-modal-body">
+  <p>{creator?t('Save your latest guide edits before leaving, or discard unsaved changes. The last confirmed server draft is kept.','離開前請保存最新攻略修改，或放棄未保存的修改。上次伺服器已確認的草稿會保留。'):accountTrip?t('Save your latest trip edits before leaving, or discard unsaved changes. The last confirmed account version is kept.','離開前請保存最新行程修改，或放棄未保存的修改。上次確認的帳戶版本會保留。'):t('Save before leaving, or discard only unsaved edits. The last saved device copy is kept.','離開前請保存，或只放棄尚未保存的修改。上次已保存的裝置副本會保留。')}</p>
+  <div className="k-actions"><button className="k-btn primary" disabled={saving||discarding||active?.busy} onClick={()=>void saveAndLeave()}>{t('Save and leave','保存後離開')}</button><button className="k-btn" disabled={saving||discarding||active?.busy} onClick={()=>void discardAndLeave()}>{t('Discard unsaved edits','放棄未保存修改')}</button><button className="k-btn" onClick={continueEditing}>{t('Continue editing','繼續編輯')}</button></div>
+  <p role="status">{discarding?t('Discarding unsaved edits…','正在放棄未保存修改…'):saving?creator?t('Saving latest guide edits…','正在保存最新攻略修改…'):accountTrip?t('Saving latest trip edits…','正在保存最新行程修改…'):t('Saving latest device edits…','正在保存最新裝置修改…'):message}</p>
  </div></Modal></div>}</NavigationContext.Provider>;
 }
 export function useDraftNavigation(){const api=useContext(NavigationContext);if(!api)throw new Error('Draft navigation provider required');return api.requestNavigation;}
 export function useUnsavedDraftGuard(state:Guard){
  const api=useContext(NavigationContext),latest=useRef(state),id=useRef(Symbol('device-draft'));latest.current=state;
- const register=api?.register,changed=api?.changed;
- useLayoutEffect(()=>register?.(id.current,()=>latest.current),[register]);
+ const register=api?.register,changed=api?.changed,enabled=state.enabled!==false;
+ useLayoutEffect(()=>enabled?register?.(id.current,()=>latest.current):undefined,[enabled,register]);
  useLayoutEffect(()=>changed?.(),[changed,state.dirty,state.busy,state.scopeKey]);
  // Protect native unload in layout, before any editor-specific passive effect.
  // Clean pages keep their browser back-forward cache eligibility.
  useLayoutEffect(()=>{
-  if(!state.dirty&&!state.busy)return;
+  if(!enabled||(!state.dirty&&!state.busy))return;
   const warn=(event:BeforeUnloadEvent)=>{const current=latest.current;if(current.dirty||current.busy){event.preventDefault();event.returnValue='';}};
   window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
- },[state.dirty,state.busy]);
+ },[enabled,state.dirty,state.busy]);
  return useCallback(()=>api?.isNavigationPending(id.current)??false,[api]);
 }

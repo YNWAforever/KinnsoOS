@@ -100,7 +100,7 @@ function renderSql(data,batch){
   const selected=batched ? data.places.slice((batch-1)*batchSize,batch*batchSize) : data.places;
   const records=selected.map(({id,qid,names,cityId,lat,lng})=>{
     const {countryCode,timezone}=data.cities[cityId];
-    return {id,name:names.en,lat,lng,timezone,country:countryCode,external:'wikidata:'+qid,source:source(qid)};
+    return {id,name:names.en,lat,lng,timezone,country:countryCode,external:'wikidata:'+qid,source:source(qid),city_id:cityId};
   });
   // SQL input is a static, reviewed local file. Dollar-quote the JSON with a checked delimiter.
   const body=JSON.stringify(records);
@@ -111,7 +111,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('kinnso:curated-places:v1',0));
   create temporary table kinnso_selected_world_places on commit drop as
     select * from jsonb_to_recordset($places$${body}$places$::jsonb)
-      as t(id uuid, name text, lat numeric(9,6), lng numeric(9,6), timezone text, country char(2), external text, source text);
+      as t(id uuid, name text, lat numeric(9,6), lng numeric(9,6), timezone text, country char(2), external text, source text, city_id text);
   insert into public.places(id,name,country_code,lat,lng,timezone,provider,provider_place_id,status)
     select id,name,country,lat,lng,timezone,'manual',external,'active' from pg_temp.kinnso_selected_world_places
     on conflict do nothing;
@@ -120,6 +120,12 @@ begin
     on p.id=s.id and p.provider='manual' and p.provider_place_id=s.external and p.created_by_user_id is null
     and p.name=s.name and p.country_code=s.country and p.timezone=s.timezone and p.lat=s.lat and p.lng=s.lng;
   if verified<>expected then raise exception 'world_place_identity_or_data_conflict'; end if;
+  insert into public.kinnso_world_place_cities(place_id,place_qid,city_qid)
+    select s.id,substr(s.external,10),s.city_id from pg_temp.kinnso_selected_world_places s
+    on conflict(place_id) do nothing;
+  if exists(select from pg_temp.kinnso_selected_world_places s join public.kinnso_world_place_cities c on c.place_id=s.id
+    where c.place_qid is distinct from substr(s.external,10) or c.city_qid is distinct from s.city_id)
+    then raise exception 'world_place_city_conflict'; end if;
   insert into public.kinnso_place_facts(place_id,timezone,source_url,published)
     select s.id,s.timezone,s.source,true from pg_temp.kinnso_selected_world_places s
     join public.places p on p.id=s.id and p.status='active'

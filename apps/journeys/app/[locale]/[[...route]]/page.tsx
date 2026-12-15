@@ -11,6 +11,7 @@ import {PublicEntryLanguages} from '../../integration/PublicEntryLanguages';
 import {actionAvailable} from '../../../lib/public-actions/policy';
 import {currentActor} from '../../../lib/auth/actor';
 import {capabilities} from '../../../lib/contracts/capabilities';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {readPublicGuidePage,guidePageMetadata} from '../../../lib/seo/guide-publication';
 import {isGuideSlug,resolvePublishedGuideId} from '../../../lib/seo/legacy-guide';
 import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-creator';
@@ -49,6 +50,7 @@ import{readPrivateMerchantEntry}from '../../../lib/merchants/private-entry';
 import{readPrivateCreatorMissionEntry}from '../../../lib/creators/private-mission-entry';
 import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
 import {demoModeEnabled} from '../../../lib/demo-mode';
+import {travellerPilotConfigured} from '../../../lib/pilot/traveller-config';
 type Props = { params: Promise<{ locale: string; route?: string[] }>;searchParams?:Promise<Record<string,string|string[]|undefined>> };
 const publishedGuide=cache(async(reference:string)=>{
  const id=isGuideSlug(reference)?await resolvePublishedGuideId(reference,process.env):reference;
@@ -227,14 +229,16 @@ export default async function Page({ params,searchParams }: Props) {
     return reading(await withPublishedReadings(locale, creator, <main><PublicCreatorContent canEnquire={actionAvailable('creator_collab', process.env)} creator={creator} locale={locale}/></main>));
   }
   if(publicRoute?.kind==='guide') {
+    const tripGuideMatchingEnabled = process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true';
+    const journeyEnabled = journeyMeasurementEnabled(process.env);
     const guide=await publishedGuide(publicRoute.reference);
     if(!guide)notFound();
     if(isGuideSlug(publicRoute.reference))redirect(`/${locale}/g/${guide.id}`);
     if(guide.kind==='itinerary'&&['en','zh-HK'].includes(locale)){
       const actor=await currentActor();
-      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
+      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} journeyFlowEnabled={journeyEnabled} tripGuideMatchingEnabled={tripGuideMatchingEnabled} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
     }
-    return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale}/><BookingRequestPanel guideId={guide.id} locale={locale}/></main>));
+    return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale} journeyMeasurementEnabled={journeyEnabled}/><BookingRequestPanel guideId={guide.id} locale={locale} matchingHandoff={tripGuideMatchingEnabled} measurementEnabled={journeyEnabled}/></main>));
   }
   const demo=route[0]==='demo';
   const path = (demo?route.slice(1):route).join("/");
@@ -255,12 +259,18 @@ export default async function Page({ params,searchParams }: Props) {
   if (catalogTarget) redirect(catalogTarget);
   // Render the first public listing with the document. Filtered searches and
   // pagination stay client-driven so an in-progress search remains responsive.
-  const [actor, initialCatalog] = await Promise.all([
+  const [actor, initialCatalog, studioTripIntent] = await Promise.all([
     demo ? null : currentActor(),
     !demo && path === 'explore' && !publicQuery.size
       ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
       : undefined,
+    path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
+      ? import('../../../lib/pilot/traveller-request').then(({readTravellerPilotStudioIntent}) =>
+        readTravellerPilotStudioIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
+      : null,
   ]);
+  const pilotStudioIntent = studioTripIntent !== null && travellerPilotConfigured(process.env);
+  const visibleStudioTripIntent = pilotStudioIntent && !actor ? null : studioTripIntent;
   // Invitation pages handle their own signed-out flow without forwarding
   // a private invitation fragment to the sign-in route.
   if (!demo && !actor && !['merchant/invitation','ops/accept-invite'].includes(path) && /^(?:(?:studio|merchant|ops)(?:\/|$)|merchants\/dashboard(?:\/|$)|admin$)/.test(path)) {
@@ -295,6 +305,10 @@ export default async function Page({ params,searchParams }: Props) {
         publicEntryContent={entry !== null && entry !== '' && entry !== 'explore' &&
           (!['creators','merchants'].includes(entry) || capabilities(process.env).catalog.mode === 'connected')
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
+        studioTripIntent={visibleStudioTripIntent}
+        studioTripIntentActorId={pilotStudioIntent ? actor?.id ?? null : null}
+        journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
+        tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}

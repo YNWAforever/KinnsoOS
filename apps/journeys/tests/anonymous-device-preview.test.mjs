@@ -15,7 +15,7 @@ function preview(actorId,id,valid=true,includeHidden=false){
   if(name==='next/link')return{__esModule:true,default:'a'};
   if(name==='next/navigation')return{useRouter:()=>({}),useSearchParams:()=>new URLSearchParams()};
   if(name==='../../lib/guides/adoption-intent')return adoptionIntent;
-  if(name==='./UnsavedDraftGuard')return{useDraftNavigation:()=>()=>{}};
+  if(name==='./UnsavedDraftGuard')return{useDraftNavigation:()=>()=>{},useUnsavedDraftGuard:()=>()=>false};
   if(name==='./ui')return{useApp:()=>({locale:'en',t:en=>en,href:path=>'/en/'+path,ready:true})};
   if(name==='./ImportPreview')return{ImportPreview};
   return{};
@@ -47,7 +47,7 @@ function guideRecovery(actorId,valid=true,kind='itinerary',all=false,locale='en'
   if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};if(name==='next/link')return{__esModule:true,default:'a'};
   if(name==='next/navigation')return{useRouter:()=>({}),useSearchParams:()=>new URLSearchParams()};
   if(name==='../../lib/guides/adoption-intent')return adoptionIntent;
-  if(name==='./UnsavedDraftGuard')return{useDraftNavigation:()=>()=>{}};
+  if(name==='./UnsavedDraftGuard')return{useDraftNavigation:()=>()=>{},useUnsavedDraftGuard:()=>()=>false};
   if(name==='./ui')return{useApp:()=>({locale,t:(en,zh)=>locale==='en'?en:zh,href:path=>'/'+locale+'/'+path})};if(name==='./GuestPlanner')return{GuestPlanner};return{};
  }}));
  const id='11111111-1111-4111-8111-111111111111';

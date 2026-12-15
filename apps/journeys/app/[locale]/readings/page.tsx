@@ -1,9 +1,11 @@
 import type {Metadata} from 'next';
 import {readingLink} from '../../../lib/editorial/copies';
 import {redirect} from 'next/navigation';
-import {PlanningNotes, planningNotes} from '../places/PlanningNotes';
+import {planningNotes, renderPlanningNotes} from '../places/PlanningNotes';
 import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
+import {readTravellerPilotRequestAccess, travellerTripIntentMode} from '../../../lib/pilot/traveller-request';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import {archiveResults, CityList, cityLinks, cityPath, CollectionData, directory, Pagination, ReadingList} from '../places/discovery';
 import {discoveryCopy} from '../places/discovery-copy';
@@ -72,9 +74,14 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   const cities = showCities ? cityLinks(places ?? [], locale, rows) : [];
   const clean = Object.keys(fields).length === 0;
   const notes = clean && rows.length >= limit ? planningNotes(locale, rows, new Set(cities.map(c => c.id))) : [];
+  const mode = travellerTripIntentMode(process.env);
+  const pilotDestinations = mode === 'public' ? undefined :
+    mode === 'pilot' && notes.length && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
+      ? (await readTravellerPilotRequestAccess(process.env))?.destinations ?? null
+      : null;
   const title = location ? copy.related(location.city) : copy.archive;
   // The target language may have fewer matches, so switch languages on the first page.
-  return <PlacesFrame locale={locale} path={archivePath(q, city, 1)}>
+  return <PlacesFrame locale={locale} path={archivePath(q, city, 1)} journeyMeasurementEnabled={journeyMeasurementEnabled(process.env)}>
     <main data-testid="readings" data-archive-source={archive.source} data-archive-checked={archive.checkedOn}>
       <div className={styles.links}>
         <a className={styles.link} href={base + '/places'}><Icon name="back"/>{text.title}</a>
@@ -95,7 +102,10 @@ export default async function ReadingsPage({params, searchParams}: Props) {
           <button type="submit" className={styles.primary}>{text.search}</button>
         </form>
       </header>
-      <PlanningNotes items={notes} locale={locale}/>
+      {await renderPlanningNotes({
+        items: notes, locale,
+        ...(pilotDestinations === undefined ? {} : {pilotDestinations}),
+      })}
       <section aria-labelledby="reading-results">
         <div className={styles.summary}>
           <h2 id="reading-results">{!query ? text.invalid : unavailable ? copy.unavailable : items.length

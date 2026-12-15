@@ -10,6 +10,7 @@ export type TripStop = {
 export type TripDay = { id: string; offset: number; title: string; stops: TripStop[] };
 export type MediaRef = { id: string; ownerId: string; visibility: 'private'; state: 'pending' | 'ready' | 'failed';stopId?:string|null };
 export type TripSnapshot = {
+  createdAt?: string;
   id: string; title: string; destinationId: string | null; timezone: string;
   startDate: string | null; status: 'planning' | 'active' | 'archived'; revision: number;
   days: TripDay[]; media: MediaRef[];

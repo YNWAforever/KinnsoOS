@@ -1,6 +1,7 @@
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 
 type Copy = {
+  planPlace: string; planCity: (city: string) => string;
   cities: string; collection: (city: string) => string;
   summary: (count: string, names: string) => string;
   nearby: (name: string) => string; distance: string;
@@ -9,6 +10,7 @@ type Copy = {
 };
 
 const traditional: Copy = {
+  planPlace: '規劃這趟旅程', planCity: city => '規劃' + city + '行程',
   cities: '按城市探索', collection: city => city + '景點',
   summary: (count, names) => `收錄 ${count} 個景點，包括${names}。選擇景點即可查看位置或建立攻略。`,
   nearby: name => name + '附近的景點', distance: '直線距離',
@@ -19,6 +21,7 @@ const traditional: Copy = {
 
 export const discoveryCopy: Record<PublicLanguage, Copy> = {
   en: {
+    planPlace: 'Plan this trip', planCity: city => 'Plan a trip to ' + city,
     cities: 'Browse by city', collection: city => 'Places in ' + city,
     summary: (count, names) => `Explore ${count} ${count === '1' ? 'place' : 'places'}, including ${names}. Choose a place to see its location or start a guide.`,
     nearby: name => 'Near ' + name, distance: 'Straight-line distance',
@@ -32,6 +35,7 @@ export const discoveryCopy: Record<PublicLanguage, Copy> = {
     summary: (count, names) => `共 ${count} 個景點，包含${names}。選擇景點即可查看位置或建立指南。`,
   },
   'zh-cn': {
+    planPlace: '规划这次旅行', planCity: city => '规划去' + city + '的旅行',
     cities: '按城市探索', collection: city => city + '景点',
     summary: (count, names) => `收录 ${count} 个景点，包括${names}。选择景点即可查看位置或创建攻略。`,
     nearby: name => name + '附近的景点', distance: '直线距离',
@@ -40,6 +44,7 @@ export const discoveryCopy: Record<PublicLanguage, Copy> = {
     all: '查看全部文章', source: '在 Kinnso.ai 阅读原文',
   },
   ja: {
+    planPlace: 'この旅を計画する', planCity: city => city + 'への旅を計画する',
     cities: '都市から探す', collection: city => city + 'の観光スポット',
     summary: (count, names) => `${names}など${count}件のスポットを掲載。スポットを選ぶと、位置の確認やガイドの作成ができます。`,
     nearby: name => name + '周辺のスポット', distance: '直線距離',
@@ -48,6 +53,7 @@ export const discoveryCopy: Record<PublicLanguage, Copy> = {
     all: 'すべての記事を見る', source: 'Kinnso.ai で全文を読む',
   },
   ko: {
+    planPlace: '이 여행 계획하기', planCity: city => city + ' 여행 계획하기',
     cities: '도시별로 보기', collection: city => city + ' 명소',
     summary: (count, names) => `${names} 등 명소 ${count}곳을 둘러보세요. 명소를 선택하면 위치를 확인하거나 가이드를 만들 수 있어요.`,
     nearby: name => name + ' 주변 명소', distance: '직선거리',
@@ -56,6 +62,7 @@ export const discoveryCopy: Record<PublicLanguage, Copy> = {
     all: '전체 기사 보기', source: 'Kinnso.ai에서 원문 읽기',
   },
   th: {
+    planPlace: 'วางแผนทริปนี้', planCity: city => 'วางแผนเที่ยว' + city,
     cities: 'สำรวจตามเมือง', collection: city => 'สถานที่ใน' + city,
     summary: (count, names) => `สำรวจสถานที่ ${count} แห่ง เช่น ${names} เลือกสถานที่เพื่อดูตำแหน่งหรือเริ่มสร้างคู่มือ`,
     nearby: name => 'สถานที่ใกล้' + name, distance: 'ระยะทางเป็นเส้นตรง',

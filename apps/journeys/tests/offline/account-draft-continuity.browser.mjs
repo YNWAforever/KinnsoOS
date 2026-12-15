@@ -48,7 +48,7 @@ before(async () => {
       root.innerHTML=renderToString(component);
       window.hydrate=()=>{hydrateRoot(root,component,{onRecoverableError:error=>{throw error}})};
     `},
-    write:false, bundle:true, jsx:'automatic', define:{'process.env.NODE_ENV':'"production"'},
+    write:false, bundle:true, jsx:'automatic', loader:{'.module.css':'empty'}, define:{'process.env.NODE_ENV':'"production"'},
     plugins:[{name:'local-only',setup(b){
       b.onResolve({filter:/^(next\/(navigation|link)|.*\/sign-in\/actions)$/}, args=>({path:args.path,namespace:'fixture'}));
       b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:

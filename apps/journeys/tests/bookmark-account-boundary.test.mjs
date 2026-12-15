@@ -21,6 +21,7 @@ function harness({userId=actor,measurementThrows=false,rpcThrows=false}={}){
    if(spec.endsWith('/api/validation')||spec==='./validation')return validation;
    if(spec.endsWith('/contracts/capabilities'))return capabilityContract;
    if(spec.endsWith('/supabase/server'))return{serverClient:async()=>client};
+   if(spec.endsWith('/journey-flow/write'))return{confirmedJourney:async()=>({})};
    if(spec.endsWith('/api/server'))return load('server');
    if(spec.endsWith('/telemetry/server'))return{observeRequest:()=>{},timedRpc:(c,...args)=>c.rpc(...args),successEvent:async()=>{if(measurementThrows)throw Error('private measurement failure')}};
    if(spec.endsWith('/telemetry/events')||spec.endsWith('/telemetry/pilot-client'))return{};

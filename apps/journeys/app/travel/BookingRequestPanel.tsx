@@ -1,9 +1,10 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {currentGuideJourney,guideJourneyHeaders} from '../../lib/journey-flow/client';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid } from '../../lib/api/validation';
 import { bookingLabels, bookingStatus, type BookingLabels } from '../../lib/seo/booking-labels.ts';
 import { publicAccountLanguage, publicLanguage } from '../../lib/seo/public-language.ts';
-import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
+import { invalidateAccountViews, subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import { useWorkspaceRecovery } from './useWorkspaceRecovery';
 import { useApp } from './ui';
 
@@ -25,8 +26,9 @@ function restoredDraft(value: unknown): Draft | null {
   return { startsOn: draft.startsOn, endsOn: draft.endsOn, partySize: draft.partySize, note: draft.note };
 }
 
-function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels }: {
+function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels, measurementEnabled }: {
   actorId: string; guideId: string; unavailable: Range[]; onExpired: () => void; onSent: () => void; labels: BookingLabels;
+  measurementEnabled: boolean;
 }) {
   const [form, setForm] = useState(emptyDraft);
   const [edited, setEdited] = useState(false);
@@ -38,7 +40,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
 
-  const recovery = useWorkspaceRecovery({ actorId, scope: `booking-request:${guideId}`, authorized: true,
+  const recovery = useWorkspaceRecovery({ actorId, scope: `booking-request:${guideId}`, authorized: true, journeyFlowEnabled: measurementEnabled,
     draft: form, pending, dirty: edited, restore: value => {
       const draft = restoredDraft(value.draft);
       if (!draft) return;
@@ -66,6 +68,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
     }
     const action = pending ?? { id: crypto.randomUUID(), command: { guideId, startsOn: form.startsOn,
       endsOn: form.endsOn || null, partySize: form.partySize, message: form.note } };
+    const selection = measurementEnabled ? currentGuideJourney(guideId) : '';
     sending.current = true;
     const own = generation.current;
     setBusy(true); setMessage(''); setError('');
@@ -79,7 +82,9 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
         setPending(action);
       }
       const response = await fetch('/api/booking-requests', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId },
+        method: 'POST', mode: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId,
+          ...(measurementEnabled ? guideJourneyHeaders(guideId, action.id, !!pending, selection, measurementEnabled) : {}) },
         body: JSON.stringify({ ...action.command, requestId: action.id }),
       });
       if (own !== generation.current) return;
@@ -142,14 +147,21 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels 
 }
 
 /** A date request and the current traveller's related bookings. */
-export function BookingRequestPanel({ guideId, locale = 'en' }: { guideId: string; locale?: string }) {
+export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = false, measurementEnabled }: {
+  guideId: string; locale?: string; matchingHandoff?: boolean; measurementEnabled?: boolean;
+}) {
   const app = useApp();
+  const journeyEnabled = measurementEnabled ?? app?.journeyFlowEnabled ?? true;
   const language = publicLanguage(app?.locale ?? locale);
   if (!language) throw new Error('unsupported_public_language');
   const labels = bookingLabels[language];
+  const requestActionId = useId();
+  const handoffCopy = language === 'en' ? 'Check dates and request this trip'
+    : language === 'zh-HK' ? '查看日期並申請此行程' : null;
   const accountLanguage = publicAccountLanguage(language);
   const accountHref = (path: string) => app ? app.href(path) : `/${accountLanguage}/${path}`;
   const guideHref = app ? app.href(`g/${guideId}`) : `/${language}/g/${guideId}`;
+  const signIn = (fragment = '') => `${accountHref('sign-in')}?next=${encodeURIComponent(guideHref + fragment)}`;
   const [items, setItems] = useState<BookingRequest[]>([]);
   const [actorId, setActorId] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
@@ -160,12 +172,14 @@ export function BookingRequestPanel({ guideId, locale = 'en' }: { guideId: strin
   const actor = useRef<string | null>(null);
   const generation = useRef(0);
   const withdrawing = useRef(false);
-  const expire = useCallback(() => {
+  const expire = useCallback((broadcast = true) => {
+    const previous = actor.current;
     generation.current++;
     actor.current = null;
     setActorId(null); setItems([]); setAuthRequired(true); setError('');
     setWithdrawal(''); setWithdrawNotice('');
-  }, []);
+    if (broadcast && previous) invalidateAccountViews(null, journeyEnabled);
+  }, [journeyEnabled]);
   const load = useCallback(async () => {
     const own = ++generation.current;
     try {
@@ -188,7 +202,8 @@ export function BookingRequestPanel({ guideId, locale = 'en' }: { guideId: strin
     void load();
     const unsubscribe = subscribeAccountInvalidation(next => {
       if (next === actor.current && next !== null) return;
-      expire();
+      if (next === null && actor.current === null) return;
+      expire(false);
       if (next) void load();
     });
     const invalidateLoads = () => { generation.current++; };
@@ -226,13 +241,22 @@ export function BookingRequestPanel({ guideId, locale = 'en' }: { guideId: strin
       <h2 id="booking-request-title" style={{ marginTop: 0 }}>{labels.heading}</h2>
       <p className="k-meta"><a href={accountHref('requests')} hrefLang={accountLanguage}>{labels.allRequests}</a></p>
       <p className="k-meta">{labels.explanation}</p>
+      {matchingHandoff && handoffCopy && !error && (actorId || authRequired) &&
+        <p><a className="k-btn" href={'#' + requestActionId} onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          document.getElementById(requestActionId)?.focus();
+        }}>{handoffCopy}</a></p>}
       {unavailable.length > 0 && <p className="k-meta" data-testid="booking-request-unavailable">
         {labels.unavailableDates} {unavailable.map(range => `${range.startsOn}${range.endsOn !== range.startsOn ? ` – ${range.endsOn}` : ''}`).join(', ')}
       </p>}
-      {authRequired && <p><a className="k-btn" href={`${accountHref('sign-in')}?next=${encodeURIComponent(guideHref)}`} hrefLang={accountLanguage}>
-        {labels.signIn}
-      </a></p>}
-      {actorId && <BookingForm key={`${actorId}:${guideId}`} actorId={actorId} guideId={guideId} unavailable={unavailable} onExpired={expire} onSent={load} labels={labels} />}
+      <div id={requestActionId} tabIndex={-1}>
+        {authRequired && <p><a className="k-btn" href={signIn()} hrefLang={accountLanguage}
+          onClick={event => { event.currentTarget.href = signIn(journeyEnabled ? currentGuideJourney(guideId) : ''); }}>
+          {labels.signIn}
+        </a></p>}
+        {actorId && <BookingForm key={`${actorId}:${guideId}`} actorId={actorId} guideId={guideId} unavailable={unavailable} onExpired={expire} onSent={load} labels={labels} measurementEnabled={journeyEnabled} />}
+      </div>
       {error && <p role="alert">{error} <button className="k-btn" type="button" onClick={() => void load()}>{labels.retry}</button></p>}
       {items.length > 0 && <div style={{ marginTop: '12px' }}>
         <h3>{labels.yourRequests}</h3>

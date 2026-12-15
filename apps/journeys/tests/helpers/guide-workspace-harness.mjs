@@ -17,7 +17,7 @@ const STUBS = {
   trips: `export const request=(...args)=>globalThis.__ports.request?.(...args)??Promise.resolve({ok:false,code:'UNAVAILABLE',retryable:true,requestId:'x'});export const trips={list:(...a)=>globalThis.__ports.tripsList?.(...a)??Promise.resolve({ok:true,data:{items:[],nextCursor:null}}),get:(...a)=>globalThis.__ports.tripsGet?.(...a)??Promise.resolve({ok:false,code:'NOT_FOUND',retryable:false,requestId:'x'}),adopt:(...a)=>globalThis.__ports.tripsAdopt?.(...a)??Promise.resolve({ok:false,code:'UNAVAILABLE',retryable:true,requestId:'x'}),create:(...a)=>globalThis.__ports.tripsCreate?.(...a),creation:(...a)=>globalThis.__ports.creationReceipt?.(...a)??Promise.resolve({ok:true,data:{tripId:null}})};`,
   sharing: `export const sharing={create:intent=>globalThis.__ports.request?.('/api/shares','POST',intent)??Promise.resolve({ok:false,code:'UNAVAILABLE',retryable:true,requestId:'x'})};`,
   drafts: `export const subscribeAccountInvalidation=(...a)=>globalThis.__ports.subscribeInvalidation?.(...a)??(()=>{});export const invalidateAccountViews=(...a)=>globalThis.__ports.invalidateAccount?.(...a);
-   export const synchronizeAccountCache=async()=>{};
+   export const synchronizeAccountCache=async actor=>globalThis.__ports.syncAccount?.(actor);
    export const readPendingAdoption=async(...a)=>globalThis.__ports.readPending?.(...a)??null;
    export const readPendingAdoptions=async(...a)=>globalThis.__ports.readPendingAdoptions?.(...a)??[];
    export const savePendingAdoption=async(...a)=>globalThis.__ports.savePending?.(...a);
@@ -33,7 +33,7 @@ const STUBS = {
   guest: `export const GuestPlanner=()=>null;`,
   bookingPanel: `export const BookingRequestPanel=()=>null;`,
   content: `export const PublicGuideContent=({guide})=>guide?guide.title:'';`,
-  guard: `export const useDraftNavigation=()=>path=>globalThis.__ports.navigate?.(path);`,
+  guard: `export const useUnsavedDraftGuard=()=>()=>false;export const useDraftNavigation=()=>path=>globalThis.__ports.navigate?.(path);`,
   metrics: `export const trackPilotEvent=(...args)=>globalThis.__ports.trackPilotEvent?.(...args);export const pilotSession=()=>null;`,
   children: `export const ImportPreview=()=>null;export const RecordCapture=()=>null;export const SharePreview=()=>null;export const TripWarnings=()=>null;export const TodayItinerary=()=>null;export const PendingAdoptionRecovery=()=>null;export const TripIndexShareHolds=()=>null;export const exportPrivateTrip=()=>{};`,
 };
@@ -43,7 +43,7 @@ function stubFor(specifier, importer='', live=new Set()) {
   if (specifier === './repository' && String(importer).includes('/lib/trips/')) return 'trips';
   if (specifier.endsWith('/guides/repository')) return 'guides';
   if (specifier.endsWith('/guides/adoption-preview')) return 'adoption';
-  if (specifier.endsWith('/bookmarks/repository')) return 'bookmarks';
+  if (specifier.endsWith('/bookmarks/repository') || specifier.endsWith('/bookmarks/repository.ts')) return 'bookmarks';
   if (specifier.endsWith('/trips/repository')) return 'trips';
   if (specifier.endsWith('/trips/sharing')) return 'sharing';
   if (specifier.endsWith('/trips/local-drafts')) return 'drafts';
@@ -59,11 +59,11 @@ function stubFor(specifier, importer='', live=new Set()) {
 
 const bundles=new Map();
 function bundle(name, live) {
-  const file=name==='TripWorkspace'?'TripWorkspace':'GuideWorkspace';
+  const file=name==='PublicGuideActions'?'lib/seo/PublicGuideActions':name==='TripWorkspace'?'app/travel/TripWorkspace':'app/travel/GuideWorkspace';
   const cacheKey=file+'|'+[...live].sort().join(',');
   if(!bundles.has(cacheKey))bundles.set(cacheKey,build({
-    entryPoints: [new URL('../../app/travel/'+file+'.tsx', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
-    bundle: true, write: false, platform: 'node', format: 'cjs',
+    entryPoints: [new URL('../../'+file+'.tsx', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
+    bundle: true, write: false, platform: 'node', format: 'cjs', loader: {'.module.css': 'empty'},
     external: ['react', 'react/jsx-runtime', 'next/link', 'next/navigation'],
     plugins: [{
       name: 'boundary-ports',
@@ -87,7 +87,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
  */
 export async function mount(name, props, ports, search = '', options = {}) {
   const states = [], refs = [], effects = [], listeners = new Map();
-  let cursor = 0, tree, changed = false, sequence = 0;
+  let cursor = 0, tree, changed = false, sequence = options.sequence??0;
   const noop = () => {};
   const react = {
     useState(initial) {
@@ -116,7 +116,8 @@ export async function mount(name, props, ports, search = '', options = {}) {
     crypto: {randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`},
     document: {visibilityState: 'visible', addEventListener: noop, removeEventListener: noop},
     navigator: {onLine: true},
-    window: {location: {pathname: `/${'en'}/g/demo`, search, hash: ''}, ...options.storage?{sessionStorage:options.storage}:{}},
+    ...options.browser,
+    window: {location: {pathname: `/${'en'}/g/demo`, search, hash: options.hash??'', href:'https://journeys.example/en/g/demo'+search+(options.hash??'')}, history:{replaceState:noop}, ...options.storage?{sessionStorage:options.storage}:{}},
     __locale: props.locale ?? 'en',
     __search: search,
     __ports: ports,
@@ -163,6 +164,7 @@ export async function mount(name, props, ports, search = '', options = {}) {
   await settle();
   return {
     render, settle, elements: () => elements(), text: () => text(),
+    unmount(){for(const effect of effects)effect?.cleanup?.();},
     button: label => elements().find(node => node.type === 'button' && text(node).includes(label)),
     listen: (type, fn) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
   };

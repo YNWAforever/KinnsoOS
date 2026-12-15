@@ -2,11 +2,24 @@ import type { ApiResult } from '../contracts/capabilities';
 import type { TripSnapshot,TripCommand } from '../contracts/trips';
 import {readConsent} from '../telemetry/events';
 import {pilotSession} from '../telemetry/pilot-client';
-export async function request<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal, actorId?:string): Promise<ApiResult<T>> {
+export async function request<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal, actorId?:string, journey?:Record<string,string>): Promise<ApiResult<T>> {
   try {
     let consent='denied',session:string|undefined;try{if(typeof window!=='undefined'){const c=readConsent(window.localStorage);consent=c.consent;if(c.consent==='accepted')session=c.anonymousSessionId;}}catch{/* Consent remains denied when local storage is unavailable. */}
     const pilot=consent==='accepted'?pilotSession():null;
-    const response = await fetch(url,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...actorId?{'X-Kinnso-Intent-Actor':actorId}:{},'X-Kinnso-Analytics-Consent':consent,...session?{'X-Kinnso-Anonymous-Session':session}:{},...pilot?{'X-Kinnso-Pilot-Session':pilot}:{}},body:body ? JSON.stringify(body) : undefined,cache:'no-store',signal});
+    const linked = journey?.['X-Kinnso-Journey-Flow'] && actorId && method==='POST' &&
+      ['/api/trips/import','/api/bookmarks'].includes(url);
+    const response = await fetch(url,{
+      method, ...(linked ? {mode:'same-origin',redirect:'error'} : {}),
+      headers:{
+        ...(linked ? journey : {}),
+        ...(body ? {'Content-Type':'application/json'} : {}),
+        ...(actorId ? {'X-Kinnso-Intent-Actor':actorId} : {}),
+        'X-Kinnso-Analytics-Consent':consent,
+        ...(session ? {'X-Kinnso-Anonymous-Session':session} : {}),
+        ...(pilot ? {'X-Kinnso-Pilot-Session':pilot} : {}),
+      },
+      body:body ? JSON.stringify(body) : undefined,cache:'no-store',signal,
+    });
     const result = await response.json();
     if (typeof result.ok !== 'boolean' || (!response.ok && result.ok)) throw new Error('INVALID');
     return result;

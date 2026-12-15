@@ -77,6 +77,7 @@ function harness(options = {}) {
         if (specifier.endsWith('/api/validation') || specifier === './validation') return validation;
         if (specifier.endsWith('/telemetry/server')) return telemetry;
          if (specifier.endsWith('/telemetry/pilot-server')) return {pilotEvent:async(actor,event)=>{if(state.pilotThrows===event.phase)throw Error('PRIVATE optional pilot measurement');}};
+        if (specifier.endsWith('/journey-flow/write')) return {confirmedTripId:()=>undefined,confirmedJourney:async()=>({})};
         if (specifier.endsWith('/api/server')) return load('server');
         throw Error('Unapproved dependency '+specifier);
       },

@@ -24,3 +24,20 @@ test('review I4 changing finance company scopes clears A text before restoring B
 test('review regraded I7 committed support receipt clears once so a redundant device transaction cannot freeze the case workspace',async()=>{const cache=recovery(),clear=cache.clear;let clears=0;cache.clear=async(...args)=>{if(++clears>1)throw Error('second transaction failed');return clear(...args)};let writes=0;const ports={workspaceRecovery:cache,request:async(url,method)=>url==='/api/support/receipt'?{ok:true,data:{result:{id,revision:1,status:'open'}}}:method==='POST'?(writes++,{ok:false,code:'UNAVAILABLE'}):{ok:true,data:{items:[],nextCursor:null}}},h=await workspaceHarness('SupportWorkspace',ports);h.field('Case subject').props.onChange({target:{value:'Original subject'}});h.field('Message to support').props.onChange({target:{value:'Original details'}});h.render();await settle(h);clears=0;h.elements().find(n=>n.type==='form').props.onSubmit({preventDefault(){}});await settle(h);h.find('button','Retry the same request').props.onClick();await settle(h);assert.equal(h.find('button','Refresh cases').props.disabled,false);assert.ok(h.text().includes('Support request confirmed. Reference:'));assert.equal(writes,1);});
 
 test('P17 merchant authoring waits for its fresh authorized directory and device restoration before accepting a draft',async()=>{let resolve;const first=new Promise(r=>resolve=r),cache=recovery(),ports={workspaceRecovery:cache,merchantCampaigns:{list:()=>first}},h=await workspaceHarness('MerchantCampaigns',ports);assert.equal(h.field('Brief title'),undefined,'initial unverified directory must not paint or accept input before restoration can finish');resolve({ok:true,data:emptyCampaigns});await settle(h);assert.equal(h.field('Brief title').props.disabled,false);h.field('Brief title').props.onChange({target:{value:'Original after authorized ready'}});h.render();await settle(h);const restored=await workspaceHarness('MerchantCampaigns',{...ports,merchantCampaigns:{list:async()=>({ok:true,data:emptyCampaigns})}});assert.equal(restored.field('Brief title').props.value,'Original after authorized ready');});
+
+for (const [name, ports, props] of [
+  ['FinanceWorkspace', { finance: { get: async () => ({ ok: true, data: report }) } }, { opsMode: true }],
+  ['CreatorMissionsWorkspace', { creatorMissions: { get: async () => ({ ok: true, data: mission }) } }, { path: 'studio/missions/' + id }],
+  ['MerchantCampaigns', { merchantCampaigns: { list: async () => ({ ok: true, data: emptyCampaigns }) } }, {}],
+  ['SupportWorkspace', { request: async () => ({ ok: true, data: { items: [], nextCursor: null } }) }, {}],
+]) {
+  test(name + ' forwards the measurement-off policy into account cache synchronization', async () => {
+    const sync = [];
+    const view = await workspaceHarness(name, {
+      ...ports, workspaceRecovery: recovery(), journeyFlowEnabled: false,
+      synchronizeAccountCache: async (...args) => sync.push(args),
+    }, props);
+    await settle(view);
+    assert.deepEqual(sync.at(-1), ['actor-A', false]);
+  });
+}

@@ -7,6 +7,8 @@ export type Context = {
   href: (path: string) => string;
   store: Store;
   ready: boolean;
+  tripGuideMatchingEnabled?: boolean;
+  journeyFlowEnabled?: boolean;
   open: (title: string, body: ReactNode) => void;
   close: () => void;
   notify: (message: string, error?: boolean) => void;

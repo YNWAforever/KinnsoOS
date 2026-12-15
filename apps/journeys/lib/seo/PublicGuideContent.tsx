@@ -9,7 +9,9 @@ import {publicLabels} from './public-labels.ts';
 import {PublicGuideActions} from './PublicGuideActions.tsx';
 // Renders during SSR and hydration. React escapes authored text; every field is a public projection.
 // The public contract supplies no author language; lang="" prevents inheriting the UI locale.
-export function PublicGuideContent({guide,locale='en',showActions=true}:{guide:PublicGuide;locale?:string;showActions?:boolean}) {
+export function PublicGuideContent({guide,locale='en',showActions=true,journeyMeasurementEnabled=true}:{
+  guide:PublicGuide;locale?:string;showActions?:boolean;journeyMeasurementEnabled?:boolean;
+}) {
  const labels=publicLabels(locale);if(!labels)throw Error('unsupported_public_language');
  const source=describeGuideSource(guide),unknown=labels.guides.notRecorded;
  const summaryActions=guide.kind==='summary'&&showActions&&['en','zh-HK'].includes(locale);
@@ -60,5 +62,5 @@ export function PublicGuideContent({guide,locale='en',showActions=true}:{guide:P
   <p>{t('This is a summary guide. It has no structured itinerary to apply.','這是摘要攻略，未提供可套用的結構化行程。')}</p>
   <p>{t('Use this as inspiration, then add your own days and stops. Nothing is copied automatically.','把這份攻略作為靈感，再自行加入日期和站點；內容不會自動複製。')}</p>
   <Link className="k-btn primary" href={`/${locale}/trips`}>{t('Build your own itinerary','建立自己的行程')}</Link>
- </section>}{showActions&&<PublicGuideActions guideId={guide.id} locale={locale}/>}</>;
+ </section>}{showActions&&<PublicGuideActions guideId={guide.id} locale={locale} measurementEnabled={journeyMeasurementEnabled}/>}</>;
 }

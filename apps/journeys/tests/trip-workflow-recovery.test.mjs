@@ -1,3 +1,4 @@
+import * as validation from '../lib/api/validation.ts';
 import * as tripContracts from '../lib/contracts/trips.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +7,7 @@ import {createContext,runInContext} from 'node:vm';
 import {transform} from 'esbuild';
 import {previewLocalImport} from '../lib/trips/import.ts';
 import * as adoptionIntent from '../lib/guides/adoption-intent.ts';
+import * as sessionClient from '../lib/auth/session-client.ts';
 
 const guideId='11111111-1111-4111-8111-111111111111',tripId='22222222-2222-4222-8222-222222222222';
 const snapshot=()=>({id:tripId,title:'Saved trip',destinationId:null,timezone:'Asia/Tokyo',startDate:null,status:'planning',revision:3,media:[],overrides:[],days:[{id:'day',offset:0,title:'Day',stops:[{id:'stop',title:'Stop',placeId:null,position:0,travellerNote:'Saved note',startMinuteOfDay:0,durationMinutes:30,source:null}]}]});
@@ -13,8 +15,20 @@ const tick=()=>new Promise(r=>setImmediate(r));
 const compiled=await transform((await readFile(new URL('../app/travel/TripWorkspace.tsx',import.meta.url),'utf8'))+'\nexport {DayEditor,StopEditor};',{loader:'tsx',format:'cjs',jsx:'automatic'});
 const compiledImport=await transform(await readFile(new URL('../app/travel/ImportPreview.tsx',import.meta.url),'utf8'),{loader:'tsx',format:'cjs',jsx:'automatic'});
 const schedule=await import('../lib/trips/input-validation.ts').catch(()=>({}));
+function draftStore(initial=null){
+ let value=initial?JSON.parse(JSON.stringify(initial)):null;
+ const cleared=[];
+ return{
+  cleared,get value(){return value},
+  drafts:{
+   readLocalDraft:async()=>value?JSON.parse(JSON.stringify(value)):null,
+   saveLocalDraft:async(_owner,_trip,baseRevision,command,requestId)=>{value={baseRevision,command:JSON.parse(JSON.stringify(command)),requestId};},
+   clearLocalDraft:async(owner,tripId,requestId)=>{cleared.push([owner,tripId,requestId]);if(value?.requestId===requestId)value=null;},
+  },
+ };
+}
 async function component(name='TripWorkspace',{locale='en',props={},ports={},search=''}={}){
- const state=[],refs=[],effects=[],invalidators=new Set(),writes=[],navigation=[],localWrites=[];
+ const state=[],refs=[],effects=[],invalidators=new Set(),invalidations=[],documentListeners=new Map(),writes=[],navigation=[],localWrites=[];
  let cursor=0,tree,changed=false,query=new URLSearchParams(search),inputProps={actorId:'actor-A',...props};
  const react={useState(v){const i=cursor++;if(!(i in state))state[i]=typeof v==='function'?v():v;return[state[i],v=>{const next=typeof v==='function'?v(state[i]):v;if(!Object.is(next,state[i]))changed=true;state[i]=next;}];},useRef(v){const i=cursor++;return refs[i]??(refs[i]={current:v});},useEffect(work,deps){const i=cursor++,old=effects[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))effects[i]={work,deps,pending:true,cleanup:old?.cleanup};}};
  react.useLayoutEffect=react.useEffect;
@@ -29,11 +43,14 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   clearPendingCreation:async(owner,guide,requestId)=>{const row=creationRows.get(creationKey(owner,guide));if(row?.intent.requestId===requestId&&row.intent.tripId)creationRows.delete(creationKey(owner,guide));},
   restoreOriginalCreation:async(owner,guide,requestId,input)=>clone(input),
   clearRejectedCreation:async(owner,guide,requestId,input)=>{const key=creationKey(owner,guide),row=creationRows.get(key);if(row?.intent.requestId!==requestId||row.intent.tripId||JSON.stringify(row.input)!==JSON.stringify(input))throw Error('PENDING_DRAFT');creationRows.delete(key);},
-  synchronizeAccountCache:async()=>{},readLocalSnapshot:async()=>null,saveLocalSnapshot:async()=>{},readLocalDraft:async()=>null,saveLocalDraft:async(...args)=>localWrites.push(clone(args)),clearLocalDraft:async()=>{},...ports.drafts,subscribeAccountInvalidation(fn){invalidators.add(fn);return()=>invalidators.delete(fn);},invalidateAccountViews(owner){for(const fn of invalidators)fn(owner);}};
- runInContext((name==='ImportPreview'?compiledImport:compiled).code,createContext({module,exports:module.exports,Error,crypto,Intl,URLSearchParams,confirm:()=>true,navigator:{onLine:true},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},fetch:()=>{throw Error('Unexpected network');},require(path){
+  synchronizeAccountCache:async()=>{},readLocalSnapshot:async()=>null,saveLocalSnapshot:async()=>{},readLocalDraft:async()=>null,saveLocalDraft:async(...args)=>localWrites.push(clone(args)),clearLocalDraft:async()=>{},...ports.drafts,subscribeAccountInvalidation(fn){invalidators.add(fn);return()=>invalidators.delete(fn);},invalidateAccountViews(owner,policy){invalidations.push([owner,policy]);for(const fn of invalidators)fn(owner);}};
+ const vmContext=createContext({module,exports:module.exports,Error,crypto,Intl,URLSearchParams,confirm:()=>true,navigator:{onLine:true},document:{visibilityState:'visible',addEventListener(type,handler){if(!documentListeners.has(type))documentListeners.set(type,new Set());documentListeners.get(type).add(handler);},removeEventListener(type,handler){documentListeners.get(type)?.delete(handler);}},fetch:ports.fetch??(()=>{throw Error('Unexpected network');}),require(path){
+  if(path==='../../lib/api/validation')return validation;
+  if(path==='../../lib/auth/session-client')return{readConfirmedSession:()=>sessionClient.readConfirmedSession(vmContext.fetch)};
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
-  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p})};
-  if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p)};
+  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled})};
+  if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};
+  if(path==='../../lib/journey-flow/client')return {creationJourney:()=>null,readTripFlow:()=>null,recordTripReturn:async()=>{}};
   if(path==='../../lib/trips/repository')return{trips:tripPorts,request:ports.request??(async(...args)=>{writes.push(clone(args));return{ok:false,code:'UNAVAILABLE',retryable:true};})};
   if(path==='./model')return{read:()=>({session:{id:'local'}}),tripsFor:()=>ports.demoTrips??[]};
   if(path==='../../lib/trips/import')return{previewLocalImport};
@@ -44,9 +61,11 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/trips/input-validation')return schedule;
   if(path==='../../lib/guides/adoption-intent')return adoptionIntent;
   if(path==='../../lib/guides/repository')return{guides:ports.guides??{get:async()=>({ok:false,code:'NOT_FOUND',retryable:false})}};
+  if(path==='./TripIntentGuides')return{TripIntentGuides:()=>null};
   if(['./ImportPreview','./RecordCapture','./SharePreview','./TripWarnings','./TodayItinerary','./PendingAdoptionRecovery','./TripIndexShareHolds','../../lib/trips/export'].includes(path))return{};
   throw Error(path);
- }}));
+ }});
+ runInContext((name==='ImportPreview'?compiledImport:compiled).code,vmContext);
  function render(){cursor=0;changed=false;tree=module.exports[name](inputProps);for(const e of effects)if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.work();}}
  async function settle(){for(let i=0;i<5;i++){await tick();if(changed)render();}}
  function nodes(node){if(arguments.length===0)node=tree;return!node||typeof node!=='object'?[]:[node,...[node.props?.children].flat(Infinity).flatMap(n=>nodes(n))];}
@@ -56,8 +75,226 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
  async function edit(label,value){const f=field(label);assert.ok(f,'field '+label);f.props.onChange({target:{value}});render();await settle();}
  async function submit(index=0){await nodes().filter(n=>n.type==='form')[index].props.onSubmit({preventDefault(){}});await settle();render();await settle();}
  render();await settle();
- return{render,settle,nodes,field,button,edit,submit,writes,navigation,localWrites,text:()=>text(tree),status:()=>nodes().find(n=>n.props?.['data-testid']==='trip-save-state')?.props.children,async invalidate(owner=null){for(const fn of invalidators)fn(owner);render();await settle();},async props(next){inputProps={...inputProps,...next};render();await settle();},unmount(){for(const e of effects)e?.cleanup?.();}};
+ return{render,settle,nodes,field,button,edit,submit,writes,navigation,localWrites,invalidations,text:()=>text(tree),status:()=>nodes().find(n=>n.props?.['data-testid']==='trip-save-state')?.props.children,async visibility(){for(const handler of [...(documentListeners.get('visibilitychange')??[])])await handler();await settle();},async invalidate(owner=null){for(const fn of invalidators)fn(owner);render();await settle();},async props(next){inputProps={...inputProps,...next};render();await settle();},unmount(){for(const e of effects)e?.cleanup?.();}};
 }
+
+test('TripWorkspace ignores unavailable sessions and invalidates only on a confirmed account change', async () => {
+ const actorId='actor-A';
+ let response={ok:false,status:503,json:async()=>({ok:false,code:'UNAVAILABLE'})};
+ const h=await component('TripWorkspace',{props:{id:tripId,actorId},ports:{fetch:async()=>response}});
+ await h.edit('Trip title','Private unsaved edit');
+ await h.visibility();
+ assert.deepEqual(h.invalidations,[]);
+ assert.equal(h.field('Trip title').props.value,'Private unsaved edit');
+ response={ok:true,status:200,json:async()=>({ok:true,data:{}})};
+ await h.visibility();
+ assert.deepEqual(h.invalidations,[]);
+ assert.equal(h.field('Trip title').props.value,'Private unsaved edit');
+ response={ok:true,status:200,json:async()=>({ok:true,data:null})};
+ await h.visibility();
+ assert.deepEqual(h.invalidations,[[null,true]]);
+ assert.ok(!h.nodes().some(node=>node.type==='input'&&node.props.value==='Private unsaved edit'));
+ assert.match(h.text(),/Sign in/);
+});
+
+test('an initial AUTH_REQUIRED hides a server private heading and leaves owner recovery untouched', async () => {
+ const cleared=[];
+ const h=await component('TripWorkspace',{props:{
+  id:tripId,actorId:'actor-A',initialHeading:{actorId:'actor-A',tripId,title:'Private SSR heading'},
+ },ports:{
+  drafts:{clearLocalDraft:async(...args)=>cleared.push(args)},
+  trips:{get:async()=>({ok:false,code:'AUTH_REQUIRED',retryable:false})},
+ }});
+ assert.match(h.text(),/Sign in/);
+ assert.doesNotMatch(h.text(),/Private SSR heading|Download private trip/);
+ assert.ok(!h.nodes().some(node=>node.type==='input'&&node.props.value==='Private SSR heading'));
+ assert.ok(h.invalidations.some(([owner,policy])=>owner===null&&policy===true));
+ assert.deepEqual(cleared,[]);
+});
+
+for(const [code,message] of [['AUTH_REQUIRED',/Sign in to load your trip/],['NOT_FOUND',/Trip not found/]]){
+ test('reload '+code+' clears the loaded private snapshot, heading and download', async () => {
+  let reads=0;
+  const h=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{trips:{
+   get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code,retryable:false},
+  }}});
+  assert.match(h.text(),/Saved trip/);
+  assert.ok(h.button('Download private trip for offline reading'));
+  h.button('Load current version').props.onClick();h.render();await h.settle();
+  if(code==='AUTH_REQUIRED')assert.match(h.text(),message);
+  else assert.match(h.status(),message);
+  assert.doesNotMatch(h.text(),/Saved trip|Private nickname|Download private trip/);
+  assert.ok(!h.nodes().some(node=>node.type==='input'&&node.props.value==='Saved trip'));
+  assert.ok(!h.nodes().some(node=>node.type==='textarea'&&node.props.value==='Saved note'));
+ });
+}
+
+test('ownership denial preserves a recoverable edit only for its original owner', async () => {
+ const requestId='33333333-3333-4333-8333-333333333333';
+ const stored={requestId,baseRevision:3,command:{type:'updateStop',id:'stop',patch:{travellerNote:'Owner A recovered note'}}};
+ const cleared=[],applied=[];
+ const drafts={
+  readLocalDraft:async owner=>owner==='actor-A'?stored:null,
+  clearLocalDraft:async(...args)=>cleared.push(args),
+ };
+ let reads=0;
+ const denied=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{drafts,trips:{
+  get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code:'NOT_FOUND',retryable:false},
+ }}});
+ denied.button('Load current version').props.onClick();denied.render();await denied.settle();
+ assert.match(denied.status(),/Trip not found/);
+ assert.doesNotMatch(denied.text(),/Saved trip|Saved note|Download private trip/);
+ assert.deepEqual(cleared,[]);
+ const other=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-B'},ports:{drafts,trips:{
+  get:async()=>({ok:false,code:'NOT_FOUND',retryable:false}),
+ }}});
+ assert.doesNotMatch(other.text(),/Saved trip|Saved note|Owner A recovered note/);
+ assert.equal(other.button('Retry local draft with revision check'),undefined);
+ assert.deepEqual(cleared,[]);
+ const recovered=await component('TripWorkspace',{props:{id:tripId,actorId:'actor-A'},ports:{drafts,trips:{
+  get:async()=>({ok:true,data:snapshot()}),
+  apply:async(...args)=>{applied.push(args);return{ok:true,data:{...snapshot(),revision:4}}},
+ }}});
+ recovered.button('Retry local draft with revision check').props.onClick();await recovered.settle();
+ assert.deepEqual(applied,[[tripId,3,requestId,stored.command,'actor-A']]);
+ assert.deepEqual(cleared,[['actor-A',tripId,requestId]]);
+});
+
+for(const [label,value,message] of [
+ ['Duration in minutes','0',/duration/],
+ ['Duration in minutes','1441',/duration/],
+ ['Duration in minutes','1.5',/duration/],
+ ['Start minute of day','1440',/start minute/],
+]){
+ test('Save and leave rejects invalid stop '+label+' '+value+' before journalling', async () => {
+  let guard;
+  const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;}}});
+  const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+  h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+   title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:label.startsWith('Start')?Number(value):stop.startMinuteOfDay,
+   durationMinutes:label.startsWith('Duration')?Number(value):stop.durationMinutes,
+  }});
+  h.render();await h.settle();
+  assert.equal(await guard.saveLatest(),false);
+  h.render();await h.settle();
+  assert.equal(h.localWrites.length,0);
+  assert.equal(h.writes.length,0);
+  assert.match(h.status(),message);
+ });
+}
+
+test('Save and leave journals native-boundary valid stop timing', async () => {
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;}}});
+ const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+ h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+  title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:1439,durationMinutes:1440,
+ }});
+ h.render();await h.settle();
+ assert.equal(await guard.saveLatest(),true);
+ h.render();await h.settle();
+ assert.equal(h.localWrites.length,1);
+ assert.equal(h.writes.length,1);
+ assert.equal(h.writes[0][3].patch.durationMinutes,1440);
+ assert.equal(h.writes[0][3].patch.startMinuteOfDay,1439);
+ assert.match(h.status(),/Saved to your account/);
+});
+
+test('a definitively rejected command is cleared and does not block a later title edit', async () => {
+ const storage=draftStore();
+ const applied=[];
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return applied.length===1
+   ?{ok:false,code:'INVALID',retryable:false}
+   :{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ await h.edit('Time zone','Asia/Hong_Kong');
+ await h.submit(0);
+ assert.match(h.status(),/rejected/);
+ assert.equal(storage.value,null);
+ assert.equal(storage.cleared.length,1);
+ await h.edit('Trip title','Later title');
+ await h.submit(0);
+ assert.equal(applied.length,2);
+ assert.notEqual(applied[1][2],applied[0][2]);
+ assert.equal(applied[1][3].patch.title,'Later title');
+ assert.match(h.status(),/Saved to your account/);
+});
+
+test('an ambiguous stop edit stays recoverable and retries its original request', async () => {
+ const storage=draftStore();
+ const applied=[];
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return applied.length===1
+   ?{ok:false,code:'UNAVAILABLE',retryable:true}
+   :{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+ h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+  title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:600,durationMinutes:30,
+ }});
+ h.render();await h.settle();
+ assert.equal(await guard.saveLatest(),false);
+ h.render();await h.settle();
+ assert.equal(applied.length,1);
+ assert.ok(storage.value);
+ assert.equal(storage.cleared.length,0);
+ await guard.discard();
+ assert.ok(storage.value,'an ambiguous command remains recoverable after leaving');
+ h.button('Retry local draft with revision check').props.onClick();await h.settle();
+ assert.equal(applied.length,2);
+ assert.deepEqual(applied[1],applied[0]);
+ assert.equal(storage.value,null);
+ assert.equal(storage.cleared.length,1);
+});
+
+test('an invalid recovered draft is cleared only by explicit discard', async () => {
+ const requestId='44444444-4444-4444-8444-444444444444';
+ const storage=draftStore({requestId,baseRevision:3,command:{type:'updateStop',id:'stop',patch:{durationMinutes:0}}});
+ const applied=[];
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ h.button('Retry local draft with revision check').props.onClick();await h.settle();
+ assert.match(h.status(),/duration/);
+ assert.equal(applied.length,0);
+ assert.ok(storage.value);
+ assert.ok(storage.cleared.length===0);
+ await guard.discard();
+ h.render();await h.settle();
+ assert.equal(storage.value,null);
+ assert.deepEqual(storage.cleared,[['actor-A',tripId,requestId]]);
+ await h.edit('Trip title','After discard');
+ await h.submit(0);
+ assert.equal(applied.length,1);
+ assert.equal(applied[0][3].patch.title,'After discard');
+});
+
+test('Load current version refreshes the shelf for the same actor, trip and destination while preserving edits', async () => {
+ const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const destinationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ let reads = 0;
+ const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports: {
+  tripGuideMatchingEnabled: true,
+  trips: {get: async () => { reads++; return {ok: true, data: {...snapshot(), destinationId}}; }},
+ }});
+ const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
+ const before = shelf();
+ await h.edit('Trip title', 'Unsaved title');
+ h.button('Load current version').props.onClick();
+ h.render();
+ assert.equal(shelf().refreshKey, before.refreshKey + 1);
+ await h.settle();
+ assert.equal(reads, 2);
+ assert.equal(shelf().actorId, actorId);
+ assert.equal(shelf().tripId, tripId);
+ assert.equal(shelf().destinationId, destinationId);
+ assert.equal(h.field('Trip title').props.value, 'Unsaved title');
+ assert.deepEqual(h.navigation, []);
+});
+
 for(const locale of ['en','zh-HK']){
  const label=(en,zh)=>locale==='en'?en:zh;
  test('TC01 '+locale+': unknown create retains original payload and request after form edits',async()=>{
@@ -96,6 +333,24 @@ for(const locale of ['en','zh-HK']){
   await h.edit(label('Time zone','時區'),'Asia/Hong_Kong');assert.match(h.status(),locale==='en'?/not.*saved|pending/i:/尚未保存|待保存/);
   await h.submit();await h.edit(label('Trip title','行程標題'),'Newer title');finish({ok:true,data:{...snapshot(),revision:4}});await h.settle();
   assert.match(h.status(),locale==='en'?/newer|pending|not.*saved/i:/新.*待|尚未保存/);assert.equal(h.field(label('Trip title','行程標題')).props.value,'Newer title');
+ });
+ test('TC06 '+locale+': a delayed draft read cannot acknowledge a title entered after Save',async()=>{
+  const read=Promise.withResolvers();
+  let guard;
+  const h=await component('TripWorkspace',{locale,props:{id:tripId},ports:{
+   observeGuard:state=>{guard=state;},
+   drafts:{readLocalDraft:()=>read.promise},
+  }});
+  const titleLabel=label('Trip title','行程標題');
+  await h.edit(titleLabel,'Title in the submitted command');await h.submit();
+  assert.equal(guard.busy,true);
+  assert.equal(h.writes.length,0);
+  await h.edit(titleLabel,'Newer title still in the editor');
+  read.resolve(null);await h.settle();
+  assert.equal(h.writes[0][3].patch.title,'Title in the submitted command');
+  assert.equal(h.field(titleLabel).props.value,'Newer title still in the editor');
+  assert.equal(guard.busy,false);
+  assert.equal(guard.dirty,true);
  });
  test('TC04 '+locale+': validated fromGuide survives create ACK and resets on invalidation',async()=>{
   const h=await component('TripWorkspace',{locale,search:'fromGuide='+guideId,ports:{trips:{create:async()=>({ok:true,data:snapshot()})}}});
@@ -160,6 +415,26 @@ test('TC02 failed device reread cannot unlock import of an older preview',async(
 test('TC02 deleting cannot bypass failed recovery read',async()=>{
  const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:{readLocalDraft:async()=>{throw Error('LOCAL_STORAGE_UNAVAILABLE');}}}});
  await h.edit('Trip title','Pending');await h.submit();h.button('Delete trip').props.onClick();await h.settle();assert.equal(h.writes.length,0);
+});
+test('a pending trip deletion is not presented as an unsaved-edit navigation guard',async()=>{
+ const removal=Promise.withResolvers();let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},trips:{remove:()=>removal.promise}}});
+ assert.equal(guard.dirty,false);assert.equal(guard.busy,false);
+ h.button('Delete trip').props.onClick();await h.settle();
+ assert.equal(guard.dirty,false);assert.equal(guard.busy,false);
+ removal.resolve({ok:false,code:'UNAVAILABLE',retryable:true});await h.settle();
+ assert.equal(guard.busy,false);
+});
+test('an account switch clears a pending deletion exclusion from later busy-operation guards',async()=>{
+ const removal=Promise.withResolvers(),saving=Promise.withResolvers();let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},trips:{remove:()=>removal.promise,apply:()=>saving.promise}}});
+ h.button('Delete trip').props.onClick();await h.settle();assert.equal(guard.busy,false);
+ await h.props({actorId:'actor-B'});
+ await h.edit('Trip title','New actor pending save');await h.submit();
+ assert.equal(guard.busy,true);
+ saving.resolve({ok:true,data:{...snapshot(),title:'New actor pending save',revision:4}});await h.settle();
+ removal.resolve({ok:false,code:'UNAVAILABLE',retryable:true});await h.settle();
+ assert.equal(guard.busy,false);
 });
 test('TC02 failed current-version read does not authorize conflict reapply',async()=>{
  let reads=0;const calls=[],stored={command:{type:'updateStop',id:'stop',patch:{travellerNote:'Pending'}},requestId:'33333333-3333-4333-8333-333333333333',baseRevision:3};

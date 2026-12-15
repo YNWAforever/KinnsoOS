@@ -1,5 +1,6 @@
 import {backendTarget,type Environment} from '../contracts/capabilities.ts';
 import {readPublicRows} from './public-http.ts';
+import {uuid} from '../telemetry/events.ts';
 import type {Metadata} from 'next';
 import {publicLabels} from './public-labels.ts';
 import {publicContentMetadata} from './public-presentation.ts';
@@ -48,6 +49,43 @@ export async function readPublicDestination(slug:string,env:Environment,transpor
  const rows=await read({slug:'eq.'+slug,limit:'2'},env,transport);
  if(rows.length>1||rows.length===1&&rows[0].slug!==slug)throw Error('destination_schema');
  return rows[0]??null;
+}
+
+export type CityDestinationResolution =
+  | { status: 'mapped'; destinationId: string }
+  | { status: 'unmapped' }
+  | { status: 'unavailable' };
+
+/** Distinguish a missing city mapping from a failed mapping lookup. */
+export async function resolveDestinationIdForCityResult(
+  cityId: string, env: Environment, transport: typeof fetch = fetch,
+): Promise<CityDestinationResolution> {
+  if (!/^Q[1-9][0-9]{0,10}$/.test(cityId)) return { status: 'unmapped' };
+  const target = backendTarget(env);
+  if (!target) return { status: 'unavailable' };
+
+  const url = new URL('/rest/v1/kinnso_trip_destination_approvals', target.origin);
+  url.search = new URLSearchParams({
+    city_qid: 'eq.' + cityId, select: 'destination_id', limit: '2',
+  }).toString();
+  try {
+    const rows = await readPublicRows(url, target.key, transport, undefined, {maxBytes: 1024});
+    if (rows.length !== 1) return { status: 'unmapped' };
+    const [row] = rows;
+    const id = row && typeof row === 'object' && 'destination_id' in row ? row.destination_id : null;
+    return typeof id === 'string' && uuid.test(id)
+      ? { status: 'mapped', destinationId: id } : { status: 'unmapped' };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+/** Resolve a public Wikidata city to an unambiguous, active destination mapping. */
+export async function resolveDestinationIdForCity(
+  cityId: string, env: Environment, transport: typeof fetch = fetch,
+): Promise<string | null> {
+  const result = await resolveDestinationIdForCityResult(cityId, env, transport);
+  return result.status === 'mapped' ? result.destinationId : null;
 }
 
 export function destinationIndexMetadata(locale:string):Metadata {

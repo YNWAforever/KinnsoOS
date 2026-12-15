@@ -362,6 +362,119 @@ test('GET and POST derive execution completion from exact source facts rather th
   assert.ok(body.data.readiness.blockers.some(blocker => blocker.code === 'guide_not_exact'));
 });
 
+test('traveller snapshots keep all seven manual checks and fail closed on lost, stale, missing or duplicate participant facts', async () => {
+  const codes = ['privacy_support','alert_owner','physical_ios','physical_android','voiceover','nvda','traveller_usability'];
+  const checks = codes.map((code, index) => ({
+    code, category: 'manual', status: 'pass', derived: false, revision: 1,
+    evidenceReference: 'ref:' + (index + 1), observedSummary: 'Synthetic observation',
+    beginFacts: { privateMarker: 'PRIVATE_AUTH_SOURCE' },
+  }));
+  const participants = Array.from({ length: 4 }, (_, index) => ({
+    id: 'traveller-' + (index + 1), role: 'traveller', cohortRole: 'required_traveller',
+    displayLabel: 'Synthetic traveller', status: 'active', userLinked: true, consentAccepted: true, revision: 1,
+    nested: { privateMarker: 'PRIVATE_AUTH_SOURCE' },
+  }));
+  const participantFacts = participants.map((participant, index) => ({
+    runId, dataClassification: 'synthetic', capturedAt: '2026-11-07T00:00:01Z',
+    entityId: participant.id, userId: 'auth-private-traveller-' + (index + 1),
+    privateMarker: 'PRIVATE_AUTH_SOURCE',
+  }));
+  const data = snapshot('running');
+  data.run = { ...data.run, runType: 'traveller', contentConsentVersion: null, contentConsentDigest: null };
+  data.participants = participants;
+  data.contentIntakes = [];
+  data.collaboration = null;
+  data.checks = checks;
+  data.facts = {
+    ...emptyFacts(),
+    participants: participantFacts,
+    checks: codes.map((code, index) => ({
+      runId, dataClassification: 'synthetic', capturedAt: '2026-11-07T00:00:01Z',
+      entityId: 'check-' + index, code, status: 'pass', privateMarker: 'PRIVATE_AUTH_SOURCE',
+    })),
+  };
+  const {state, route} = setup({data});
+  const body = await (await route.GET(request())).json();
+  assert.equal(body.data.run.runType, 'traveller');
+  assert.equal('walk' in body.data, false);
+  assert.equal(body.data.collaboration, null);
+  assert.deepEqual(body.data.checks.map(check => check.code), codes);
+  assert.ok(body.data.checks.every(check => check.status === 'pass' && check.derived === false && check.revision === 1));
+  assert.equal(body.data.readiness.executionComplete, true);
+  assert.equal(body.data.readiness.stage, 'execution_complete');
+  assertRedacted(body);
+  assert.equal(JSON.stringify(body).includes('auth-private-traveller'), false);
+  const command = {...createRun, runType: 'traveller'};
+  await route.POST(request({requestId, command}));
+  assert.deepEqual(JSON.parse(JSON.stringify(state.calls.at(-1).args.p_command)), command);
+  const readReadiness = async () => {
+    const result = await (await route.GET(request())).json();
+    assertRedacted(result);
+    assert.equal(JSON.stringify(result).includes('auth-private-traveller'), false);
+    return result.data.readiness;
+  };
+  state.data.facts.participants = participantFacts.slice(1);
+  let readiness = await readReadiness();
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'required_traveller_not_ready' && blocker.recordId === 'traveller-1'));
+  state.data.facts.participants = participantFacts.map((fact, index) => index === 0
+    ? { ...fact, capturedAt: data.run.acceptanceStartedAt } : fact);
+  readiness = await readReadiness();
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'required_traveller_not_ready' && blocker.recordId === 'traveller-1'));
+  state.data.facts.participants = [];
+  readiness = await readReadiness();
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'distinct_auth_users'));
+  state.data.facts.participants = [...participantFacts, { ...participantFacts[0] }];
+  readiness = await readReadiness();
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'required_traveller_not_ready' && blocker.recordId === 'traveller-1'));
+  state.data.facts.participants = participantFacts.map(fact => ({ ...fact, userId: 'auth-private-traveller-shared' }));
+  readiness = await readReadiness();
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'distinct_auth_users'));
+  state.data.facts.participants = participantFacts;
+  for (const [scenario, marker] of [
+    ['unconfirmed email', 'unconfirmed@example.test'],
+    ['mismatched consent digest', 'd'.repeat(64)],
+  ]) {
+    state.data.readiness = {
+      stage: 'executing', readyToBegin: false, executionComplete: false,
+      blockers: [{
+        code: 'private_reason', category: 'cohort', messageKey: 'pilot.readiness.private_reason',
+        recordId: marker, rawEmail: marker, rawConsentDigest: marker,
+      }],
+      rawEmail: marker, rawConsentDigest: marker,
+    };
+    const result = await (await route.GET(request())).json();
+    assertRedacted(result);
+    assert.equal(result.data.readiness.executionComplete, false);
+    assert.ok(result.data.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+    const serialized = JSON.stringify(result);
+    assert.equal(serialized.includes(marker), false, scenario);
+    assert.equal(serialized.includes('serverExecutionComplete'), false, scenario);
+  }
+  state.data.readiness = { stage: 'executing', readyToBegin: false, blockers: [] };
+  const missingVerdict = await (await route.GET(request())).json();
+  assert.equal(missingVerdict.data.readiness.executionComplete, false);
+  assert.ok(missingVerdict.data.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  assertRedacted(missingVerdict);
+  state.data.readiness = {
+    stage: 'executing', readyToBegin: false, executionComplete: false,
+    blockers: [{ code: 'private_reason', category: 'cohort', messageKey: 'pilot.readiness.private_reason', rawEmail: 'unconfirmed@example.test' }],
+    rawConsentDigest: 'd'.repeat(64),
+  };
+  const posted = await (await route.POST(request({requestId, command: {...createRun, runType: 'traveller'}}))).json();
+  assert.equal(posted.ok, true);
+  assert.equal(posted.data.snapshot.readiness.executionComplete, false);
+  assert.ok(posted.data.snapshot.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  assertRedacted(posted);
+  assert.equal(JSON.stringify(posted).includes('unconfirmed@example.test'), false);
+  assert.equal(JSON.stringify(posted).includes('d'.repeat(64)), false);
+  assert.equal(JSON.stringify(posted).includes('serverExecutionComplete'), false);
+});
+
 test('each confirmed operations command emits exactly one matching allowlisted event', async () => {
   const {state, route} = setup();
   for (const [command, action] of [
@@ -379,6 +492,7 @@ test('each confirmed operations command emits exactly one matching allowlisted e
     [{type: 'bindGuide', intakeId, guideId: otherId, expectedRevision: 1}, 'pilot.guide.bound'],
     [{type: 'bindCollaboration', id: otherId, runId, merchantParticipantId: otherId, creatorParticipantId: participantId, missionId: intakeId}, 'pilot.collaboration.bound'],
     [{type: 'addEvidenceReference', runId, checkCode: 'physical_ios', entityType: 'manual', entityId: runId, evidenceReference: 'PRIVATE'}, 'pilot.evidence.added'],
+    [{type: 'addEvidenceReference', runId, checkCode: 'traveller_usability', entityType: 'manual', entityId: runId, evidenceReference: 'PRIVATE'}, 'pilot.evidence.added'],
     [{type: 'setManualCheck', id: otherId, expectedRevision: 1, status: 'pass', evidenceReference: 'PRIVATE', observedSummary: 'PRIVATE'}, 'pilot.check.changed'],
   ]) {
     const before = state.events.length;
@@ -401,6 +515,11 @@ test('telemetry accepts only event-specific identifiers and fixed code/status va
   assert.deepEqual(JSON.parse(JSON.stringify(state.events[0][0])), {
     action: 'pilot.content.reviewed', runId, contentIntakeId: intakeId, status: 'approved',
   });
+  await emitPilotMetric('pilot.evidence.added', {runId, checkCode: 'traveller_usability'});
+  assert.equal(state.events.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.events[1][0])), {
+    action: 'pilot.evidence.added', runId, checkCode: 'traveller_usability',
+  });
   for (const [action, ids] of [
     ['pilot.unknown', {runId}], ['pilot.run.created', {runId: 'private@example.test'}],
     ['pilot.run.created', {runId, participantId}], ['pilot.run.created', {runId, status: 'PRIVATE'}],
@@ -410,9 +529,10 @@ test('telemetry accepts only event-specific identifiers and fixed code/status va
     ['pilot.run.created', {runId, userId: actorId}], ['pilot.run.created', {runId, reason: 'PRIVATE'}],
     ['pilot.invite.created', {runId, participantId, inviteCode: 'PRIVATE'}],
     ['pilot.evidence.added', {runId, checkCode: 'physical_ios', evidenceReference: 'PRIVATE'}],
+    ['pilot.evidence.added', {runId, checkCode: 'traveller_unknown'}],
     ['pilot.run.created', null],
   ]) await emitPilotMetric(action, ids);
-  assert.equal(state.events.length, 1, 'Unallowlisted identifiers or free text must never reach the sink');
+  assert.equal(state.events.length, 2, 'Unallowlisted identifiers or free text must never reach the sink');
   state.telemetryThrows = true;
   await assert.doesNotReject(() => emitPilotMetric('pilot.run.created', {runId}));
 });
@@ -608,6 +728,20 @@ test('participant route accepts only self requests and projects RPC readiness un
   assert.equal(state.calls.length, 0);
   assert.deepEqual(await (await route.GET(request())).json(), {ok: true, data: self});
   assert.equal(state.calls[0].name, 'get_kinnso_pilot_self');
+});
+
+test('participant route propagates traveller runType without adding walk assignments', async () => {
+  const data = {
+    ...self,
+    run: { ...self.run, runType: 'traveller' },
+    participant: { ...self.participant, role: 'traveller' },
+    walkAssignments: [{ market: 'xinyi', branchId: null, walks: [] }],
+  };
+  const {state} = setup({data});
+  const route = load(participantCode, state);
+  const output = (await (await route.GET(request())).json()).data;
+  assert.equal(output.run.runType, 'traveller');
+  assert.equal('walkAssignments' in output, false);
 });
 
 test('participant claim denials are indistinguishable and success uses only the command snapshot', async () => {

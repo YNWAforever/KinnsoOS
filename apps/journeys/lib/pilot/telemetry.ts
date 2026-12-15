@@ -4,7 +4,7 @@ import type { PilotMetricAction, PilotMetricIdentifiers } from '../contracts/pil
 const checkCodes = new Set([
   'creator_public', 'guide_discovered', 'guide_saved', 'trip_adopted', 'trip_revised', 'trip_recovered',
   'support_resolved', 'support_acknowledged', 'privacy_support', 'alert_owner',
-  'physical_ios', 'physical_android', 'voiceover', 'nvda',
+  'physical_ios', 'physical_android', 'voiceover', 'nvda', 'traveller_usability',
   'merchant_approved', 'mission_published', 'application_active', 'submission_approved',
   'submission.approved', 'notification_acknowledged',
 ]);

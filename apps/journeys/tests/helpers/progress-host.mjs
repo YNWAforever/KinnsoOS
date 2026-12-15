@@ -26,7 +26,7 @@ export async function progressHost(){
   return{ownerId:owner,tripId,tripRevision:trip.revision,progressRevision:row.revision,
    entries:[...row.entries].filter(([id])=>ids.has(id)).map(([stopId,state])=>({stopId,state}))};
  };
- async function connect(browser,locale,size,owner=actorA){
+ async function connect(browser,locale,size,owner=actorA,{journeyFlow=true}={}){
   const context=await browser.newContext({baseURL:host.origin,
    viewport:size==='mobile'?{width:390,height:844}:{width:1280,height:900},serviceWorkers:'block'});
   const external=[];
@@ -79,7 +79,7 @@ export async function progressHost(){
   await context.request.get('/__session?actor='+owner);
   const page=await context.newPage();
   await page.clock.install({time:new Date('2026-10-19T04:00:00Z')});
-  await page.goto('/'+locale+'/trips/'+tripId+'#today');
+  await page.goto('/'+locale+'/trips/'+tripId+(journeyFlow?'':'?journeyFlow=off')+'#today');
   return{context,page,external,locale,size};
  }
  return{host,connect,calls,faults,snapshot,receipts,close:()=>host.close()};

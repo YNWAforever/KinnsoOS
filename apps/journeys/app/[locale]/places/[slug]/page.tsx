@@ -3,6 +3,14 @@ import {notFound} from 'next/navigation';
 import {cache} from 'react';
 import {readWorldPlace} from '../../../../lib/places/world';
 import type {WorldPlace} from '../../../../lib/places/world-types';
+import type {TripIntentContext} from '../../../../lib/journey-flow/contracts';
+import {journeyMeasurementEnabled} from '../../../../lib/journey-flow/consent';
+import {isReviewedTravellerPilotPlace} from '../../../../lib/pilot/traveller-access';
+import {
+  readTravellerPilotRequestAccess, travellerTripIntentMode,
+} from '../../../../lib/pilot/traveller-request';
+import {resolveDestinationIdForCity} from '../../../../lib/seo/public-destinations';
+import {TripIntentAction} from '../../../travel/TripIntentAction';
 import {migrationRobots} from '../../../../lib/seo/migration-policy';
 import {publicAccountLanguage, type PublicLanguage} from '../../../../lib/seo/public-language';
 import {labels} from '../labels';
@@ -39,7 +47,9 @@ const visitNote: Record<PublicLanguage, string> = {
   th: 'ก่อนเดินทาง โปรดตรวจสอบเวลาเปิดและเงื่อนไขการเข้าชมกับสถานที่โดยตรง',
 };
 
-function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
+function Place({place, locale, plan, measurementEnabled}: {
+  place: WorldPlace; locale: PublicLanguage; plan: TripIntentContext | null; measurementEnabled: boolean;
+}) {
   const text = labels[locale];
   const coordinates = place.lat + ',' + place.lng;
   const map = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(coordinates);
@@ -55,7 +65,9 @@ function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
         {discoveryCopy[locale].collection(place.city)}<Icon name="next"/>
       </a>}
       <div className={styles.action}>
-        <a className={styles.primary} data-testid="place-guide" aria-describedby="guide-account"
+        {plan && <TripIntentAction context={plan} label={discoveryCopy[locale].planPlace} className={styles.primary}
+          measurementEnabled={measurementEnabled}/>}
+        <a className={plan ? styles.link : styles.primary} data-testid="place-guide" aria-describedby="guide-account"
           href={`/${account}/studio/guides/new?place=${encodeURIComponent(place.id)}`}>
           <Icon name="book"/>{text.guide}
         </a>
@@ -83,13 +95,33 @@ function Place({place, locale}: {place: WorldPlace; locale: PublicLanguage}) {
 export default async function PlacePage({params, searchParams}: Props) {
   const {locale: value, slug} = await params;
   const locale = languageOf(value);
-  const query = browseQuery(locale, await searchParams) ?? {locale};
+  const fields = await searchParams;
+  const query = browseQuery(locale, fields) ?? {locale};
   const path = placesPath(query, slug);
   const place = await lookup(slug, locale);
-  return <PlacesFrame locale={locale} path={path}>
+  const measurementEnabled = journeyMeasurementEnabled(process.env);
+  const mode = travellerTripIntentMode(process.env);
+  let plan: TripIntentContext | null = null;
+  if (mode !== 'closed' && place?.cityId && Object.keys(fields).length === 0 &&
+      process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true') {
+    const selection: TripIntentContext = {
+      planSource: 'place', cityId: place.cityId, placeId: place.slug.toUpperCase(), locale, destinationId: null,
+    };
+    if (mode === 'pilot') {
+      const access = await readTravellerPilotRequestAccess(process.env);
+      const destinationId = access?.destinations.get(place.cityId);
+      if (access && destinationId) {
+        const candidate = {...selection, destinationId};
+        if (await isReviewedTravellerPilotPlace(access.client, process.env, candidate)) plan = candidate;
+      }
+    } else {
+      plan = {...selection, destinationId: await resolveDestinationIdForCity(place.cityId, process.env)};
+    }
+  }
+  return <PlacesFrame locale={locale} path={path} journeyMeasurementEnabled={measurementEnabled}>
     <main data-testid="place-detail">
       <a className={styles.link} href={'/' + locale + placesPath(query)}><Icon name="back"/>{labels[locale].back}</a>
-      {place ? <Place place={place} locale={locale}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
+      {place ? <Place place={place} locale={locale} plan={plan} measurementEnabled={measurementEnabled}/> : <Unavailable locale={locale} href={'/' + locale + path}/>}
       {place && await renderArticleRoutes({locale, articles: await archiveRows(locale), placeId: place.id})}
       {place?.cityId && <Related articles={await relatedReadings(locale, place.cityId)} locale={locale} cityId={place.cityId} city={place.city}/>}
     </main>

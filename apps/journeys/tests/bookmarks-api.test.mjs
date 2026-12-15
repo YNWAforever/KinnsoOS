@@ -51,6 +51,7 @@ function harness(options = {}) {
         if (specifier.endsWith('/supabase/server')) return {serverClient:async () => client};
         if (specifier.endsWith('/contracts/capabilities')) return capabilities;
         if (specifier.endsWith('/api/validation') || specifier === './validation') return validation;
+        if (specifier.endsWith('/journey-flow/write')) return {confirmedJourney:async()=>({})};
         if (specifier.endsWith('/api/server')) return load('server');
         if (specifier.endsWith('/telemetry/server')) return telemetry;
         throw Error('Unexpected dependency '+specifier);

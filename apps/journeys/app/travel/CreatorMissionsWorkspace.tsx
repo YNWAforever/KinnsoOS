@@ -15,7 +15,7 @@ import {scheduleDate} from '../../lib/merchants/campaign-schedule';
 
 type EvidenceForm={milestoneId:string;submissionId:string|null;expectedUpdatedAt:string|null;proofText:string;notes:string};
 export function CreatorMissionsWorkspace({path,actorId,enabled,initialSnapshot}:{path:string;actorId:string|null;enabled:boolean;initialSnapshot?:PrivateCreatorMissionEntry|null}){
- const {t,href,locale}=useApp();
+ const {t,href,locale,journeyFlowEnabled=false}=useApp();
  const missionId=/^studio\/missions\/[0-9a-f-]{36}$/i.test(path)?path.split('/')[2]:null;
  const initialDetail=enabled&&actorId&&initialSnapshot?.actorId===actorId&&typeof initialSnapshot.detail?.id==='string'&&initialSnapshot.detail.id.toLowerCase()===missionId?.toLowerCase()?initialSnapshot.detail:null;
  const initialEntry=useRef(initialDetail);
@@ -27,7 +27,7 @@ export function CreatorMissionsWorkspace({path,actorId,enabled,initialSnapshot}:
  const generation=useRef(0),pending=useRef<{command:CreatorMissionCommand;requestId:string}|null>(null);
  const focusedMilestone=useRef<string|null>(null);
  const reference=useRef<string|undefined>(undefined);
- const recovery=useWorkspaceRecovery({actorId,scope:'creator-mission:'+missionId,authorized:!!missionId&&!!detail&&valid,draft:{applicationNote,form},pending:pending.current,dirty:!!applicationNote||!!form,restore:value=>{const d=value.draft as {applicationNote?:string;form?:EvidenceForm|null};if(typeof d?.applicationNote==='string'&&d.applicationNote.length<=2000)setApplicationNote(d.applicationNote);if(d?.form&&typeof d.form.milestoneId==='string'&&typeof d.form.proofText==='string'&&d.form.proofText.length<=10244&&typeof d.form.notes==='string'&&d.form.notes.length<=4000)setForm(d.form);if(value.pending?.requestId&&value.pending.command&&typeof value.pending.command==='object'){pending.current=value.pending as {command:CreatorMissionCommand;requestId:string};setUnknown(true);setError('UNAVAILABLE');}}});
+ const recovery=useWorkspaceRecovery({actorId,scope:'creator-mission:'+missionId,authorized:!!missionId&&!!detail&&valid,draft:{applicationNote,form},pending:pending.current,dirty:!!applicationNote||!!form,journeyFlowEnabled:journeyFlowEnabled===true,restore:value=>{const d=value.draft as {applicationNote?:string;form?:EvidenceForm|null};if(typeof d?.applicationNote==='string'&&d.applicationNote.length<=2000)setApplicationNote(d.applicationNote);if(d?.form&&typeof d.form.milestoneId==='string'&&typeof d.form.proofText==='string'&&d.form.proofText.length<=10244&&typeof d.form.notes==='string'&&d.form.notes.length<=4000)setForm(d.form);if(value.pending?.requestId&&value.pending.command&&typeof value.pending.command==='object'){pending.current=value.pending as {command:CreatorMissionCommand;requestId:string};setUnknown(true);setError('UNAVAILABLE');}}});
  function clear(keepInitialDetail=false){focusedMilestone.current=null;setFilters({});applied.current={};setItems(null);if(!keepInitialDetail)setDetail(null);setCursor(null);setForm(null);setApplicationNote('');setAgreed(false);setUnknown(false);pending.current=null;}
  function denied(code:string){if(code==='AUTH_REQUIRED'||code==='FORBIDDEN'){clear();if(code==='AUTH_REQUIRED')setValid(false);}}
  async function load(after?:string,nextScope=scope,nextQuery:CollaborationListQuery=applied.current){

@@ -17,14 +17,14 @@ type LocationsState = {
 };
 
 export function TodayItinerary({trip, actorId, connector}: {trip: TripSnapshot; actorId: string; connector?:{after:string; content:React.ReactNode}}) {
-  const {t} = useApp();
+  const {t, journeyFlowEnabled = true} = useApp();
   const [now, setNow] = useState(() => Date.now());
   const [manualDay, setManualDay] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [locations, setLocations] = useState<LocationsState | null>(null);
   const selected = selectTripDay(trip, new Date(now), manualDay);
   const day = selected.day;
-  const progress = useTripProgress(trip, actorId);
+  const progress = useTripProgress(trip, actorId, journeyFlowEnabled);
   const progressView = day && progress.ready ? dayProgress(day, progress.snapshot!.entries) : null;
   const key = `${actorId}:${trip.id}:${trip.revision}:${day?.id ?? ''}`;
   useEffect(() => {
@@ -42,7 +42,7 @@ export function TodayItinerary({trip, actorId, connector}: {trip: TripSnapshot; 
     ).then(result => {
       if (!active) return;
       if (!result.ok) {
-        if (result.code === 'AUTH_REQUIRED') invalidateAccountViews(null);
+        if (result.code === 'AUTH_REQUIRED') invalidateAccountViews(null, journeyFlowEnabled);
         setLocations({key, status: 'error', data: null});
         return;
       }
@@ -55,7 +55,7 @@ export function TodayItinerary({trip, actorId, connector}: {trip: TripSnapshot; 
       setLocations({key, status: 'ready', data});
     });
     return () => {active = false; controller.abort()};
-  }, [actorId, trip.id, trip.revision, day?.id, key, retry]);
+  }, [actorId, trip.id, trip.revision, day?.id, key, retry, journeyFlowEnabled]);
   const current = locations?.key === key ? locations : null;
   const places = new Map(current?.data?.places.map(place => [place.placeId, place]));
   return <section id="today" className="k-panel" aria-label={t("Today's itinerary", '今日行程')}>

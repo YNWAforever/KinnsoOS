@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useMemo, useState, type ReactNode} from 'react';
 import type {DiscoveryReport, Source} from '../../../../lib/discovery-metrics/contracts';
 import {isEngine, resultPath, summarize, type Language} from '../../../../lib/discovery-metrics/report';
 import styles from './discovery.module.css';
@@ -6,7 +6,7 @@ import styles from './discovery.module.css';
 type Summary = ReturnType<typeof summarize>;
 type Translate = (en: string, zh: string) => string;
 type Metric = keyof Summary['totals'];
-type TableRow = [string, ...number[]];
+export type TableRow = [string, ...number[]] | {key: string; cells: ReactNode[]};
 const number = new Intl.NumberFormat('en').format;
 const metrics: Metric[] = ['landings', 'actions', 'bots', 'searches'];
 const brands = {
@@ -15,20 +15,29 @@ const brands = {
   copilot: 'Copilot', grok: 'Grok', deepseek: 'DeepSeek', meta: 'Meta', openai: 'OpenAI', anthropic: 'Anthropic',
 };
 
-function Breakdown({title, labels, rows, empty}: {
-  title: string; labels: string[]; rows: TableRow[]; empty: string;
+export function sourceLabel(source: Source, t: Translate) {
+  return source === 'unknown' ? t('Unknown', '未知') : source === 'other_ai' ? t('Other AI', '其他 AI') : brands[source];
+}
+
+export function Breakdown({title, labels, rows, empty, note, heading: Heading = 'h2'}: {
+  title: string; labels: string[]; rows: TableRow[]; empty: string; note?: ReactNode; heading?: 'h2' | 'h3';
 }) {
   return <section className={styles.card}>
-    <h2>{title}</h2>
+    <Heading>{title}</Heading>
+    {note}
     {rows.length === 0 ? <p>{empty}</p> :
-      <table className={styles.table} aria-label={title}>
-        <thead><tr>{labels.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{rows.map(([name, ...counts]) => <tr key={name}>
-          <th scope="row">{name}</th>
-          {counts.map((count, i) => <td key={labels[i+1]}>
-            <span aria-hidden="true">{labels[i+1]}</span>{number(count)}
-          </td>)}
-        </tr>)}</tbody>
+      <table className={styles.table} role="table" aria-label={title}>
+        <thead role="rowgroup"><tr role="row">{labels.map(label => <th role="columnheader" scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody role="rowgroup">{rows.map(row => {
+          const key = Array.isArray(row) ? row[0] : row.key;
+          const [name, ...values] = Array.isArray(row) ? row : row.cells;
+          return <tr role="row" key={key}>
+            <th role="rowheader" scope="row">{name}</th>
+            {values.map((value, i) => <td role="cell" key={labels[i+1]}>
+              <span aria-hidden="true">{labels[i+1]}</span>{typeof value === 'number' ? number(value) : value}
+            </td>)}
+          </tr>;
+        })}</tbody>
       </table>}
   </section>;
 }
@@ -119,8 +128,7 @@ export function ReportView({report, locale}: {report: DiscoveryReport; locale: L
     landings: t('Referral landings', '引薦到訪'), actions: t('Landing clicks', '到訪頁點擊'),
     bots: t('Claimed bot requests', '自稱爬蟲的請求'), searches: t('Catalog searches', '目錄搜尋'),
   };
-  const brand = (s: Source) => s === 'unknown' ? t('Unknown', '未知') :
-    s === 'other_ai' ? t('Other AI', '其他 AI') : brands[s];
+  const brand = (source: Source) => sourceLabel(source,t);
   const providers = Array.from(data.providers);
   const referrals = (search: boolean): TableRow[] => providers
     .filter(([source, values]) => values.landing && isEngine(source) === search && source !== 'unknown')

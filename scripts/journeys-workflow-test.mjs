@@ -34,6 +34,14 @@ test('standalone corresponding source runs its entire Node suite after locked in
   assert.match(step, /npm ci[\s\S]*npm test[\s\S]*npm run build[\s\S]*npm run typecheck/);
 });
 
+test('PR CI runs traveller pilot presentation and rollback-only SQL contracts', () => {
+  const fixtures = workflow.split('  workspace-fixtures:')[1]?.split('  studio-planning:')[0];
+  assert.match(fixtures ?? '', /playwright\.pilot-presentation\.config\.ts/);
+  const connected = workflow.split('  connected:')[1]?.split('  auth-mailbox:')[0];
+  assert.match(connected ?? '', /traveller_run_lifecycle\.sql/);
+  assert.match(connected ?? '', /traveller_pilot_access\.sql/);
+});
+
 test('operations release assessment is required after collection and retains evidence on rejection',()=>{
  const job=workflow.split('  operations-performance:')[1];
  const gate=job?.split('- name: Enforce the source-bound operations assessment')[1]?.split('- uses:')[0];

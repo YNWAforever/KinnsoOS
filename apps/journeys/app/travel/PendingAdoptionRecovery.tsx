@@ -6,12 +6,12 @@ import {useApp} from './ui';
 import {trips} from '../../lib/trips/repository';
 import {synchronizeAccountCache,readPendingAdoptions,clearPendingAdoption,subscribeAccountInvalidation,readPendingCreation,clearPendingCreation,invalidateAccountViews,type PendingAdoption} from '../../lib/trips/local-drafts';
 export function PendingAdoptionRecovery({actorId,tripId}:{actorId:string;tripId?:string}){
- const {t,href}=useApp(),navigate=useDraftNavigation(),[items,setItems]=useState<{intent:PendingAdoption;title:string|null}[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[valid,setValid]=useState(true);
+ const {t,href,journeyFlowEnabled=true}=useApp(),navigate=useDraftNavigation(),[items,setItems]=useState<{intent:PendingAdoption;title:string|null}[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[valid,setValid]=useState(true);
  const epoch=useRef(0),lock=useRef(false);
  useEffect(()=>{let active=true;epoch.current++;setItems([]);setValid(true);
   const unsubscribe=subscribeAccountInvalidation(next=>{if(next!==actorId){active=false;epoch.current++;setItems([]);setValid(false)}});
   void (async()=>{try{
-   await synchronizeAccountCache(actorId);
+   await synchronizeAccountCache(actorId,journeyFlowEnabled);
    const pending=await readPendingAdoptions(actorId),rows=[];
    for(const intent of pending.filter(item=>!tripId||item.tripId===tripId)){
     const current=await trips.get(intent.tripId,actorId);
@@ -21,7 +21,7 @@ export function PendingAdoptionRecovery({actorId,tripId}:{actorId:string;tripId?
    if(active)setItems(rows);
   }catch{if(active)setMessage(t('Unconfirmed applications could not be loaded. Reload to retry.','未能載入待確認套用，請重新載入以重試。'))}})();
   return()=>{active=false;epoch.current++;unsubscribe()};
- },[actorId,tripId]);
+ },[actorId,tripId,journeyFlowEnabled]);
  async function retry(intent:PendingAdoption){
   if(lock.current||!valid)return;const generation=epoch.current;lock.current=true;setBusy(true);
   const result=await trips.adopt(intent.guideId,intent.version,intent.tripId,intent.revision,intent.requestId,intent.flowId,actorId);
@@ -37,7 +37,7 @@ export function PendingAdoptionRecovery({actorId,tripId}:{actorId:string;tripId?
     setItems(rows=>rows.filter(row=>row.intent.requestId!==intent.requestId));
     setMessage(t('The original application was refused. Your existing private trip is kept; review the current guide before starting again.','原套用已被拒絕，現有私人行程保留；請核對目前攻略後再開始。'));
    }catch{if(generation!==epoch.current)return;setMessage(t('The recovery entry could not be cleared. The original request is kept.','未能清除恢復紀錄，原請求已保留。'))}
-  }else {if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null);return}setMessage(t('The original application could not be confirmed. Its request is kept. Its outcome stays unknown.','未能確認原套用操作，原請求已保留。結果仍然未知。'));}
+  }else {if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);return}setMessage(t('The original application could not be confirmed. Its request is kept. Its outcome stays unknown.','未能確認原套用操作，原請求已保留。結果仍然未知。'));}
   setBusy(false);lock.current=false;
  }
  if(!valid)return null;

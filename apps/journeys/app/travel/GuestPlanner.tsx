@@ -10,14 +10,17 @@ import {manualTripDetailsIssue} from '../../lib/studio/manual-trip';
 import {sameValue} from '../../lib/studio/contracts';
 import {beginGuestTripEdit,guestTripEditSnapshot,changeManualTripStructure,changeManualStopSchedule,stopScheduleInput,stopScheduleIssue,manualTripStopScheduleIssue,type GuestTripEdit,type ManualTripStructureCommand,type StopScheduleInput} from '../../lib/trips/device-trip-editor';
 
+import {TripIntentGuides} from './TripIntentGuides';
+
 const scheduleErrors:Record<'STOP_TIME'|'STOP_DURATION',readonly[string,string]>={STOP_TIME:['Use a 24-hour time from 00:00 to 23:59, or leave it blank.','請填寫 00:00 至 23:59 的二十四小時制時間，或留空。'],STOP_DURATION:['Use a whole number of minutes from 1 to 1440, or leave it blank.','請填寫 1 至 1440 的整數分鐘，或留空。']};
 
 type GuestPlannerProps={actorId?:string|null;onDeleted?:(copy:GuestTrip)=>void}&(
  {guide:GuideSnapshot;initialDraft?:never;onSaved?:never}|
  {guide?:never;initialDraft:GuestTrip;onSaved:(copy:GuestTrip)=>void}
 );
+
 export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
- const {t,href}=useApp();
+ const {t,href,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp();
  const [draft,setDraft]=useState<GuestTripEdit|null>(()=>initialDraft?beginGuestTripEdit(initialDraft):null),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
  const [copies,setCopies]=useState<GuestTrip[]>([]);
@@ -153,10 +156,10 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    // A readback acknowledges this snapshot, not edits made while reading it.
    if(editRevision.current===savingRevision){
     const stored=rows.find(row=>row.id===next.id&&row.ownerId===next.ownerId);
-    if(!sameValue(stored,snapshot))throw Error('READBACK');
+    if(!stored||!sameValue(stored,snapshot))throw Error('READBACK');
     setDirty(false);
     setMessage(t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'));
-    if(notifyParent)onSaved?.(snapshot);
+    if(notifyParent)onSaved?.(stored);
     return true;
    }else{
     setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
@@ -195,6 +198,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const stopCount=draft.days.reduce((count,day)=>count+day.stops.length,0);
  return <section className="os-guide os-stop" ref={editorRoot}>
   <h2>{t('Device-only draft','只在此裝置的草稿')}</h2>
+  {tripGuideMatchingEnabled&&draft.destinationId&&<TripIntentGuides tripId={draft.id} cityId={draft.tripIntent?.cityId} destinationId={draft.destinationId} locale={locale} {...(journeyFlowEnabled?{}:{measurementEnabled:false})} {...(actorId?{actorId}:{})} deviceOnly/>}
   {draft.origin==='manual'?<div>
    <label>{t('Draft trip title','草稿行程標題')}<input value={draft.title} maxLength={200} onChange={event=>editDetails({title:event.target.value})}/></label>
    <label>{t('Draft start date (optional)','草稿開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>editDetails({startDate:event.target.value||null})}/></label>

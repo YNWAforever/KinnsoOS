@@ -11,7 +11,9 @@ test('place inventory uses stable identities and additive SQL only',()=>{
   assert.deepEqual(validateWorld(data),{places:data.places.length,cities:cities.length,
     countriesAndTerritories:new Set(cities.map(c=>c.countryCode)).size});
   const sql=importSql(generatedInventory(1));
-  assert.equal(sql.match(/on conflict(?:\(place_id\))? do nothing/g).length,2);
+  assert.equal(sql.match(/on conflict(?:\(place_id\))? do nothing/g).length,3);
+  assert.match(sql,/insert into public\.kinnso_world_place_cities\(place_id,place_qid,city_qid\)/);
+  assert.match(sql,/world_place_city_conflict/);
   assert(!/\b(delete|update|truncate)\b/i.test(sql.replace(/\$places\$.*?\$places\$/s,'')));
   assert.match(sql,/p\.status='active'/);
   assert.match(sql,/p\.created_by_user_id is null/);
@@ -78,7 +80,8 @@ test('7,000 English-only records validate and batch output is bounded, transacti
   for(const batch of [1,2,47]){
     const sql=importSql(inventory,batch);
     assert.match(sql,/^begin;[\s\S]+end \$import\$;\s*commit;$/i);
-    assert.deepEqual(records(sql).map(r=>r.id),inventory.places.slice((batch-1)*150,batch*150).map(r=>r.id));
+    assert.deepEqual(records(sql).map(r=>({id:r.id,cityId:r.city_id})),
+      inventory.places.slice((batch-1)*150,batch*150).map(({id,cityId})=>({id,cityId})));
     assert(sql.includes('world_place_identity_or_data_conflict')&&sql.includes('world_place_evidence_conflict'));
   }
   for(const invalid of [0,-1,1.5,48,null,Infinity]) assert.throws(()=>importSql(inventory,invalid));

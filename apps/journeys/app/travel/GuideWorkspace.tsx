@@ -1,4 +1,6 @@
 'use client';
+import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,prepareGuideBookmarkSignIn,rememberUnlinkedGuideRequest} from '../../lib/journey-flow/client';
+import {readConfirmedSession} from '../../lib/auth/session-client';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
@@ -19,10 +21,11 @@ import {BookingRequestPanel} from './BookingRequestPanel';
 import {useDraftNavigation} from './UnsavedDraftGuard';
 export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId:string|null;initialGuide?:PublicGuide|null}) {
  const requestNavigation=useDraftNavigation();
- const {t,href,locale}=useApp(),router=useRouter(),query=useSearchParams(),[guide,setGuide]=useState<PublicGuide|null>(initialGuide),[message,setMessage]=useState(''),[saved,setSaved]=useState(false),[busy,setBusy]=useState(false),[list,setList]=useState<{id:string;title:string;revision:number}[]>([]),[selected,setSelected]=useState(''),[guideFailed,setGuideFailed]=useState(false),[guideAttempt,setGuideAttempt]=useState(0);
+ const {t,href,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp(),router=useRouter(),query=useSearchParams(),[guide,setGuide]=useState<PublicGuide|null>(initialGuide),[message,setMessage]=useState(''),[saved,setSaved]=useState(false),[busy,setBusy]=useState(false),[list,setList]=useState<{id:string;title:string;revision:number}[]>([]),[selected,setSelected]=useState(''),[guideFailed,setGuideFailed]=useState(false),[guideAttempt,setGuideAttempt]=useState(0);
  const [preview,setPreview]=useState<ReturnType<typeof adoptionPreview>>(null),[accountValid,setAccountValid]=useState(!!actorId),[next,setNext]=useState<string|null>(null);
  const [previewDays,setPreviewDays]=useState<PublicDay[]>([]);
   const [createdTrip,setCreatedTrip]=useState<PendingCreation|null>(null);
+ const accountSync=useRef<Promise<void>|null>(null);
  const [bookmarkStatus,setBookmarkStatus]=useState<'loading'|'ready'|'error'>('loading'),bookmarkRead=useRef({ticket:0,loading:false});
  const adoption=useRef<PendingAdoption|null>(null),[recovered,setRecovered]=useState<PendingAdoption|null>(null),[adoptionReady,setAdoptionReady]=useState(false),[flowId,setFlowId]=useState(''),autoReviewed=useRef('');
  const returnIntent=parseAdoptionPath(href('g/'+id)+'?'+query.toString(),locale);
@@ -43,7 +46,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
    router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);
   return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[id,actorId,router]);
@@ -63,7 +66,10 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  useEffect(()=>{
   if(!actorId)return;let active=true;const generation=epoch.current;
   void (async()=>{try{
-   await synchronizeAccountCache(actorId);
+   const sync=synchronizeAccountCache(actorId,journeyFlowEnabled);
+   accountSync.current=sync;
+   await sync;
+   if(!active||generation!==epoch.current)return;
    const stored=await readPendingAdoption(actorId,id);
    if(!active||generation!==epoch.current)return;
     const creation=await readPendingCreation(actorId,id);
@@ -84,7 +90,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   const result=await bookmarks.list(actorId,undefined,id);if(generation!==epoch.current||ticket!==bookmarkRead.current.ticket)return;
   bookmarkRead.current.loading=false;
   if(result.ok){setSaved(result.data.items.some(row=>row.guide_id===id));setBookmarkStatus('ready')}
-  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null);
+  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled);
   else setBookmarkStatus('error');
  }
  async function loadMore(){
@@ -92,16 +98,34 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   const generation=epoch.current;lock.current=true;setBusy(true);
   const result=await trips.list(next,actorId!);if(generation!==epoch.current)return;
   if(result.ok){setList(previous=>[...previous,...result.data.items.filter(item=>!previous.some(row=>row.id===item.id))]);setNext(result.data.nextCursor);setMessage('')}
-  else{setMessage(t('More trips could not be loaded. Retry.','未能載入更多行程，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
+  else{setMessage(t('More trips could not be loaded. Retry.','未能載入更多行程，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled)}
   setBusy(false);lock.current=false;
  }
  async function toggle(desired:boolean,requestId?:string) {
   if(lock.current)return;
-  if(!actorId||!accountValid){const next=href('g/'+id)+'?bookmark=1&requestId='+crypto.randomUUID();requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return}
-  const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
-  const result=await bookmarks.toggle(id,desired,intent.current.id,actorId);if(generation!==epoch.current)return;
-  if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace(returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))}
-  else{setMessage(t('Bookmark was not confirmed. Retry.','未確認收藏結果，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
+  if(!actorId||!accountValid){
+   const bookmarkId=crypto.randomUUID(),selection=journeyFlowEnabled?currentGuideJourney(id):'';
+   if(journeyFlowEnabled)prepareGuideBookmarkSignIn(id,bookmarkId,selection,journeyFlowEnabled);
+   const next=href('g/'+id)+'?bookmark=1&requestId='+bookmarkId+selection;
+   requestNavigation(href('sign-in')+'?next='+encodeURIComponent(next));return;
+  }
+  const generation=epoch.current;bookmarkRead.current.ticket++;bookmarkRead.current.loading=false;lock.current=true;setBusy(true);
+  // A sign-in return can replay the same request after React state is gone.
+  const retry=requestId!==undefined || intent.current?.desired===desired;
+  if(intent.current?.desired!==desired)intent.current={desired,id:requestId??crypto.randomUUID()};
+  const pending=intent.current;
+  let journey;
+  const selection=journeyFlowEnabled?currentGuideJourney(id):'';
+  if(desired && journeyFlowEnabled && hasJourneyConsent()){
+   // The automatic sign-in return can run before adoption recovery finishes.
+   const synced=await accountSync.current?.then(()=>true,()=>false);
+   if(generation!==epoch.current)return;
+   if(synced)journey=guideJourneyHeaders(id,pending.id,retry,selection,journeyFlowEnabled);
+   else rememberUnlinkedGuideRequest(id,pending.id,journeyFlowEnabled);
+  }
+  const result=await bookmarks.toggle(id,desired,pending.id,actorId,journey);if(generation!==epoch.current)return;
+  if(result.ok){setSaved(result.data.saved);setBookmarkStatus('ready');intent.current=null;setMessage(result.data.saved?t('Bookmark saved to your account','收藏已保存至你的帳戶'):t('Bookmark removed from your account','已從你的帳戶取消收藏'));router.replace((returnIntent?adoptionPath(locale,id,returnIntent.tripId??undefined,flowId||undefined,returnIntent.version,returnIntent.creationId):href('g/'+id))+(journeyFlowEnabled?currentGuideJourney(id):''))}
+  else{setMessage(t('Bookmark was not confirmed. Retry.','未確認收藏結果，請重試。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled)}
   setBusy(false);lock.current=false;
  }
  useEffect(()=>{if(actorId&&!resumeCancelled.current&&query.get('bookmark')==='1')void toggle(true,query.get('requestId')??undefined)},[actorId]);
@@ -112,7 +136,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
   if(flowId)void trackPilotEvent({phase:'started',guideId:id,flowId});
   const result=await trips.get(tripId,actorId!);if(generation!==epoch.current)return;
   if(result.ok){setSelected(result.data.id);setList(previous=>previous.some(item=>item.id===result.data.id)?previous:[...previous,{id:result.data.id,title:result.data.title,revision:result.data.revision}]);setPreviewDays(guide.days);setPreview(adoptionPreview(guide,result.data));setMessage('')}
-  else{setMessage(t('Current trip could not be loaded. No changes were applied.','未能載入目前行程，尚未套用任何更改。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
+  else{setMessage(t('Current trip could not be loaded. No changes were applied.','未能載入目前行程，尚未套用任何更改。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled)}
   setBusy(false);lock.current=false;
  }
  async function confirmAdoption(){
@@ -139,13 +163,13 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
    catch{if(generation!==epoch.current)return;setMessage(t('The action ended, but its recovery record could not be cleared. Reload to retry the original action.','操作已終止，但未能清除恢復紀錄；請重新載入並重試原操作。'));setBusy(false);lock.current=false;return}
    setMessage(result.code==='CONFLICT'?t('Trip changed. Review the current version before applying.','行程已有變更，請核對目前版本後再套用。'):t('This application was refused. Your existing private trip is kept.','此套用已被拒絕，你現有的私人行程保留。'));
   }
-  else{setRecovered(command);setMessage(t('Application was not confirmed. Retry the same action or check your trip.','未確認套用結果；請重試同一操作或檢查行程。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null)}
+  else{setRecovered(command);setMessage(t('Application was not confirmed. Retry the same action or check your trip.','未確認套用結果；請重試同一操作或檢查行程。'));if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled)}
   if(generation!==epoch.current)return;
   setBusy(false);lock.current=false;
  }
   const creationNotice=createdTrip?.tripId&&actorId&&accountValid?<p role="status">{adoption.current?t('Your trip was created. The guide application is not confirmed; check the original action.','你的行程已建立，攻略套用結果尚未確認，請核對原操作。'):t('Your empty trip was created. No guide content is applied until you confirm.','你的空白行程已建立，確認前不會套用攻略內容。')} <Link href={href('trips/'+createdTrip.tripId)}>{t('Open your created trip','開啟已建立的行程')}</Link></p>:null;
   if(!guide)return <div className="k-page"><h1>{t('Published guide','已發布攻略')}</h1><p role={guideFailed?'alert':'status'}>{message||t('Loading…','載入中…')}</p>{creationNotice}{guideFailed&&<button className="k-btn" onClick={()=>setGuideAttempt(value=>value+1)}>{t('Retry guide','重試載入攻略')}</button>}</div>;
- return <div className="k-page"><Link href={href('explore')}>{t('Explore','探索')}</Link>{guideFailed&&<p role="alert">{t('Showing the last loaded version. Retry to refresh.','顯示上次載入的版本，請重試以重新載入。')} <button className="k-btn" onClick={()=>setGuideAttempt(value=>value+1)}>{t('Retry guide','重試載入攻略')}</button></p>}<PublicGuideContent guide={guide} locale={locale} showActions={false}/><ContentHonestyBadge guideId={id}/><BookingRequestPanel guideId={id}/>
+ return <div className="k-page"><Link href={href('explore')}>{t('Explore','探索')}</Link>{guideFailed&&<p role="alert">{t('Showing the last loaded version. Retry to refresh.','顯示上次載入的版本，請重試以重新載入。')} <button className="k-btn" onClick={()=>setGuideAttempt(value=>value+1)}>{t('Retry guide','重試載入攻略')}</button></p>}<PublicGuideContent guide={guide} locale={locale} showActions={false}/><ContentHonestyBadge guideId={id}/><BookingRequestPanel key={id} guideId={id} locale={locale} matchingHandoff={tripGuideMatchingEnabled}/>
  <p className="k-muted">{t('Original language: not provided.','原文語言：來源未提供。')}</p>
  <p className="k-muted">{t('Last updated: not provided.','最後更新：來源未提供。')}</p>
  <p className="k-muted">{t('Opening hours: not provided. Confirm before travelling.','營業時間：來源未提供，出發前請核實。')}</p>
@@ -175,7 +199,7 @@ export function GuideWorkspace({id,actorId,initialGuide=null}:{id:string;actorId
  </div>
 }
 export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
- const {t,href}=useApp(),router=useRouter(),[rows,setRows]=useState<BookmarkRow[]|null>(null),[next,setNext]=useState<BookmarkCursor|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[accountValid,setAccountValid]=useState(!!actorId),epoch=useRef(0),lock=useRef(false),[removal,setRemoval]=useState<{guideId:string;requestId:string;busy:boolean}|null>(null),[removalError,setRemovalError]=useState(''),removalLock=useRef(false),validActor=useRef(!!actorId);
+ const {t,href,journeyFlowEnabled=true}=useApp(),router=useRouter(),[rows,setRows]=useState<BookmarkRow[]|null>(null),[next,setNext]=useState<BookmarkCursor|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[accountValid,setAccountValid]=useState(!!actorId),epoch=useRef(0),lock=useRef(false),[removal,setRemoval]=useState<{guideId:string;requestId:string;busy:boolean}|null>(null),[removalError,setRemovalError]=useState(''),removalLock=useRef(false),validActor=useRef(!!actorId);
  useEffect(()=>{
   function reset(valid:boolean) {
    epoch.current++;
@@ -195,7 +219,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
    if(nextOwner!==null)router.refresh();
   };
   const unsubscribe=subscribeAccountInvalidation(invalidate);
-  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;try{const response=await fetch('/api/session',{cache:'no-store'});if(!response.ok)return;const body=await response.json();if(generation===epoch.current&&body.data?.id!==actorId)invalidate(body.data?.id??null)}catch{/* Foreground requests still verify the current account. */}};
+  const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};
   document.addEventListener('visibilitychange',check);return()=>{epoch.current++;unsubscribe();document.removeEventListener('visibilitychange',check)};
  },[actorId,router]);
  async function loadPage(cursor:BookmarkCursor|null){
@@ -203,7 +227,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
   const generation=epoch.current;lock.current=true;setBusy(true);
   const result=await bookmarks.list(actorId,cursor??undefined);if(generation!==epoch.current)return;
   if(result.ok){setRows(previous=>cursor?[...(previous??[]),...result.data.items]:result.data.items);setNext(result.data.nextCursor);setMessage('')}
-  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null);
+  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled);
   else setMessage(t('Bookmarks could not be loaded. Retry to continue.','未能載入收藏，請重試以繼續。'));
   lock.current=false;setBusy(false);
  }
@@ -219,7 +243,7 @@ export function BookmarkWorkspace({actorId}:{actorId:string|null}) {
   const result=await bookmarks.toggle(guideId,false,requestId,actorId!);if(generation!==epoch.current)return;
   removalLock.current=false;
   if(result.ok){setRows(previous=>(previous??[]).filter(row=>row.guide_id!==guideId));setRemoval(null)}
-  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null);
+  else if(result.code==='AUTH_REQUIRED')invalidateAccountViews(null,journeyFlowEnabled);
   else {setRemoval({guideId,requestId,busy:false});setRemovalError(t('Bookmark could not be removed. Retry.','未能取消收藏，請重試。'))}
  }
  useEffect(()=>{if(actorId)void loadPage(null)},[actorId]);

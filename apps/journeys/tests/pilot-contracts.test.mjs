@@ -23,6 +23,22 @@ test('rejects unknown keys, commands, duplicate IDs and invalid UUIDs',()=>{asse
 test('bounds text and restricts content source URLs to HTTP(S)',()=>{assert.throws(()=>parseOpsPilotCommand({...ops[0],name:'x'.repeat(201)}));assert.throws(()=>parsePilotParticipantCommand({...participant[2],intake:{...intake,sourceSummary:'x'.repeat(4001)}}));for(const url of ['javascript:alert(1)','file:///tmp/a','ftp://example.com'])assert.throws(()=>parsePilotParticipantCommand({...participant[2],intake:{...intake,sourceUrls:[url]}}))});
 test('requires real run release identity and secure origin',()=>{const real={...ops[0],dataClassification:'real',candidateReleaseSha:'a'.repeat(40),environmentOrigin:'https://example.com'};assert.throws(()=>parseOpsPilotCommand({...real,candidateReleaseSha:'A'.repeat(40)}));assert.throws(()=>parseOpsPilotCommand({...real,environmentOrigin:'http://example.com'}));assert.equal(parseOpsPilotCommand(real).candidateReleaseSha,'a'.repeat(40))});
 test('validates configured notices, owner references and rehearsal reference',()=>{const config={...ops[1],syntheticRehearsalRunId:other};assert.throws(()=>parseOpsPilotCommand({...config,privacyNoticeVersion:''}));assert.throws(()=>parseOpsPilotCommand({...config,syntheticRehearsalRunId:'bad'}));assert.throws(()=>parseOpsPilotCommand({...config,alertOwnerReference:''}))});
+test('accepts traveller run creation and content consent as an optional pair',()=>{
+ for(const runType of ['collaboration','walk','traveller']) {
+  const command={...ops[0],runType};
+  assert.deepEqual(parseOpsPilotCommand(command),command);
+ }
+ const withoutConsent={...ops[1]};
+ delete withoutConsent.contentConsentVersion;
+ delete withoutConsent.contentConsentDigest;
+ assert.deepEqual(parseOpsPilotCommand(withoutConsent),withoutConsent);
+ assert.throws(()=>parseOpsPilotCommand({...withoutConsent,contentConsentVersion:'c1'}));
+ assert.throws(()=>parseOpsPilotCommand({...withoutConsent,contentConsentDigest:'c'.repeat(64)}));
+ for(const [version,digest] of [['','c'.repeat(64)],['c1','short'],['c1',null],['c1','G'.repeat(64)]]) {
+  assert.throws(()=>parseOpsPilotCommand({...ops[1],contentConsentVersion:version,contentConsentDigest:digest}));
+ }
+ assert.throws(()=>parseOpsPilotCommand({...ops[0],runType:'traveller-only'}));
+});
 test('rejects invalid run statuses and missing state-change reasons',()=>{assert.throws(()=>parseOpsPilotCommand({...ops[2],status:'ready'}));assert.throws(()=>parseOpsPilotCommand({...ops[2],reason:''}));assert.throws(()=>parseOpsPilotCommand({...ops[4],reason:''}));assert.throws(()=>parseOpsPilotCommand({...ops[6],reason:''}));assert.throws(()=>parseOpsPilotCommand({...ops[7],reason:''}))});
 test('validates invite duration and manual pass evidence',()=>{for(const hours of [0,169,1.5])assert.throws(()=>parseOpsPilotCommand({...ops[5],expiresInHours:hours}));assert.throws(()=>parseOpsPilotCommand({...ops[10],evidenceReference:null}));assert.throws(()=>parseOpsPilotCommand({...ops[10],observedSummary:null}))});
 test('invite mutations require a positive observed participant revision',()=>{
@@ -39,6 +55,8 @@ test('manual evidence supports scoped participant IDs and external run evidence'
  assert.throws(()=>parseOpsPilotCommand({...base,checkCode:'trip_recovered'}));
  const manual={...base,checkCode:'physical_ios',entityType:'manual',entityId:id,participantId:null};
  assert.deepEqual(parseOpsPilotCommand(manual),manual);
+ const usability={...manual,checkCode:'traveller_usability',evidenceReference:'ref:'+id};
+ assert.deepEqual(parseOpsPilotCommand(usability),usability);
  assert.throws(()=>parseOpsPilotCommand({...manual,entityId:other}));
  assert.throws(()=>parseOpsPilotCommand({...manual,participantId:id}));
  assert.throws(()=>parseOpsPilotCommand({...manual,evidenceReference:null}));
@@ -50,6 +68,7 @@ import {
   pilotBeginReadiness, pilotExecutionReadiness, pilotCanPublish,
   pilotEvidenceEligible, pilotExportSummary,
 } from '../lib/pilot/readiness.ts';
+import { pilotBlockerCopy } from '../lib/pilot/blockers.ts';
 
 const started = '2026-11-07T00:00:00Z';
 const run = {
@@ -77,6 +96,42 @@ test('begin readiness separates setup from execution and orders setup blockers',
     'notices_unpinned', 'rehearsal_missing',
   ]);
   assert.equal(pilotBeginReadiness({ ...setup, run: { ...setup.run, privacyNoticeVersion: null } }).readyToBegin, false);
+});
+
+const travellerBegin = (classification = 'real') => {
+  const real = classification === 'real';
+  return {
+    run: {
+      ...run, runType: 'traveller', status: 'recruiting', acceptanceStartedAt: null,
+      dataClassification: classification, contentConsentVersion: null, contentConsentDigest: null,
+    },
+    requiredRoles: Array.from({ length: real ? 4 : 2 }, () => 'traveller'),
+    capabilityConnected: true, ownersConfigured: true, noticesPinned: true, syntheticRehearsalPassed: true,
+  };
+};
+
+test('traveller begin readiness requires only participation/privacy consent and role/slot thresholds', () => {
+  const real = travellerBegin();
+  const rehearsal = travellerBegin('synthetic');
+  assert.equal(pilotBeginReadiness(real).readyToBegin, true);
+  assert.equal(pilotBeginReadiness(rehearsal).readyToBegin, true);
+  for (const input of [
+    { ...real, requiredRoles: ['traveller','traveller','traveller'] },
+    { ...rehearsal, requiredRoles: ['traveller'] },
+  ]) {
+    const readiness = pilotBeginReadiness(input);
+    assert.equal(readiness.readyToBegin, false);
+    assert.ok(readiness.blockers.some(blocker => blocker.code === 'traveller_slots_insufficient' && blocker.category === 'cohort'));
+  }
+  const missing = pilotBeginReadiness({ ...real, requiredRoles: [] });
+  assert.ok(missing.blockers.some(blocker => blocker.code === 'required_traveller_missing'));
+  assert.ok(missing.blockers.some(blocker => blocker.code === 'traveller_slots_insufficient'));
+  const invalidRoles = pilotBeginReadiness({ ...real, requiredRoles: ['traveller','traveller','traveller','creator'] });
+  assert.ok(invalidRoles.blockers.some(blocker => blocker.code === 'traveller_only_roles' && blocker.category === 'cohort'));
+  assert.equal(pilotBeginReadiness({ ...real, run: { ...real.run, privacyNoticeVersion: null } }).readyToBegin, false);
+  assert.equal(pilotBeginReadiness({ ...rehearsal, run: { ...rehearsal.run, contentConsentVersion: null } }).readyToBegin, true);
+  assert.equal(pilotBeginReadiness({ ...real, syntheticRehearsalPassed: false }).readyToBegin, false);
+  assert.equal(pilotBeginReadiness({ ...rehearsal, syntheticRehearsalPassed: false }).readyToBegin, true);
 });
 
 test('manual evidence requires a valid capture strictly after acceptance start and a running run', () => {
@@ -170,6 +225,215 @@ const facts = {
 const execution = { run, participants, contentIntakes, collaboration, checks, facts };
 const complete = (patch = {}) => pilotExecutionReadiness({ ...execution, ...patch }).executionComplete;
 const withFacts = patch => complete({ facts: { ...facts, ...patch } });
+
+const travellerRunChecks = [
+  'privacy_support', 'alert_owner', 'physical_ios', 'physical_android',
+  'voiceover', 'nvda', 'traveller_usability',
+];
+const travellerRun = {
+  ...run, runType: 'traveller', contentConsentVersion: null, contentConsentDigest: null,
+};
+const travellerParticipants = (count = 4) => Array.from({ length: count }, (_, index) => ({
+  id: 'traveller-' + (index + 1), role: 'traveller', cohortRole: 'required_traveller',
+  status: 'active', userLinked: true, consentAccepted: true, revision: 1, displayLabel: 'PRIVATE',
+}));
+const travellerPassingChecks = () => travellerRunChecks.map(code => ({
+  code, category: 'manual', status: 'pass', derived: false, revision: 1,
+  evidenceReference: 'ref:1', observedSummary: 'Observation',
+}));
+const travellerParticipantFacts = (participants, classification = 'real', capturedAt = later) =>
+  participants.map(participant => ({
+    runId: id, dataClassification: classification, capturedAt, entityId: participant.id, userId: 'auth-' + participant.id,
+  }));
+const travellerFacts = (checkRows, classification = 'real', capturedAt = later, participants = travellerParticipants()) => ({
+  participants: travellerParticipantFacts(participants, classification, capturedAt), publications: [],
+  checks: checkRows.map(check => ({
+    runId: id, dataClassification: classification, capturedAt, entityId: 'fact-' + check.code,
+    code: check.code, status: check.status,
+  })),
+  submissions: [], notifications: [],
+});
+const travellerExecution = {
+  run: travellerRun, participants: travellerParticipants(), contentIntakes: [], collaboration: null,
+  checks: travellerPassingChecks(), facts: travellerFacts(travellerPassingChecks()), serverExecutionComplete: true,
+};
+const travellerComplete = (patch = {}) => pilotExecutionReadiness({ ...travellerExecution, ...patch });
+const travellerRehearsal = (count = 2) => {
+  const classification = 'synthetic';
+  const participants = travellerParticipants(count);
+  return {
+    run: { ...travellerRun, dataClassification: classification },
+    participants, contentIntakes: [], collaboration: null,
+    checks: [], facts: travellerFacts([], classification, later, participants), serverExecutionComplete: true,
+  };
+};
+const travellerCheckMutation = (code, checkPatch = {}, factPatch = {}) => {
+  const mutatedChecks = travellerPassingChecks().map(check => check.code === code ? { ...check, ...checkPatch } : check);
+  const mutatedFacts = travellerFacts(mutatedChecks);
+  mutatedFacts.checks = mutatedFacts.checks.map(fact => fact.code === code ? { ...fact, ...factPatch } : fact);
+  return travellerComplete({ checks: mutatedChecks, facts: mutatedFacts });
+};
+
+test('traveller execution readiness enforces cohort thresholds, current status and rehearsal exemption', () => {
+  const ready = travellerComplete();
+  assert.equal(ready.executionComplete, true);
+  assert.equal(ready.stage, 'execution_complete');
+  assert.deepEqual(ready.blockers, []);
+  const rehearsal = travellerComplete(travellerRehearsal(2));
+  assert.equal(rehearsal.executionComplete, true);
+  assert.equal(rehearsal.stage, 'execution_complete');
+  const fewParticipants = travellerParticipants(3);
+  const few = travellerComplete({
+    participants: fewParticipants,
+    facts: travellerFacts(travellerPassingChecks(), 'real', later, fewParticipants),
+  });
+  assert.ok(few.blockers.some(blocker => blocker.code === 'traveller_slots_insufficient'));
+  const manyParticipants = travellerParticipants(7);
+  const many = travellerComplete({
+    participants: manyParticipants,
+    facts: travellerFacts(travellerPassingChecks(), 'real', later, manyParticipants),
+  });
+  assert.ok(many.blockers.some(blocker => blocker.code === 'traveller_slots_exceeded'));
+  const rehearsalOne = travellerComplete(travellerRehearsal(1));
+  assert.ok(rehearsalOne.blockers.some(blocker => blocker.code === 'traveller_slots_insufficient'));
+  const missing = travellerComplete({
+    participants: [], facts: travellerFacts(travellerPassingChecks(), 'real', later, []),
+  });
+  assert.ok(missing.blockers.some(blocker => blocker.code === 'required_traveller_missing'));
+  assert.ok(missing.blockers.some(blocker => blocker.code === 'traveller_slots_insufficient'));
+});
+
+test('traveller execution readiness cross-checks exact eligible participant facts and distinct Auth identities', () => {
+  const baseFacts = travellerFacts(travellerPassingChecks());
+  const blocked = (facts, code, recordId) => {
+    const readiness = travellerComplete({ facts });
+    assert.equal(readiness.executionComplete, false);
+    assert.ok(readiness.blockers.some(blocker => blocker.code === code &&
+      (recordId === undefined || blocker.recordId === recordId)));
+    return readiness;
+  };
+  blocked({ ...baseFacts, participants: baseFacts.participants.slice(1) }, 'required_traveller_not_ready', 'traveller-1');
+  for (const patch of [
+    { capturedAt: started },
+    { capturedAt: '2026-11-06T23:59:59Z' },
+    { runId: 'other-run' },
+    { dataClassification: 'synthetic' },
+    { entityId: 'traveller-other' },
+    { userId: '   ' },
+  ]) {
+    blocked({
+      ...baseFacts,
+      participants: baseFacts.participants.map((fact, index) => index === 0 ? { ...fact, ...patch } : fact),
+    }, 'required_traveller_not_ready', 'traveller-1');
+  }
+  assert.equal(travellerComplete({ facts: undefined }).executionComplete, false);
+  blocked({ ...baseFacts, participants: [] }, 'distinct_auth_users');
+  blocked({
+    ...baseFacts, participants: [...baseFacts.participants, { ...baseFacts.participants[0] }],
+  }, 'required_traveller_not_ready', 'traveller-1');
+  blocked({
+    ...baseFacts, participants: baseFacts.participants.map(fact => ({ ...fact, userId: 'same-auth' })),
+  }, 'distinct_auth_users');
+  blocked({
+    ...baseFacts,
+    participants: baseFacts.participants.map((fact, index) => index < 2 ? { ...fact, userId: index === 0 ? 'AUTH-SAME' : 'auth-same' } : fact),
+  }, 'distinct_auth_users');
+  const rehearsalMissingFacts = { ...travellerRehearsal(2), facts: undefined };
+  assert.equal(travellerComplete(rehearsalMissingFacts).executionComplete, false);
+  assert.ok(travellerComplete(rehearsalMissingFacts).blockers.some(blocker => blocker.code === 'distinct_auth_users'));
+});
+
+test('traveller execution readiness vetoes a missing or false server completion verdict', () => {
+  for (const serverExecutionComplete of [false, undefined]) {
+    const readiness = travellerComplete({ serverExecutionComplete });
+    assert.equal(readiness.executionComplete, false);
+    assert.equal(readiness.stage, 'executing');
+    const blocker = readiness.blockers.find(item => item.code === 'server_execution_incomplete');
+    assert.ok(blocker);
+    assert.equal(blocker.category, 'execution');
+    assert.deepEqual(pilotBlockerCopy(blocker)?.explanation, [
+      'Server readiness does not confirm traveller completion.',
+      '伺服器就緒評估未能確認旅客計劃已完成。',
+    ]);
+  }
+  const withoutServerVerdict = { ...travellerExecution };
+  delete withoutServerVerdict.serverExecutionComplete;
+  assert.equal(pilotExecutionReadiness(withoutServerVerdict).executionComplete, false);
+  assert.equal(pilotExecutionReadiness({ ...execution, serverExecutionComplete: false }).executionComplete, true);
+});
+
+test('traveller execution readiness blocks invalid roles, unready participants and non-running states', () => {
+  const invalidRole = travellerComplete({
+    participants: travellerParticipants().map((participant, index) => index === 0 ? { ...participant, role: 'creator' } : participant),
+  });
+  assert.ok(invalidRole.blockers.some(blocker => blocker.code === 'traveller_only_roles'));
+  const observer = travellerComplete({
+    participants: [...travellerParticipants(), { ...travellerParticipants(1)[0], id: 'observer-1', cohortRole: 'observer' }],
+  });
+  assert.ok(observer.blockers.some(blocker => blocker.code === 'traveller_only_roles'));
+  const unready = travellerParticipants().map((participant, index) => ({
+    ...participant,
+    ...(index === 0 ? { status: 'invited' } : index === 1 ? { userLinked: false } : index === 2 ? { consentAccepted: false } : {}),
+  }));
+  const unreadyReadiness = travellerComplete({ participants: unready });
+  assert.deepEqual(
+    unreadyReadiness.blockers.filter(blocker => blocker.code === 'required_traveller_not_ready').map(blocker => blocker.recordId),
+    ['traveller-1','traveller-2','traveller-3'],
+  );
+  const paused = travellerComplete({ run: { ...travellerRun, status: 'paused' } });
+  assert.equal(paused.executionComplete, false);
+  assert.equal(paused.stage, 'blocked');
+  assert.ok(paused.blockers.some(blocker => blocker.code === 'run_not_running'));
+  const completed = travellerComplete({
+    run: { ...travellerRun, status: 'completed' },
+    participants: travellerParticipants().map(participant => ({ ...participant, status: 'completed' })),
+  });
+  assert.equal(completed.executionComplete, true);
+  assert.equal(completed.stage, 'completed');
+  const completedWithGaps = travellerComplete({ run: { ...travellerRun, status: 'completed' }, checks: [], facts: travellerFacts([]) });
+  assert.equal(completedWithGaps.executionComplete, false);
+  assert.equal(completedWithGaps.stage, 'completed');
+});
+
+test('traveller execution readiness rejects unexpected content or collaboration records', () => {
+  const readiness = travellerComplete({
+    contentIntakes: [{ id: 'unexpected-intake' }],
+    collaboration: { id: 'unexpected-collaboration', steps: [] },
+  });
+  assert.equal(readiness.executionComplete, false);
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'traveller_content_unexpected' && blocker.category === 'content'));
+  assert.ok(readiness.blockers.some(blocker => blocker.code === 'traveller_collaboration_unexpected' && blocker.category === 'collaboration'));
+});
+
+test('real traveller runs require all seven exact manual checks with eligible facts', () => {
+  for (const [label, checkPatch, factPatch] of [
+    ['derived', { derived: true }, {}],
+    ['status', { status: 'not_run' }, {}],
+    ['evidence', { evidenceReference: null }, {}],
+    ['observation', { observedSummary: '  ' }, {}],
+    ['pre-start', {}, { capturedAt: started }],
+    ['fact-status', {}, { status: 'fail' }],
+    ['empty-entity', {}, { entityId: '' }],
+    ['other-run', {}, { runId: 'other-run' }],
+    ['classification', {}, { dataClassification: 'synthetic' }],
+  ]) {
+    const readiness = travellerCheckMutation('physical_ios', checkPatch, factPatch);
+    assert.equal(readiness.executionComplete, false, label);
+    assert.ok(readiness.blockers.some(blocker => blocker.code === 'physical_ios' && blocker.category === 'manual'), label);
+  }
+  const missingCheck = travellerPassingChecks().filter(check => check.code !== 'traveller_usability');
+  const missingReadiness = travellerComplete({ checks: missingCheck, facts: travellerFacts(missingCheck) });
+  assert.ok(missingReadiness.blockers.some(blocker => blocker.code === 'traveller_usability' && blocker.category === 'manual'));
+  const duplicatedFacts = travellerFacts(travellerPassingChecks());
+  duplicatedFacts.checks.push({ ...duplicatedFacts.checks[0] });
+  const duplicateReadiness = travellerComplete({ facts: duplicatedFacts });
+  assert.ok(duplicateReadiness.blockers.some(blocker => blocker.code === duplicatedFacts.checks[0].code));
+  const rehearsalWithFailedCheck = {
+    ...travellerRehearsal(2),
+    checks: [{ ...travellerPassingChecks()[0], status: 'fail' }],
+  };
+  assert.equal(travellerComplete(rehearsalWithFailedCheck).executionComplete, true);
+});
 
 test('execution requires all slots and distinct source Auth identities', () => {
   assert.equal(pilotExecutionReadiness(execution).stage, 'execution_complete');

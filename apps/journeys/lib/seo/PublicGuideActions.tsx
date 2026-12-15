@@ -1,13 +1,15 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
+import {currentGuideJourney,guideJourneyHeaders,hasJourneyConsent,rememberUnlinkedGuideRequest} from '../journey-flow/client';
 import {uuid} from '../api/validation';
-import {subscribeAccountInvalidation} from '../trips/local-drafts';
+import {readConfirmedSession} from '../auth/session-client.ts';
+import {subscribeAccountInvalidation,synchronizeAccountCache} from '../trips/local-drafts';
 import {bookmarks} from '../bookmarks/repository.ts';
 import {publicAccountLanguage} from './public-language.ts';
 import {publicLabels} from './public-labels.ts';
 
-export function PublicGuideActions({guideId,locale}:{guideId:string;locale:string}){
+export function PublicGuideActions({guideId,locale,measurementEnabled=true}:{guideId:string;locale:string;measurementEnabled?:boolean}){
  const labels=publicLabels(locale);if(!labels)throw new Error('unsupported_public_language');
  const [state,setState]=useState<'checking'|'anonymous'|'ready'|'readError'|'writeError'>('anonymous'),[saved,setSaved]=useState(false),[saving,setSaving]=useState(false),[attempt,setAttempt]=useState(0);
  const intent=useRef<{id:string;desired:boolean}|null>(null),busy=useRef(false),owner=useRef<string|null>(null),generation=useRef(0),readTicket=useRef(0);
@@ -18,12 +20,11 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
    if(next===owner.current&&next!==null)return;
    generation.current++;owner.current=null;intent.current=null;busy.current=false;setSaved(false);setSaving(false);setState('anonymous');
   });
-  fetch('/api/session',{cache:'no-store'}).then(async response=>{
-   if(!response.ok)throw new Error('session');
-   const body=await response.json();
+  readConfirmedSession().then(async session=>{
    if(scope!==generation.current)return;
-   const actorId=body.data?.id;
-   if(!uuid(actorId)){setState('anonymous');return}
+   if(session.status==='unavailable'){setState('readError');return}
+   if(session.status==='anonymous'){setState('anonymous');return}
+   const actorId=session.actorId;
    owner.current=actorId;setState('checking');
    const ticket=++readTicket.current;
    const reading=bookmarks.list(actorId,undefined,guideId);
@@ -44,10 +45,20 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
  async function change(desired:boolean,requestId?:string){
   const actorId=owner.current,scope=generation.current;
   if(busy.current||!actorId)return;
+  // A sign-in return can replay the same request after React state is gone.
+  const retry=requestId!==undefined || !!intent.current;
   intent.current??={id:requestId??crypto.randomUUID(),desired};
   const pending=intent.current;
   busy.current=true;readTicket.current++;setSaving(true);setState('ready');
-  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId);
+  let journey;
+  const selection=measurementEnabled?currentGuideJourney(guideId):'';
+  if(pending.desired && measurementEnabled && hasJourneyConsent()){
+   const synced=await synchronizeAccountCache(actorId,measurementEnabled).then(()=>true,()=>false);
+   if(scope!==generation.current||owner.current!==actorId)return;
+   if(synced)journey=guideJourneyHeaders(guideId,pending.id,retry,selection,measurementEnabled);
+   else rememberUnlinkedGuideRequest(guideId,pending.id,measurementEnabled);
+  }
+  const result=await bookmarks.toggle(guideId,pending.desired,pending.id,actorId,journey);
   if(scope!==generation.current||owner.current!==actorId)return;
   if(result.ok){
    setSaved(result.data.saved);intent.current=null;setState('ready');
@@ -61,9 +72,10 @@ export function PublicGuideActions({guideId,locale}:{guideId:string;locale:strin
   else setState('writeError');
   busy.current=false;setSaving(false);
  }
- const next=encodeURIComponent(`/${locale}/g/${guideId}?bookmark=1`);
  const authLocale=publicAccountLanguage(locale);
- if(state==='anonymous')return <a className="k-btn" href={`/${authLocale}/sign-in?next=${next}`} hrefLang={authLocale}>{labels.guides.signInToBookmark}</a>;
+ const signIn=(fragment='')=>`/${authLocale}/sign-in?next=${encodeURIComponent(`/${locale}/g/${guideId}?bookmark=1`+fragment)}`;
+ if(state==='anonymous')return <a className="k-btn" href={signIn()} hrefLang={authLocale}
+  onClick={event=>{event.currentTarget.href=signIn(measurementEnabled?currentGuideJourney(guideId):'');}}>{labels.guides.signInToBookmark}</a>;
  if(state==='checking')return <p role="status">{labels.guides.checkingBookmark}</p>;
  if(state==='readError')return <div><p role="alert">{labels.guides.bookmarkStatusError}</p><button className="k-btn" type="button" onClick={()=>{setState('checking');setAttempt(n=>n+1)}}>{labels.guides.retryBookmarkStatus}</button></div>;
  return <div><button className="k-btn" type="button" disabled={saving} aria-pressed={saved} onClick={()=>void change(!saved)}>{state==='writeError'?labels.guides.retryBookmark:saving?labels.guides.updatingBookmark:saved?labels.guides.removeBookmark:labels.guides.bookmarkGuide}</button>{state==='writeError'&&<p role="alert">{labels.guides.bookmarkError}</p>}</div>;

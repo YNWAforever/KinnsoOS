@@ -284,6 +284,10 @@ export function Workbench({
   publicEntryContent,
   initialCatalog,
   publicEntryLanguages,
+  studioTripIntent = null,
+  studioTripIntentActorId = null,
+  journeyFlowEnabled = false,
+  tripGuideMatchingEnabled = false,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
@@ -299,6 +303,10 @@ export function Workbench({
   publicEntryContent?:ReactNode;
   initialCatalog?:import('../../lib/catalog').CatalogResult;
   publicEntryLanguages?:ReactNode;
+  studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
+  studioTripIntentActorId?:string|null;
+  journeyFlowEnabled?:boolean;
+  tripGuideMatchingEnabled?:boolean;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
@@ -320,6 +328,9 @@ export function Workbench({
   // Retain invalidation before a deferred private workspace mounts. Only a new
   // server-verified actor prop can restore that workspace's account scope.
   const workspaceActor = invalidatedActor === actor ? null : actor;
+  const scopedStudioTripIntent = studioTripIntentActorId === null
+    ? studioTripIntent
+    : workspaceActor?.id === studioTripIntentActorId ? studioTripIntent : null;
   useEffect(()=>retainGuestQuestionForRoute(path,workspaceActor?.id??null),[path,workspaceActor?.id]);
   useEffect(() => subscribeAccountInvalidation(next => {
     if (actor && next !== actor.id) setInvalidatedActor(actor);
@@ -685,7 +696,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
@@ -734,6 +745,8 @@ export function Workbench({
         href,
         store,
         ready,
+        tripGuideMatchingEnabled,
+        journeyFlowEnabled,
         open,
         close,
         notify,
@@ -878,7 +891,7 @@ export function Workbench({
           </div>
           {publicEntryLanguages}
         </footer>
-        {mode==='connected'&&!path.startsWith('ops')&&<TelemetryConsent enabled={features.telemetry===true} fieldEnabled={features.fieldMetrics===true}/>}
+        {mode==='connected'&&!path.startsWith('ops')&&<TelemetryConsent enabled={features.telemetry===true} fieldEnabled={features.fieldMetrics===true} journeyMeasurementEnabled={journeyFlowEnabled}/>}
         <nav
           className="k-bottom-nav"
           aria-label={t("Mobile navigation", "手機導航")}

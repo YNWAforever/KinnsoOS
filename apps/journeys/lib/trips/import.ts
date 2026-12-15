@@ -1,9 +1,11 @@
 import {tripScheduleIssue} from './input-validation.ts';
+import {tripIntentDraftFields} from './guest-drafts.ts';
+import type {TripIntentContext} from '../journey-flow/contracts.ts';
 type RecordValue=Record<string,unknown>;
 const record=(value:unknown):RecordValue=>{if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('INVALID');return value as RecordValue};
 const text=(value:unknown,max:number,required=false)=>{if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new Error('INVALID');return value};
 const localized=(value:unknown)=>typeof value==='string'?value:record(value).en;
-export type ImportPayload={title:string;timezone:string;startDate:string|null;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null}[]}[];pendingPhotos:{name:string;mime:string|null;size:number|null}[]};
+export type ImportPayload={tripIntent?:TripIntentContext;title:string;timezone:string;startDate:string|null;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null}[]}[];pendingPhotos:{name:string;mime:string|null;size:number|null}[]};
 export type ImportPreview={ok:true;localOwnerId:string;sourceId:string;payload:ImportPayload;unverifiedSources:number}|{ok:false;reason:string};
 export function previewLocalImport(input:unknown,selectedLocalOwner:string):ImportPreview {
  try{
@@ -23,6 +25,7 @@ export function previewLocalImport(input:unknown,selectedLocalOwner:string):Impo
   const pendingPhotos=photos.map(value=>{const p=record(value);if(p.mime===null&&p.size===null)return{name:text(p.name,255,true),mime:null,size:null};const mime=text(p.mime,40),size=Number(p.size);if(!['image/jpeg','image/png','image/webp'].includes(mime)||!Number.isInteger(size)||size<1||size>10485760)throw new Error('media');return{name:text(p.name,255,true),mime,size}});
   const startDate=r.startDate??r.date??null,timezone=r.timezone??'UTC',scheduleIssue=tripScheduleIssue(timezone,startDate);if(scheduleIssue)throw new Error(scheduleIssue);
   const id=typeof r.id==='string'&&/^[\w-]{1,100}$/.test(r.id)?r.id:'manual';
-  return{ok:true,localOwnerId:selectedLocalOwner,sourceId:`local:${selectedLocalOwner}:${id}`,unverifiedSources,payload:{title:text(r.title,200,true),timezone:text(timezone,80,true),startDate:startDate?String(startDate):null,days,pendingPhotos}};
+  const {tripIntent}=r.origin==='manual'?tripIntentDraftFields(r.tripIntent,r.destinationId):{};
+  return{ok:true,localOwnerId:selectedLocalOwner,sourceId:`local:${selectedLocalOwner}:${id}`,unverifiedSources,payload:{title:text(r.title,200,true),timezone:text(timezone,80,true),startDate:startDate?String(startDate):null,days,pendingPhotos,...tripIntent?{tripIntent}:{}}};
  }catch(error){return{ok:false,reason:error instanceof Error?error.message:'INVALID'}}
 }

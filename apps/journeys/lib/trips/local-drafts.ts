@@ -1,4 +1,10 @@
 import type {TripSnapshot,TripCommand} from '../contracts/trips';
+import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../telemetry/events.ts';
+import {
+  accountInvalidationChannel,accountInvalidationEvent,analyticsConsentMaxAge,invalidateJourneyAccount,
+  journeyConsentVersion,journeyFenceFailureSignal,
+} from '../journey-flow/consent.ts';
+import {disableJourneyMeasurementForGrant} from '../journey-flow/client.ts';
 const database='kinnso_account_cache_v1';
 type Draft={ownerId:string;tripId:string;baseRevision:number;requestId:string;command:TripCommand};
 function open():Promise<IDBDatabase>{
@@ -15,28 +21,76 @@ function open():Promise<IDBDatabase>{
   r.onerror=()=>reject(Error('LOCAL_STORAGE_UNAVAILABLE'));
  });
 }
-const accountEvent='kinnso:account-invalidated',channelName='kinnso-account-lifecycle';
+const accountEvent=accountInvalidationEvent,channelName=accountInvalidationChannel;
 function accountChannel(){
  try{return typeof BroadcastChannel!=='undefined'?new BroadcastChannel(channelName):null}
  catch{return null}
 }
 
-export function invalidateAccountViews(ownerId:string|null){
- window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId}}));
+function journeyGrantState(storage:Storage):boolean|undefined{
+ try{
+  const decision=storage.getItem(analyticsConsentDecisionKey),version=storage.getItem(analyticsConsentVersionKey);
+  if(decision!=='accepted'||typeof version!=='string')return false;
+  const [kind,expiry,...extra]=version.split(':');
+  if(kind!==journeyConsentVersion||!expiry||!/^\d+$/.test(expiry)||extra.length)return false;
+  const now=Date.now(),expires=Number(expiry);
+  return expires>now&&expires<=now+analyticsConsentMaxAge*1000;
+ }catch{return undefined;}
+}
+
+export function invalidateAccountViews(ownerId:string|null,journeyMeasurementEnabled=false){
+ let journeyFenceFailed=false;
+ if(journeyMeasurementEnabled){
+  let fenced=false;
+  let grantState:boolean|undefined;
+  try{
+   const storage=window.localStorage;
+   grantState=journeyGrantState(storage);
+   if(grantState===false)fenced=true;
+   else if(grantState===true){
+    fenced=invalidateJourneyAccount(storage,true);
+    if(!fenced){
+     try{storage.removeItem(analyticsConsentVersionKey)}catch{/* Confirm below. */}
+     try{fenced=storage.getItem(analyticsConsentVersionKey)===null||journeyGrantState(storage)===false}catch{fenced=false}
+    }
+   }
+  }catch{grantState=undefined;fenced=false;}
+  if(!fenced&&grantState!==false){
+   journeyFenceFailed=true;
+   try{disableJourneyMeasurementForGrant()}catch{/* Account cleanup must proceed without storage. */}
+  }
+ }
+ let fenceGrant:string|undefined,fenceAt:string|undefined,fenceSignal:string|undefined;
+ if(journeyFenceFailed){
+  try{
+   if(journeyGrantState(window.localStorage)===true){
+    const [kind,expiry,...extra]=window.localStorage.getItem(analyticsConsentVersionKey)?.split(':')??[];
+    if(kind===journeyConsentVersion&&/^\d+$/.test(expiry??'')&&!extra.length)fenceGrant=expiry;
+   }
+  }catch{/* Use failure time when the grant cannot be read. */}
+  if(!fenceGrant)fenceAt=String(Date.now());
+  fenceSignal=fenceGrant?journeyFenceFailureSignal+':'+fenceGrant:journeyFenceFailureSignal+':at:'+fenceAt;
+ }
+ window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId,journeyFenceFailed,journeyFenceGrant:fenceGrant,journeyFenceAt:fenceAt}}));
  const channel=accountChannel();
  if(channel){
-  try{channel.postMessage({ownerId});return}
+  try{channel.postMessage({ownerId,journeyFenceFailed,journeyFenceGrant:fenceGrant,journeyFenceAt:fenceAt});return}
   catch{/* Some WebViews expose BroadcastChannel but disallow sending. */}
   finally{channel.close()}
  }
  // The storage fallback is only a signal. Never persist identifiers or draft data.
- try{window.localStorage.setItem(channelName,'1');window.localStorage.removeItem(channelName)}
+ try{
+  window.localStorage.setItem(channelName,journeyFenceFailed?journeyFenceFailureSignal:'1');
+  if(fenceSignal)window.localStorage.setItem(channelName+':journey',fenceSignal);
+  window.localStorage.removeItem(channelName);
+  if(fenceSignal)window.localStorage.removeItem(channelName+':journey');
+ }
  catch{/* The current tab must still finish clearing its account cache. */}
 }
 
 export function subscribeAccountInvalidation(callback:(ownerId:string|null)=>void){
  const handler=(event:Event)=>callback((event as CustomEvent<{ownerId:string|null}>).detail.ownerId);
- const onStorage=(event:StorageEvent)=>{if(event.key===channelName&&event.newValue==='1')callback(null)};
+ const onStorage=(event:StorageEvent)=>{if(event.key===channelName&&(event.newValue==='1'||event.newValue===journeyFenceFailureSignal))callback(null)};
  window.addEventListener(accountEvent,handler);
  window.addEventListener('storage',onStorage);
  const channel=accountChannel();
@@ -47,7 +101,7 @@ export function subscribeAccountInvalidation(callback:(ownerId:string|null)=>voi
   channel?.close();
  };
 }
-export async function synchronizeAccountCache(ownerId:string){const db=await open();let changed=false;try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['identity','snapshots','drafts','recoveries'],'readwrite'),identity=tx.objectStore('identity'),r=identity.get('actor');r.onsuccess=()=>{if(r.result?.ownerId!==ownerId){changed=!!r.result?.ownerId;tx.objectStore('snapshots').clear();tx.objectStore('drafts').clear();tx.objectStore('recoveries').clear();identity.put({key:'actor',ownerId})}};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}if(changed)invalidateAccountViews(ownerId)}
+export async function synchronizeAccountCache(ownerId:string,journeyMeasurementEnabled=false){const db=await open();let changed=false;try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['identity','snapshots','drafts','recoveries'],'readwrite'),identity=tx.objectStore('identity'),r=identity.get('actor');r.onsuccess=()=>{if(r.result?.ownerId!==ownerId){changed=!!r.result?.ownerId;tx.objectStore('snapshots').clear();tx.objectStore('drafts').clear();tx.objectStore('recoveries').clear();identity.put({key:'actor',ownerId})}};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}if(changed)invalidateAccountViews(ownerId,journeyMeasurementEnabled)}
 async function write(store:string,value:{key:string;ownerId:string;requestId?:string;[name:string]:unknown},allowReplace=false){const db=await open();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction([store,'identity'],'readwrite');let reason='LOCAL_STORAGE_UNAVAILABLE';const identity=tx.objectStore('identity').get('actor');identity.onsuccess=()=>{if(identity.result?.ownerId!==value.ownerId){reason='CACHE_ACCOUNT_CHANGED';tx.abort();return}const target=tx.objectStore(store);if(store==='drafts'||store==='recoveries'||store==='adoptions'){const old=target.get(value.key);old.onsuccess=()=>{if(old.result&&(store==='drafts'||old.result.requestId)&&old.result.requestId!==value.requestId&&!allowReplace){reason='PENDING_DRAFT';tx.abort();return}if(store==='recoveries'&&old.result?.requestId&&JSON.stringify(old.result.value.pending)!==JSON.stringify((value.value as WorkspaceRecovery).pending)||store==='adoptions'&&old.result&&JSON.stringify(old.result.value)!==JSON.stringify(value.value)){reason='PENDING_DRAFT';tx.abort();return}target.put(value)}}else target.put(value)};tx.oncomplete=()=>resolve();tx.onerror=()=>reject(new Error(reason));tx.onabort=()=>reject(new Error(reason))})}finally{db.close()}}
 async function read<T>(store:string,key:string,ownerId:string):Promise<T|null>{const db=await open();try{return await new Promise((resolve,reject)=>{const tx=db.transaction([store,'identity']),identity=tx.objectStore('identity').get('actor');identity.onsuccess=()=>{if(identity.result?.ownerId!==ownerId){resolve(null);return}const r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result??null);r.onerror=()=>reject(r.error)};identity.onerror=()=>reject(identity.error)})}finally{db.close()}}
 export async function saveLocalSnapshot(ownerId:string,snapshot:TripSnapshot){await write('snapshots',{key:ownerId+':'+snapshot.id,ownerId,snapshot})}

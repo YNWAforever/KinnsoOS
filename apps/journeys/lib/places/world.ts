@@ -231,6 +231,22 @@ export async function searchWorldPlaces(
   }
 }
 
+/** Reviewed labels and place-city membership for a bounded planning selection. */
+export function worldPlanningSelection(cityId:string, placeId:string|undefined, locale:PublicLanguage):
+  {label:string; place?:{id:string; qid:string}}|null {
+  const city = cities[cityId];
+  if (!city) return null;
+  const cityName = city.names[locale] ?? city.names.en;
+  if (!placeId) return {label:cityName};
+  bySlug ??= new Map(places.map(place => [place.qid.toLowerCase(), place]));
+  const place = bySlug.get(placeId.toLowerCase());
+  if (!place || place.cityId !== cityId) return null;
+  // Use the reviewed short name when the English label adds “Temple”.
+  const shortName = place.aliases?.find(alias => place.names.en === alias + ' Temple');
+  const placeName = locale === 'en' ? shortName ?? place.names.en : place.names[locale] ?? place.names.en;
+  return {label:placeName + ' · ' + cityName, place:{id:place.id, qid:place.qid}};
+}
+
 export async function readWorldPlace(
   slug:string,locale:PublicLanguage,env:Environment,transport:typeof fetch=fetch,
 ):Promise<WorldPlace|null>{

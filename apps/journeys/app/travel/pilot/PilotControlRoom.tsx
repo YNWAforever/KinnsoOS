@@ -203,8 +203,8 @@ function PilotSession({ actorId, enabled, runId }: Props) {
           <PilotRun snapshot={snapshot} {...actions}/>
           {run && <>
             <PilotParticipants snapshot={snapshot} {...actions} canWrite={mutable} regular={regular}/>
-            {snapshot.walk && <WalkFieldPilot snapshot={snapshot} {...actions} canWrite={regular} canReadReport={canWrite}/>}
-            <PilotContentReview snapshot={snapshot} {...actions} canWrite={regular}/>
+            {run.runType === 'walk' && snapshot.walk && <WalkFieldPilot snapshot={snapshot} {...actions} canWrite={regular} canReadReport={canWrite}/>}
+            {run.runType !== 'traveller' && <PilotContentReview snapshot={snapshot} {...actions} canWrite={regular}/>}
             <PilotChecks snapshot={snapshot} {...actions} canWrite={regular && run.status === 'running'}/>
           </>}
         </>}
