@@ -4,6 +4,7 @@ import {redirect} from 'next/navigation';
 import {planningNotes, renderPlanningNotes} from '../places/PlanningNotes';
 import {renderArticleRoutes} from '../places/ArticleRoutes';
 import {discoveryMetadata} from '../../../lib/seo/discovery-index';
+import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
 import {readTravellerPilotRequestAccess, travellerPilotConfigured} from '../../../lib/pilot/traveller-request';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import {archiveResults, CityList, cityLinks, cityPath, CollectionData, directory, Pagination, ReadingList} from '../places/discovery';
@@ -81,7 +82,7 @@ export default async function ReadingsPage({params, searchParams}: Props) {
   }
   const title = location ? copy.related(location.city) : copy.archive;
   // The target language may have fewer matches, so switch languages on the first page.
-  return <PlacesFrame locale={locale} path={archivePath(q, city, 1)}>
+  return <PlacesFrame locale={locale} path={archivePath(q, city, 1)} journeyMeasurementEnabled={journeyMeasurementEnabled(process.env)}>
     <main data-testid="readings" data-archive-source={archive.source} data-archive-checked={archive.checkedOn}>
       <div className={styles.links}>
         <a className={styles.link} href={base + '/places'}><Icon name="back"/>{text.title}</a>
