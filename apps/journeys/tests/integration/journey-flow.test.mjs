@@ -272,6 +272,7 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
         'Q98765432103',legacy_id,null,'Q98765432102','ok')`)}
       ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
         'Q98765432103',legacy_id,null,'Q98765432102','ok','${'b'.repeat(64)}')`)}
+      ${reject(record('shelf_observed',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102',subject:other,outcome:'empty',source:'unknown'}))}
       ${reject(record('matched_guide_opened',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102',subject:guide,guideId:guide,source:'unknown'}))}
 
       -- An eligible earlier flow still cannot credit a trip already saved by another flow.
@@ -328,6 +329,12 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
       if public.record_kinnso_journey_flow('${linkedFlow}','account_trip_saved','unknown','city','en',
         'Q98765432101',linked_id,null,'Q98765432101','ok',linked_proof) <> '{"accepted":true,"replayed":false}'::jsonb
         then raise exception 'restored linked approval rejected its receipt'; end if;
+      perform ${record('device_trip_saved',{id:linkedFlow,subject:other,source:'unknown'})};
+      perform ${record('shelf_observed',{id:linkedFlow,subject:other,outcome:'ready',source:'unknown'})};
+      if not exists(select from kinnso_internal.journey_flow_events
+        where flow_digest=kinnso_internal.request_digest('${linkedFlow}') and stage='shelf_observed'
+          and subject_digest=kinnso_internal.request_digest('${other}'))
+        then raise exception 'linked account import blocked a device shelf'; end if;
 
       -- The same null-destination authority is retained when a selected place's membership is withdrawn.
       update public.places set status='hidden' where id='${place}';

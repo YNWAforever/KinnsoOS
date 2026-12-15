@@ -264,12 +264,9 @@ begin
       where a.flow_digest=flow_key and a.stage='account_trip_saved' and a.destination_id is distinct from destination)
     or not exists(
       select from kinnso_internal.journey_flow_events e
-      where e.flow_digest=flow_key and e.destination_id=destination
-        and (p_stage<>'shelf_observed' or e.subject_digest=subject_key)
-        and (e.stage='account_trip_saved'
-          or (e.stage='device_trip_saved'
-            and not exists(select from kinnso_internal.journey_flow_events a
-              where a.flow_digest=flow_key and a.stage='account_trip_saved')))))
+      where e.flow_digest=flow_key and e.stage in ('device_trip_saved','account_trip_saved')
+        and e.destination_id=destination
+        and (p_stage<>'shelf_observed' or e.subject_digest=subject_key)))
   then raise exception 'invalid_journey_shelf' using errcode='22023'; end if;
   if p_guide_id is not null then
     if not exists(select from public.guides g where g.id=p_guide_id
