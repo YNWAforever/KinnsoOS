@@ -1,6 +1,7 @@
 """Owned loopback HTTP fixtures for the traveller pilot production boundary verifier."""
 import contextlib
 import datetime
+import gzip
 import importlib.util
 import io
 import json
@@ -75,20 +76,26 @@ class LoopbackFixture:
                 if isinstance(body, str):
                     body = body.encode('utf-8')
                 headers = list(headers)
-                if not any(key.lower() == 'content-length' for key, _ in headers):
+                chunked = any(
+                    key.lower() == 'transfer-encoding' and value.strip().lower() == 'chunked'
+                    for key, value in headers
+                )
+                if not chunked and not any(key.lower() == 'content-length' for key, _ in headers):
                     headers.append(('Content-Length', str(len(body))))
-                self.send_response(status)
-                for key, value in headers:
-                    self.send_header(key, value)
-                self.end_headers()
-                if body:
-                    self.wfile.write(body)
+                if chunked:
+                    body = f'{len(body):X}\r\n'.encode('ascii') + body + b'\r\n0\r\n\r\n'
                 with fixture.lock:
                     fixture.responses.append({
                         'method': method,
                         'path': self.path,
                         'status': status,
                     })
+                self.send_response(status)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
 
             def do_GET(self):
                 self.record('GET')
@@ -207,13 +214,15 @@ def run_verify(fixture, state, base_url=None, allow_loopback=True):
     return report
 
 
-def invoke_main(arguments):
+def invoke_main(arguments, stderr=None):
     output = io.StringIO()
     with mock.patch.object(
         sys,
         'argv',
         ['verify-traveller-pilot-production.py', *arguments],
-    ), contextlib.redirect_stdout(output):
+    ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(
+        stderr if stderr is not None else io.StringIO(),
+    ):
         code = verifier.main()
     return code, output.getvalue()
 
@@ -331,6 +340,73 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 with self.assertRaises(verifier.CheckFailed):
                     run_verify(fixture, 'closed')
 
+    def test_browser_url_resolution_and_raw_target_syntax_fail_closed(self):
+        with LoopbackFixture() as fixture:
+            target_page = PAGES[-1]
+            with self.subTest(label='base-href-relative-anchor'):
+                fixture.reset('closed')
+                fixture.page_overrides[target_page] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                    'body': (
+                        '<!doctype html><html><head><base href="/en/workroom/"></head>'
+                        '<body><a href="plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                        '</body></html>'
+                    ),
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertFalse(
+                    any(request['path'] == CONSENT_PATH for request in fixture.requests)
+                )
+
+            with self.subTest(label='encoded-dot-segment-anchor'):
+                fixture.reset('closed')
+                fixture.page_overrides[target_page] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                    'body': fixture.clean_page() + (
+                        '<a href="/en/workroom/ignored/%2e%2e/plan?planSource=city'
+                        '&amp;cityId=Q8646">Plan</a>'
+                    ),
+                }
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='encoded-dot-segment-redirect'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [
+                        ('Location', '/en/workroom/ignored/%2e%2e/plan?planSource=city&cityId=Q8646'),
+                    ],
+                    'body': b'',
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='malformed-triple-slash-redirect'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', 'http:///en/places/cities/q334')],
+                    'body': b'',
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='embedded-tab-in-base-url'):
+                fixture.reset('closed')
+                self.assert_fails(
+                    fixture,
+                    'closed',
+                    base_url=fixture.base_url.replace('://', '://\t', 1),
+                )
+                self.assertEqual(fixture.requests, [])
+
+            with self.subTest(label='root-path-in-base-url'):
+                fixture.reset('closed')
+                self.assert_fails(fixture, 'closed', base_url=fixture.base_url + '/')
+                self.assertEqual(fixture.requests, [])
+
     def test_api_outcome_headers_or_set_cookie_mismatch_fails_closed(self):
         with LoopbackFixture() as fixture:
             cases = (
@@ -389,6 +465,89 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     message = self.assert_fails(fixture, state)
                     self.assertNotIn('private-body', message)
                     self.assertNotIn('private-cookie', message)
+
+    def test_response_encoding_media_type_and_framing_fail_closed(self):
+        with LoopbackFixture() as fixture:
+            with self.subTest(label='gzip-encoded-contextual-page'):
+                fixture.reset('closed')
+                page = (
+                    fixture.clean_page()
+                    + '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ).encode('utf-8')
+                fixture.page_overrides[PAGES[-1]] = {
+                    'status': 200,
+                    'headers': [
+                        ('Content-Type', 'text/html; charset=utf-8'),
+                        ('Content-Encoding', 'gzip'),
+                    ],
+                    'body': gzip.compress(page),
+                }
+                self.assert_fails(fixture, 'closed')
+
+            for media_type in ('application/x-text/html', 'text/htmlx'):
+                with self.subTest(label='invalid-html-media-type', media_type=media_type):
+                    fixture.reset('closed')
+                    fixture.page_overrides[PAGES[0]] = {
+                        'status': 200,
+                        'headers': [('Content-Type', media_type)],
+                        'body': fixture.clean_page(),
+                    }
+                    self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='invalid-json-media-type'):
+                fixture.reset('closed')
+                fixture.consent_headers = [
+                    ('Content-Type', 'application/jsonx'),
+                    ('Cache-Control', 'private, no-store'),
+                ]
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='truncated-content-length'):
+                fixture.reset('closed')
+                page = fixture.clean_page().encode('utf-8')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 200,
+                    'headers': [
+                        ('Content-Type', 'text/html; charset=utf-8'),
+                        ('Content-Length', str(len(page) + 12)),
+                    ],
+                    'body': page,
+                }
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='quoted-cache-control-extension'):
+                fixture.reset('closed')
+                fixture.shelf_headers = [
+                    ('Content-Type', 'application/json'),
+                    ('cache-control', 'extension="prefix,private,no-store,suffix"'),
+                    ('vary', 'Cookie'),
+                ]
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='quoted-private-directive-is-valid'):
+                fixture.reset('closed')
+                fixture.shelf_headers = [
+                    ('Content-Type', 'application/json; charset=utf-8'),
+                    ('cache-control', 'private="Set-Cookie", no-store'),
+                    ('vary', 'Cookie'),
+                ]
+                report = run_verify(fixture, 'closed')
+                self.assertEqual(len(report['checks']), 10)
+                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
+            with self.subTest(label='chunked-page-is-valid'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 200,
+                    'headers': [
+                        ('Content-Type', 'text/html; charset=utf-8'),
+                        ('Transfer-Encoding', 'Chunked'),
+                    ],
+                    'body': fixture.clean_page(),
+                }
+                report = run_verify(fixture, 'closed')
+                self.assertEqual(len(report['checks']), 10)
+                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
 
     def test_foreign_redirect_and_unapproved_origin_fail_without_following(self):
         with LoopbackFixture() as foreign, LoopbackFixture() as fixture:
@@ -611,6 +770,36 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
             self.assertEqual(report['status'], 'FAIL')
             self.assertEqual(len(fixture.requests), requests_before)
             self.assertNotIn(body_marker, output)
+
+            stderr = io.StringIO()
+            argument_marker = 'private-argument-marker'
+            code, output = invoke_main([
+                '--unexpected-option', argument_marker,
+                '--base-url', fixture.base_url,
+                '--allow-loopback',
+                '--state', 'closed',
+            ], stderr=stderr)
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr.getvalue(), '')
+            report = json.loads(output)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(report['state'], 'INVALID')
+            self.assertEqual(report['checks'], [])
+            self.assertIsInstance(report.get('failure'), str)
+            self.assertNotIn(argument_marker, output)
+            self.assertEqual(len(fixture.requests), requests_before)
+
+            stderr = io.StringIO()
+            code, output = invoke_main([
+                '--base-url', fixture.base_url,
+                '--allow-loopback',
+            ], stderr=stderr)
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr.getvalue(), '')
+            report = json.loads(output)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(report['state'], 'INVALID')
+            self.assertEqual(len(fixture.requests), requests_before)
 
 
 if __name__ == '__main__':
