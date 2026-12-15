@@ -7,7 +7,7 @@ import {Modal,useApp} from './ui';
 type Warning=AccountCacheStatus|'unavailable';
 
 export function AccountSignOut({label,redirectTo='home'}:{label:string;redirectTo?:'home'|'sign-in'}) {
-  const {t,href}=useApp();
+  const {t,href,journeyFlowEnabled}=useApp();
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [warning,setWarning]=useState<Warning|null>(null);
   const lock=useRef(false),mounted=useRef(false),trigger=useRef<HTMLButtonElement>(null);
@@ -37,12 +37,12 @@ export function AccountSignOut({label,redirectTo='home'}:{label:string;redirectT
 
       // Invalidate mounted workspaces before cleanup and tabs that opened
       // during cleanup afterwards. A failed action must leave both intact.
-      invalidateAccountViews(null);
+      invalidateAccountViews(null,journeyFlowEnabled===true);
       let cleared=false;
       if(status){
         try{await clearAccountCaches(status.ownerId);cleared=true}catch{/* Show cleanup instructions below. */}
       }
-      invalidateAccountViews(null);
+      invalidateAccountViews(null,journeyFlowEnabled===true);
       const target=redirectTo==='home'&&cleared?href(''):href('sign-in')+(cleared?'':'?notice=cleanup-failed');
       window.location.assign(target);
     }catch{

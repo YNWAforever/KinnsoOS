@@ -197,6 +197,45 @@ test('pilot notice keeps v1 aggregate consent and creates no journey storage', a
   for (const key of [...trackingKeys, generationKey]) assert.equal(entries.has(key), false);
 });
 
+test('legacy withdrawal waits for an in-flight grant across remounts without Web Locks', async t => {
+  const entries = new Map();
+  const firstResponse = Promise.withResolvers();
+  const requests = [];
+  let cookie;
+  const browser = consentBrowser(entries, async (accepted, flowId, version) => {
+    requests.push({accepted, flowId, version});
+    if (requests.length === 1) await firstResponse.promise;
+    cookie = accepted ? 'v1:accepted' : 'v2:denied';
+    return new Response();
+  }, {}, false);
+  const first = browser.mount();
+  first.click('Allow measurement');
+  await nextTurn();
+  first.unmount();
+  const second = browser.mount();
+  t.after(() => {
+    firstResponse.resolve();
+    second.unmount();
+  });
+  second.click('Decline measurement');
+  await nextTurn();
+  assert.deepEqual(requests, [{accepted:true, flowId:undefined, version:undefined}]);
+  assert.equal(entries.get(analyticsConsentDecisionKey), 'denied');
+  assert.ok(entries.has(withdrawalPendingKey));
+
+  firstResponse.resolve();
+  await nextTurn();
+  assert.deepEqual(requests[1], {accepted:false, flowId:undefined, version:'v2'});
+  assert.equal(cookie, 'v2:denied');
+  assert.deepEqual([...entries], [[analyticsConsentDecisionKey, 'denied']]);
+
+  second.click('Allow measurement');
+  await nextTurn();
+  assert.equal(cookie, 'v1:accepted');
+  assert.equal(entries.get(analyticsConsentDecisionKey), 'accepted');
+  assert.match(entries.get(analyticsConsentVersionKey) ?? '', /^v1:\d+$/);
+});
+
 test('pilot leaves a warm v2 browser idle until withdrawal clears and deletes its flow', async t => {
   const expiresAt = Date.now() + 60000;
   const entries = browserGrant(expiresAt);
@@ -527,7 +566,7 @@ test('v2 expiry removes the identifier, grant and tracking data both in an open 
   assert.equal(legacy.has(analyticsConsentSessionKey), true);
 });
 
-test('the telemetry consent route sets a seven-day v2 decision and expires tracking cookies on denial', async () => {
+test('the telemetry consent route sets a seven-day v2 decision and expires tracking cookies on denial', async t => {
   const result = await build({
     entryPoints: [fileURLToPath(new URL('../app/api/telemetry/consent/route.ts', import.meta.url))],
     bundle: true, write: false, platform: 'node', format: 'cjs',
@@ -572,6 +611,58 @@ test('the telemetry consent route sets a seven-day v2 decision and expires track
       if (accepted) assert.equal(cookie, undefined);
       else assert.match(cookie, /Max-Age=0/);
     }
+  }
+  env.KINNSO_JOURNEY_FLOW_ENABLED = 'false';
+  const blocked = await post({accepted:true, version:'v2'});
+  assert.equal(blocked.status, 403);
+  assert.deepEqual(blocked.headers.getSetCookie(), []);
+  const entries = new Map();
+  let attempts = 0;
+  const notice = consentBrowser(entries, () => { attempts++; return blocked; }).mount();
+  t.after(notice.unmount);
+  notice.click('Allow measurement');
+  await nextTurn();
+  assert.equal(attempts, 1);
+  assert.deepEqual([...entries], []);
+  assert.ok(notice.button('Allow measurement'));
+});
+
+test('account sign-out uses the server measurement policy for both invalidations', async () => {
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('../app/travel/AccountSignOut.tsx', import.meta.url))],
+    bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+    external: ['react', 'react/jsx-runtime', './ui', '../[locale]/sign-in/actions', '../../lib/trips/local-drafts'],
+  });
+  const require = createRequire(import.meta.url);
+  for (const journeyFlowEnabled of [false, true]) {
+    const effects = [];
+    const actor = crypto.randomUUID();
+    const dependencies = {
+      react: {
+        useLayoutEffect(effect) { effect(); },
+        useRef: current => ({current}),
+        useState: initial => [initial, () => {}],
+      },
+      './ui': {useApp: () => ({t: en => en, href: path => '/en/' + path, journeyFlowEnabled})},
+      '../[locale]/sign-in/actions': {signOut: async () => {
+        effects.push('signed out');
+        return {ok:true};
+      }},
+      '../../lib/trips/local-drafts': {
+        accountCacheForSignOut: async () => ({ownerId:actor, hasUnsynced:false}),
+        clearAccountCaches: async ownerId => { effects.push(['clear', ownerId]); },
+        invalidateAccountViews: (...args) => { effects.push(args); },
+      },
+    };
+    const module = {exports: {}};
+    const window = {location:{assign: path => { effects.push(path); }}};
+    new Function('require', 'module', 'exports', 'window', bundle.outputFiles[0].text)(
+      name => dependencies[name] ?? require(name), module, module.exports, window,
+    );
+    findButton(module.exports.AccountSignOut({label:'Sign out'}), 'Sign out').props.onClick();
+    await nextTurn();
+    assert.deepEqual(effects, ['signed out', [null, journeyFlowEnabled], ['clear', actor],
+      [null, journeyFlowEnabled], '/en/']);
   }
 });
 

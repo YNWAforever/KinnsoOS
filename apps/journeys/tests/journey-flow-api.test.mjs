@@ -67,8 +67,8 @@ test('pilot consent refuses a new v2 grant while preserving v1 consent and v2 wi
       KINNSO_JOURNEY_FLOW_ENABLED: flag, KINNSO_TRAVELLER_PILOT_RUN_ID: pilotRunId,
     });
     const blocked = await api.post({accepted:true, version:'v2'});
-    assert.equal(blocked.status, 200);
-    assert.equal(blocked.headers.getSetCookie().some(value => value.startsWith('kinnso-analytics-consent=')), false);
+    assert.equal(blocked.status, 403);
+    assert.deepEqual(blocked.headers.getSetCookie(), []);
     assert.equal(api.calls.length, 0);
 
     const aggregate = await api.post({accepted:true});

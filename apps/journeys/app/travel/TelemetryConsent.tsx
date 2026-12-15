@@ -13,6 +13,7 @@ type Decision = 'legacy' | 'unavailable' | 'unknown' | 'accepted' | 'denied' | W
 const requestTimeout = 5000;
 
 let withdrawal: {status: Withdrawal; markerStored: boolean} | null = null;
+let consentWriteQueue = Promise.resolve();
 const listeners = new Set<() => void>();
 
 function readPendingWithdrawal() {
@@ -60,7 +61,7 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
     notify();
   }
 
-  try {
+  consentWriteQueue = consentWriteQueue.then(async () => {
     // Keep every v2 write under the same exclusive lock across tabs and remounts.
     const applyChoice = async () => {
       if (accepted) {
@@ -105,7 +106,8 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
         if (!entered && (existingGrant || !journeyMeasurementEnabled)) await applyChoice();
       }
     } else if (existingGrant || !journeyMeasurementEnabled) await applyChoice();
-  } catch { /* An unavailable lock, storage or network leaves consent unconfirmed. */ }
+  }).catch(() => { /* An unavailable lock, storage or network leaves consent unconfirmed. */ });
+  await consentWriteQueue;
   if (!accepted && withdrawal) withdrawal.status = 'withdrawal-failed';
   notify();
 }
