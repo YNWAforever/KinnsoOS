@@ -476,8 +476,16 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     f'<template/><base href="{inert_origin.base_url}/"></template>'
                     '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
                 ),
+                (
+                    '<svg><template/></svg>'
+                    '<base href="/en/workroom/">'
+                    '<a href="plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ),
             )
-            for label, body in zip(('template', 'self-closing-template'), bodies):
+            for label, body in zip(
+                ('template', 'self-closing-template', 'svg-self-closing-template'),
+                bodies,
+            ):
                 with self.subTest(label=label):
                     fixture.reset('closed')
                     fixture.page_overrides[target_page] = {
@@ -653,6 +661,26 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     'status': 200,
                     'headers': [('Content-Type', 'text/html; charset=utf-16')],
                     'body': fixture.clean_page().encode('utf-16'),
+                }
+                report = run_verify(fixture, 'closed')
+                self.assertEqual(len(report['checks']), 10)
+                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
+            with self.subTest(label='utf-8-bom-overrides-conflicting-charset'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[-1]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-16le')],
+                    'body': (contextual_page + ' ').encode('utf-8-sig'),
+                }
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='utf-8-bom-conflicting-clean-page-is-valid'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-16le')],
+                    'body': fixture.clean_page().encode('utf-8-sig'),
                 }
                 report = run_verify(fixture, 'closed')
                 self.assertEqual(len(report['checks']), 10)

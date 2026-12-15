@@ -86,10 +86,18 @@ class AnchorParser(HTMLParser):
         self.base_href = None
         self.has_base_href = False
         self.template_depth = 0
+        self.svg_depth = 0
+        self.math_depth = 0
 
     def handle_starttag(self, tag, attrs):
         name = tag.lower()
-        if name == 'template':
+        if name == 'svg':
+            self.svg_depth += 1
+        elif name == 'math':
+            self.math_depth += 1
+        elif name in ('template', 'base') and (self.svg_depth > 0 or self.math_depth > 0):
+            raise CheckFailed('Ambiguous foreign markup')
+        elif name == 'template':
             self.template_depth += 1
         elif name == 'base' and self.template_depth == 0 and not self.has_base_href:
             for key, value in attrs:
@@ -104,11 +112,21 @@ class AnchorParser(HTMLParser):
                     self.hrefs.append(value)
 
     def handle_endtag(self, tag):
-        if tag.lower() == 'template' and self.template_depth > 0:
+        name = tag.lower()
+        if name == 'svg' and self.svg_depth > 0:
+            self.svg_depth -= 1
+        elif name == 'math' and self.math_depth > 0:
+            self.math_depth -= 1
+        elif name == 'template' and self.template_depth > 0:
             self.template_depth -= 1
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
+        name = tag.lower()
+        if name == 'svg' and self.svg_depth > 0:
+            self.svg_depth -= 1
+        elif name == 'math' and self.math_depth > 0:
+            self.math_depth -= 1
 
 
 def require(condition, message):
@@ -320,17 +338,17 @@ def response_json(headers, body, message):
 
 def decode_html(headers, body):
     parameters = require_media_type(headers, 'text/html', 'Public page is unavailable')
-    charset = parameters.get('charset')
-    if charset is None:
-        if body.startswith(codecs.BOM_UTF8):
-            codec = 'utf-8-sig'
-        elif body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-            codec = 'utf-16'
-        else:
-            codec = 'utf-8'
+    if body.startswith(codecs.BOM_UTF8):
+        codec = 'utf-8-sig'
+    elif body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        codec = 'utf-16'
     else:
-        codec = SUPPORTED_HTML_CODECS.get(charset.lower())
-        require(codec is not None, 'Unsupported public page charset')
+        charset = parameters.get('charset')
+        if charset is None:
+            codec = 'utf-8'
+        else:
+            codec = SUPPORTED_HTML_CODECS.get(charset.lower())
+            require(codec is not None, 'Unsupported public page charset')
     try:
         text = body.decode(codec, errors='strict')
     except (UnicodeDecodeError, LookupError):
