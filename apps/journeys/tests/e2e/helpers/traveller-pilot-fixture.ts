@@ -1,7 +1,9 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { accountGenerationKey, analyticsConsentCookie, journeyTrackingKeys } from '../../../lib/journey-flow/consent';
+import {
+  accountGenerationKey, analyticsConsentCookie, journeyConsentWithdrawalKey, journeyTrackingKeys,
+} from '../../../lib/journey-flow/consent';
 import { runPilotCleanup } from '../../../scripts/pilot-cleanup.mjs';
 import {
   analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey,
@@ -829,7 +831,7 @@ export function travellerPilotFixture(prefix: string) {
     const expiry = Date.now() + 3600000;
     const generation = '7';
     const watchedKeys = [
-      ...journeyTrackingKeys, accountGenerationKey, analyticsConsentDecisionKey,
+      ...journeyTrackingKeys, accountGenerationKey, journeyConsentWithdrawalKey, analyticsConsentDecisionKey,
       analyticsConsentSessionKey, analyticsConsentVersionKey,
     ];
     const existingFlow = {
@@ -908,6 +910,7 @@ export function travellerPilotFixture(prefix: string) {
         [journeyTrackingKeys[1]]: null,
         [journeyTrackingKeys[2]]: null,
         [accountGenerationKey]: null,
+        [journeyConsentWithdrawalKey]: null,
         [analyticsConsentDecisionKey]: 'denied',
         [analyticsConsentSessionKey]: null,
         [analyticsConsentVersionKey]: null,

@@ -303,6 +303,9 @@ test('nonpilot destination and forged destination requests stay closed for an ac
     const forgedShelf = await page.request.get(origin +
       deviceShelfPath(tokyo.destinationId, 'Q8646'), { headers: { Origin: origin } });
     await pilot.denyOrHide(forgedShelf);
+    const unselectedShelf = await page.request.get(origin +
+      deviceShelfPath(unselected.destinationId, pilot.unselectedCity), { headers: { Origin: origin } });
+    await pilot.denyOrHide(unselectedShelf);
     const forgedReverse = await page.request.get(origin +
       deviceShelfPath(hongKong.destinationId, pilot.unselectedCity), { headers: { Origin: origin } });
     await pilot.denyOrHide(forgedReverse);
