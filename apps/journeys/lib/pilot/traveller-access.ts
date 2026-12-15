@@ -27,9 +27,9 @@ async function pilotPermission(
   }
 }
 
-export async function getTravellerPilotAccess(
+export async function getTravellerPilotDestinations(
   client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
-): Promise<ReadonlySet<string> | null> {
+): Promise<ReadonlyMap<string, string> | null> {
   const configured = env.KINNSO_TRAVELLER_PILOT_CITY_IDS;
   if (typeof configured !== 'string') return null;
   const cities = [...new Set(configured.split(',').map(city => city.trim()))];
@@ -37,8 +37,19 @@ export async function getTravellerPilotAccess(
   if (!await pilotPermission(client, env.KINNSO_TRAVELLER_PILOT_RUN_ID)) return null;
 
   const mappings = await Promise.all(cities.map(city => resolveDestinationIdForCity(city, env, transport)));
-  const qualified = cities.filter((_city, index) => mappings[index] !== null);
-  return qualified.length ? new Set(qualified) : null;
+  const destinations = new Map<string, string>();
+  for (const [index, city] of cities.entries()) {
+    const destinationId = mappings[index];
+    if (destinationId !== null) destinations.set(city, destinationId);
+  }
+  return destinations.size ? destinations : null;
+}
+
+export async function getTravellerPilotAccess(
+  client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
+): Promise<ReadonlySet<string> | null> {
+  const destinations = await getTravellerPilotDestinations(client, env, transport);
+  return destinations ? new Set(destinations.keys()) : null;
 }
 
 export async function isReviewedTravellerPilotPlace(
@@ -58,9 +69,11 @@ export async function reviewTravellerPilotCandidate(
   const entry = await readStudioTripIntent(query, locale, env, transport);
   const context = entry?.context;
   if (!context?.destinationId || context.planSource === 'city') return null;
-  const allowed = await getTravellerPilotAccess(client, env, transport);
-  if (!allowed?.has(context.cityId)) return null;
+  const studioDestinationId = context.destinationId;
+  const destinations = await getTravellerPilotDestinations(client, env, transport);
+  const destinationId = destinations?.get(context.cityId);
+  if (!destinationId || destinationId.toLowerCase() !== studioDestinationId.toLowerCase()) return null;
   if (context.planSource === 'place' && !await isReviewedTravellerPilotPlace(client, env, context)) return null;
-  const { items } = await readTripGuideMatches(context.destinationId, null, env, transport);
-  return items.length ? { context, guideId: items[0].id } : null;
+  const { items } = await readTripGuideMatches(destinationId, null, env, transport);
+  return items.length ? { context: { ...context, destinationId }, guideId: items[0].id } : null;
 }

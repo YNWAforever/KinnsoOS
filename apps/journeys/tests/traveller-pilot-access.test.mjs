@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  getTravellerPilotAccess, isReviewedTravellerPilotPlace, reviewTravellerPilotCandidate,
+  getTravellerPilotAccess, getTravellerPilotDestinations, isReviewedTravellerPilotPlace, reviewTravellerPilotCandidate,
 } from '../lib/pilot/traveller-access.ts';
 import { readTripGuideMatches } from '../lib/seo/trip-guide-matches.ts';
 
@@ -48,6 +48,26 @@ test('uses the supplied actor and designated run, returning only currently appro
     ['/rest/v1/kinnso_trip_destination_approvals', 'eq.Q8646', 'no-store'],
     ['/rest/v1/kinnso_trip_destination_approvals', 'eq.Q1867', 'no-store'],
   ]);
+});
+
+test('returns a fresh request-scoped map of verified city destinations', async () => {
+  const replacement = '66666666-6666-4666-8666-666666666666';
+  let read = 0;
+  const client = actor();
+  const transport = async url => {
+    if (url.searchParams.get('city_qid') === 'eq.Q1867') return Response.json([]);
+    read += 1;
+    return Response.json([{ destination_id: read === 1 ? destination : replacement }]);
+  };
+  const destinations = await getTravellerPilotDestinations(client, {
+    ...env, KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q8646,Q1867',
+  }, transport);
+  assert.deepEqual(destinations, new Map([['Q8646', destination]]));
+  const next = await getTravellerPilotDestinations(client, env, transport);
+  assert.deepEqual(next, new Map([['Q8646', replacement]]));
+  assert.deepEqual(destinations, new Map([['Q8646', destination]]));
+  assert.deepEqual(await getTravellerPilotAccess(client, env, transport), new Set(['Q8646']));
+  assert.equal(await getTravellerPilotDestinations(client, { ...env, KINNSO_TRAVELLER_PILOT_CITY_IDS: '' }), null);
 });
 
 test('a different configured run and a later revocation each require a fresh decision', async () => {
@@ -153,6 +173,29 @@ test('candidate review records a verified place or answer and a guide the public
     assert.equal(paths.filter(path => path === '/rest/v1/guides').length, 1);
     assert.equal(paths.filter(path => path === '/rest/v1/rpc/kinnso_guide').length, 1);
   }
+});
+
+test('candidate review rejects a destination replaced after Studio resolves its selection', async () => {
+  const replacement = '66666666-6666-4666-8666-666666666666';
+  let mappingReads = 0;
+  let guideReads = 0;
+  const transport = async url => {
+    switch (url.pathname) {
+      case '/rest/v1/kinnso_trip_destination_approvals':
+        mappingReads += 1;
+        return Response.json([{ destination_id: mappingReads === 1 ? destination : replacement }]);
+      case '/rest/v1/guides':
+        guideReads += 1;
+        return Response.json([guide]);
+      case '/rest/v1/creators': return Response.json([{ id: guide.creator_id }]);
+      case '/rest/v1/rpc/kinnso_guide':
+        return Response.json({ kind: 'summary', id: guide.id, title: guide.title, summary: guide.summary, destinationId: destination });
+      default: throw Error('unexpected catalogue read');
+    }
+  };
+  assert.equal(await reviewTravellerPilotCandidate(actor(), env, answerQuery, 'zh-HK', transport), null);
+  assert.equal(mappingReads, 2);
+  assert.equal(guideReads, 0);
 });
 
 test('candidate review rejects a bare city, forged topic, hidden or unreviewed place and missing coverage', async () => {
