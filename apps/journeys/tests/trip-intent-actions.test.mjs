@@ -64,6 +64,7 @@ let bundle;
 async function clickAction({
   version, locks = createWebLocks(), measurementEnabled = true, modifiers = {},
   blockStorage = false, withdrawing = false, tracking = false, initialize = false,
+  contextOverride = context, expectedHref = href,
 } = {}) {
   bundle ??= await build({
     entryPoints: [fileURLToPath(new URL('../app/travel/TripIntentAction.tsx', import.meta.url))],
@@ -103,9 +104,9 @@ async function clickAction({
   const browserRequire = name => name === 'react' ? {useEffect: callback => { effect = callback; }} : require(name);
   new Function('require', 'module', 'exports', 'window', 'document', 'navigator', 'localStorage', 'fetch',
     bundle.outputFiles[0].text)(browserRequire, module, module.exports, window, document, {locks}, storage, fetch);
-  const anchor = module.exports.TripIntentAction({context, label: 'Plan this trip', measurementEnabled});
+  const anchor = module.exports.TripIntentAction({context: contextOverride, label: 'Plan this trip', measurementEnabled});
   assert.equal(anchor.type, 'a');
-  assert.equal(anchor.props.href, href);
+  assert.equal(anchor.props.href, expectedHref);
   assert.equal(anchor.props.children, 'Plan this trip');
   const event = {
     button: 0, defaultPrevented: false, ...modifiers,
@@ -186,4 +187,27 @@ test('an expired grant clears existing tracking on click and leaves navigation n
   assert.equal(entries.get('draft'), 'keep');
   assert.equal(event.defaultPrevented, false);
   assert.deepEqual(calls, []);
+});
+
+test('answer actions retain their own verified city and topic without manufacturing destination authority', async () => {
+  const answer = {
+    planSource: 'answer', cityId: 'Q8646', destinationId, locale: 'zh-HK', topic: 'star-ferry-piers',
+  };
+  const answerHref = '/zh-HK/workroom/plan?planSource=answer&cityId=Q8646&destinationId='
+    + destinationId + '&topic=star-ferry-piers';
+  const verified = await clickAction({
+    contextOverride: answer, expectedHref: answerHref, measurementEnabled: false,
+  });
+  assert.equal(verified.event.defaultPrevented, false);
+  assert.deepEqual(verified.calls, []);
+
+  const unresolvedHref = '/zh-HK/workroom/plan?planSource=answer&cityId=Q8646&topic=star-ferry-piers';
+  const unresolved = await clickAction({
+    contextOverride: {...answer, destinationId: null},
+    expectedHref: unresolvedHref,
+    measurementEnabled: false,
+  });
+  assert.equal(unresolved.event.defaultPrevented, false);
+  assert.deepEqual(unresolved.calls, []);
+  assert.equal(unresolvedHref.includes('destinationId'), false);
 });

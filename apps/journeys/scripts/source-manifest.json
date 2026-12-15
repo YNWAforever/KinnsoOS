@@ -630,6 +630,7 @@
     "lib/pilot/repository.ts",
     "lib/pilot/telemetry.ts",
     "lib/pilot/traveller-access.ts",
+    "lib/pilot/traveller-request.ts",
     "lib/pilot/walk-field.ts",
     "lib/places/contracts.ts",
     "lib/places/world-data.json",

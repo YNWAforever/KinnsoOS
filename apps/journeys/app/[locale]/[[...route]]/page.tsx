@@ -264,8 +264,8 @@ export default async function Page({ params,searchParams }: Props) {
       ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
       : undefined,
     path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
-      ? import('../../../lib/journey-flow/studio-context').then(({readStudioTripIntent}) =>
-        readStudioTripIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
+      ? import('../../../lib/pilot/traveller-request').then(({readTravellerPilotStudioIntent}) =>
+        readTravellerPilotStudioIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
       : null,
   ]);
   // Invitation pages handle their own signed-out flow without forwarding

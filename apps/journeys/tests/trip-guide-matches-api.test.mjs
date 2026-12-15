@@ -11,6 +11,8 @@ const trip = '11111111-1111-4111-8111-111111111111';
 const destination = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const otherDestination = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const guide = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const runId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const outsider = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const ownerPath = '/api/trips/' + trip + '/matched-guides';
 const publicPath = '/api/public-guides/matched';
 
@@ -23,10 +25,13 @@ function bundle(path) {
       setup(builder) {
         builder.onResolve({ filter: /supabase\/server$/ }, () => ({ path: 'session', namespace: 'ports' }));
         builder.onResolve({ filter: /telemetry\/server$/ }, () => ({ path: 'observe', namespace: 'ports' }));
+        builder.onResolve({ filter: /journey-flow\/write$/ }, () => ({ path: 'journey-write', namespace: 'ports' }));
         builder.onLoad({ filter: /.*/, namespace: 'ports' }, ({ path }) => ({
           loader: 'js', contents: path === 'session'
             ? 'export const serverClient = () => globalThis.openSession();'
-            : 'export const observeRequest = () => {};',
+            : path === 'journey-write'
+              ? 'export const confirmedJourney = async () => ({}); export const confirmedTripId = data => data?.id;'
+              : 'export const observeRequest = () => {}; export async function timedRpc(_client, name, args) { return globalThis.captureTimedRpc(name, args); } export async function successEvent() {}',
         }));
       },
     }],
@@ -35,32 +40,51 @@ function bundle(path) {
 
 const ownerRoute = () => bundle('trips/[id]/matched-guides');
 const publicRoute = () => bundle('public-guides/matched');
+const importRoute = () => bundle('trips/import');
 
 async function route(bundleRoute, options = {}) {
   const compiled = await bundleRoute();
   const rpcCalls = [];
+  const calls = [];
   const requests = [];
+  const timedCalls = [];
   let sessions = 0;
-  const client = {
-    auth: { getUser: async () => ({ data: { user: options.anonymous ? null : { id: owner } }, error: null }) },
-    rpc: async (name, args) => {
-      rpcCalls.push([name, args?.p_trip_id]);
-      if (name === 'kinnso_actor') return { data: { id: owner }, error: null };
-      assert.equal(name, 'get_trip_snapshot');
-      if (options.rpcError) return { data: null, error: options.rpcError };
-      return {
-        data: options.snapshot ?? { id: trip, destinationId: destination, title: 'Private title', days: [] },
-        error: null,
-      };
-    },
+  let member = options.member ?? true;
+  let approvals = options.approvals ?? [{ destination_id: destination }];
+  const queued = options.sessions ? [...options.sessions] : null;
+  const sessionClient = raw => {
+    const spec = raw ?? { anonymous: options.anonymous === true, ...(options.session ?? {}) };
+    const id = spec.id ?? owner;
+    const allowed = () => typeof spec.member === 'function' ? spec.member() : (spec.member ?? member);
+    return {
+      auth: { getUser: async () => ({ data: { user: spec.anonymous ? null : { id } }, error: null }) },
+      rpc: async (name, args) => {
+        rpcCalls.push([name, args?.p_trip_id]);
+        calls.push({ name, args });
+        if (name === 'kinnso_actor') return { data: { id, roles: [] }, error: null };
+        if (name === 'can_use_kinnso_traveller_pilot') {
+          return { data: allowed() && args?.p_run_id === (options.runId ?? runId), error: null };
+        }
+        if (name === 'is_kinnso_traveller_pilot_place') {
+          return { data: allowed() && args?.p_run_id === (options.runId ?? runId) && options.reviewedPlace !== false, error: null };
+        }
+        assert.equal(name, 'get_trip_snapshot');
+        if (options.rpcError) return { data: null, error: options.rpcError };
+        if (options.wrongOwner) return { data: null, error: { message: 'trip_not_found' } };
+        return {
+          data: options.snapshot ?? { id: trip, destinationId: destination, title: 'Private title', days: [] },
+          error: null,
+        };
+      },
+    };
   };
   const fetch = async (url, init) => {
     assert.equal(init.headers.Authorization, undefined);
     requests.push(new URL(url));
     if (url.pathname.endsWith('/kinnso_guide')) return Response.json({kind:'summary',id:guide,title:'Public guide',summary:'',destinationId:destination});
     if (url.pathname.endsWith('/kinnso_trip_destination_approvals')) {
-      assert.equal(url.searchParams.get('city_qid'),'eq.Q8646');
-      return Response.json(options.approvals ?? [{destination_id:destination}]);
+      const city = url.searchParams.get('city_qid');
+      return Response.json(typeof approvals === 'function' ? approvals(city) : approvals);
     }
     if (url.pathname === '/rest/v1/creators') return Response.json([{ id: owner }]);
     assert.equal(url.pathname, '/rest/v1/guides');
@@ -75,17 +99,34 @@ async function route(bundleRoute, options = {}) {
   const module = { exports: {} };
   runInContext(compiled.outputFiles[0].text, createContext({
     module, exports: module.exports, Request, Response, URL, URLSearchParams, Buffer, TextDecoder,
-    AbortSignal, crypto, performance, fetch, openSession: () => { sessions++; return client; },
+    AbortSignal, crypto, performance, fetch,
+    openSession: () => { sessions++; return sessionClient(queued ? queued.shift() : undefined); },
+    captureTimedRpc: (name, args) => {
+      timedCalls.push([name, args]);
+      return { data: options.importResult ?? { id: trip, title: 'Imported trip', timezone: 'Asia/Hong_Kong', startDate: null,
+        status: 'planning', revision: 1, destinationId: destination, days: [], media: [], overrides: [], pendingPhotos: [] }, error: null };
+    },
     process: { env: {
       KINNSO_ENVIRONMENT: 'local', KINNSO_SUPABASE_URL: origin,
       KINNSO_APPROVED_SUPABASE_ORIGIN: origin, KINNSO_LEGACY_AUTH_ORIGIN: origin,
       KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture', KINNSO_ENABLED_CAPABILITIES: 'trips',
       KINNSO_TRIP_GUIDE_MATCHING_ENABLED: options.disabled ? 'false' : 'true',
+      ...(options.pilot ? {
+        KINNSO_TRAVELLER_PILOT_RUN_ID: options.runId ?? runId,
+        KINNSO_TRAVELLER_PILOT_CITY_IDS: options.cityIds ?? 'Q8646',
+      } : {}),
     } },
   }));
   return {
     get: (path, id = trip) => module.exports.GET(new Request(origin + path), { params: Promise.resolve({ id }) }),
-    rpcCalls, requests, sessions: () => sessions,
+    post: (path, body) => module.exports.POST(new Request(origin + path, {
+      method: 'POST',
+      headers: { Host: new URL(origin).host, Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })),
+    rpcCalls, calls, requests, timedCalls, sessions: () => sessions,
+    revoke: () => { member = false; },
+    setApprovals: value => { approvals = value; },
   };
 }
 
@@ -189,4 +230,157 @@ test('consistent forged and revoked device destinations never reach recommendati
     assert.equal(h.requests.length,1);
     assert.ok(h.requests[0].pathname.endsWith('/kinnso_trip_destination_approvals'));
   }
+});
+
+test('pilot device matching requires a current member and exact current city mapping', async () => {
+  const path = publicPath + '?destinationId=' + destination + '&cityId=Q8646';
+  const anonymous = await route(publicRoute, { pilot: true, session: { anonymous: true } });
+  const anonymousResponse = await anonymous.get(path);
+  assert.equal(anonymousResponse.status, 401);
+  assert.equal(anonymousResponse.headers.get('cache-control'), 'private, no-store');
+  assert.equal(anonymousResponse.headers.get('vary'), 'Cookie');
+  assert.equal(anonymous.requests.length, 0);
+
+  const nonparticipant = await route(publicRoute, { pilot: true, member: false });
+  const denied = await nonparticipant.get(path);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('cache-control'), 'private, no-store');
+  assert.equal(denied.headers.get('vary'), 'Cookie');
+  assert.equal(nonparticipant.requests.length, 0);
+  assert.equal(nonparticipant.calls.find(call => call.name === 'can_use_kinnso_traveller_pilot').args.p_run_id, runId);
+
+  const active = await route(publicRoute, { pilot: true });
+  const allowed = await active.get(path);
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('cache-control'), 'private, no-store');
+  assert.equal(allowed.headers.get('vary'), 'Cookie');
+  assert.equal((await allowed.json()).data.status, 'ready');
+  const approvalReads = active.requests.filter(request => request.pathname.endsWith('/kinnso_trip_destination_approvals'));
+  assert.equal(approvalReads.length, 1);
+  assert.equal(approvalReads[0].searchParams.get('city_qid'), 'eq.Q8646');
+  const guideReadsBeforeRevoke = active.requests.filter(request => request.pathname === '/rest/v1/guides').length;
+  active.revoke();
+  const removed = await active.get(path);
+  assert.equal(removed.status, 403);
+  assert.equal(active.requests.filter(request => request.pathname === '/rest/v1/guides').length, guideReadsBeforeRevoke);
+  assert.equal(JSON.stringify(await removed.json()).includes(guide), false);
+
+  for (const [options, query] of [
+    [{ pilot: true, approvals: [{ destination_id: otherDestination }] }, '?destinationId=' + destination + '&cityId=Q8646'],
+    [{ pilot: true }, '?destinationId=' + destination + '&cityId=Q1867'],
+    [{ pilot: true }, '?destinationId=' + otherDestination + '&cityId=Q8646'],
+  ]) {
+    const h = await route(publicRoute, options);
+    const response = await h.get(publicPath + query);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, { status: 'unavailable', items: [] });
+    assert.equal(h.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+  }
+
+  const malformed = await route(publicRoute, { pilot: true });
+  assert.equal((await malformed.get(publicPath + '?destinationId=' + destination + '&cityId=Q0')).status, 400);
+  assert.equal(malformed.requests.length, 0);
+});
+
+test('pilot account matching keeps the owner check before membership and current destination checks', async () => {
+  const anonymous = await route(ownerRoute, { pilot: true, session: { anonymous: true } });
+  const anonymousResponse = await anonymous.get(ownerPath);
+  assert.equal(anonymousResponse.status, 401);
+  assert.equal(anonymousResponse.headers.get('cache-control'), 'private, no-store');
+  assert.equal(anonymousResponse.headers.get('vary'), 'Cookie');
+  assert.equal(anonymous.calls.length, 0);
+  assert.equal(anonymous.requests.length, 0);
+
+  const nonparticipant = await route(ownerRoute, { pilot: true, member: false });
+  const denied = await nonparticipant.get(ownerPath);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('cache-control'), 'private, no-store');
+  assert.equal(denied.headers.get('vary'), 'Cookie');
+  assert.deepEqual(nonparticipant.calls.map(call => call.name),
+    ['kinnso_actor', 'get_trip_snapshot', 'can_use_kinnso_traveller_pilot']);
+  assert.equal(nonparticipant.requests.length, 0);
+
+  const wrongOwner = await route(ownerRoute, { pilot: true, wrongOwner: true });
+  const wrong = await wrongOwner.get(ownerPath);
+  assert.equal(wrong.status, 404);
+  assert.ok(!wrongOwner.calls.some(call => call.name === 'can_use_kinnso_traveller_pilot'));
+  assert.equal(wrongOwner.requests.length, 0);
+
+  const active = await route(ownerRoute, { pilot: true });
+  const allowed = await active.get(ownerPath + '?destinationId=' + otherDestination + '&cityId=Q1867');
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).data.status, 'ready');
+  assert.deepEqual(active.requests
+    .filter(request => request.pathname.endsWith('/kinnso_trip_destination_approvals'))
+    .map(request => request.searchParams.get('city_qid')), ['eq.Q8646']);
+  assert.equal(active.requests.filter(request => request.pathname === '/rest/v1/guides').length, 1);
+  active.revoke();
+  const removed = await active.get(ownerPath);
+  assert.equal(removed.status, 403);
+  assert.equal(active.requests.filter(request => request.pathname === '/rest/v1/guides').length, 1);
+  assert.equal(JSON.stringify(await removed.json()).includes(guide), false);
+
+  for (const options of [
+    { pilot: true, snapshot: { id: trip, destinationId: otherDestination } },
+    { pilot: true, snapshot: { id: trip, destinationId: null } },
+    { pilot: true, approvals: [{ destination_id: otherDestination }] },
+  ]) {
+    const h = await route(ownerRoute, options);
+    const response = await h.get(ownerPath);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, { status: 'unavailable', items: [] });
+    assert.equal(h.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+  }
+});
+
+test('two concurrent sessions never share a member-only shelf response', async () => {
+  const memberSession = { id: owner, member: true };
+  const outsiderSession = { id: outsider, member: false };
+  for (const [buildRoute, path] of [
+    [publicRoute, publicPath + '?destinationId=' + destination + '&cityId=Q8646'],
+    [ownerRoute, ownerPath],
+  ]) {
+    for (const order of [[memberSession, outsiderSession], [outsiderSession, memberSession]]) {
+      const h = await route(buildRoute, { pilot: true, sessions: order });
+      const [first, second] = await Promise.all([h.get(path), h.get(path)]);
+      const memberResponse = order[0].member ? first : second;
+      const outsiderResponse = order[0].member ? second : first;
+      assert.equal(memberResponse.status, 200);
+      assert.equal(outsiderResponse.status, 403);
+      for (const response of [memberResponse, outsiderResponse]) {
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        assert.equal(response.headers.get('vary'), 'Cookie');
+      }
+      assert.equal((await memberResponse.json()).data.status, 'ready');
+      assert.equal(JSON.stringify(await outsiderResponse.json()).includes(guide), false);
+      assert.equal(h.requests.filter(request => request.pathname === '/rest/v1/guides').length, 1);
+    }
+  }
+});
+
+test('an ordinary direct import succeeds without granting either shelf to a nonparticipant', async () => {
+  const requestId = '12121212-1212-4212-8212-121212121212';
+  const tripIntent = { planSource: 'answer', cityId: 'Q8646', topic: 'star-ferry-piers', locale: 'zh-HK', destinationId: destination };
+  const payload = {
+    title: 'Imported trip', timezone: 'Asia/Hong_Kong', startDate: null, pendingPhotos: [], tripIntent,
+    days: [{ offset: 0, title: 'Day 1', stops: [{ title: 'Central', travellerNote: '', startMinuteOfDay: null, durationMinutes: null }] }],
+  };
+  const importer = await route(importRoute, { pilot: true, member: false });
+  const imported = await importer.post('/api/trips/import', { requestId, sourceId: 'local:guest:imported', payload });
+  assert.equal(imported.status, 200);
+  assert.equal((await imported.json()).ok, true);
+  assert.equal(importer.timedCalls.length, 1);
+  assert.equal(importer.timedCalls[0][0], 'import_local_trip');
+  assert.deepEqual(JSON.parse(JSON.stringify(importer.timedCalls[0][1].p_payload.destinationSelection)), { cityId: 'Q8646' });
+  assert.ok(!importer.calls.some(call => call.name === 'can_use_kinnso_traveller_pilot'));
+
+  const account = await route(ownerRoute, { pilot: true, member: false });
+  const accountShelf = await account.get(ownerPath);
+  assert.equal(accountShelf.status, 403);
+  assert.equal(account.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+
+  const device = await route(publicRoute, { pilot: true, member: false });
+  const deviceShelf = await device.get(publicPath + '?destinationId=' + destination + '&cityId=Q8646');
+  assert.equal(deviceShelf.status, 403);
+  assert.equal(device.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
 });

@@ -5,6 +5,9 @@ import {categories, type WorldPlace} from '../../../../../lib/places/world-types
 import {cityEligible, discoveryMetadata, readingCities} from '../../../../../lib/seo/discovery-index';
 import type {TripIntentContext} from '../../../../../lib/journey-flow/contracts';
 import {journeyMeasurementEnabled} from '../../../../../lib/journey-flow/consent';
+import {
+  readTravellerPilotRequestAccess, travellerPilotConfigured,
+} from '../../../../../lib/pilot/traveller-request';
 import {resolveDestinationIdForCity} from '../../../../../lib/seo/public-destinations';
 import {TripIntentAction} from '../../../../travel/TripIntentAction';
 import type {PublicLanguage} from '../../../../../lib/seo/public-language';
@@ -100,11 +103,24 @@ export default async function CityPage({params, searchParams}: Props) {
   const data = await collection(locale, city);
   const clean = Object.keys(await searchParams).length === 0;
   const journeyEnabled = journeyMeasurementEnabled(process.env);
-  const plan: TripIntentContext | null = clean && data?.eligible &&
-    process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true' ? {
-      planSource: 'city', cityId: data.id, locale,
-      destinationId: await resolveDestinationIdForCity(data.id, process.env),
-    } : null;
+  const pilotActive = travellerPilotConfigured(process.env);
+  const entryAllowed = clean && data?.eligible === true &&
+    process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true';
+  const pilotAccess = pilotActive && entryAllowed
+    ? await readTravellerPilotRequestAccess(process.env)
+    : undefined;
+  let plan: TripIntentContext | null = null;
+  if (entryAllowed && data) {
+    if (pilotActive) {
+      const destinationId = pilotAccess?.destinations.get(data.id);
+      if (destinationId) plan = {planSource: 'city', cityId: data.id, locale, destinationId};
+    } else {
+      plan = {
+        planSource: 'city', cityId: data.id, locale,
+        destinationId: await resolveDestinationIdForCity(data.id, process.env),
+      };
+    }
+  }
   const notes = clean && data?.eligible
     ? planningNotes(locale, locale === 'zh-tw' ? await archiveRows(locale) : [], new Set([data.id]))
     : [];
@@ -141,7 +157,10 @@ export default async function CityPage({params, searchParams}: Props) {
           </nav>
         </header>
         <Nearby places={data.places} locale={locale}/>
-        {await renderPlanningNotes({items: notes, locale, cityPlan: plan})}
+        {await renderPlanningNotes({
+          items: notes, locale, cityPlan: plan,
+          ...(pilotActive ? {pilotDestinations: pilotAccess?.destinations ?? null} : {}),
+        })}
         <Related articles={data.articles} locale={locale} cityId={data.id} city={data.places[0].city}/>
         {groups.map(({category, members}) => <section key={category} aria-labelledby={category}>
           <div className={styles.summary}>

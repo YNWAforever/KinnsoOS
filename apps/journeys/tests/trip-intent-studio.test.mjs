@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readTravellerPilotStudioIntent } from '../lib/pilot/traveller-request.ts';
 import {readStudioTripIntent} from '../lib/journey-flow/studio-context.ts';
 
 const destinationId = '11111111-1111-4111-8111-111111111111';
@@ -84,4 +85,132 @@ test('a place outage keeps a retryable label without a usable destination',async
   assert.equal(result?.retry,true);
   assert.equal(result.label,'Sensō-ji · Tokyo');
   assert.equal(result.context.destinationId,null);
+});
+
+const runId = '33333333-3333-4333-8333-333333333333';
+const placeContext = {planSource:'place',cityId:'Q1490',placeId:'Q615183',locale:'en',destinationId};
+const pilotEnv = {
+  ...env,
+  KINNSO_TRAVELLER_PILOT_RUN_ID: runId,
+  KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q1490',
+};
+
+function pilotClient(state = {}) {
+  const calls = [];
+  return {
+    calls,
+    rpc: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'can_use_kinnso_traveller_pilot') {
+        return { data: (state.member ?? true) && args?.p_run_id === runId, error: null };
+      }
+      if (name === 'is_kinnso_traveller_pilot_place') {
+        return { data: (state.member ?? true) && (state.reviewed ?? true) && args?.p_run_id === runId, error: null };
+      }
+      throw Error('unexpected rpc ' + name);
+    },
+  };
+}
+
+function pilotCatalogue({ places = [activePlace], mappings } = {}) {
+  const cities = [];
+  const transport = async url => {
+    const request = new URL(url);
+    if (request.pathname === '/rest/v1/places') return Response.json(places);
+    assert.equal(request.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+    const city = request.searchParams.get('city_qid')?.replace(/^eq\./, '');
+    cities.push(city);
+    return Response.json(typeof mappings === 'function' ? mappings(city, cities.length) : mappings ?? [{ destination_id: destinationId }]);
+  };
+  return { cities, transport };
+}
+
+test('outside the pilot the Studio resolver preserves the anonymous stale-UUID replacement', async () => {
+  const catalogue = pilotCatalogue();
+  const result = await readTravellerPilotStudioIntent(
+    new URLSearchParams(place + '&destinationId=' + staleId), 'en', env, catalogue.transport, null,
+  );
+  assert.deepEqual(result.context, placeContext);
+  assert.deepEqual(catalogue.cities, ['Q1490']);
+});
+
+test('pilot Studio handoff derives the current approved UUID after a live exact-run membership check', async () => {
+  const catalogue = pilotCatalogue();
+  const client = pilotClient();
+  const result = await readTravellerPilotStudioIntent(
+    new URLSearchParams(place + '&destinationId=' + staleId), 'en', pilotEnv, catalogue.transport, client,
+  );
+  assert.deepEqual(result, {
+    context: placeContext,
+    label: 'Sensō-ji · Tokyo',
+  });
+  assert.deepEqual(catalogue.cities, ['Q1490', 'Q1490']);
+  assert.deepEqual(client.calls.map(call => call.name),
+    ['can_use_kinnso_traveller_pilot', 'is_kinnso_traveller_pilot_place']);
+  assert.deepEqual({ ...client.calls[0].args }, { p_run_id: runId });
+  assert.deepEqual({ ...client.calls[1].args }, {
+    p_run_id: runId, p_city_qid: 'Q1490', p_place_id: activePlace.id, p_place_qid: 'Q615183',
+  });
+});
+
+test('pilot Studio handoff lets a reviewed answer through without a place-review RPC', async () => {
+  const catalogue = pilotCatalogue();
+  const client = pilotClient();
+  const result = await readTravellerPilotStudioIntent(
+    new URLSearchParams('planSource=answer&cityId=Q1490&topic=asakusa-walk&destinationId=' + staleId),
+    'en', pilotEnv, catalogue.transport, client,
+  );
+  assert.equal(result.context.destinationId, destinationId);
+  assert.equal(result.context.topic, 'asakusa-walk');
+  assert.deepEqual(client.calls.map(call => call.name), ['can_use_kinnso_traveller_pilot']);
+  assert.deepEqual(catalogue.cities, ['Q1490', 'Q1490']);
+});
+
+test('pilot Studio denies signed-out, nonparticipant, removed, unreviewed and stale contexts without a contextual handoff', async () => {
+  const signedOut = pilotCatalogue();
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams(place), 'en', pilotEnv, signedOut.transport, null,
+  ), null);
+
+  const state = { member: true, reviewed: true };
+  const client = pilotClient(state);
+  assert.ok(await readTravellerPilotStudioIntent(
+    new URLSearchParams(place), 'en', pilotEnv, pilotCatalogue().transport, client,
+  ));
+  state.member = false;
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams(place), 'en', pilotEnv, pilotCatalogue().transport, client,
+  ), null, 'removed membership must stop the next request');
+
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams(place), 'en', pilotEnv, pilotCatalogue().transport, pilotClient({ reviewed: false }),
+  ), null);
+
+  const replacement = '44444444-4444-4444-8444-444444444444';
+  const stale = pilotCatalogue({
+    mappings: (_city, read) => [{ destination_id: read === 1 ? destinationId : replacement }],
+  });
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams(place), 'en', pilotEnv, stale.transport, pilotClient(),
+  ), null);
+  assert.deepEqual(stale.cities, ['Q1490', 'Q1490']);
+});
+
+test('pilot Studio rejects forged cities and topics before exposing a contextual handoff', async () => {
+  const catalogue = pilotCatalogue();
+  const client = pilotClient();
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams('planSource=answer&cityId=Q334&topic=gardens-by-the-bay-visit'),
+    'en', pilotEnv, catalogue.transport, client,
+  ), null);
+  assert.deepEqual(catalogue.cities, ['Q334', 'Q1490']);
+
+  const forgedTopic = pilotCatalogue();
+  const topicClient = pilotClient();
+  assert.equal(await readTravellerPilotStudioIntent(
+    new URLSearchParams('planSource=answer&cityId=Q1490&topic=unreviewed-trip'),
+    'en', pilotEnv, forgedTopic.transport, topicClient,
+  ), null);
+  assert.equal(forgedTopic.cities.length, 0);
+  assert.equal(topicClient.calls.length, 0);
 });

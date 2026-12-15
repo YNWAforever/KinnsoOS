@@ -4,6 +4,7 @@ import {tick, workspaceHarness} from './helpers/workspace-harness.mjs';
 
 const tripId = '11111111-1111-4111-8111-111111111111';
 const destinationId = '22222222-2222-4222-8222-222222222222';
+const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const guides = Array.from({length: 4}, (_, i) => ({
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa' + i,
   title: 'Guide ' + i, summary: 'Original summary', city: 'Tokyo', coverUrl: null,
@@ -20,15 +21,19 @@ const locales = [
 ];
 
 for (const [locale, account, device, open, empty, partial, unavailable, retry] of locales) {
-  async function mount(responses, deviceOnly = false, destination = destinationId) {
+  async function mount(responses, deviceOnly = false, destination = destinationId, props = {}) {
     const calls = [];
-    const view = await workspaceHarness('TripIntentGuides', {fetch: async url => {
+    const requests = [];
+    const view = await workspaceHarness('TripIntentGuides', {fetch: async (url, init) => {
       calls.push(url);
+      requests.push({url, init});
       const response = responses.shift();
       if (response instanceof Error) throw response;
+      if (response instanceof Response) return response;
       return Response.json({ok: true, data: response});
-    }}, {tripId, deviceOnly, destinationId: destination, cityId:'Q1490', locale});
-    return {view, calls};
+    }}, {tripId, deviceOnly, destinationId: destination, cityId:'Q1490', locale,
+      ...(!deviceOnly ? {actorId} : {}), ...props});
+    return {view, calls, requests};
   }
 
   test(locale + ' presents at most three canonical guide links with original attribution', async () => {
@@ -73,5 +78,40 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(calls.length, 2);
     assert.ok(view.find('p', partial));
     assert.ok(view.find('a', open));
+  });
+
+  test(locale + ' device shelf carries the browser session and only bounded city context', async () => {
+    const {view, calls, requests} = await mount([{status: 'empty', items: []}], true, destinationId, {
+      actorId: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.deepEqual(calls, ['/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490']);
+    assert.equal(requests[0].init.credentials, 'same-origin');
+    assert.equal(requests[0].init.mode, 'same-origin');
+    assert.equal(requests[0].init.cache, 'no-store');
+    assert.equal(requests[0].init.headers, undefined);
+    assert.ok(view.find('p', empty));
+  });
+
+  test(locale + ' account shelf requires a signed-in actor and binds requests to that actor', async () => {
+    const memberId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const denied = await mount([{status: 'empty', items: []}], false, destinationId, { actorId: null });
+    assert.equal(denied.calls.length, 0);
+    assert.equal(denied.view.find('h2', account), undefined);
+
+    const allowed = await mount([{status: 'empty', items: []}], false, destinationId, { actorId: memberId });
+    assert.deepEqual(allowed.calls, ['/api/trips/' + tripId + '/matched-guides']);
+    assert.equal(allowed.requests[0].init.credentials, 'same-origin');
+    assert.equal(allowed.requests[0].init.mode, 'same-origin');
+    assert.equal(allowed.requests[0].init.headers['X-Kinnso-Intent-Actor'], memberId);
+  });
+
+  test(locale + ' denied pilot shelf renders unavailable without guide cards', async () => {
+    const {view} = await mount([
+      Response.json({ok: false, code: 'FORBIDDEN'}, {status: 403}),
+    ], true, destinationId, { actorId: '11111111-1111-4111-8111-111111111111' });
+    assert.ok(view.find('p', unavailable));
+    assert.equal(view.elements().filter(node => node.type === 'a').length, 0);
+    assert.equal(view.elements().filter(node => node.type === 'button').length, 1);
+    assert.ok(view.find('button', retry));
   });
 }

@@ -14,7 +14,7 @@ type Props = {
   deviceOnly: boolean;
   cityId?: string;
   destinationId?: string | null;
-  actorId?: string;
+  actorId?: string | null;
   measurementEnabled?: boolean;
 };
 
@@ -49,7 +49,8 @@ function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null): TripG
 
 export function TripIntentGuides(props: Props) {
   const {tripId, cityId, destinationId, deviceOnly, actorId} = props;
-  if (!uuid(tripId) || (deviceOnly && (!uuid(destinationId) || !cityId || !/^Q[1-9]\d{0,10}$/.test(cityId)))) return null;
+  if (!uuid(tripId) || (!deviceOnly && !uuid(actorId)) ||
+      (deviceOnly && (!uuid(destinationId) || !cityId || !/^Q[1-9]\d{0,10}$/.test(cityId)))) return null;
   const endpoint = deviceOnly
     ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!) + '&cityId=' + cityId
     : '/api/trips/' + encodeURIComponent(tripId) + '/matched-guides';
@@ -70,7 +71,9 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = t
     };
     void fetch(endpoint, {
       cache: 'no-store',
-      credentials: deviceOnly ? 'omit' : 'same-origin',
+      mode: 'same-origin',
+      credentials: 'same-origin',
+      redirect: 'error',
       headers: !deviceOnly && actorId ? {'X-Kinnso-Intent-Actor': actorId} : undefined,
       signal: request.signal,
     }).then(async response => complete(response.ok ? readShelf(await response.json()) : unavailable))

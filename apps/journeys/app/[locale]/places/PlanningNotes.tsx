@@ -1,6 +1,6 @@
 import type {Reading} from '../../../lib/editorial/archive';
 import {nativePath} from '../../../lib/editorial/copies';
-import {originalNotes, taiwanNotes, type Note} from '../../../lib/places/planning-notes-data';
+import {originalNotes, reviewedPlanningTopic, taiwanNotes, type Note} from '../../../lib/places/planning-notes-data';
 import type {PublicLanguage} from '../../../lib/seo/public-language';
 import type {TripIntentContext} from '../../../lib/journey-flow/contracts';
 import {journeyMeasurementEnabled} from '../../../lib/journey-flow/consent';
@@ -33,19 +33,31 @@ export function planningNotes(locale: PublicLanguage, rows: Reading[], cities: R
 
 export type Notes = ReturnType<typeof planningNotes>;
 
-export async function renderPlanningNotes({items, locale, cityPlan}: {
+export async function renderPlanningNotes({items, locale, cityPlan, pilotDestinations}: {
   items: Notes;
   locale: PublicLanguage;
   cityPlan?: Pick<TripIntentContext, 'cityId' | 'destinationId'> | null;
+  pilotDestinations?: ReadonlyMap<string, string> | null;
 }) {
   if (!items.length) return null;
   const destinations = new Map<string, string | null>();
   if (process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true') {
-    if (cityPlan) destinations.set(cityPlan.cityId, cityPlan.destinationId);
-    const cities = [...new Set(items.map(note => note.city))].filter(city => !destinations.has(city));
-    await Promise.all(cities.map(async city => {
-      destinations.set(city, await resolveDestinationIdForCity(city, process.env));
-    }));
+    if (pilotDestinations !== undefined) {
+      if (pilotDestinations) {
+        for (const note of items) {
+          const destinationId = pilotDestinations.get(note.city);
+          if (destinationId && reviewedPlanningTopic(note.city, note.slug)) {
+            destinations.set(note.city, destinationId);
+          }
+        }
+      }
+    } else {
+      if (cityPlan) destinations.set(cityPlan.cityId, cityPlan.destinationId);
+      const cities = [...new Set(items.map(note => note.city))].filter(city => !destinations.has(city));
+      await Promise.all(cities.map(async city => {
+        destinations.set(city, await resolveDestinationIdForCity(city, process.env));
+      }));
+    }
   }
   const measurementEnabled = journeyMeasurementEnabled(process.env);
   const text = copy[locale];
