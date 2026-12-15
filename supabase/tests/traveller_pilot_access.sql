@@ -25,6 +25,7 @@ declare
   permission regprocedure;
   running_run uuid := gen_random_uuid();
   completed_run uuid := gen_random_uuid();
+  walk_run uuid := gen_random_uuid();
   traveller uuid := gen_random_uuid();
   former_member uuid := gen_random_uuid();
   creator uuid := gen_random_uuid();
@@ -71,13 +72,13 @@ begin
   insert into public.kinnso_ops_members(id, user_id, display_name, role)
     values (staff, staff, 'Fixture admin', 'admin');
   insert into kinnso_internal.pilot_runs(
-    id, name, status, data_classification, candidate_release_sha, environment_origin,
+    id, name, run_type, status, data_classification, candidate_release_sha, environment_origin,
     created_by_ops_member_id, acceptance_started_at, participation_notice_version,
     participation_notice_digest, privacy_notice_version, privacy_notice_digest
   ) values
-    (completed_run, 'Finished', 'completed', 'synthetic', repeat('a', 40), 'http://127.0.0.1',
+    (completed_run, 'Finished', 'collaboration', 'completed', 'synthetic', repeat('a', 40), 'http://127.0.0.1',
       staff, now() - interval '2 days', 'participation-v1', repeat('a', 64), 'privacy-v1', repeat('b', 64)),
-    (running_run, 'Current', 'running', 'synthetic', repeat('b', 40), 'http://127.0.0.1',
+    (running_run, 'Current', 'traveller', 'running', 'synthetic', repeat('b', 40), 'http://127.0.0.1',
       staff, now(), 'participation-v1', repeat('c', 64), 'privacy-v1', repeat('d', 64));
   select kinnso_internal.pilot_consent_identity(run) into current_digest
     from kinnso_internal.pilot_runs run where id = running_run;
@@ -88,9 +89,9 @@ begin
   ) values
     (completed_run, traveller, 'traveller', 'observer', 'Returning', 'active', 'participation-v1', previous_digest, now()),
     (completed_run, former_member, 'traveller', 'required_traveller', 'Previous', 'active', 'participation-v1', previous_digest, now()),
-    (running_run, creator, 'creator', 'required_creator', 'Creator', 'active', 'participation-v1', current_digest, now());
+    (completed_run, creator, 'creator', 'required_creator', 'Creator', 'active', 'participation-v1', previous_digest, now());
   insert into kinnso_internal.pilot_participants(id, run_id, role, pilot_cohort_role, display_label)
-    values (slot, running_run, 'traveller', 'observer', 'Invited');
+    values (slot, running_run, 'traveller', 'required_traveller', 'Invited');
 
   perform pg_temp.expect_access(traveller, running_run, false, 'unclaimed invitation');
   update kinnso_internal.pilot_participants set user_id = traveller, status = 'joined' where id = slot;
@@ -143,7 +144,7 @@ begin
   perform pg_temp.expect_access(traveller, gen_random_uuid(), false, 'unknown designated run');
   perform pg_temp.expect_access(traveller, null, false, 'missing run');
   perform pg_temp.expect_access(former_member, running_run, false, 'active only in a different run');
-  perform pg_temp.expect_access(creator, running_run, false, 'active non-traveller');
+  perform pg_temp.expect_access(creator, running_run, false, 'creator outside the designated run');
   perform pg_temp.expect_access(staff, running_run, false, 'operations staff without membership');
 
   perform pg_temp.expect_access(traveller, running_run, false, 'another account session', creator);
@@ -183,6 +184,28 @@ begin
   ));
   reset role;
   perform pg_temp.expect_access(traveller, running_run, false, 'withdrawn membership');
+
+  update kinnso_internal.pilot_runs set status = 'cancelled' where id = running_run;
+  update kinnso_internal.pilot_runs set status = 'running' where id = completed_run;
+  perform pg_temp.expect_access(former_member, completed_run, false, 'active required collaboration traveller');
+  perform pg_temp.expect_access(traveller, completed_run, false, 'active collaboration observer');
+  perform pg_temp.expect_access(creator, completed_run, false, 'active collaboration creator');
+  update kinnso_internal.pilot_runs set status = 'completed' where id = completed_run;
+
+  insert into kinnso_internal.pilot_runs(
+    id, name, run_type, status, data_classification, candidate_release_sha, environment_origin,
+    created_by_ops_member_id, acceptance_started_at, participation_notice_version,
+    participation_notice_digest, privacy_notice_version, privacy_notice_digest
+  )
+    select walk_run, 'Walk', 'walk', 'running', data_classification, candidate_release_sha, environment_origin,
+      created_by_ops_member_id, acceptance_started_at, participation_notice_version,
+      participation_notice_digest, privacy_notice_version, privacy_notice_digest
+    from kinnso_internal.pilot_runs where id = completed_run;
+  insert into kinnso_internal.pilot_participants(
+    run_id, user_id, role, pilot_cohort_role, display_label, status, consent_version, consent_digest, consented_at
+  ) values (walk_run, traveller, 'traveller', 'required_traveller', 'Walker', 'active',
+    'participation-v1', previous_digest, clock_timestamp());
+  perform pg_temp.expect_access(traveller, walk_run, false, 'active required walk traveller');
 end $test$;
 
 rollback;
