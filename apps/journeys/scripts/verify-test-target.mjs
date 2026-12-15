@@ -44,7 +44,7 @@ function validRehearsalTarget(env, project, worktreeRoot) {
 
 /** @param {Record<string,string|undefined>} [env] */
 export function testTargetConfiguration(env = process.env, {
-  allowCanonicalCi = false, worktreeRoot = defaultWorktreeRoot,
+  allowCanonicalCi = false, worktreeRoot = defaultWorktreeRoot, ambientEnv = process.env,
 } = {}) {
   const canonical=allowCanonicalCi&&env.CI==='true'&&env.KINNSO_TEST_PROJECT==='kinnso-v3';
   const candidate=env.KINNSO_TEST_PROJECT==='kinnsoos-public-it-20261106';
@@ -57,7 +57,7 @@ export function testTargetConfiguration(env = process.env, {
     env.SUPABASE_URL !== origin ||
     ['KINNSO_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_URL','KINNSO_APPROVED_SUPABASE_ORIGIN','KINNSO_LEGACY_AUTH_ORIGIN'].some(key=>env[key]&&env[key]!==origin) ||
     (env.SUPABASE_DB_CONTAINER&&env.SUPABASE_DB_CONTAINER!==env.KINNSO_TEST_DB_CONTAINER) ||
-    (rehearsal&&(dockerOverrides.some(key=>env[key]||process.env[key]) ||
+    (rehearsal&&(dockerOverrides.some(key=>env[key]||ambientEnv[key]) ||
       !validRehearsalTarget(env,project,worktreeRoot)))) {
     throw new Error('BLOCKED: integration target is missing or is not the approved isolated local project');
   }

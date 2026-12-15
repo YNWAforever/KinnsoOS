@@ -17,7 +17,8 @@ test('the candidate-specific public integration stack is accepted only on its ex
 test('named rehearsals are accepted only with the worktree owner marker and exact loopback origin',()=>{
  const f=rehearsalFixture();
  try{
-  assert.equal(testTargetConfiguration(f.env,{worktreeRoot:f.root}).projectRef,f.env.KINNSO_TEST_PROJECT);
+  assert.equal(testTargetConfiguration(f.env,{worktreeRoot:f.root,ambientEnv:{}}).projectRef,f.env.KINNSO_TEST_PROJECT);
+  assert.throws(()=>testTargetConfiguration(f.env,{worktreeRoot:f.root,ambientEnv:{DOCKER_CONFIG:'elsewhere'}}),/BLOCKED/);
   for(const change of [
    {KINNSO_TEST_REHEARSAL_DIR:undefined},
    {KINNSO_TEST_REHEARSAL_DIR:f.root},
@@ -30,7 +31,7 @@ test('named rehearsals are accepted only with the worktree owner marker and exac
    {DOCKER_CONTEXT:'remote'},
    {DOCKER_TLS_VERIFY:'1'},
    {DOCKER_CONFIG:'elsewhere'},
-  ])assert.throws(()=>testTargetConfiguration({...f.env,...change},{worktreeRoot:f.root}),/BLOCKED/);
+  ])assert.throws(()=>testTargetConfiguration({...f.env,...change},{worktreeRoot:f.root,ambientEnv:{}}),/BLOCKED/);
   for(const mutateMarker of [
    marker=>({...marker,project:'kinnsoos-rehearsal-000000000000'}),
    marker=>({...marker,workdir:f.dir+'\\other'}),
@@ -39,7 +40,7 @@ test('named rehearsals are accepted only with the worktree owner marker and exac
    marker=>({...marker,extra:true}),
   ]){
    const invalid=rehearsalFixture({mutateMarker});
-   try{assert.throws(()=>testTargetConfiguration(invalid.env,{worktreeRoot:invalid.root}),/BLOCKED/)}
+   try{assert.throws(()=>testTargetConfiguration(invalid.env,{worktreeRoot:invalid.root,ambientEnv:{}}),/BLOCKED/)}
    finally{invalid.cleanup()}
   }
  }finally{f.cleanup()}

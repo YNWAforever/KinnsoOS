@@ -61,14 +61,14 @@ test('a named rehearsal still requires actual gateway and database port bindings
  try{
   const project=rehearsal.env.KINNSO_TEST_PROJECT;
   const valid=runtimeFixture(project,{apiPort:'59421',dbPort:'59422'});
-  assert.equal(verifyTestTarget(rehearsal.env,valid.run,{worktreeRoot:rehearsal.root}).identity.dbId,valid.containers[0].Id);
+  assert.equal(verifyTestTarget(rehearsal.env,valid.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}).identity.dbId,valid.containers[0].Id);
   const wrongDatabasePort=runtimeFixture(project,{apiPort:'59421',dbPort:'59423'});
-  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongDatabasePort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongDatabasePort.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}),/BLOCKED/);
   const wrongGatewayPort=runtimeFixture(project,{apiPort:'59422',dbPort:'59422'});
-  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongGatewayPort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongGatewayPort.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}),/BLOCKED/);
   for(const dockerHost of ['ssh://remote.example','tcp://127.0.0.1:2375','unix:///tmp/docker-proxy.sock']){
    const remote=runtimeFixture(project,{apiPort:'59421',dbPort:'59422',dockerHost});
-   assert.throws(()=>verifyTestTarget(rehearsal.env,remote.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+   assert.throws(()=>verifyTestTarget(rehearsal.env,remote.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}),/BLOCKED/);
    assert.equal(remote.calls.length,1);
   }
   for(const mutate of [
@@ -79,7 +79,7 @@ test('a named rehearsal still requires actual gateway and database port bindings
   ]){
    const unsafe=runtimeFixture(project,{apiPort:'59421',dbPort:'59422'});
    mutate(unsafe);
-   assert.throws(()=>verifyTestTarget(rehearsal.env,unsafe.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+   assert.throws(()=>verifyTestTarget(rehearsal.env,unsafe.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}),/BLOCKED/);
   }
  }finally{rehearsal.cleanup()}
 });
