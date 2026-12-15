@@ -142,13 +142,14 @@ test('Studio falls back to generic planning without an enabled contextual mode',
 });
 
 test('partial pilot configuration remains pilot mode and never exposes the public fixture handoff', async () => {
-  for (const pilot of [
-    { KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q1490' },
-    { KINNSO_TRAVELLER_PILOT_CITY_IDS: '   ' },
-    { KINNSO_TRAVELLER_PILOT_RUN_ID: '   ', KINNSO_TRAVELLER_PILOT_CITY_IDS: '' },
+  for (const [pilot, mode] of [
+    [{ KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q1490' }, 'pilot'],
+    [{ KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q0' }, 'pilot'],
+    [{ KINNSO_TRAVELLER_PILOT_CITY_IDS: '   ' }, 'closed'],
+    [{ KINNSO_TRAVELLER_PILOT_RUN_ID: '   ', KINNSO_TRAVELLER_PILOT_CITY_IDS: '' }, 'closed'],
   ]) {
     const partial = { ...env, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', ...pilot };
-    assert.equal(travellerTripIntentMode(partial), 'pilot');
+    assert.equal(travellerTripIntentMode(partial), mode);
     const catalogue = pilotCatalogue();
     assert.equal(await readTravellerPilotStudioIntent(
       new URLSearchParams(place), 'en', partial, catalogue.transport,
