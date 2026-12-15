@@ -1,6 +1,10 @@
 import type {TripSnapshot,TripCommand} from '../contracts/trips';
-import {analyticsConsentVersionKey,readJourneyConsent} from '../telemetry/events.ts';
-import {invalidateJourneyAccount} from '../journey-flow/consent.ts';
+import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../telemetry/events.ts';
+import {
+  accountInvalidationChannel,accountInvalidationEvent,analyticsConsentMaxAge,invalidateJourneyAccount,
+  journeyConsentVersion,journeyFenceFailureSignal,
+} from '../journey-flow/consent.ts';
+import {disableJourneyMeasurementForGrant} from '../journey-flow/client.ts';
 const database='kinnso_account_cache_v1';
 type Draft={ownerId:string;tripId:string;baseRevision:number;requestId:string;command:TripCommand};
 function open():Promise<IDBDatabase>{
@@ -17,33 +21,60 @@ function open():Promise<IDBDatabase>{
   r.onerror=()=>reject(Error('LOCAL_STORAGE_UNAVAILABLE'));
  });
 }
-const accountEvent='kinnso:account-invalidated',channelName='kinnso-account-lifecycle';
+const accountEvent=accountInvalidationEvent,channelName=accountInvalidationChannel;
 function accountChannel(){
  try{return typeof BroadcastChannel!=='undefined'?new BroadcastChannel(channelName):null}
  catch{return null}
 }
 
+function journeyGrantState(storage:Storage):boolean|undefined{
+ try{
+  const decision=storage.getItem(analyticsConsentDecisionKey),version=storage.getItem(analyticsConsentVersionKey);
+  if(decision!=='accepted'||typeof version!=='string')return false;
+  const [kind,expiry,...extra]=version.split(':');
+  if(kind!==journeyConsentVersion||!expiry||!/^\d+$/.test(expiry)||extra.length)return false;
+  const now=Date.now(),expires=Number(expiry);
+  return expires>now&&expires<=now+analyticsConsentMaxAge*1000;
+ }catch{return undefined;}
+}
+
 export function invalidateAccountViews(ownerId:string|null,journeyMeasurementEnabled=true){
+ let journeyFenceFailed=false;
  if(journeyMeasurementEnabled){
   let fenced=false;
-  try{fenced=invalidateJourneyAccount(window.localStorage,readJourneyConsent(window.localStorage))}catch{/* Disable below. */}
-  if(!fenced){try{window.localStorage.removeItem(analyticsConsentVersionKey)}catch{/* Account cleanup must proceed without storage. */}}
+  let grantState:boolean|undefined;
+  try{
+   const storage=window.localStorage;
+   grantState=journeyGrantState(storage);
+   if(grantState===false)fenced=true;
+   else if(grantState===true){
+    fenced=invalidateJourneyAccount(storage,true);
+    if(!fenced){
+     try{storage.removeItem(analyticsConsentVersionKey)}catch{/* Confirm below. */}
+     try{fenced=storage.getItem(analyticsConsentVersionKey)===null||journeyGrantState(storage)===false}catch{fenced=false}
+    }
+   }
+  }catch{grantState=undefined;fenced=false;}
+  if(!fenced&&grantState!==false){
+   journeyFenceFailed=true;
+   try{disableJourneyMeasurementForGrant()}catch{/* Account cleanup must proceed without storage. */}
+  }
  }
- window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId}}));
+ window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId,journeyFenceFailed}}));
  const channel=accountChannel();
  if(channel){
-  try{channel.postMessage({ownerId});return}
+  try{channel.postMessage({ownerId,journeyFenceFailed});return}
   catch{/* Some WebViews expose BroadcastChannel but disallow sending. */}
   finally{channel.close()}
  }
  // The storage fallback is only a signal. Never persist identifiers or draft data.
- try{window.localStorage.setItem(channelName,'1');window.localStorage.removeItem(channelName)}
+ try{window.localStorage.setItem(channelName,journeyFenceFailed?journeyFenceFailureSignal:'1');window.localStorage.removeItem(channelName)}
  catch{/* The current tab must still finish clearing its account cache. */}
 }
 
 export function subscribeAccountInvalidation(callback:(ownerId:string|null)=>void){
  const handler=(event:Event)=>callback((event as CustomEvent<{ownerId:string|null}>).detail.ownerId);
- const onStorage=(event:StorageEvent)=>{if(event.key===channelName&&event.newValue==='1')callback(null)};
+ const onStorage=(event:StorageEvent)=>{if(event.key===channelName&&(event.newValue==='1'||event.newValue===journeyFenceFailureSignal))callback(null)};
  window.addEventListener(accountEvent,handler);
  window.addEventListener('storage',onStorage);
  const channel=accountChannel();

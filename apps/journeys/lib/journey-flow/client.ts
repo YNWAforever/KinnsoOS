@@ -1,7 +1,10 @@
 import {sources, type Source} from '../discovery-metrics/contracts';
 import {analyticsConsentVersionKey, readJourneyConsent, uuid} from '../telemetry/events';
 import {publicAccountLanguage} from '../seo/public-language';
-import {accountGenerationKey, analyticsConsentMaxAge, clearJourneyTracking, journeyConsentWithdrawalKey, journeyTrackingKeys} from './consent';
+import {
+  accountGenerationKey, accountInvalidationChannel, accountInvalidationEvent, analyticsConsentMaxAge,
+  clearJourneyTracking, journeyConsentVersion, journeyConsentWithdrawalKey, journeyFenceFailureSignal, journeyTrackingKeys,
+} from './consent';
 import {readTripIntentContext, sameTripIntentSelection, type JourneyStage, type TripIntentContext} from './contracts';
 
 type JourneyFlow = {
@@ -17,6 +20,58 @@ type JourneyFlow = {
 const [flowKey, tripsKey, returnsKey] = journeyTrackingKeys;
 
 const generation = () => localStorage.getItem(accountGenerationKey) ?? undefined;
+let fenceDisabled = false;
+let disabledGrant: string | null | undefined;
+let disabledAt = 0;
+let lifecycleChannel: BroadcastChannel | undefined;
+
+export function disableJourneyMeasurementForGrant(): void {
+  if (fenceDisabled) return;
+  fenceDisabled = true;
+  try { disabledGrant = localStorage.getItem(analyticsConsentVersionKey); }
+  catch { disabledGrant = undefined; }
+  disabledAt = Date.now();
+  try { clearJourneyTracking(localStorage); } catch { /* The in-memory fence still blocks this grant. */ }
+}
+
+function journeyFenceAllows(storage: Storage): boolean {
+  if (!fenceDisabled) return true;
+  let current: string | null;
+  try { current = storage.getItem(analyticsConsentVersionKey); }
+  catch { return false; }
+  if (disabledGrant !== undefined) {
+    if (current === disabledGrant) return false;
+    fenceDisabled = false;
+    disabledGrant = undefined;
+    disabledAt = 0;
+    return true;
+  }
+  if (current === null) return false;
+  const [version, expiry, ...extra] = current.split(':');
+  if (version !== journeyConsentVersion || extra.length || !expiry || !/^\d+$/.test(expiry) ||
+      Number(expiry) <= disabledAt + analyticsConsentMaxAge * 1000) return false;
+  fenceDisabled = false;
+  disabledGrant = undefined;
+  disabledAt = 0;
+  return true;
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener(accountInvalidationEvent, event => {
+    if ((event as CustomEvent<{journeyFenceFailed?: unknown}>).detail?.journeyFenceFailed === true) disableJourneyMeasurementForGrant();
+  });
+  window.addEventListener('storage', event => {
+    if (event.key === accountInvalidationChannel && event.newValue === journeyFenceFailureSignal) disableJourneyMeasurementForGrant();
+  });
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      lifecycleChannel = new BroadcastChannel(accountInvalidationChannel);
+      lifecycleChannel.onmessage = event => {
+        if (event.data?.journeyFenceFailed === true) disableJourneyMeasurementForGrant();
+      };
+    } catch { /* Account broadcast is optional. */ }
+  }
+}
 
 // Fence synchronous navigation hooks as well as locked mutations. A tab may
 // invalidate the account between any two localStorage operations.
@@ -34,6 +89,7 @@ function persist(key: string, value: {generation?: string; expiresAt: number}) {
 export function hasJourneyConsent(enabled = true): boolean {
   if (!enabled) return false;
   try {
+    if (!journeyFenceAllows(localStorage)) { clearJourneyTracking(localStorage); return false; }
     if (navigator.locks && localStorage.getItem(journeyConsentWithdrawalKey) === null && readJourneyConsent(localStorage)) return true;
     clearJourneyTracking(localStorage);
   } catch { /* Storage is optional. */ }
@@ -92,7 +148,8 @@ function validFlow(flow?: Partial<JourneyFlow> | null): JourneyFlow | null {
 
 export function flowIdForWithdrawal(): string | undefined {
   try {
-    if (localStorage.getItem(journeyConsentWithdrawalKey) !== null || !readJourneyConsent(localStorage)) return undefined;
+    if (localStorage.getItem(journeyConsentWithdrawalKey) !== null || !journeyFenceAllows(localStorage) ||
+        !readJourneyConsent(localStorage)) return undefined;
     return readActiveFlow()?.id;
   }
   catch { return undefined; }

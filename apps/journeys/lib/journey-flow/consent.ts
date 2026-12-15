@@ -3,6 +3,9 @@ import type {Environment} from '../contracts/capabilities.ts';
 export const journeyConsentVersion = 'v2';
 export const analyticsConsentCookie = 'kinnso-analytics-consent';
 export const journeyConsentWithdrawalKey = 'kinnso.analytics.withdrawal-pending';
+export const accountInvalidationEvent = 'kinnso:account-invalidated';
+export const accountInvalidationChannel = 'kinnso-account-lifecycle';
+export const journeyFenceFailureSignal = 'journey-fence-failed';
 export const analyticsConsentMaxAge = 7 * 86400;
 export const journeyTrackingKeys = [
   'kinnso.trip-intent.flow.v1', 'kinnso.trip-intent.trips.v1', 'kinnso.trip-intent.returns.v1',

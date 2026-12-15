@@ -170,6 +170,8 @@ declare
   trip_destination uuid;
   import_digest text;
   import_destination text;
+  receipt_time timestamptz;
+  planned_at timestamptz;
   allowed_provider boolean:=p_source is null or p_source in ('google','bing','yahoo','baidu','duckduckgo',
     'yandex','naver','chatgpt','perplexity','claude','gemini','copilot','grok','deepseek','meta','openai',
     'anthropic','other_ai','unknown');
@@ -217,15 +219,26 @@ begin
   end if;
   if p_stage='account_trip_saved' then
     if p_import_proof is not null then
-      select i.digest,coalesce(tr.result->>'destinationId','none') into import_digest,import_destination
+      select i.digest,coalesce(tr.result->>'destinationId','none'),tr.created_at
+        into import_digest,import_destination,receipt_time
         from kinnso_internal.imports i
         join kinnso_internal.trip_requests tr on tr.actor_id=i.actor_id and tr.trip_id=i.trip_id
         where i.trip_id=p_subject_id
         order by i.created_at,tr.created_at limit 1;
       select t.destination_id into trip_destination from public.trips t where t.id=p_subject_id;
-      if import_digest is null or import_destination is null
+      select e.recorded_at into planned_at from kinnso_internal.journey_flow_events e
+        where e.flow_digest=flow_key and e.stage='planner_opened';
+      if import_digest is null or import_destination is null or receipt_time is null or planned_at is null
         or p_import_proof<>kinnso_internal.journey_import_proof(p_subject_id,import_digest,city_key,import_destination)
         or coalesce(trip_destination::text,'none')<>import_destination
+        or (import_destination<>'none' and coalesce(destination::text,'none')<>import_destination)
+        or initial.recorded_at>receipt_time or planned_at>receipt_time
+        or receipt_time>statement_timestamp()
+        or receipt_time>=initial.recorded_at+interval '168 hours'
+      then raise exception 'invalid_journey_destination' using errcode='22023'; end if;
+      perform pg_advisory_xact_lock(hashtextextended('import_account_subject:'||subject_key,0));
+      if exists(select from kinnso_internal.journey_flow_events e
+        where e.stage='account_trip_saved' and e.subject_digest=subject_key and e.flow_digest<>flow_key)
       then raise exception 'invalid_journey_destination' using errcode='22023'; end if;
       destination:=trip_destination;
     elsif destination is null then
@@ -245,10 +258,18 @@ begin
       and t.created_at<=statement_timestamp()-interval '24 hours'))
   then raise exception 'invalid_journey_return' using errcode='22023'; end if;
 
-  if (p_stage='shelf_observed' or p_guide_id is not null) and (destination is null or not exists(
-    select from kinnso_internal.journey_flow_events e where e.flow_digest=flow_key
-      and e.stage in ('device_trip_saved','account_trip_saved') and e.destination_id=destination
-      and (p_stage<>'shelf_observed' or e.subject_digest=subject_key)))
+  if (p_stage='shelf_observed' or p_guide_id is not null) and (
+    destination is null
+    or exists(select from kinnso_internal.journey_flow_events a
+      where a.flow_digest=flow_key and a.stage='account_trip_saved' and a.destination_id is distinct from destination)
+    or not exists(
+      select from kinnso_internal.journey_flow_events e
+      where e.flow_digest=flow_key and e.destination_id=destination
+        and (p_stage<>'shelf_observed' or e.subject_digest=subject_key)
+        and (e.stage='account_trip_saved'
+          or (e.stage='device_trip_saved'
+            and not exists(select from kinnso_internal.journey_flow_events a
+              where a.flow_digest=flow_key and a.stage='account_trip_saved')))))
   then raise exception 'invalid_journey_shelf' using errcode='22023'; end if;
   if p_guide_id is not null then
     if not exists(select from public.guides g where g.id=p_guide_id

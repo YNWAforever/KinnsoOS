@@ -13,6 +13,8 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
   const unlinkedRequest = randomUUID(), unrelated = randomUUID();
   const withdrawnFlow = randomUUID(), withdrawnRequest = randomUUID();
   const legacyRequest = randomUUID();
+  const otherFlow = randomUUID(), timingFlow = randomUUID(), timingRequest = randomUUID();
+  const linkedFlow = randomUUID(), linkedRequest = randomUUID(), destination2 = randomUUID();
   const record = (stage, {id=flow, source='google', surface='city', locale='en', content='Q98765432101', subject=null, guideId=null,outcome='ok',city=surface==='city'?content:'Q98765432101',proof=null}={}) =>
     'public.record_kinnso_journey_flow(' + [id,stage,source,surface,locale,content,subject,guideId,city,outcome,...(proof ? [proof] : [])]
       .map(value => value === null ? 'null' : "'"+value+"'").join(',') + ')';
@@ -38,6 +40,10 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
       withdrawn_proof text;
       legacy_result jsonb;
       legacy_id uuid;
+      timing_id uuid;
+      timing_proof text;
+      linked_id uuid;
+      linked_proof text;
       ledger_before bigint;
       payload jsonb := '{"title":"Private itinerary","timezone":"UTC","startDate":null,"pendingPhotos":[],
         "days":[{"offset":0,"title":"First day","stops":[{"title":"Station","travellerNote":"","startMinuteOfDay":null,"durationMinutes":null}]}],
@@ -241,6 +247,11 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
         then raise exception 'transient import proof was persisted'; end if;
       perform ${record('plan_started',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102'})};
       perform ${record('planner_opened',{id:unlinked,surface:'place',content:'Q98765432103',source:'unknown',city:'Q98765432102'})};
+      update kinnso_internal.journey_flow_events set recorded_at=now()-case stage
+        when 'plan_started' then interval '2 hours' else interval '1 hour' end
+        where flow_digest=kinnso_internal.request_digest('${unlinked}')
+          and stage in ('plan_started','planner_opened');
+      perform ${record('device_trip_saved',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102',source:'unknown',subject:other})};
       update public.trips set destination_id='${destination}' where id=unlinked_id;
       ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
         'Q98765432103',unlinked_id,null,'Q98765432102','ok',unlinked_proof)`)}
@@ -263,6 +274,61 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
         'Q98765432103',legacy_id,null,'Q98765432102','ok','${'b'.repeat(64)}')`)}
       ${reject(record('matched_guide_opened',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102',subject:guide,guideId:guide,source:'unknown'}))}
 
+      -- An eligible earlier flow still cannot credit a trip already saved by another flow.
+      perform ${record('plan_started',{id:otherFlow,surface:'place',content:'Q98765432103',city:'Q98765432102'})};
+      perform ${record('planner_opened',{id:otherFlow,surface:'place',content:'Q98765432103',city:'Q98765432102',source:'unknown'})};
+      update kinnso_internal.journey_flow_events set recorded_at=now()-case stage
+        when 'plan_started' then interval '3 hours' else interval '2 hours' end
+        where flow_digest=kinnso_internal.request_digest('${otherFlow}')
+          and stage in ('plan_started','planner_opened');
+      ${reject(`public.record_kinnso_journey_flow('${otherFlow}','account_trip_saved','unknown','place','en',
+        'Q98765432103',unlinked_id,null,'Q98765432102','ok',unlinked_proof)`)}
+
+      -- A trip created by an earlier measurement-off import cannot be credited to a later flow.
+      set local role authenticated;
+      imported:=public.import_local_trip('${timingRequest}','local:timing:${timingFlow}',contextual);
+      timing_id:=(imported->>'id')::uuid;
+      timing_proof:=imported->>'journeyProof';
+      reset role;
+      if timing_proof !~ '^[0-9a-f]{64}$' then raise exception 'timing import lost its proof'; end if;
+      update kinnso_internal.trip_requests set created_at=now()-interval '30 minutes' where trip_id=timing_id;
+      perform ${record('plan_started',{id:timingFlow,surface:'place',content:'Q98765432103',city:'Q98765432102'})};
+      perform ${record('planner_opened',{id:timingFlow,surface:'place',content:'Q98765432103',city:'Q98765432102',source:'unknown'})};
+      ${reject(`public.record_kinnso_journey_flow('${timingFlow}','account_trip_saved','unknown','place','en',
+        'Q98765432103',timing_id,null,'Q98765432102','ok',timing_proof)`)}
+      if exists(select from kinnso_internal.journey_flow_events where flow_digest=kinnso_internal.request_digest('${timingFlow}')
+        and stage='account_trip_saved') then raise exception 'later flow credited an earlier import'; end if;
+
+      -- A linked receipt must agree with the current approved destination.
+      perform ${record('plan_started',{id:linkedFlow})};
+      perform ${record('planner_opened',{id:linkedFlow,source:'unknown'})};
+      update kinnso_internal.journey_flow_events set recorded_at=now()-case stage
+        when 'plan_started' then interval '2 hours' else interval '1 hour' end
+        where flow_digest=kinnso_internal.request_digest('${linkedFlow}')
+          and stage in ('plan_started','planner_opened');
+      set local role authenticated;
+      imported:=public.import_local_trip('${linkedRequest}','local:linked:${linkedFlow}',payload);
+      if imported->>'destinationId' is distinct from '${destination}' then raise exception 'linked import lost its destination'; end if;
+      linked_id:=(imported->>'id')::uuid;
+      linked_proof:=imported->>'journeyProof';
+      if linked_proof !~ '^[0-9a-f]{64}$' then raise exception 'linked import lost its proof'; end if;
+      reset role;
+      insert into public.destinations(id,slug,name,status,published_at)
+        values ('${destination2}','city-${destination2}','City ${destination2}','published',now());
+      update public.places set destination_id='${destination2}' where id='${place}';
+      update public.kinnso_trip_destination_approvals set destination_id='${destination2}' where city_qid='Q98765432101';
+      ${reject(`public.record_kinnso_journey_flow('${linkedFlow}','account_trip_saved','unknown','city','en',
+        'Q98765432101',linked_id,null,'Q98765432101','ok',linked_proof)`)}
+      update public.places set destination_id='${destination}' where id='${place}';
+      update public.kinnso_trip_destination_approvals set destination_id='${destination}' where city_qid='Q98765432101';
+      delete from public.kinnso_trip_destination_approvals where city_qid='Q98765432101';
+      ${reject(`public.record_kinnso_journey_flow('${linkedFlow}','account_trip_saved','unknown','city','en',
+        'Q98765432101',linked_id,null,'Q98765432101','ok',linked_proof)`)}
+      insert into public.kinnso_trip_destination_approvals values ('Q98765432101','${place}','${destination}');
+      if public.record_kinnso_journey_flow('${linkedFlow}','account_trip_saved','unknown','city','en',
+        'Q98765432101',linked_id,null,'Q98765432101','ok',linked_proof) <> '{"accepted":true,"replayed":false}'::jsonb
+        then raise exception 'restored linked approval rejected its receipt'; end if;
+
       -- The same null-destination authority is retained when a selected place's membership is withdrawn.
       update public.places set status='hidden' where id='${place}';
       contextual:=jsonb_set(payload,'{destinationSelection,place}','{"id":"${place}","qid":"Q98765432101"}');
@@ -275,6 +341,10 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
       reset role;
       perform ${record('plan_started',{id:withdrawnFlow,surface:'place',content:'Q98765432101'})};
       perform ${record('planner_opened',{id:withdrawnFlow,surface:'place',content:'Q98765432101',source:'unknown'})};
+      update kinnso_internal.journey_flow_events set recorded_at=now()-case stage
+        when 'plan_started' then interval '2 hours' else interval '1 hour' end
+        where flow_digest=kinnso_internal.request_digest('${withdrawnFlow}')
+          and stage in ('plan_started','planner_opened');
       perform public.record_kinnso_journey_flow('${withdrawnFlow}','account_trip_saved','unknown','place','en','Q98765432101',
         unlinked_id,null,'Q98765432101','ok',withdrawn_proof);
       if not exists(select from kinnso_internal.journey_flow_events where flow_digest=kinnso_internal.request_digest('${withdrawnFlow}')
