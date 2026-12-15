@@ -50,6 +50,17 @@ const cityMeta: Record<CityKey, { label: string; timezone: string }> = {
   Q334: { label: 'Singapore', timezone: 'Asia/Singapore' },
   Q1490: { label: 'Tokyo', timezone: 'Asia/Tokyo' },
 };
+const reviewedCities = {
+  Q8646: {
+    id: '0ea80b87-4ee3-4db7-bb09-8fca93ac1e1e', slug: 'hong-kong',
+    anchorId: 'bd48e2c9-155f-4b7c-bc5d-25ca1af872b3', sortOrder: 1000,
+  },
+  Q334: {
+    id: '45561dec-59fc-4311-bf85-4e08eb1b0697', slug: 'singapore',
+    anchorId: 'f3fb3dc1-9957-4435-bc38-0a5b596cdb6e', sortOrder: 1001,
+  },
+};
+const bayfrontBridge = { id: '902c7717-af27-580d-b516-28d69efd2b18', qid: 'Q17750009', slug: 'q17750009', name: 'Bayfront Bridge' };
 const places: Record<CityKey, readonly PlaceEntry[]> = {
   Q8646: [
     { id: 'dd36d496-90e7-57b9-8abe-fcced0c0b8bb', qid: 'Q17541', slug: 'q17541', name: 'Victoria Peak' },
@@ -66,7 +77,7 @@ const places: Record<CityKey, readonly PlaceEntry[]> = {
     { id: 'c34cfd95-6592-59b9-b16e-4f5cf9baee6b', qid: 'Q717882', slug: 'q717882', name: 'Taipei Grand Mosque' },
   ],
   Q334: [
-    { id: '902c7717-af27-580d-b516-28d69efd2b18', qid: 'Q17750009', slug: 'q17750009', name: 'Bayfront Bridge' },
+    bayfrontBridge,
     { id: 'fea03816-3144-504d-bcc2-76936cd79fb9', qid: 'Q630135', slug: 'q630135', name: 'Gardens by the Bay' },
     { id: 'fed312e1-3ab0-562a-ae1c-17268544a12f', qid: 'Q3046409', slug: 'q3046409', name: 'Singapore Botanic Gardens' },
     { id: '9a107c90-d567-5f53-8195-d1b87c44a494', qid: 'Q2744014', slug: 'q2744014', name: 'ArtScience Museum' },
@@ -166,7 +177,7 @@ export function travellerPilotFixture(prefix: string) {
   const cities = new Map<CityKey, CityFixture>();
   const accounts = new Map<AccountKey, Account>();
   const ownedDestinationIds: string[] = [];
-  const ownedPlaceIds: string[] = [];
+  const ownedPlaces: Array<{ id: string; destination_id: string }> = [];
   const ownedApprovals: ApprovalFixture[] = [];
   const ownedMemberships: MembershipFixture[] = [];
   const catalogJournal = '.local-private/traveller-pilot-catalog/' + suiteLabel + '.json';
@@ -179,7 +190,7 @@ export function travellerPilotFixture(prefix: string) {
     mkdirSync('.local-private/traveller-pilot-catalog', { recursive: true });
     writeFileSync(catalogJournal + '.tmp', JSON.stringify({
       destinations: ownedDestinationIds,
-      places: ownedPlaceIds,
+      places: ownedPlaces.map(row => row.id),
       approvals: ownedApprovals,
       memberships: ownedMemberships,
     }));
@@ -194,6 +205,54 @@ export function travellerPilotFixture(prefix: string) {
   async function insertRows(table: string, rows: object | object[], label: string) {
     const result = await base.admin.from(table).insert(rows);
     if (result.error) throw Error(label + ': ' + result.error.message);
+  }
+
+  function qidArray(values: string[]) {
+    if (!values.every(value => /^Q[1-9][0-9]*$/.test(value))) throw Error('Unsafe catalogue QID');
+    return 'array[' + values.map(value => `'${value}'`).join(',') + ']::text[]';
+  }
+
+  function assertReviewedCatalog() {
+    for (const key of ['Q8646', 'Q334'] as const) {
+      const { id, slug, anchorId, sortOrder } = reviewedCities[key];
+      const { label, timezone } = cityMeta[key];
+      expect(sql(`select count(*) from public.destinations d
+        join public.kinnso_trip_destination_approvals a on a.destination_id = d.id
+        join public.places p on p.id = a.place_id and p.destination_id = d.id
+        where d.id = '${id}' and d.slug = '${slug}' and d.name = '${label}'
+          and d.status = 'published' and d.match_terms = array[d.name] and d.sort_order = ${sortOrder}
+          and d.published_at = '2026-12-15T00:00:00Z' and d.description is null and d.hero_image_url is null
+          and a.city_qid = '${key}' and p.id = '${anchorId}' and p.name = d.name
+          and p.timezone = '${timezone}' and p.status = 'active' and p.provider = 'manual'
+          and p.provider_place_id = 'wikidata:${key}'
+          and public.destination_id(jsonb_populate_record(null::public.guides,
+            jsonb_build_object('city', d.name, 'status', 'published'))) = d.id`),
+      'Missing, conflicting or ambiguous reviewed mapping for ' + key).toBe('1');
+    }
+    // The reviewed membership is authoritative even when the attraction belongs to a district.
+    expect(sql(`select count(*) from public.places p
+      join public.kinnso_world_place_cities m on m.place_id = p.id
+      where p.id = '${bayfrontBridge.id}' and p.provider = 'manual' and p.status = 'active'
+        and p.name = '${bayfrontBridge.name}' and p.timezone = '${cityMeta.Q334.timezone}'
+        and p.provider_place_id = 'wikidata:${bayfrontBridge.qid}'
+        and m.place_qid = '${bayfrontBridge.qid}' and m.city_qid = 'Q334'`),
+    'Missing or conflicting reviewed Bayfront Bridge membership').toBe('1');
+  }
+
+  // Journal intent before each insert. Only a successful batch is eligible for deletion.
+  async function seedCatalog<T extends object, U>(
+    table: string, rows: T[], owners: U[], identify: (row: T) => U,
+  ) {
+    if (!rows.length) return;
+    const previous = owners.length;
+    owners.push(...rows.map(identify));
+    try {
+      journalCatalog();
+      await insertRows(table, rows, 'Seed ' + table);
+    } catch (error) {
+      owners.length = previous;
+      throw error;
+    }
   }
 
   async function apiOk(page: Page, path: string, method = 'GET', data?: object) {
@@ -293,66 +352,47 @@ export function travellerPilotFixture(prefix: string) {
     };
     try {
       const token = randomUUID().slice(0, 8);
-      const destinationIds: Record<CityKey, string> = {
-        Q8646: randomUUID(), Q1867: randomUUID(), Q334: randomUUID(), Q1490: randomUUID(),
-      };
-      const destinationNames: Record<CityKey, string> = {
-        Q8646: 'Connected Hong Kong ' + token,
-        Q1867: 'Connected Taipei ' + token,
-        Q334: 'Connected Singapore ' + token,
-        Q1490: 'Connected Tokyo ' + token,
-      };
-      const destinationSlugs: Record<CityKey, string> = {
-        Q8646: 'connected-hong-kong-' + token,
-        Q1867: 'connected-taipei-' + token,
-        Q334: 'connected-singapore-' + token,
-        Q1490: 'connected-tokyo-' + token,
-      };
       const allCityKeys: CityKey[] = ['Q8646', 'Q1867', 'Q334', 'Q1490'];
-      const fixedPlaceIds = allCityKeys.flatMap(cityKey => places[cityKey].map(entry => entry.id));
+      assertReviewedCatalog();
+      const temporaryPlaces = (key: CityKey) => places[key].filter(entry => entry.id !== bayfrontBridge.id);
+      const fixedPlaceIds = allCityKeys.flatMap(key => temporaryPlaces(key).map(entry => entry.id));
       expect(sql(`select count(*) from public.places where id = any(${sqlArray(fixedPlaceIds)})`),
-        'The reviewed fixture place IDs must be free before seeding').toBe('0');
-      ownedDestinationIds.push(...allCityKeys.map(cityKey => destinationIds[cityKey]));
-      journalCatalog();
-      await insertRows('destinations', allCityKeys.map(cityKey => ({
-        id: destinationIds[cityKey],
-        slug: destinationSlugs[cityKey],
-        name: destinationNames[cityKey],
-        status: 'published',
-        published_at: new Date().toISOString(),
-        match_terms: [destinationNames[cityKey]],
-      })), 'Seed destinations');
+        'Temporary fixture place IDs must be free before seeding').toBe('0');
 
       for (const cityKey of allCityKeys) {
         const meta = cityMeta[cityKey];
-        const destinationId = destinationIds[cityKey];
-        const anchorId = randomUUID();
-        const anchor = {
-          id: anchorId, destination_id: destinationId,
-          name: 'Connected city mapping ' + cityKey + ' ' + token,
-          timezone: meta.timezone, provider: 'manual',
-          provider_place_id: 'wikidata:' + cityKey, status: 'active',
-        };
-        const entries = places[cityKey].map(entry => ({
+        const reviewed = cityKey === 'Q8646' || cityKey === 'Q334' ? reviewedCities[cityKey] : null;
+        const destinationId = reviewed?.id ?? randomUUID();
+        const destinationName = reviewed ? meta.label : 'Connected ' + meta.label + ' ' + token;
+        const destinationSlug = reviewed?.slug ?? 'connected-' + meta.label.toLowerCase() + '-' + token;
+        const entries = temporaryPlaces(cityKey);
+        const newPlaces = entries.map(entry => ({
           id: entry.id, destination_id: destinationId, name: entry.name,
           timezone: meta.timezone, provider: 'manual',
           provider_place_id: 'wikidata:' + entry.qid, status: 'active',
         }));
-        ownedPlaceIds.push(anchor.id, ...entries.map(entry => entry.id));
-        journalCatalog();
-        await insertRows('places', [anchor, ...entries], 'Seed reviewed places');
-        const approval = { city_qid: cityKey, place_id: anchor.id, destination_id: destinationId };
-        const memberships = places[cityKey].map(entry => ({
+        const approvals: ApprovalFixture[] = [];
+        if (!reviewed) {
+          await seedCatalog('destinations', [{
+            id: destinationId, slug: destinationSlug, name: destinationName,
+            status: 'published', published_at: new Date().toISOString(), match_terms: [destinationName],
+          }], ownedDestinationIds, row => row.id);
+          const anchorId = randomUUID();
+          newPlaces.unshift({
+            id: anchorId, destination_id: destinationId,
+            name: 'Connected city mapping ' + cityKey + ' ' + token,
+            timezone: meta.timezone, provider: 'manual',
+            provider_place_id: 'wikidata:' + cityKey, status: 'active',
+          });
+          approvals.push({ city_qid: cityKey, place_id: anchorId, destination_id: destinationId });
+        }
+        await seedCatalog('places', newPlaces, ownedPlaces, ({ id, destination_id }) => ({ id, destination_id }));
+        await seedCatalog('kinnso_trip_destination_approvals', approvals, ownedApprovals, row => row);
+        await seedCatalog('kinnso_world_place_cities', entries.map(entry => ({
           place_id: entry.id, place_qid: entry.qid, city_qid: cityKey,
-        }));
-        ownedApprovals.push(approval);
-        ownedMemberships.push(...memberships);
-        journalCatalog();
-        await insertRows('kinnso_trip_destination_approvals', approval, 'Seed reviewed city mapping');
-        await insertRows('kinnso_world_place_cities', memberships, 'Seed reviewed place membership');
+        })), ownedMemberships, row => row);
         cities.set(cityKey, {
-          destinationId, destinationName: destinationNames[cityKey],
-          destinationSlug: destinationSlugs[cityKey],
+          destinationId, destinationName, destinationSlug,
           guide: { id: '', title: '', version: 0 },
           places: places[cityKey], timezone: meta.timezone,
         });
@@ -474,19 +514,32 @@ export function travellerPilotFixture(prefix: string) {
   });
 
   test.afterAll(async () => {
-    if (!ownedDestinationIds.length) return;
+    if (!ownedDestinationIds.length && !ownedPlaces.length && !ownedApprovals.length && !ownedMemberships.length) return;
     base.recheckTarget();
     const destinations = sqlArray(ownedDestinationIds);
-    const ownedPlaces = `select id from public.places
-      where id = any(${sqlArray(ownedPlaceIds)}) and destination_id = any(${destinations})`;
+    const ownedPlaceIds = ownedPlaces.map(row => row.id);
+    // Pair each temporary place with its actual parent, including the two permanent cities.
+    const placeScope = `select id from public.places where (id, destination_id) in (
+      select * from unnest(${sqlArray(ownedPlaceIds)}, ${sqlArray(ownedPlaces.map(row => row.destination_id))})
+    )`;
     const scopes = [
       { table: 'kinnso_trip_destination_approvals', where:
-        `place_id = any(${sqlArray(ownedApprovals.map(row => row.place_id))}) and destination_id = any(${destinations})`,
+        `(place_id, destination_id, city_qid) in (select * from unnest(
+          ${sqlArray(ownedApprovals.map(row => row.place_id))},
+          ${sqlArray(ownedApprovals.map(row => row.destination_id))},
+          ${qidArray(ownedApprovals.map(row => row.city_qid))}))`,
         expected: ownedApprovals.length },
       { table: 'kinnso_world_place_cities', where:
-        `place_id = any(${sqlArray(ownedMemberships.map(row => row.place_id))}) and place_id in (${ownedPlaces})`,
+        `place_id in (${placeScope}) and (place_id, place_qid, city_qid) in (select * from unnest(
+          ${sqlArray(ownedMemberships.map(row => row.place_id))},
+          ${qidArray(ownedMemberships.map(row => row.place_qid))},
+          ${qidArray(ownedMemberships.map(row => row.city_qid))}))`,
         expected: ownedMemberships.length },
-      { table: 'places', where: `id in (${ownedPlaces})`, expected: ownedPlaceIds.length },
+      // Never cascade through a membership or approval that failed the exact checks above.
+      { table: 'places', where: `id in (${placeScope})
+          and not exists (select from public.kinnso_world_place_cities m where m.place_id = places.id)
+          and not exists (select from public.kinnso_trip_destination_approvals a where a.place_id = places.id)`,
+        expected: ownedPlaceIds.length },
       { table: 'destinations', where: `id = any(${destinations})`, expected: ownedDestinationIds.length },
     ];
     const removed = scopes.map(({ table, where, expected }) => ({
@@ -510,6 +563,7 @@ export function travellerPilotFixture(prefix: string) {
       if (count !== '0') throw Error('Catalogue cleanup residue at journalled IDs');
     }});
     await runPilotCleanup(removed, checks);
+    assertReviewedCatalog();
     console.log('Traveller pilot catalogue cleanup verified:', checks.length, 'exact predicates');
   });
 
