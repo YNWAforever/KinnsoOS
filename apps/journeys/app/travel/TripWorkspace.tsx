@@ -178,7 +178,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   if(stored&&!replaceDraft&&JSON.stringify(stored.command)!==key&&pending.current?.terminal){
    try{await clearLocalDraft(actorId!,trip.id,stored.requestId);}catch{if(generation===epoch.current){setMessage(t('The rejected local draft could not be replaced. Keep this page open and retry.','未能取代已拒絕的本機草稿，請保持此頁開啟並重試。'));setBusy(false);lock.current=false;}return false;}
    if(generation!==epoch.current)return false;
-   stored=undefined;
+   stored=null;
   }
   if(stored&&!replaceDraft){
    if(JSON.stringify(stored.command)!==key){setMessage(t('Another pending edit must be retried or reviewed first. New input stays in this tab.','請先重試或核對待同步編輯，新輸入會保留在此頁。'));setBusy(false);lock.current=false;return false;}
