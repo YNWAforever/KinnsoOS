@@ -41,6 +41,7 @@ const messages = {
   "pilot.readiness.run_not_running": ["execution", "The run is not in execution.", "計劃未在執行中。"],
   "pilot.readiness.acceptance_start_missing": ["execution", "Acceptance start time is missing.", "缺少驗收開始時間。"],
   "pilot.readiness.server_evaluation_required": ["execution", "Server readiness evaluation is missing.", "缺少伺服器就緒評估。"],
+  "pilot.readiness.server_execution_incomplete": ["execution", "Server readiness does not confirm traveller completion.", "伺服器就緒評估未能確認旅客計劃已完成。"],
   "pilot.readiness.required_traveller_missing": ["cohort", "Required traveller slot is missing.", "缺少必要旅客名額。"],
   "pilot.readiness.required_creator_missing": ["cohort", "Required creator slot is missing.", "缺少必要創作者名額。"],
   "pilot.readiness.required_merchant_missing": ["cohort", "Required merchant slot is missing.", "缺少必要商戶名額。"],

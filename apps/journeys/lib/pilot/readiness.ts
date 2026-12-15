@@ -55,7 +55,10 @@ export type PilotExecutionFacts = {
   }>;
 };
 
-export type PilotExecutionReadinessInput = Omit<OpsPilotSnapshot, 'readiness'> & { facts: PilotExecutionFacts };
+export type PilotExecutionReadinessInput = Omit<OpsPilotSnapshot, 'readiness'> & {
+  facts: PilotExecutionFacts;
+  serverExecutionComplete?: boolean;
+};
 
 export type PilotPublishEligibilityInput = {
   pilotLinked: boolean;
@@ -180,6 +183,7 @@ export function pilotExecutionReadiness(input: PilotExecutionReadinessInput): Pi
     present(fact.entityId) && afterAcceptanceStart(fact.capturedAt, run.acceptanceStartedAt);
   if (run.runType === 'traveller') {
     const real = run.dataClassification === 'real';
+    if (input.serverExecutionComplete !== true) block(blockers, 'execution', 'server_execution_incomplete');
     const current = participants.filter(participant => participant.status !== 'withdrawn');
     const travellers = current.filter(participant => participant.cohortRole === 'required_traveller');
     if (current.some(participant => participant.role !== 'traveller' || participant.cohortRole !== 'required_traveller')) {

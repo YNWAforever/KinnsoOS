@@ -68,6 +68,7 @@ import {
   pilotBeginReadiness, pilotExecutionReadiness, pilotCanPublish,
   pilotEvidenceEligible, pilotExportSummary,
 } from '../lib/pilot/readiness.ts';
+import { pilotBlockerCopy } from '../lib/pilot/blockers.ts';
 
 const started = '2026-11-07T00:00:00Z';
 const run = {
@@ -254,7 +255,7 @@ const travellerFacts = (checkRows, classification = 'real', capturedAt = later, 
 });
 const travellerExecution = {
   run: travellerRun, participants: travellerParticipants(), contentIntakes: [], collaboration: null,
-  checks: travellerPassingChecks(), facts: travellerFacts(travellerPassingChecks()),
+  checks: travellerPassingChecks(), facts: travellerFacts(travellerPassingChecks()), serverExecutionComplete: true,
 };
 const travellerComplete = (patch = {}) => pilotExecutionReadiness({ ...travellerExecution, ...patch });
 const travellerRehearsal = (count = 2) => {
@@ -263,7 +264,7 @@ const travellerRehearsal = (count = 2) => {
   return {
     run: { ...travellerRun, dataClassification: classification },
     participants, contentIntakes: [], collaboration: null,
-    checks: [], facts: travellerFacts([], classification, later, participants),
+    checks: [], facts: travellerFacts([], classification, later, participants), serverExecutionComplete: true,
   };
 };
 const travellerCheckMutation = (code, checkPatch = {}, factPatch = {}) => {
@@ -340,6 +341,25 @@ test('traveller execution readiness cross-checks exact eligible participant fact
   const rehearsalMissingFacts = { ...travellerRehearsal(2), facts: undefined };
   assert.equal(travellerComplete(rehearsalMissingFacts).executionComplete, false);
   assert.ok(travellerComplete(rehearsalMissingFacts).blockers.some(blocker => blocker.code === 'distinct_auth_users'));
+});
+
+test('traveller execution readiness vetoes a missing or false server completion verdict', () => {
+  for (const serverExecutionComplete of [false, undefined]) {
+    const readiness = travellerComplete({ serverExecutionComplete });
+    assert.equal(readiness.executionComplete, false);
+    assert.equal(readiness.stage, 'executing');
+    const blocker = readiness.blockers.find(item => item.code === 'server_execution_incomplete');
+    assert.ok(blocker);
+    assert.equal(blocker.category, 'execution');
+    assert.deepEqual(pilotBlockerCopy(blocker)?.explanation, [
+      'Server readiness does not confirm traveller completion.',
+      '伺服器就緒評估未能確認旅客計劃已完成。',
+    ]);
+  }
+  const withoutServerVerdict = { ...travellerExecution };
+  delete withoutServerVerdict.serverExecutionComplete;
+  assert.equal(pilotExecutionReadiness(withoutServerVerdict).executionComplete, false);
+  assert.equal(pilotExecutionReadiness({ ...execution, serverExecutionComplete: false }).executionComplete, true);
 });
 
 test('traveller execution readiness blocks invalid roles, unready participants and non-running states', () => {

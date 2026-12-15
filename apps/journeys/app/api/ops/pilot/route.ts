@@ -32,6 +32,7 @@ function safePreview(value: unknown) {
 function publicSnapshot(input: RpcSnapshot): OpsPilotSnapshot {
   const { run, participants, contentIntakes, collaboration, checks, facts, beginFacts } = input;
   const walk = run?.runType === 'walk' ? input.walk : undefined;
+  const serverExecutionComplete = input.readiness?.executionComplete === true;
   const readiness: OpsPilotSnapshot['readiness'] = walk && run ? {
     stage: run.status === 'completed' ? 'completed' : ['paused','cancelled'].includes(run.status) ? 'blocked' : run.status === 'running' ? walk.complete ? 'execution_complete' : 'executing' : walk.ready ? 'ready_to_begin' : 'setup_incomplete',
     readyToBegin: walk.ready, executionComplete: walk.complete, blockers: [],
@@ -43,7 +44,10 @@ function publicSnapshot(input: RpcSnapshot): OpsPilotSnapshot {
       requiredRoles: beginFacts?.requiredRoles,
       syntheticRehearsalPassed: beginFacts?.syntheticRehearsalPassed === true,
     })
-    : pilotExecutionReadiness({ run, participants, contentIntakes, collaboration, checks, facts });
+    : pilotExecutionReadiness({
+      run, participants, contentIntakes, collaboration, checks, facts,
+      ...(run?.runType === 'traveller' ? { serverExecutionComplete } : {}),
+    });
   function reviewTarget(intake: OpsPilotSnapshot['contentIntakes'][number]) {
     const match = facts?.publications?.find(row => !!run && row.runId === run.id && row.intakeId === intake.id && row.entityId === intake.guideId);
     const revision = match?.currentDraftRevision;

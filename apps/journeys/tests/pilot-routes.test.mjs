@@ -434,6 +434,45 @@ test('traveller snapshots keep all seven manual checks and fail closed on lost, 
   readiness = await readReadiness();
   assert.equal(readiness.executionComplete, false);
   assert.ok(readiness.blockers.some(blocker => blocker.code === 'distinct_auth_users'));
+  state.data.facts.participants = participantFacts;
+  for (const [scenario, marker] of [
+    ['unconfirmed email', 'unconfirmed@example.test'],
+    ['mismatched consent digest', 'd'.repeat(64)],
+  ]) {
+    state.data.readiness = {
+      stage: 'executing', readyToBegin: false, executionComplete: false,
+      blockers: [{
+        code: 'private_reason', category: 'cohort', messageKey: 'pilot.readiness.private_reason',
+        recordId: marker, rawEmail: marker, rawConsentDigest: marker,
+      }],
+      rawEmail: marker, rawConsentDigest: marker,
+    };
+    const result = await (await route.GET(request())).json();
+    assertRedacted(result);
+    assert.equal(result.data.readiness.executionComplete, false);
+    assert.ok(result.data.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+    const serialized = JSON.stringify(result);
+    assert.equal(serialized.includes(marker), false, scenario);
+    assert.equal(serialized.includes('serverExecutionComplete'), false, scenario);
+  }
+  state.data.readiness = { stage: 'executing', readyToBegin: false, blockers: [] };
+  const missingVerdict = await (await route.GET(request())).json();
+  assert.equal(missingVerdict.data.readiness.executionComplete, false);
+  assert.ok(missingVerdict.data.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  assertRedacted(missingVerdict);
+  state.data.readiness = {
+    stage: 'executing', readyToBegin: false, executionComplete: false,
+    blockers: [{ code: 'private_reason', category: 'cohort', messageKey: 'pilot.readiness.private_reason', rawEmail: 'unconfirmed@example.test' }],
+    rawConsentDigest: 'd'.repeat(64),
+  };
+  const posted = await (await route.POST(request({requestId, command: {...createRun, runType: 'traveller'}}))).json();
+  assert.equal(posted.ok, true);
+  assert.equal(posted.data.snapshot.readiness.executionComplete, false);
+  assert.ok(posted.data.snapshot.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  assertRedacted(posted);
+  assert.equal(JSON.stringify(posted).includes('unconfirmed@example.test'), false);
+  assert.equal(JSON.stringify(posted).includes('d'.repeat(64)), false);
+  assert.equal(JSON.stringify(posted).includes('serverExecutionComplete'), false);
 });
 
 test('each confirmed operations command emits exactly one matching allowlisted event', async () => {

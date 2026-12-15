@@ -104,7 +104,7 @@ test('traveller acceptance export fails closed on participant fact gaps and excl
       participants: participantFacts, publications: [], checks: [], submissions: [], notifications: [],
     };
     const readiness = pilotExecutionReadiness({
-      run, participants, contentIntakes: [], collaboration: null, checks: [], facts,
+      run, participants, contentIntakes: [], collaboration: null, checks: [], facts, serverExecutionComplete: true,
     });
     assert.equal(readiness.executionComplete, false);
     const exported = pilotExportSummary({
@@ -117,6 +117,31 @@ test('traveller acceptance export fails closed on participant fact gaps and excl
     assert.equal(serialized.includes('Private traveller'), false);
     assert.equal(serialized.includes('traveller-1'), false);
   }
+  const facts = {
+    participants: passingFacts, publications: [], checks: [], submissions: [], notifications: [],
+  };
+  const input = { run, participants, contentIntakes: [], collaboration: null, checks: [], facts };
+  assert.equal(pilotExecutionReadiness({ ...input, serverExecutionComplete: true }).executionComplete, true);
+  const missingVerdict = pilotExecutionReadiness(input);
+  assert.equal(missingVerdict.executionComplete, false);
+  assert.ok(missingVerdict.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  const privateVetoFacts = {
+    ...facts, rawEmail: 'unconfirmed@example.test', rawConsentDigest: 'd'.repeat(64),
+  };
+  const vetoed = pilotExecutionReadiness({
+    ...input, facts: privateVetoFacts, serverExecutionComplete: false,
+  });
+  assert.equal(vetoed.executionComplete, false);
+  assert.ok(vetoed.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  const exported = pilotExportSummary({
+    ...input, facts: privateVetoFacts, readiness: vetoed,
+  }, '2026-11-07T00:00:02Z');
+  assert.equal(exported.readiness.executionComplete, false);
+  assert.ok(exported.readiness.blockers.some(blocker => blocker.code === 'server_execution_incomplete'));
+  const serialized = JSON.stringify(exported);
+  assert.equal(serialized.includes('serverExecutionComplete'), false);
+  assert.equal(serialized.includes('unconfirmed@example.test'), false);
+  assert.equal(serialized.includes('d'.repeat(64)), false);
 });
 test('approval requires both exact review values and rejection cannot carry them', async () => {
   const {parseOpsPilotCommand} = await import('../lib/contracts/pilot.ts');
