@@ -33,6 +33,8 @@ jobs:
         run: node --experimental-strip-types --test tests/legacy-equivalents.test.mjs
       - name: Native workspace contracts without a database
         run: npm exec playwright test -- --config=playwright.service-state.config.ts
+      - name: Pilot presentation and reflow contracts
+        run: npm exec playwright test -- --config=playwright.pilot-presentation.config.ts
       - name: Public entries on a backend-disabled Next server
         run: npm exec playwright test -- --config=playwright.public-entry.config.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -165,6 +167,10 @@ jobs:
         run: node scripts/prepare-connected-ci.mjs env
       - name: Verify payment authority with rollback-only fixtures
         run: docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/payment_checkout_authority.sql
+      - name: Verify traveller pilot registry and access with rollback-only fixtures
+        run: |
+          docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_run_lifecycle.sql
+          docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_pilot_access.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build
       - name: Install Chromium and required system dependencies

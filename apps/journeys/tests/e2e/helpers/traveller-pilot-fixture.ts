@@ -368,17 +368,16 @@ export function travellerPilotFixture(prefix: string) {
       base.runIds.push(runId);
       const candidateReleaseSha = build.head;
       const created = await base.ops(operatorPage, {
-        type: 'createRun', id: runId, name: suiteLabel,
+        type: 'createRun', runType: 'traveller', id: runId, name: suiteLabel,
         dataClassification: 'synthetic',
         candidateReleaseSha, environmentOrigin: origin,
       });
+      expect(created.snapshot.run.runType).toBe('traveller');
       const notices = {
         participationNoticeVersion: suiteLabel + '-participation',
         participationNoticeDigest: digest('participation'),
         privacyNoticeVersion: suiteLabel + '-privacy',
         privacyNoticeDigest: digest('privacy'),
-        contentConsentVersion: suiteLabel + '-rights',
-        contentConsentDigest: digest('rights'),
       };
       configuredNotices = notices;
       let { snapshot } = await base.ops(operatorPage, {
@@ -392,10 +391,8 @@ export function travellerPilotFixture(prefix: string) {
       });
       const slots: Array<{ key: string; id: string; role: string; cohortRole: string }> = [
         { key: 'en', id: randomUUID(), role: 'traveller', cohortRole: 'required_traveller' },
-        { key: 'zhHK', id: randomUUID(), role: 'traveller', cohortRole: 'observer' },
-        { key: 'revoked', id: randomUUID(), role: 'traveller', cohortRole: 'observer' },
-        { key: 'creator', id: randomUUID(), role: 'creator', cohortRole: 'required_creator' },
-        { key: 'merchant', id: randomUUID(), role: 'merchant', cohortRole: 'required_merchant' },
+        { key: 'zhHK', id: randomUUID(), role: 'traveller', cohortRole: 'required_traveller' },
+        { key: 'revoked', id: randomUUID(), role: 'traveller', cohortRole: 'required_traveller' },
       ];
       for (const slot of slots) {
         ({ snapshot } = await base.ops(operatorPage, {
@@ -403,12 +400,10 @@ export function travellerPilotFixture(prefix: string) {
           cohortRole: slot.cohortRole, displayLabel: suiteLabel + ':' + slot.key,
         }));
       }
-      for (const status of ['recruiting', 'running']) {
-        ({ snapshot } = await base.ops(operatorPage, {
-          type: 'setRunStatus', id: runId, expectedRevision: snapshot.run.revision,
-          status, reason: 'Connected traveller acceptance fixture',
-        }));
-      }
+      ({ snapshot } = await base.ops(operatorPage, {
+        type: 'setRunStatus', id: runId, expectedRevision: snapshot.run.revision,
+        status: 'recruiting', reason: 'Connected traveller acceptance fixture',
+      }));
 
       async function enrol(accountKey: Exclude<AccountKey, 'outsider'>, role: string, participantId: string) {
         const context = await contextFor();
@@ -430,16 +425,25 @@ export function travellerPilotFixture(prefix: string) {
         });
         latest = (await base.api(operatorPage, '/api/ops/pilot?runId=' + runId))
           .participants.find((participant: { id: string }) => participant.id === participantId);
-        await base.ops(operatorPage, {
+        const activated = await base.ops(operatorPage, {
           type: 'setParticipantStatus', id: participantId, expectedRevision: latest.revision,
           status: 'active', reason: 'Connected traveller acceptance fixture',
         });
         const storageState = await context.storageState();
         accounts.set(accountKey, { id: userId, storageState });
+        return activated.snapshot;
       }
-      await enrol('en', 'traveller-en', slots[0].id);
-      await enrol('zhHK', 'traveller-zhhk', slots[1].id);
-      await enrol('revoked', 'traveller-revoked', slots[2].id);
+      for (const [accountKey, role, slot] of [
+        ['en', 'traveller-en', slots[0]],
+        ['zhHK', 'traveller-zhhk', slots[1]],
+        ['revoked', 'traveller-revoked', slots[2]],
+      ] as const) {
+        snapshot = await enrol(accountKey, role, slot.id);
+      }
+      ({ snapshot } = await base.ops(operatorPage, {
+        type: 'setRunStatus', id: runId, expectedRevision: snapshot.run.revision,
+        status: 'running', reason: 'Connected traveller acceptance fixture',
+      }));
 
       const outsiderContext = await contextFor();
       const outsiderPage = await outsiderContext.newPage();
