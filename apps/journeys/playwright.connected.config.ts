@@ -3,6 +3,7 @@ const attestedPilot=process.env.KINNSO_TASK10A_ATTESTED==='1';
 const travellerRehearsal=process.env.KINNSO_TRAVELLER_PILOT_E2E==='1';
 if(attestedPilot&&travellerRehearsal)throw Error('Select one connected pilot profile');
 const travellerServerEnv=travellerRehearsal?{
+ KINNSO_TRAVELLER_PILOT_E2E:'1',
  KINNSO_TRIP_INTENT_LOOP_ENABLED:'true',KINNSO_TRIP_GUIDE_MATCHING_ENABLED:'true',
  KINNSO_JOURNEY_FLOW_ENABLED:'false',
  KINNSO_ENABLED_CAPABILITIES:'trips,bookmarks,creator,merchant,ops,pilot,notifications,agent,telemetry'

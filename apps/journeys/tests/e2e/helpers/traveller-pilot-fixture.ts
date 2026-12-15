@@ -1,10 +1,12 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   accountGenerationKey, analyticsConsentCookie, journeyConsentWithdrawalKey, journeyTrackingKeys,
 } from '../../../lib/journey-flow/consent';
 import { runPilotCleanup } from '../../../scripts/pilot-cleanup.mjs';
+import { verifiedConnectedArtifact } from '../../../scripts/connected-build-identity.mjs';
 import {
   analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey,
 } from '../../../lib/telemetry/events';
@@ -272,6 +274,13 @@ export function travellerPilotFixture(prefix: string) {
           capability => process.env.KINNSO_ENABLED_CAPABILITIES?.split(',').includes(capability))) {
       throw Error('BLOCKED: traveller pilot rehearsal flags or capabilities are incomplete');
     }
+    const build = verifiedConnectedArtifact(fileURLToPath(new URL('../../../', import.meta.url)));
+    const health = await fetch(origin + '/api/health');
+    let served = null;
+    try { served = JSON.parse(health.headers.get('x-kinnso-local-build') ?? 'null'); } catch {}
+    if (!health.ok || JSON.stringify(served) !== JSON.stringify(build)) {
+      throw Error('BLOCKED: served build does not match verified HEAD/tree/BUILD_ID');
+    }
     expect(sql(`select to_regprocedure('public.can_use_kinnso_traveller_pilot(uuid)') is not null`)).toBe('t');
     expect(sql(`select count(*) from kinnso_internal.pilot_runs where id='${runId}'::uuid`)).toBe('0');
     expect(sql(`select count(*) from kinnso_internal.pilot_runs where status in ('recruiting','paused','running')`)).toBe('0');
@@ -357,7 +366,7 @@ export function travellerPilotFixture(prefix: string) {
       }, 'Seed operator');
 
       base.runIds.push(runId);
-      const candidateReleaseSha = digest('candidate-release');
+      const candidateReleaseSha = build.head;
       const created = await base.ops(operatorPage, {
         type: 'createRun', id: runId, name: suiteLabel,
         dataClassification: 'synthetic',
