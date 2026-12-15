@@ -95,7 +95,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  function clearPrivateView(message:string,signInRequired:boolean){
   epoch.current++;readVersion.current++;editGeneration.current++;
   dirtyEdits.current.clear();creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);
-  recoveryReadFailed.current=false;preserveInputs.current=false;conflicted.current=false;reapply.current=false;pending.current=null;lock.current=false;
+  recoveryReadFailed.current=false;preserveInputs.current=false;conflicted.current=false;reapply.current=false;pending.current=null;lock.current=false;deleting.current=false;
   setMessage(message);setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));
   setAccountValid(!signInRequired);setPrivateDenied(false);setTrip(null);setDistrict(null);setList([]);setNext(null);setTitle('');setDate('');setBusy(false);
  }
@@ -125,7 +125,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  useUnsavedDraftGuard({enabled:editingAccountTrip,dirty:dirtyEdits.current.size>0,busy:busy&&!deleting.current,
   scopeKey:actorId+':'+id,kind:'account-trip',saveLatest,discard:discardRejectedDraft});
  function recoveryFailed(){recoveryReadFailed.current=true;setMessage(t('Local draft could not be read. Your input and pending action are kept; retry recovery.','未能讀取本機草稿，輸入及待處理操作已保留，請重試復原。'));}
- useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setPrivateDenied(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
+ useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setPrivateDenied(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;deleting.current=false;setBusy(false);
   const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;clearPrivateView(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'),true);router.refresh()};
   const unsubscribe=subscribeAccountInvalidation(invalidate);
   const check=async()=>{if(document.visibilityState!=='visible'||!navigator.onLine)return;const generation=epoch.current;const session=await readConfirmedSession();if(generation!==epoch.current||session.status==='unavailable')return;if(session.status==='actor'&&session.actorId===actorId||session.status==='anonymous'&&actorId===null)return;invalidateAccountViews(session.status==='actor'?session.actorId:null,journeyFlowEnabled)};

@@ -425,6 +425,17 @@ test('a pending trip deletion is not presented as an unsaved-edit navigation gua
  removal.resolve({ok:false,code:'UNAVAILABLE',retryable:true});await h.settle();
  assert.equal(guard.busy,false);
 });
+test('an account switch clears a pending deletion exclusion from later busy-operation guards',async()=>{
+ const removal=Promise.withResolvers(),saving=Promise.withResolvers();let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},trips:{remove:()=>removal.promise,apply:()=>saving.promise}}});
+ h.button('Delete trip').props.onClick();await h.settle();assert.equal(guard.busy,false);
+ await h.props({actorId:'actor-B'});
+ await h.edit('Trip title','New actor pending save');await h.submit();
+ assert.equal(guard.busy,true);
+ saving.resolve({ok:true,data:{...snapshot(),title:'New actor pending save',revision:4}});await h.settle();
+ removal.resolve({ok:false,code:'UNAVAILABLE',retryable:true});await h.settle();
+ assert.equal(guard.busy,false);
+});
 test('TC02 failed current-version read does not authorize conflict reapply',async()=>{
  let reads=0;const calls=[],stored={command:{type:'updateStop',id:'stop',patch:{travellerNote:'Pending'}},requestId:'33333333-3333-4333-8333-333333333333',baseRevision:3};
  const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:{readLocalDraft:async()=>stored},trips:{get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code:'UNAVAILABLE',retryable:true},apply:async(...args)=>{calls.push(args);return{ok:false,code:'CONFLICT',retryable:false};}}}});
