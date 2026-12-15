@@ -1,4 +1,5 @@
 import type {Environment} from '../contracts/capabilities.ts';
+import {travellerPilotConfigured} from '../pilot/traveller-config.ts';
 
 export const journeyConsentVersion = 'v2';
 export const analyticsConsentCookie = 'kinnso-analytics-consent';
@@ -12,8 +13,7 @@ export const journeyTrackingKeys = [
 ] as const;
 
 export function journeyMeasurementEnabled(env: Environment): boolean {
-  const pilotRun = env.KINNSO_TRAVELLER_PILOT_RUN_ID;
-  return env.KINNSO_JOURNEY_FLOW_ENABLED === 'true' && (typeof pilotRun !== 'string' || pilotRun.length === 0);
+  return env.KINNSO_JOURNEY_FLOW_ENABLED === 'true' && !travellerPilotConfigured(env);
 }
 
 export function readConsent(value: string | null | undefined): boolean {

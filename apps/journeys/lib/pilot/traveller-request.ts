@@ -4,6 +4,7 @@ import { readStudioTripIntent, type StudioTripIntent } from '../journey-flow/stu
 import type { PublicLanguage } from '../seo/public-language.ts';
 import type { RpcClient } from '../telemetry/repository.ts';
 import { getTravellerPilotDestinations, isReviewedTravellerPilotPlace } from './traveller-access.ts';
+import { travellerPilotConfigured } from './traveller-config.ts';
 
 export type TravellerPilotRequestAccess = {
   client: RpcClient | null;
@@ -11,10 +12,7 @@ export type TravellerPilotRequestAccess = {
 };
 
 export function travellerTripIntentMode(env: Environment): 'closed' | 'pilot' | 'public' {
-  const pilotConfigured = [env.KINNSO_TRAVELLER_PILOT_RUN_ID, env.KINNSO_TRAVELLER_PILOT_CITY_IDS].some(
-    value => typeof value === 'string' && value.trim().length > 0,
-  );
-  if (pilotConfigured) return 'pilot';
+  if (travellerPilotConfigured(env)) return 'pilot';
   return env.KINNSO_TRIP_INTENT_PUBLIC_ENABLED === 'true' ? 'public' : 'closed';
 }
 

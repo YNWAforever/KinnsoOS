@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTravellerPilotStudioIntent } from '../lib/pilot/traveller-request.ts';
+import { readTravellerPilotStudioIntent, travellerTripIntentMode } from '../lib/pilot/traveller-request.ts';
 import {readStudioTripIntent} from '../lib/journey-flow/studio-context.ts';
 
 const destinationId = '11111111-1111-4111-8111-111111111111';
@@ -129,7 +129,7 @@ function pilotCatalogue({ places = [activePlace], mappings } = {}) {
 test('Studio falls back to generic planning without an enabled contextual mode', async () => {
   for (const overrides of [
     {},
-    { KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '  ' },
+    { KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '' },
     { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'True' },
     { KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRIP_INTENT_LOOP_ENABLED: 'false' },
   ]) {
@@ -139,6 +139,26 @@ test('Studio falls back to generic planning without an enabled contextual mode',
     ), null);
     assert.equal(reads, 0);
   }
+});
+
+test('partial pilot configuration remains pilot mode and never exposes the public fixture handoff', async () => {
+  for (const pilot of [
+    { KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q1490' },
+    { KINNSO_TRAVELLER_PILOT_CITY_IDS: '   ' },
+    { KINNSO_TRAVELLER_PILOT_RUN_ID: '   ', KINNSO_TRAVELLER_PILOT_CITY_IDS: '' },
+  ]) {
+    const partial = { ...env, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', ...pilot };
+    assert.equal(travellerTripIntentMode(partial), 'pilot');
+    const catalogue = pilotCatalogue();
+    assert.equal(await readTravellerPilotStudioIntent(
+      new URLSearchParams(place), 'en', partial, catalogue.transport,
+    ), null);
+  }
+  const complete = {
+    ...env, KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: runId,
+    KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q1490',
+  };
+  assert.equal(travellerTripIntentMode(complete), 'pilot');
 });
 
 test('explicit public mode preserves the anonymous stale-UUID replacement', async () => {

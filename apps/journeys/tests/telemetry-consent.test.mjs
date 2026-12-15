@@ -33,10 +33,17 @@ test('pilot run configuration suppresses v2 even when its feature flag is enable
   for (const env of [
     {}, {KINNSO_JOURNEY_FLOW_ENABLED: 'false'},
     {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: runId},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q8646'},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: runId, KINNSO_TRAVELLER_PILOT_CITY_IDS: ''},
     {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: 'invalid'},
     {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '   '},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_CITY_IDS: '   '},
+    {KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '  '},
     {KINNSO_JOURNEY_FLOW_ENABLED: 'false', KINNSO_TRAVELLER_PILOT_RUN_ID: runId},
   ]) assert.equal(journeyMeasurementEnabled(env), false);
+  assert.equal(journeyMeasurementEnabled({
+    KINNSO_JOURNEY_FLOW_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '', KINNSO_TRAVELLER_PILOT_CITY_IDS: '',
+  }), true);
 });
 
 test('active browser v1 grants stay aggregate-only and v2 expires at seven days', () => {
