@@ -502,6 +502,18 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
             '<a href="plan?planSource=city&amp;cityId=Q8646">Plan</a>'
         )
         cases = {
+            'cdata-in-foreignobject-html': (
+                '<svg><foreignObject><div><![CDATA[>'
+                '<a href="/en/workroom/plan?planSource=city">Plan</a>'
+                ']]></div></foreignObject><template/></svg>'
+            ),
+            'cdata-in-html': (
+                '<div><![CDATA[><a href="/zh-HK/workroom/plan?planSource=city">Plan</a>]]></div>'
+            ),
+            'raw-text-inside-svg': (
+                '<svg><g><textarea><a href="/en/workroom/plan?planSource=city">Plan</a>'
+                '</textarea></g></svg>'
+            ),
             'stray-svg-end-in-html': (
                 '<svg><foreignObject><div></svg></div></foreignObject>'
                 '<template/></svg>' + relative_link
@@ -535,6 +547,31 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     }
                     self.assert_fails(fixture, 'closed')
                     self.assertEqual([request['path'] for request in fixture.requests], [PAGES[0]])
+
+    def test_inert_html_after_inline_svg_is_safe(self):
+        anchor = "<a href='/en/workroom/plan?planSource=city'>Plan</a>"
+        cases = {
+            'textarea': f'<textarea>{anchor}</textarea>',
+            'json-script': f'<script type="application/json">{{"example":"{anchor}"}}</script>',
+        }
+        with LoopbackFixture() as fixture:
+            for label, content in cases.items():
+                with self.subTest(label=label):
+                    fixture.reset('closed')
+                    fixture.page_overrides[PAGES[0]] = {
+                        'status': 200,
+                        'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                        'body': '<svg><path d="M0 0h24"/></svg>' + content,
+                    }
+                    report = run_verify(fixture, 'closed')
+                    self.assertEqual(len(report['checks']), 10)
+                    self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
+                    fixture.page_overrides[PAGES[0]]['body'] += anchor
+                    self.assertEqual(
+                        self.assert_fails(fixture, 'closed'),
+                        'Contextual pilot link exposed on public page',
+                    )
 
     def test_inline_svg_and_streaming_template_are_safe(self):
         with LoopbackFixture() as fixture:

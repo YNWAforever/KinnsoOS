@@ -80,6 +80,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class AnchorParser(HTMLParser):
+    if 'textarea' not in getattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', ()):
+        CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, 'textarea')
+
     def __init__(self):
         # Keep escaped text distinct from markup. Attribute values are still decoded.
         super().__init__(convert_charrefs=False)
@@ -87,13 +90,15 @@ class AnchorParser(HTMLParser):
         self.base_href = None
         self.saw_template = False
         self.saw_foreign = False
+        self.foreign_tags = []
 
     def handle_starttag(self, tag, attrs):
         # HTMLParser cannot tell which end tags a browser ignores at integration
         # points. Never let an end tag restore trust in a later document base.
-        if tag in ('svg', 'math'):
+        if self.foreign_tags or tag in ('svg', 'math'):
+            self.foreign_tags.append(tag)
             self.saw_foreign = True
-        elif tag == 'template':
+        if tag == 'template':
             self.saw_template = True
         elif tag == 'base':
             for key, value in attrs:
@@ -108,10 +113,18 @@ class AnchorParser(HTMLParser):
                 if key == 'href' or (self.saw_foreign and key == 'xlink:href'):
                     self.hrefs.append(value or '')
 
+    def handle_endtag(self, tag):
+        if self.foreign_tags:
+            require(self.foreign_tags[-1] == tag, 'Ambiguous foreign markup')
+            self.foreign_tags.pop()
+
+    def unknown_decl(self, data):
+        raise CheckFailed('Ambiguous HTML declaration')
+
     def handle_data(self, data):
         # HTMLParser can deliver a foreign element's children (e.g. SVG title)
         # as text. Reject ambiguous tokenization without inferring URLs from text.
-        if self.saw_foreign and re.search(r'<(?:a|base)(?=[\t\n\f\r />])', data, re.IGNORECASE):
+        if self.foreign_tags and re.search(r'<(?:a|base)(?=[\t\n\f\r />])', data, re.IGNORECASE):
             raise CheckFailed('Ambiguous foreign markup')
 
 
