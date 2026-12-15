@@ -51,13 +51,18 @@ export async function readPublicDestination(slug:string,env:Environment,transpor
  return rows[0]??null;
 }
 
-/** Resolve a public Wikidata city to an unambiguous, active destination mapping. */
-export async function resolveDestinationIdForCity(
+export type CityDestinationResolution =
+  | { status: 'mapped'; destinationId: string }
+  | { status: 'unmapped' }
+  | { status: 'unavailable' };
+
+/** Distinguish a missing city mapping from a failed mapping lookup. */
+export async function resolveDestinationIdForCityResult(
   cityId: string, env: Environment, transport: typeof fetch = fetch,
-): Promise<string | null> {
-  if (!/^Q[1-9][0-9]{0,10}$/.test(cityId)) return null;
+): Promise<CityDestinationResolution> {
+  if (!/^Q[1-9][0-9]{0,10}$/.test(cityId)) return { status: 'unmapped' };
   const target = backendTarget(env);
-  if (!target) return null;
+  if (!target) return { status: 'unavailable' };
 
   const url = new URL('/rest/v1/kinnso_trip_destination_approvals', target.origin);
   url.search = new URLSearchParams({
@@ -65,13 +70,22 @@ export async function resolveDestinationIdForCity(
   }).toString();
   try {
     const rows = await readPublicRows(url, target.key, transport, undefined, {maxBytes: 1024});
-    if (rows.length !== 1) return null;
+    if (rows.length !== 1) return { status: 'unmapped' };
     const [row] = rows;
     const id = row && typeof row === 'object' && 'destination_id' in row ? row.destination_id : null;
-    return typeof id === 'string' && uuid.test(id) ? id : null;
+    return typeof id === 'string' && uuid.test(id)
+      ? { status: 'mapped', destinationId: id } : { status: 'unmapped' };
   } catch {
-    return null;
+    return { status: 'unavailable' };
   }
+}
+
+/** Resolve a public Wikidata city to an unambiguous, active destination mapping. */
+export async function resolveDestinationIdForCity(
+  cityId: string, env: Environment, transport: typeof fetch = fetch,
+): Promise<string | null> {
+  const result = await resolveDestinationIdForCityResult(cityId, env, transport);
+  return result.status === 'mapped' ? result.destinationId : null;
 }
 
 export function destinationIndexMetadata(locale:string):Metadata {

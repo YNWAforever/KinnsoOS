@@ -1,6 +1,6 @@
 import { apiContext, failure, reply } from '../../../../lib/api/server';
 import { uuid } from '../../../../lib/api/validation';
-import { getTravellerPilotDestinations } from '../../../../lib/pilot/traveller-access';
+import { readTravellerPilotDestinationAccess } from '../../../../lib/pilot/traveller-access';
 import {
   approvedTravellerPilotDestination, travellerTripIntentMode,
 } from '../../../../lib/pilot/traveller-request';
@@ -30,9 +30,10 @@ export async function GET(request: Request) {
   }
   let approved = destinationId;
   if (mode === 'pilot') {
-    const destinations = await getTravellerPilotDestinations(client, process.env);
-    if (!destinations) return failure('FORBIDDEN', 403);
-    const current = approvedTravellerPilotDestination(destinations, cityId, destinationId);
+    const access = await readTravellerPilotDestinationAccess(client, process.env);
+    if (access.status === 'denied') return failure('FORBIDDEN', 403);
+    if (access.status === 'unavailable') return reply({ok:true, data:{status:'unavailable', items:[]}});
+    const current = approvedTravellerPilotDestination(access.destinations, cityId, destinationId);
     if (!current) return reply({ok:true, data:{status:'unavailable',items:[]}});
     approved = current;
   } else if ((await resolveDestinationIdForCity(cityId, process.env))?.toLowerCase() !== destinationId.toLowerCase()) {

@@ -86,7 +86,8 @@ async function route(bundleRoute, options = {}) {
     if (url.pathname.endsWith('/kinnso_guide')) return Response.json({kind:'summary',id:guide,title:'Public guide',summary:'',destinationId:destination});
     if (url.pathname.endsWith('/kinnso_trip_destination_approvals')) {
       const city = url.searchParams.get('city_qid');
-      return Response.json(typeof approvals === 'function' ? approvals(city) : approvals);
+      const value = typeof approvals === 'function' ? approvals(city) : approvals;
+      return value instanceof Response ? value : Response.json(value);
     }
     if (url.pathname === '/rest/v1/creators') return Response.json([{ id: owner }]);
     assert.equal(url.pathname, '/rest/v1/guides');
@@ -269,6 +270,28 @@ test('any pilot setting takes precedence over the public opt-in for both endpoin
     assert.equal((await h.get(path)).status, 403);
     assert.equal(h.requests.length, 0);
     assert.equal(h.calls.at(-1).name, 'can_use_kinnso_traveller_pilot');
+  }
+});
+
+test('mapping outages show retryable shelves only to authorized members while denials and blank configs stay closed', async () => {
+  for (const [buildRoute, path] of [[publicRoute, devicePath], [ownerRoute, ownerPath]]) {
+    const outage = await route(buildRoute, { pilot: true, approvals: () => new Response(null, { status: 503 }) });
+    const response = await outage.get(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(response.headers.get('vary'), 'Cookie');
+    assert.deepEqual(await response.json(), { ok: true, data: { status: 'unavailable', items: [] } });
+    assert.equal(outage.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+    assert.equal(outage.calls.filter(call => call.name === 'can_use_kinnso_traveller_pilot').length, 1);
+
+    const unapproved = await route(buildRoute, { pilot: true, approvals: [] });
+    assert.equal((await unapproved.get(path)).status, 403);
+    assert.equal(unapproved.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+
+    const blank = await route(buildRoute, { env: { ...publicEnv, KINNSO_TRAVELLER_PILOT_CITY_IDS: '   ' } });
+    assert.equal((await blank.get(path)).status, 403);
+    assert.equal(blank.sessions(), 0);
+    assert.equal(blank.requests.length, 0);
   }
 });
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getTravellerPilotAccess, getTravellerPilotDestinations, isReviewedTravellerPilotPlace, reviewTravellerPilotCandidate,
+  readTravellerPilotDestinationAccess,
 } from '../lib/pilot/traveller-access.ts';
 import { readTripGuideMatches } from '../lib/seo/trip-guide-matches.ts';
 
@@ -113,6 +114,25 @@ test('withdrawn, ambiguous, corrupt and unavailable mappings cannot reuse an ear
     assert.equal(await getTravellerPilotAccess(client, env, async () => Response.json(rows)), null);
   }
   assert.equal(await getTravellerPilotAccess(client, env, async () => new Response(null, { status: 503 })), null);
+});
+
+test('mapping outages are unavailable only for authorized members; denials and unapproved mappings stay denied', async () => {
+  const outage = await readTravellerPilotDestinationAccess(actor(), env, async () => new Response(null, { status: 503 }));
+  assert.deepEqual(outage, { status: 'unavailable' });
+  assert.equal(await getTravellerPilotDestinations(actor(), env, async () => new Response(null, { status: 503 })), null);
+  assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), {
+    ...env, KINNSO_SUPABASE_URL: '', KINNSO_APPROVED_SUPABASE_ORIGIN: '', KINNSO_LEGACY_AUTH_ORIGIN: '',
+  }), { status: 'unavailable' });
+  for (const client of [null, actor({ data: false, error: null }), actor({ data: null, error: null }), actor({ data: 'true', error: null })]) {
+    assert.deepEqual(await readTravellerPilotDestinationAccess(client, env, async () => Response.json(approved)), { status: 'denied' });
+  }
+  for (const rows of [[], [...approved, ...approved], [{ destination_id: 'Q8646' }]]) {
+    assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), env, async () => Response.json(rows)), { status: 'denied' });
+  }
+  const other = '66666666-6666-4666-8666-666666666666';
+  assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), env, async () => Response.json([{ destination_id: other }])), {
+    status: 'ready', destinations: new Map([['Q8646', other]]),
+  });
 });
 
 const peak = { id: 'dd36d496-90e7-57b9-8abe-fcced0c0b8bb', provider_place_id: 'wikidata:Q17541', status: 'active' };

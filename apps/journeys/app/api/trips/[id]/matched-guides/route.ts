@@ -1,6 +1,6 @@
 import { apiContext, backendFailure, failure, reply } from '../../../../../lib/api/server';
 import { uuid } from '../../../../../lib/api/validation';
-import { getTravellerPilotDestinations } from '../../../../../lib/pilot/traveller-access';
+import { readTravellerPilotDestinationAccess } from '../../../../../lib/pilot/traveller-access';
 import {
   approvedTravellerPilotTripDestination, travellerTripIntentMode,
 } from '../../../../../lib/pilot/traveller-request';
@@ -30,9 +30,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
     let destinationId = trip.destinationId;
     if (mode === 'pilot') {
-      const destinations = await getTravellerPilotDestinations(ctx.client, process.env);
-      if (!destinations) return failure('FORBIDDEN', 403);
-      const current = approvedTravellerPilotTripDestination(destinations, destinationId);
+      const access = await readTravellerPilotDestinationAccess(ctx.client, process.env);
+      if (access.status === 'denied') return failure('FORBIDDEN', 403);
+      if (access.status === 'unavailable') return reply({ ok: true, data: { status: 'unavailable', items: [] } });
+      const current = approvedTravellerPilotTripDestination(access.destinations, destinationId);
       if (!current) return reply({ ok: true, data: { status: 'unavailable', items: [] } });
       destinationId = current;
     }
