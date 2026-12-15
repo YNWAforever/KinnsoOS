@@ -228,7 +228,7 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
         guidesGet:async()=>({ok:true,data:{kind:'summary',id:guideId,title:'Guide'}}),
         bookmarksList:async()=>({ok:true,data:{items:[]}}),
         bookmarksToggle:async(...args)=>{writes.push(args);return {ok:true,data:{saved:true}};},
-      },'?bookmark=1',{sequence:i,hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
+      },'?bookmark=1',{sequence:i,hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}})}});
       view.unmount();
     }
     assert.deepEqual(writes.map(args=>args[4]?.[header]),[deviceFlow,id,undefined]);
@@ -244,7 +244,7 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
         writes.push(args);
         return writes.length===1 ? {ok:false,code:'UNAVAILABLE'} : {ok:true,data:{saved:true}};
       },
-    },search,{hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})}});
+    },search,{hash,browser:{Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}})}});
     const original='?bookmark=1&requestId='+requestId;
     const first=await open(original);
     assert.equal(writes.length,1);
@@ -287,7 +287,7 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
           if(outcome==='switched' && owner===actor)api.invalidateAccountViews(actor);
         },
       },'?bookmark=1&requestId='+requestId,{browser:{
-        Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}}),
+        Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}}),
       }});
       assert.equal(writes.length,0,'must not send before checking the prior account');
       if(outcome==='invalidated')invalidate(null);
@@ -365,7 +365,7 @@ for(const syncFirst of [false,true]){
         return writes.length===1?{ok:false,code:'UNAVAILABLE'}:{ok:true,data:{saved:true}};
       },
     };
-    const browserPorts={Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}})};
+    const browserPorts={Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}})};
     let signIn;
     const guest=await mount('GuideWorkspace',{id:guideId,actorId:null}, {
       ...ports,navigate:path=>{signIn=new URL(path,'https://journeys.example');},
@@ -410,7 +410,7 @@ test('public bookmark retry after an unavailable cache check cannot gain attribu
     bookmarksToggle:async(...args)=>{writes.push(args);return {ok:false,code:'UNAVAILABLE'}},
     syncAccount:async()=>{if(!writes.length)throw Error('IndexedDB unavailable')},
   },'?bookmark=1&requestId='+requestId,{browser:{
-    Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({data:{id:actor}}),
+    Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}}),
   }});
   // A reload on the sign-in return URL may replay this ID without React state.
   assert.deepEqual(api.guideJourneyHeaders(guideId,requestId),{});
