@@ -188,10 +188,21 @@ export function pilotExecutionReadiness(input: PilotExecutionReadinessInput): Pi
     if (travellers.length === 0) block(blockers, 'cohort', 'required_traveller_missing');
     if (travellers.length < (real ? 4 : 2)) block(blockers, 'cohort', 'traveller_slots_insufficient');
     if (travellers.length > 6) block(blockers, 'cohort', 'traveller_slots_exceeded');
-    for (const participant of travellers) {
+    const verifiedUserIds = travellers.map(participant => {
+      if (!present(participant.id)) return undefined;
+      const matches = (facts?.participants ?? []).filter(fact => fact.entityId === participant.id);
+      const fact = matches.length === 1 ? matches[0] : undefined;
+      return fact && eligible(fact) && present(fact.userId) ? fact.userId.trim().toLowerCase() : undefined;
+    });
+    for (const [index, participant] of travellers.entries()) {
       const ready = (participant.status === 'active' || (run.status === 'completed' && participant.status === 'completed')) &&
-        participant.userLinked === true && participant.consentAccepted === true && participant.role === 'traveller' && present(participant.id);
+        participant.userLinked === true && participant.consentAccepted === true && participant.role === 'traveller' &&
+        present(participant.id) && verifiedUserIds[index] !== undefined;
       if (!ready) block(blockers, 'cohort', 'required_traveller_not_ready', present(participant.id) ? participant.id : undefined);
+    }
+    const verifiedIds = verifiedUserIds.filter(present);
+    if (verifiedIds.length !== travellers.length || new Set(verifiedIds).size !== travellers.length) {
+      block(blockers, 'cohort', 'distinct_auth_users');
     }
     if (contentIntakes.length > 0) block(blockers, 'content', 'traveller_content_unexpected');
     if (collaboration) block(blockers, 'collaboration', 'traveller_collaboration_unexpected');

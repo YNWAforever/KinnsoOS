@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { transform } from 'esbuild';
-import { pilotExportSummary } from '../lib/pilot/readiness.ts';
+import { pilotExecutionReadiness, pilotExportSummary } from '../lib/pilot/readiness.ts';
 
 const jsx = (type, props) => ({ type, props });
 const jsxRuntime = { Fragment: Symbol('Fragment'), jsx, jsxs: jsx };
@@ -77,6 +77,46 @@ test('acceptance export excludes participant identity, arbitrary text and non-op
   assert.deepEqual(exported.readiness.blockers, [{code:'required_traveller_not_ready', category:'cohort', messageKey:'pilot.readiness.required_traveller_not_ready'}]);
   assert.equal(exported.checks[0].evidenceReference,'ref:123');
   assert.equal(exported.checks[1].evidenceReference,null);
+});
+test('traveller acceptance export fails closed on participant fact gaps and excludes auth identities', () => {
+  const run = {
+    id: 'run', runType: 'traveller', status: 'running', dataClassification: 'synthetic',
+    candidateReleaseSha: 'dev', environmentOrigin: 'http://localhost:3000',
+    acceptanceStartedAt: '2026-11-07T00:00:00Z', contentConsentVersion: null, contentConsentDigest: null,
+  };
+  const participants = [1, 2].map(index => ({
+    id: 'traveller-' + index, role: 'traveller', cohortRole: 'required_traveller',
+    displayLabel: 'Private traveller ' + index, status: 'active', userLinked: true, consentAccepted: true, revision: 1,
+  }));
+  const passingFacts = participants.map((participant, index) => ({
+    runId: 'run', dataClassification: 'synthetic', capturedAt: '2026-11-07T00:00:01Z',
+    entityId: participant.id, userId: 'auth-private-' + (index + 1),
+  }));
+  for (const participantFacts of [
+    passingFacts.slice(1),
+    passingFacts.map((fact, index) => index === 0 ? { ...fact, capturedAt: run.acceptanceStartedAt } : fact),
+    [],
+    undefined,
+    passingFacts.map(fact => ({ ...fact, userId: 'auth-private-shared' })),
+    [...passingFacts, { ...passingFacts[0] }],
+  ]) {
+    const facts = participantFacts === undefined ? undefined : {
+      participants: participantFacts, publications: [], checks: [], submissions: [], notifications: [],
+    };
+    const readiness = pilotExecutionReadiness({
+      run, participants, contentIntakes: [], collaboration: null, checks: [], facts,
+    });
+    assert.equal(readiness.executionComplete, false);
+    const exported = pilotExportSummary({
+      run, participants, contentIntakes: [], collaboration: null, checks: [], facts, readiness,
+    }, '2026-11-07T00:00:02Z');
+    assert.equal(exported.readiness.executionComplete, false);
+    assert.equal('facts' in exported, false);
+    const serialized = JSON.stringify(exported);
+    assert.equal(serialized.includes('auth-private'), false);
+    assert.equal(serialized.includes('Private traveller'), false);
+    assert.equal(serialized.includes('traveller-1'), false);
+  }
 });
 test('approval requires both exact review values and rejection cannot carry them', async () => {
   const {parseOpsPilotCommand} = await import('../lib/contracts/pilot.ts');
