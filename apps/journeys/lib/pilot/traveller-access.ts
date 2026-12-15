@@ -1,0 +1,66 @@
+import { uuid } from '../api/validation.ts';
+import type { Environment } from '../contracts/capabilities.ts';
+import type { PilotSelfRunView } from '../contracts/pilot.ts';
+import { readTripIntentContext, type TripIntentContext } from '../journey-flow/contracts.ts';
+import { readStudioTripIntent, reviewedTripIntentSelection } from '../journey-flow/studio-context.ts';
+import { resolveDestinationIdForCity } from '../seo/public-destinations.ts';
+import type { PublicLanguage } from '../seo/public-language.ts';
+import { readTripGuideMatches } from '../seo/trip-guide-matches.ts';
+import type { RpcClient } from '../telemetry/repository.ts';
+
+const qid = /^Q[1-9][0-9]{0,10}$/;
+
+async function pilotPermission(
+  client: RpcClient | null, runId: PilotSelfRunView['id'] | undefined,
+  place?: { cityId: string; id: string; qid: string },
+): Promise<boolean> {
+  if (!client || !uuid(runId)) return false;
+  try {
+    const result = place
+      ? await client.rpc('is_kinnso_traveller_pilot_place', {
+          p_run_id: runId, p_city_qid: place.cityId, p_place_id: place.id, p_place_qid: place.qid,
+        })
+      : await client.rpc('can_use_kinnso_traveller_pilot', { p_run_id: runId });
+    return result.error === null && result.data === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getTravellerPilotAccess(
+  client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
+): Promise<ReadonlySet<string> | null> {
+  const configured = env.KINNSO_TRAVELLER_PILOT_CITY_IDS;
+  if (typeof configured !== 'string') return null;
+  const cities = [...new Set(configured.split(',').map(city => city.trim()))];
+  if (!cities.every(city => qid.test(city))) return null;
+  if (!await pilotPermission(client, env.KINNSO_TRAVELLER_PILOT_RUN_ID)) return null;
+
+  const mappings = await Promise.all(cities.map(city => resolveDestinationIdForCity(city, env, transport)));
+  const qualified = cities.filter((_city, index) => mappings[index] !== null);
+  return qualified.length ? new Set(qualified) : null;
+}
+
+export async function isReviewedTravellerPilotPlace(
+  client: RpcClient | null, env: Environment, context: TripIntentContext,
+): Promise<boolean> {
+  const entry = readTripIntentContext(context);
+  if (entry?.planSource !== 'place') return false;
+  const place = reviewedTripIntentSelection(entry)?.place;
+  if (!place) return false;
+  return pilotPermission(client, env.KINNSO_TRAVELLER_PILOT_RUN_ID, { cityId: entry.cityId, ...place });
+}
+
+export async function reviewTravellerPilotCandidate(
+  client: RpcClient | null, env: Environment, query: URLSearchParams, locale: PublicLanguage,
+  transport: typeof fetch = fetch,
+): Promise<{ context: TripIntentContext; guideId: string } | null> {
+  const entry = await readStudioTripIntent(query, locale, env, transport);
+  const context = entry?.context;
+  if (!context?.destinationId || context.planSource === 'city') return null;
+  const allowed = await getTravellerPilotAccess(client, env, transport);
+  if (!allowed?.has(context.cityId)) return null;
+  if (context.planSource === 'place' && !await isReviewedTravellerPilotPlace(client, env, context)) return null;
+  const { items } = await readTripGuideMatches(context.destinationId, null, env, transport);
+  return items.length ? { context, guideId: items[0].id } : null;
+}
