@@ -1,18 +1,59 @@
-import { pathToFileURL } from 'node:url';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 // Explicit local projects only; CI keeps its original volume, pilot uses a new one.
 export const approvedLocalProjects = Object.freeze(['kinnsoos-b1-20261002','kinnsoos-pilot-20261013','kinnsoos-public-it-20261106']);
+const defaultWorktreeRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
+const rehearsalProjectPattern = /^kinnsoos-rehearsal-[a-f0-9]{12}$/;
+const rehearsalOwnerKeys = ['project','purpose','repository','workdir'];
+const rehearsalPurpose = 'December 15 Journeys traveller pilot local connected tests';
+
+function samePath(left, right) {
+  const leftPath = resolve(left);
+  const rightPath = resolve(right);
+  return process.platform === 'win32'
+    ? leftPath.toLowerCase() === rightPath.toLowerCase()
+    : leftPath === rightPath;
+}
+
+function validRehearsalTarget(env, project, worktreeRoot) {
+  const configured = env.KINNSO_TEST_REHEARSAL_DIR;
+  if (typeof configured !== 'string' || !configured || !isAbsolute(configured)) return false;
+  const expected = join(worktreeRoot, '.local-private', 'rehearsals', project);
+  try {
+    const actual = realpathSync(configured);
+    const resolvedExpected = realpathSync(expected);
+    if (!samePath(actual, resolvedExpected)) return false;
+    const markerPath = join(resolvedExpected, 'OWNER.json');
+    if (!existsSync(markerPath)) return false;
+    const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
+    if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return false;
+    if (Object.keys(marker).sort().join(',') !== rehearsalOwnerKeys.slice().sort().join(',')) return false;
+    if (marker.project !== project || marker.purpose !== rehearsalPurpose) return false;
+    if (typeof marker.workdir !== 'string' || typeof marker.repository !== 'string') return false;
+    return samePath(marker.workdir, resolvedExpected) && samePath(marker.repository, worktreeRoot);
+  } catch {
+    return false;
+  }
+}
+
 /** @param {Record<string,string|undefined>} [env] */
-export function testTargetConfiguration(env = process.env, {allowCanonicalCi = false} = {}) {
+export function testTargetConfiguration(env = process.env, {
+  allowCanonicalCi = false, worktreeRoot = defaultWorktreeRoot,
+} = {}) {
   const canonical=allowCanonicalCi&&env.CI==='true'&&env.KINNSO_TEST_PROJECT==='kinnso-v3';
   const candidate=env.KINNSO_TEST_PROJECT==='kinnsoos-public-it-20261106';
-  const origin=canonical?'http://127.0.0.1:54421':candidate?'http://127.0.0.1:59721':'http://127.0.0.1:58421';
-  if (env.KINNSO_TEST_TARGET !== 'local' || !(approvedLocalProjects.includes(env.KINNSO_TEST_PROJECT)||canonical) ||
+  const project=String(env.KINNSO_TEST_PROJECT??'');
+  const rehearsal=rehearsalProjectPattern.test(project);
+  const origin=canonical?'http://127.0.0.1:54421':candidate?'http://127.0.0.1:59721':rehearsal?'http://127.0.0.1:59421':'http://127.0.0.1:58421';
+  if (env.KINNSO_TEST_TARGET !== 'local' || !(approvedLocalProjects.includes(env.KINNSO_TEST_PROJECT)||canonical||rehearsal) ||
     env.KINNSO_TEST_API_ORIGIN !== origin ||
     env.KINNSO_TEST_DB_CONTAINER !== 'supabase_db_' + env.KINNSO_TEST_PROJECT ||
     env.SUPABASE_URL !== origin ||
     ['KINNSO_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_URL','KINNSO_APPROVED_SUPABASE_ORIGIN','KINNSO_LEGACY_AUTH_ORIGIN'].some(key=>env[key]&&env[key]!==origin) ||
-    (env.SUPABASE_DB_CONTAINER&&env.SUPABASE_DB_CONTAINER!==env.KINNSO_TEST_DB_CONTAINER)) {
+    (env.SUPABASE_DB_CONTAINER&&env.SUPABASE_DB_CONTAINER!==env.KINNSO_TEST_DB_CONTAINER) ||
+    (rehearsal&&!validRehearsalTarget(env,project,worktreeRoot))) {
     throw new Error('BLOCKED: integration target is missing or is not the approved isolated local project');
   }
   return { environment: 'local', projectRef: String(env.KINNSO_TEST_PROJECT),
@@ -23,6 +64,7 @@ export function testTargetConfiguration(env = process.env, {allowCanonicalCi = f
  */
 export function verifyTestTarget(env = process.env, run = execFileSync, options = {}) {
  const target=testTargetConfiguration(env,options),project=target.projectRef;
+ const rehearsal=rehearsalProjectPattern.test(project);
  const names=['db','kong','rest','auth'].map(kind=>'supabase_'+kind+'_'+project);
  const blocked=()=>{throw Error('BLOCKED: actual isolated test target identity could not be verified')};
  try {
@@ -40,6 +82,8 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
     container.NetworkSettings.Networks[network]?.NetworkID!==networkId)blocked();
   }
   if(!db.Mounts?.some(mount=>mount.Type==='volume'&&mount.Name===target.dbContainer&&mount.Destination==='/var/lib/postgresql/data'))blocked();
+  if(rehearsal&&!db.NetworkSettings?.Ports?.['5432/tcp']?.some(binding=>
+   binding.HostPort==='59422'&&['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
   const port=new URL(target.apiOrigin).port;
   const bindings=kong.NetworkSettings.Ports?.['8000/tcp'];
   if(!bindings?.length||bindings.some(binding=>binding.HostPort!==port||!['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();

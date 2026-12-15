@@ -1,9 +1,13 @@
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
 export const pilot = 'kinnsoos-pilot-20261013';
 export function targetEnv(project = pilot) {
  return {KINNSO_TEST_TARGET:'local',KINNSO_TEST_PROJECT:project,KINNSO_TEST_API_ORIGIN:'http://127.0.0.1:58421',
   KINNSO_TEST_DB_CONTAINER:'supabase_db_'+project,SUPABASE_URL:'http://127.0.0.1:58421'};
 }
-export function runtimeFixture(project = pilot) {
+export function runtimeFixture(project = pilot, {apiPort = '58421', dbPort = null} = {}) {
  const network='supabase_network_'+project;
  const containers=['db','kong','rest','auth'].map((kind,index)=>({
   Id:String(index+1).repeat(64),Name:'/supabase_'+kind+'_'+project,State:{Running:true},
@@ -11,7 +15,9 @@ export function runtimeFixture(project = pilot) {
    kind==='kong'?['KONG_DECLARATIVE_CONFIG=/home/kong/kong.yml']:
    kind==='rest'?['PGRST_DB_URI=postgresql://role:secret@supabase_db_'+project+':5432/postgres']:
    kind==='auth'?['GOTRUE_DB_DATABASE_URL=postgresql://role:secret@supabase_db_'+project+':5432/postgres']:[]},
-  NetworkSettings:{Networks:{[network]:{NetworkID:'a'.repeat(64)}},Ports:kind==='kong'?{'8000/tcp':[{HostIp:'0.0.0.0',HostPort:'58421'}]}:{}},
+  NetworkSettings:{Networks:{[network]:{NetworkID:'a'.repeat(64)}},Ports:
+   kind==='kong'?{'8000/tcp':[{HostIp:'0.0.0.0',HostPort:apiPort}]}:
+   kind==='db'&&dbPort?{'5432/tcp':[{HostIp:'0.0.0.0',HostPort:dbPort}]}:{}},
   Mounts:kind==='db'?[{Type:'volume',Name:'supabase_db_'+project,Destination:'/var/lib/postgresql/data'}]:[],
  }));
  let config=`services:
@@ -39,4 +45,23 @@ export function runtimeFixture(project = pilot) {
   throw Error('Unexpected Docker action');
  };
  return {containers,run,calls,setConfig:value=>{config=value},config:()=>config,setOwners:value=>{owners=value}};
+}
+
+export function rehearsalFixture({
+  project = 'kinnsoos-rehearsal-c8e12a44e638',
+  purpose = 'December 15 Journeys traveller pilot local connected tests',
+  mutateMarker = marker => marker,
+  origin = 'http://127.0.0.1:59421',
+} = {}) {
+ const root=mkdtempSync(join(tmpdir(),'kinnso-rehearsal-guard-'));
+ const dir=join(root,'.local-private','rehearsals',project);
+ mkdirSync(dir,{recursive:true});
+ const marker=mutateMarker({workdir:dir,project,repository:root,purpose});
+ writeFileSync(join(dir,'OWNER.json'),JSON.stringify(marker));
+ const env={KINNSO_TEST_TARGET:'local',KINNSO_TEST_PROJECT:project,
+  KINNSO_TEST_API_ORIGIN:origin,KINNSO_TEST_DB_CONTAINER:'supabase_db_'+project,
+  KINNSO_TEST_REHEARSAL_DIR:dir,SUPABASE_URL:origin,KINNSO_SUPABASE_URL:origin,
+  NEXT_PUBLIC_SUPABASE_URL:origin,KINNSO_APPROVED_SUPABASE_ORIGIN:origin,
+  KINNSO_LEGACY_AUTH_ORIGIN:origin};
+ return {root,dir,env,cleanup:()=>rmSync(root,{recursive:true,force:true})};
 }

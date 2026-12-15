@@ -45,7 +45,7 @@ const {outputFiles} = await build({
     builder.onLoad({filter: /(?:archive|world)-data\.json$/}, ({path}) => ({loader: 'json', contents: JSON.stringify(
       path.endsWith('archive-data.json') ? {version: 1, checkedOn, languages: Object.fromEntries(publicLanguages.map(locale => [locale, release]))} : {cities, places})}));
     // Keep dynamic catalogue imports and static page imports on the same offline fixture.
-    builder.onLoad({filter: /places[\\/]world\.ts$/}, () => ({contents: "export {activeWorldDirectory, readWorldPlace, searchWorldPlaces} from 'world'"}));
+    builder.onLoad({filter: /places[\\/]world\.ts$/}, () => ({contents: "export {activeWorldDirectory, readWorldPlace, searchWorldPlaces, worldPlanningSelection} from 'world'"}));
     builder.onResolve({filter: /\.module\.css$|integration\/LocalizedEntryPage$/}, () => ({path: 'frame', external: true}));
   }}],
 });
@@ -62,7 +62,7 @@ function fixture(env = {...enabled}, cached, bundle = outputFiles[0].text) {
       accepted.push({value, options});
       return structuredClone(value);
     }},
-    world: {activeWorldDirectory: async () => places, readWorldPlace: async () => places[6],
+    world: {activeWorldDirectory: async () => places, readWorldPlace: async () => places[6], worldPlanningSelection: () => null,
       searchWorldPlaces: async () => ({status: 'ready', items: [{...places[6], sourceUrl: 'https://www.wikidata.org/wiki/Q84'}]})},
     frame: {PublicEntryFrame: ({children}) => children},
   };

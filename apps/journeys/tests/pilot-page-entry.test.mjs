@@ -37,6 +37,7 @@ const pageDependencies = {
   '../../../lib/catalog-results': {connectedCatalogRedirect:()=>null},
   '../../../lib/auth/actor': {currentActor: async () => null},
   '../../../lib/contracts/capabilities': {capabilities},
+  '../../../lib/journey-flow/consent': {journeyMeasurementEnabled: () => false},
   '../../../lib/walks/shop-notes': {shopNotesEnabled: () => false},
   '../../../lib/demo-mode': {demoModeEnabled: () => false},
   '../../../lib/seo/public-routes': {parsePublicRoute: () => null, isPublicRouteNamespace: () => false, readLiveArticles: () => false, readLiveSessions: () => false, bareNamespaceIsPublicEntry: () => false},

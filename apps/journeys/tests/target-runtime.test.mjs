@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verifyTestTarget} from '../scripts/verify-test-target.mjs';
-import {runtimeFixture,targetEnv,pilot} from './helpers/target-runtime.mjs';
+import {rehearsalFixture,runtimeFixture,targetEnv,pilot} from './helpers/target-runtime.mjs';
 
 test('actual local identity is attested without returning credentials',()=>{
  const f=runtimeFixture(),result=verifyTestTarget(targetEnv(),f.run);
@@ -54,4 +54,17 @@ test('inline and regex route overrides fail closed rather than escaping the narr
   const f=runtimeFixture();f.setConfig(f.config()+`  - name: hidden-override\n    url: https://production.example/\n    routes:\n      - name: override\n${paths}\n`);
   assert.throws(()=>verifyTestTarget(targetEnv(),f.run),/BLOCKED/);
  }
+});
+
+test('a named rehearsal still requires actual gateway and database port bindings',()=>{
+ const rehearsal=rehearsalFixture();
+ try{
+  const project=rehearsal.env.KINNSO_TEST_PROJECT;
+  const valid=runtimeFixture(project,{apiPort:'59421',dbPort:'59422'});
+  assert.equal(verifyTestTarget(rehearsal.env,valid.run,{worktreeRoot:rehearsal.root}).identity.dbId,valid.containers[0].Id);
+  const wrongDatabasePort=runtimeFixture(project,{apiPort:'59421',dbPort:'59423'});
+  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongDatabasePort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+  const wrongGatewayPort=runtimeFixture(project,{apiPort:'59422',dbPort:'59422'});
+  assert.throws(()=>verifyTestTarget(rehearsal.env,wrongGatewayPort.run,{worktreeRoot:rehearsal.root}),/BLOCKED/);
+ }finally{rehearsal.cleanup()}
 });

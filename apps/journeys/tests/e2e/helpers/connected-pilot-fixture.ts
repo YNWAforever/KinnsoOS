@@ -23,9 +23,7 @@ export function connectedPilotFixture(prefix: string) {
   test.beforeAll(() => {
     loadEnvFile('.env.test');
     target = verifyTestTarget();
-    expect(target.projectRef).toBe('kinnsoos-public-it-20261106');
-    expect(target.apiOrigin).toBe('http://127.0.0.1:59721');
-    expect(target.dbContainer).toBe('supabase_db_kinnsoos-public-it-20261106');
+    expect(target.environment).toBe('local');
     admin = serviceClient();
   });
 
