@@ -614,18 +614,22 @@ def verify(args, report):
         )
 
     status, headers, body = post_json(CONSENT_PATH, b'{"accepted":true,"version":"v2"}')
-    require(status == 403, 'v2 consent acceptance was not denied')
+    require(status in (403, 503), 'v2 consent acceptance was not denied')
     require(not header_values(headers, 'set-cookie'), 'v2 consent denial set a cookie')
     consent = response_json(headers, body, 'v2 consent denial response is invalid')
     require(
-        consent.get('ok') is False and consent.get('code') == 'FORBIDDEN',
+        consent.get('ok') is False and (
+            (status == 403 and consent.get('code') == 'FORBIDDEN')
+            or (status == 503 and consent.get('code') == 'UNAVAILABLE'
+                and consent.get('retryable') is True)
+        ),
         'v2 consent denial response is invalid',
     )
     checks.append({
         'check': 'v2-consent-denial',
         'method': 'POST',
         'path': CONSENT_PATH,
-        'status': 403,
+        'status': status,
         'result': 'PASS',
     })
 

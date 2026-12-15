@@ -654,8 +654,24 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                         ('SeT-CoOkIe', 'session=private-cookie'),
                     ],
                 }),
+                ('unavailable consent denial set cookie', 'closed', {
+                    'consent_status': 503,
+                    'consent_body': b'{"ok":false,"code":"UNAVAILABLE","retryable":true}',
+                    'consent_headers': [
+                        ('Content-Type', 'application/json'),
+                        ('Set-Cookie', 'session=private-cookie'),
+                    ],
+                }),
                 ('consent returned wrong code', 'closed', {
                     'consent_body': b'{"ok":false,"code":"AUTH_REQUIRED"}',
+                }),
+                ('consent unavailable denied retry', 'closed', {
+                    'consent_status': 503,
+                    'consent_body': b'{"ok":false,"code":"UNAVAILABLE","retryable":false}',
+                }),
+                ('consent unavailable returned wrong code', 'closed', {
+                    'consent_status': 503,
+                    'consent_body': b'{"ok":false,"code":"FORBIDDEN","retryable":true}',
                 }),
                 ('consent response was not JSON', 'closed', {
                     'consent_body': b'private-body-not-json',
@@ -669,6 +685,36 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                     message = self.assert_fails(fixture, state)
                     self.assertNotIn('private-body', message)
                     self.assertNotIn('private-cookie', message)
+
+    def test_unconfigured_telemetry_consent_stays_fail_closed_without_a_grant(self):
+        with LoopbackFixture() as fixture:
+            for state in ('closed', 'pilot'):
+                with self.subTest(state=state):
+                    fixture.reset(state)
+                    fixture.consent_status = 503
+                    fixture.consent_body = (
+                        b'{"ok":false,"code":"UNAVAILABLE","retryable":true,'
+                        b'"requestId":"private-request"}'
+                    )
+
+                    report = run_verify(fixture, state)
+
+                    self.assertEqual(len(report['checks']), CHECK_COUNT)
+                    self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+                    consent = next(
+                        check for check in report['checks']
+                        if check['check'] == 'v2-consent-denial'
+                    )
+                    self.assertEqual(consent['status'], 503)
+                    self.assertNotIn('private-request', json.dumps(report))
+                    self.assertNotIn(
+                        'cookie',
+                        {
+                            key.lower()
+                            for request in fixture.requests
+                            for key in request['headers']
+                        },
+                    )
 
     def assert_sanitized_failure(self, fixture, failure):
         stderr = io.StringIO()
