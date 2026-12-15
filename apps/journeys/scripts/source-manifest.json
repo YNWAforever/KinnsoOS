@@ -1031,6 +1031,7 @@
     "tests/e2e/helpers/district-day.ts",
     "tests/e2e/helpers/guide-attestation.ts",
     "tests/e2e/helpers/walk-field-pilot.ts",
+    "tests/e2e/helpers/traveller-pilot-catalog.ts",
     "tests/e2e/helpers/traveller-pilot-fixture.ts",
     "tests/e2e/helpers/trip-intent-release.tsx",
     "tests/e2e/home-redesign.spec.ts",
@@ -1202,6 +1203,8 @@
     "tests/integration/reports-agent-quota.test.mjs",
     "tests/integration/share-receipts.test.mjs",
     "tests/integration/studio-creator.test.mjs",
+    "tests/integration/traveller-pilot-catalog.test.mjs",
+    "tests/integration/traveller-pilot-cities.test.mjs",
     "tests/integration/trip-progress.test.mjs",
     "tests/integration/trips.test.mjs",
     "tests/integration/two-walk-approvals.test.mjs",
@@ -1631,7 +1634,8 @@
     "tests/contracts/20261215120000_kinnso_journey_finalization.sql": "supabase/migrations/20261215120000_kinnso_journey_finalization.sql",
     "tests/contracts/20261215121000_kinnso_traveller_pilot_access.sql": "supabase/migrations/20261215121000_kinnso_traveller_pilot_access.sql",
     "tests/contracts/20261215122000_kinnso_journey_measurement_privacy.sql": "supabase/migrations/20261215122000_kinnso_journey_measurement_privacy.sql",
-    "tests/contracts/20261215180000_kinnso_traveller_run_lifecycle.sql": "supabase/migrations/20261215180000_kinnso_traveller_run_lifecycle.sql"
+    "tests/contracts/20261215180000_kinnso_traveller_run_lifecycle.sql": "supabase/migrations/20261215180000_kinnso_traveller_run_lifecycle.sql",
+    "tests/contracts/20261216090000_kinnso_traveller_pilot_cities.sql": "supabase/migrations/20261216090000_kinnso_traveller_pilot_cities.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",
