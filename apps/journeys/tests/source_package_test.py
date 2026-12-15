@@ -105,6 +105,8 @@ class SourcePackageTests(unittest.TestCase):
             cases[name] = source_root / name
         migration = '20261212130000_agent_proposal_inbox.sql'
         contract = f'tests/contracts/{migration}'
+        traveller_migration = '20261215180000_kinnso_traveller_run_lifecycle.sql'
+        traveller_contract = f'tests/contracts/{traveller_migration}'
         for name in source_manifest['files']:
             source = source_root / name
             target = self.root / name
@@ -132,6 +134,8 @@ class SourcePackageTests(unittest.TestCase):
             self.assertFalse(missing, f'Active runner cases missing from source archive: {sorted(missing)}')
             self.assertEqual(mapped.get(contract), f'supabase/migrations/{migration}')
             self.assertEqual(hashlib.sha256(archive.read(contract)).hexdigest(), hashes[contract])
+            self.assertEqual(mapped.get(traveller_contract), f'supabase/migrations/{traveller_migration}')
+            self.assertEqual(hashlib.sha256(archive.read(traveller_contract)).hexdigest(), hashes[traveller_contract])
             for name, source in cases.items():
                 self.assertEqual(archive.read(name), source.read_bytes(), name)
 
