@@ -11,6 +11,7 @@ import {analyticsConsentMaxAge, clearJourneyTracking, journeyConsentVersion, jou
 type Withdrawal = 'withdrawing' | 'withdrawal-failed';
 type Decision = 'legacy' | 'unavailable' | 'unknown' | 'accepted' | 'denied' | Withdrawal;
 type LegacyAllow = {session: string; followsDenial: boolean};
+type PendingAllows = {sessions: string[]; correctionNeeded?: boolean};
 const requestTimeout = 5000;
 const legacyAllowKey = 'kinnso.analytics.v1-allow-pending';
 
@@ -25,40 +26,79 @@ function readPendingWithdrawal() {
 
 function storePendingWithdrawal() {
   try {
-    localStorage.setItem(journeyConsentWithdrawalKey, '1');
+    if (localStorage.getItem(journeyConsentWithdrawalKey) === null) localStorage.setItem(journeyConsentWithdrawalKey, '1');
     return true;
   } catch { return false; }
 }
 
-function clearPendingWithdrawal() {
-  try { localStorage.removeItem(journeyConsentWithdrawalKey); }
-  catch { /* The server has confirmed the decision. */ }
+function withdrawalRequestRemaining() {
+  try {
+    const remaining = Number(localStorage.getItem(journeyConsentWithdrawalKey)) - Date.now();
+    return remaining > 0 && remaining <= requestTimeout ? remaining : 0;
+  } catch { return 0; }
+}
+
+function beginWithdrawalRequest() {
+  const deadline = String(Date.now() + requestTimeout);
+  try {
+    localStorage.setItem(journeyConsentWithdrawalKey, deadline);
+    return deadline;
+  } catch { return '1'; }
+}
+
+function finishWithdrawalRequest(marker: string, confirmed: boolean) {
+  if (localStorage.getItem(journeyConsentWithdrawalKey) !== marker) return;
+  if (confirmed) localStorage.removeItem(journeyConsentWithdrawalKey);
+  else localStorage.setItem(journeyConsentWithdrawalKey, '1');
 }
 
 function notify() {
   for (const sync of listeners) sync();
 }
 
-function legacyAllowState(allow: LegacyAllow) {
-  const pending = localStorage.getItem(legacyAllowKey);
-  if (pending !== null) {
-    if (pending !== allow.session) return 'superseded';
-    if (allow.followsDenial || localStorage.getItem(analyticsConsentDecisionKey) !== 'denied') return 'current';
-  }
-  const grant = readConsent(localStorage);
-  return grant.consent === 'accepted' && grant.anonymousSessionId !== allow.session ? 'superseded' : 'withdrawn';
+function pendingAllows(): PendingAllows {
+  const stored = localStorage.getItem(legacyAllowKey);
+  if (!stored?.startsWith('{')) return {sessions: stored ? [stored] : []};
+  try {
+    const pending = JSON.parse(stored);
+    if (Array.isArray(pending.sessions)) return pending;
+  } catch {}
+  return {sessions: []};
 }
 
-function clearLegacyAllow(allow?: LegacyAllow) {
-  try {
-    if (!allow || localStorage.getItem(legacyAllowKey) === allow.session) localStorage.removeItem(legacyAllowKey);
-  } catch {}
+function currentAllow(allow: LegacyAllow) {
+  return pendingAllows().sessions.includes(allow.session) &&
+    (allow.followsDenial || localStorage.getItem(analyticsConsentDecisionKey) !== 'denied');
+}
+
+function finishLegacyAllow(allow: LegacyAllow, confirmed: boolean) {
+  const pending = pendingAllows();
+  const index = pending.sessions.indexOf(allow.session);
+  const grant = readConsent(localStorage);
+  const published = grant.consent === 'accepted' && grant.anonymousSessionId === allow.session;
+  if (published && index >= 0) {
+    pending.sessions.splice(0, index + 1);
+    pending.correctionNeeded = false;
+  } else {
+    if (index >= 0) pending.sessions.splice(index, 1);
+    if (confirmed && (published || localStorage.getItem(analyticsConsentDecisionKey) === 'denied')) {
+      pending.correctionNeeded = true;
+    }
+  }
+  if (pending.sessions.length) {
+    localStorage.setItem(legacyAllowKey, JSON.stringify(pending));
+    return;
+  }
+  localStorage.removeItem(legacyAllowKey);
+  if (!pending.correctionNeeded || readPendingWithdrawal() !== false) return;
+  if (withdrawal) withdrawal.markerStored = storePendingWithdrawal();
+  else void choose('withdraw', false);
 }
 
 function clearLocalConsent() {
   try { localStorage.setItem(analyticsConsentDecisionKey, 'denied'); }
   catch { /* Still remove tracking data. */ }
-  clearLegacyAllow();
+  try { localStorage.removeItem(legacyAllowKey); } catch {}
   try {
     clearJourneyTracking(localStorage);
     localStorage.removeItem(analyticsConsentSessionKey);
@@ -66,7 +106,12 @@ function clearLocalConsent() {
   } catch { /* Keep withdrawal pending in this document. */ }
 }
 
-async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
+async function choose(choice: 'allow' | 'withdraw' | 'retry', journeyMeasurementEnabled: boolean) {
+  const accepted = choice === 'allow';
+  if (choice === 'retry' && (!withdrawal || withdrawal.markerStored) && readPendingWithdrawal() === false) {
+    notify();
+    return;
+  }
   if (withdrawal?.status === 'withdrawing' || (accepted && (withdrawal || readPendingWithdrawal() !== false))) return;
 
   let legacyAllow: LegacyAllow | undefined;
@@ -77,7 +122,9 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
         followsDenial: localStorage.getItem(analyticsConsentDecisionKey) === 'denied',
         session: crypto.randomUUID(),
       };
-      localStorage.setItem(legacyAllowKey, legacyAllow.session);
+      const pending = pendingAllows();
+      pending.sessions.push(legacyAllow.session);
+      localStorage.setItem(legacyAllowKey, JSON.stringify(pending));
     } catch { return; }
   }
   let existingGrant = false;
@@ -92,17 +139,17 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
   }
 
   consentWriteQueue = consentWriteQueue.then(async () => {
-    // Keep every v2 write under the same exclusive lock across tabs and remounts.
-    const applyChoice = async () => {
+    let posting: string | undefined;
+    const postChoice = async () => {
       if (accepted) {
-        if (withdrawal || readPendingWithdrawal() !== false || readJourneyConsent(localStorage)) return;
-        if (legacyAllow && legacyAllowState(legacyAllow) !== 'current') return;
+        if (withdrawal || readPendingWithdrawal() !== false || readJourneyConsent(localStorage)) return false;
+        if (legacyAllow && !currentAllow(legacyAllow)) return false;
       } else {
-        if (withdrawal?.markerStored && readPendingWithdrawal() === false) {
-          // Another tab already confirmed and cleared this withdrawal.
+        if ((withdrawal?.markerStored && readPendingWithdrawal() === false) || withdrawalRequestRemaining()) {
           withdrawal = null;
-          return;
+          return false;
         }
+        posting = beginWithdrawalRequest();
         // An older grant may have finished writing as withdrawal was requested.
         clearLocalConsent();
       }
@@ -114,21 +161,25 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
           : {accepted, version:journeyConsentVersion, ...(flowId ? {flowId} : {})}),
         keepalive:true, signal:AbortSignal.timeout(requestTimeout),
       });
-      if (!response.ok) return;
-
-      if (!accepted) {
-        withdrawal = null;
-        clearPendingWithdrawal();
+      return response.ok;
+    };
+    const applyChoice = async () => {
+      const confirmed = await postChoice().catch(() => false);
+      if (posting) {
+        if (confirmed) withdrawal = null;
+        finishWithdrawalRequest(posting, confirmed);
         return;
       }
-      if (withdrawal) return;
-      if (readPendingWithdrawal() === false && (!legacyAllow || legacyAllowState(legacyAllow) === 'current')) {
+      try {
+        if (!accepted || !confirmed || withdrawal || readPendingWithdrawal() !== false) return;
+        if (legacyAllow && !currentAllow(legacyAllow)) return;
         localStorage.setItem(analyticsConsentSessionKey, legacyAllow?.session ?? crypto.randomUUID());
         localStorage.setItem(analyticsConsentVersionKey,
           (journeyMeasurementEnabled ? journeyConsentVersion : 'v1') + ':' + (Date.now() + analyticsConsentMaxAge * 1000));
         localStorage.setItem(analyticsConsentDecisionKey, 'accepted');
+      } finally {
+        if (legacyAllow) finishLegacyAllow(legacyAllow, confirmed);
       }
-      if (legacyAllow && legacyAllowState(legacyAllow) === 'withdrawn') void choose(false, false);
     };
     if (navigator.locks) {
       let entered = false;
@@ -143,7 +194,6 @@ async function choose(accepted: boolean, journeyMeasurementEnabled: boolean) {
     } else if (existingGrant || !journeyMeasurementEnabled) await applyChoice();
   }).catch(() => { /* An unavailable lock, storage or network leaves consent unconfirmed. */ });
   await consentWriteQueue;
-  if (legacyAllow) clearLegacyAllow(legacyAllow);
   if (!accepted && withdrawal) withdrawal.status = 'withdrawal-failed';
   notify();
 }
@@ -180,14 +230,16 @@ export function TelemetryConsent({enabled, fieldEnabled, journeyMeasurementEnabl
       if (withdrawal?.status === 'withdrawal-failed' && withdrawal.markerStored && sharedPending === false) {
         withdrawal = null;
       }
-      const pending = withdrawal?.status ?? (sharedPending ? 'withdrawal-failed' : null);
+      const remaining = sharedPending ? withdrawalRequestRemaining() : 0;
+      const pending = remaining ? 'withdrawing' : withdrawal?.status ?? (sharedPending ? 'withdrawal-failed' : null);
+      if (remaining) expiryTimer = setTimeout(sync, remaining);
       try {
         const stored = localStorage.getItem(analyticsConsentDecisionKey);
         const now = Date.now();
         const journeyAccepted = readJourneyConsent(localStorage, now);
         const [version, expiry] = localStorage.getItem(analyticsConsentVersionKey)?.split(':') ?? [];
         if (journeyAccepted) {
-          expiryTimer = setTimeout(sync, Number(expiry) - now);
+          if (!remaining) expiryTimer = setTimeout(sync, Number(expiry) - now);
         } else {
           clearJourneyTracking(localStorage);
           if (version === journeyConsentVersion && Number(expiry) <= now) {
@@ -231,14 +283,14 @@ export function TelemetryConsent({enabled, fieldEnabled, journeyMeasurementEnabl
       : t('You can change your measurement preference.', '你可以更改量測選擇。');
   return <aside className="k-card" aria-label={t('Measurement preference', '量測選擇')}>
     <p>{copy}</p>
-    {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose(true, journeyMeasurementEnabled)}>{t('Allow measurement', '允許量測')}</button>}
-    {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose(false, journeyMeasurementEnabled)}>
+    {!pending && decision !== 'accepted' && <button type="button" className="k-btn" onClick={() => void choose('allow', journeyMeasurementEnabled)}>{t('Allow measurement', '允許量測')}</button>}
+    {!pending && decision !== 'denied' && <button type="button" className="k-btn" onClick={() => void choose('withdraw', journeyMeasurementEnabled)}>
       {decision === 'accepted' || decision === 'legacy' ? t('Withdraw permission', '撤回同意') : t('Decline measurement', '拒絕量測')}
     </button>}
     {decision === 'withdrawing' && <p role="status">{t('Withdrawing measurement permission…', '正在撤回量測同意…')}</p>}
     {decision === 'withdrawal-failed' && <>
       <p role="alert">{t('The server couldn’t confirm withdrawal. Please try again.', '伺服器未能確認已撤回同意，請重試。')}</p>
-      <button type="button" className="k-btn" onClick={() => void choose(false, journeyMeasurementEnabled)}>{t('Retry withdrawal', '重試撤回')}</button>
+      <button type="button" className="k-btn" onClick={() => void choose('retry', journeyMeasurementEnabled)}>{t('Retry withdrawal', '重試撤回')}</button>
     </>}
   </aside>;
 }
