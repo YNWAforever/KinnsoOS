@@ -19,7 +19,7 @@ const travellerPilotVerifyStep = source => {
   if (start === -1) return null;
   const step = [];
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^      - /.test(lines[index])) break;
+    if (/^ {6}- /.test(lines[index])) break;
     step.push(lines[index]);
   }
   while (step.length && step.at(-1) === '') step.pop();
