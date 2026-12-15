@@ -8,7 +8,7 @@ import * as consent from '../lib/journey-flow/consent.ts';
 import {webcrypto} from 'node:crypto';
 
 // A strict IDB boundary enforces transaction store membership and atomic aborts.
-async function storage(){
+async function storage(windowOverride={dispatchEvent(){}}){
  const stores=new Map();
  const db={objectStoreNames:{contains:n=>stores.has(n)},createObjectStore:n=>stores.set(n,new Map()),close(){},transaction(names){
   names=Array.isArray(names)?names:[names];const copies=new Map(names.map(n=>{assert.ok(stores.has(n));return[n,new Map(stores.get(n))]}));let pending=0,aborted=false,finished=false;
@@ -22,7 +22,7 @@ async function storage(){
   if(name==='../journey-flow/client.ts')return {disableJourneyMeasurementForGrant(){}};
   assert.equal(name,'../journey-flow/consent.ts');
   return consent;
- },indexedDB,crypto:webcrypto,TextEncoder,window:{dispatchEvent(){}},CustomEvent:class{},structuredClone}));return module.exports;
+  },indexedDB,crypto:webcrypto,TextEncoder,window:windowOverride,CustomEvent:class{},structuredClone}));return module.exports;
 }
 const uuid='11111111-1111-4111-8111-111111111111';
 test('published legacy guide identifiers can read an empty creation journal without weakening request validation',async()=>{
@@ -126,4 +126,27 @@ test('rejection release cannot discard an already confirmed trip receipt',async(
  await s.recordCreatedTrip('A',null,uuid,trip);
  await assert.rejects(s.clearRejectedCreation('A',null,uuid,input),/PENDING_DRAFT/);
  assert.equal((await s.readPendingCreation('A',null)).intent.tripId,trip);
+});
+
+test('account invalidation and cache synchronization default measuring off and preserve warm v2 storage',async()=>{
+ const watched=new Set([consent.accountGenerationKey,...consent.journeyTrackingKeys,
+  telemetry.analyticsConsentDecisionKey,telemetry.analyticsConsentVersionKey]);
+ const entries=new Map([
+  [consent.accountGenerationKey,'7'],
+  ...consent.journeyTrackingKeys.map(key=>[key,'{"warm":true}']),
+  [telemetry.analyticsConsentDecisionKey,'accepted'],
+  [telemetry.analyticsConsentVersionKey,'v2:'+(Date.now()+60000)],
+ ]);
+ const localStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,String(value)),removeItem:key=>entries.delete(key)};
+ const selected=()=>Object.fromEntries([...entries].filter(([key])=>watched.has(key)));
+ const warm=selected();
+ const s=await storage({localStorage,dispatchEvent(){}});
+ await s.synchronizeAccountCache('A');
+ await s.synchronizeAccountCache('B');
+ assert.deepEqual(selected(),warm,'default cache synchronization must not touch journey measurement storage');
+ s.invalidateAccountViews(null);
+ assert.deepEqual(selected(),warm,'default account invalidation must not touch journey measurement storage');
+ await s.synchronizeAccountCache('A',true);
+ assert.notEqual(entries.get(consent.accountGenerationKey),warm[consent.accountGenerationKey]);
+ for(const key of consent.journeyTrackingKeys)assert.equal(entries.has(key),false);
 });

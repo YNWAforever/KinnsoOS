@@ -18,7 +18,7 @@ const entry=`
  const content=parts[2]==='saved'?<BookmarkWorkspace {...props}/>:parts[2]==='g'?<GuideWorkspace {...props} id={parts[3]} initialGuide={state.guide}/>:<TripWorkspace {...props} id={parts[3]}/>;
  createRoot(document.getElementById('root')).render(content);
 `;
-const ui=`export const useApp=()=>({ready:true,locale:location.pathname.split('/')[1],href:p=>'/'+location.pathname.split('/')[1]+'/'+p,t:(en,zh)=>location.pathname.startsWith('/zh-HK/')?zh:en});`;
+const ui=`export const useApp=()=>({ready:true,locale:location.pathname.split('/')[1],journeyFlowEnabled:!location.search.includes('journeyFlow=off'),href:p=>'/'+location.pathname.split('/')[1]+'/'+p,t:(en,zh)=>location.pathname.startsWith('/zh-HK/')?zh:en});`;
 const navigation=`const router={push:p=>location.assign(p),replace:p=>history.replaceState(null,'',p),refresh:()=>location.reload()};export const useRouter=()=>router;export const useSearchParams=()=>new URLSearchParams(location.search);`;
 const children=`export const GuestPlanner=()=>null;export const ImportPreview=()=>null;export const RecordCapture=()=>null;export const SharePreview=()=>null;export const TripWarnings=()=>null;`;
 export async function offlineTripHost(){

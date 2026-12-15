@@ -98,7 +98,7 @@ test('denial, expiry, lost locks and account invalidation erase all tracking key
     if(reason==='denied')storage.set(analyticsConsentDecisionKey,'denied');
     if(reason==='expired')clock.now+=7*day;
     if(reason==='locks')delete navigator.locks;
-    if(reason==='account')api.invalidateAccountViews(null);
+    if(reason==='account')api.invalidateAccountViews(null,true);
     api.bindTripFlow(guideId,id);
     assert.deepEqual(api.journeyFlowHeaders(id),{});
     assert.equal(api.readTripFlow(tripId),null);
@@ -201,7 +201,7 @@ for (const operation of ['bind','open','planner']) {
     let interleaved=false;
     localStorage.setItem=(key,value)=>{
       localStorage.setItem=write;
-      otherTab.api.invalidateAccountViews(null);
+      otherTab.api.invalidateAccountViews(null,true);
       interleaved=true;
       write(key,value);
     };
@@ -290,7 +290,7 @@ for (const surface of ['PublicGuideActions','GuideWorkspace']) {
         syncAccount:async owner=>{
           await gate.promise;
           if(outcome==='unavailable')throw Error('IndexedDB unavailable');
-          if(outcome==='switched' && owner===actor)api.invalidateAccountViews(actor);
+          if(outcome==='switched' && owner===actor)api.invalidateAccountViews(actor,true);
         },
       },'?bookmark=1&requestId='+requestId,{browser:{
         Date:BrowserDate,localStorage,navigator,fetch:async()=>Response.json({ok:true,data:{id:actor}}),
@@ -444,7 +444,7 @@ test('invalidation fences even the first Plan mutation in a fresh grant',async()
   const write=localStorage.setItem;
   localStorage.setItem=(key,value)=>{
     localStorage.setItem=write;
-    other.api.invalidateAccountViews(null);
+    other.api.invalidateAccountViews(null,true);
     write(key,value);
   };
   await api.startJourneyFlow(context,'unknown');
@@ -463,7 +463,7 @@ test('another tab hitting quota during account invalidation disables the stale g
   const write=localStorage.setItem;
   localStorage.setItem=(key,value)=>{
     localStorage.setItem=write;
-    other.api.invalidateAccountViews(null);
+    other.api.invalidateAccountViews(null,true);
     write(key,value);
   };
   assert.equal(api.bindTripFlow(tripId,id),false);
@@ -520,7 +520,7 @@ for(const removalFailure of ['silent','throw']){
     const write=writer.localStorage.setItem;
     writer.localStorage.setItem=(key,value)=>{
       writer.localStorage.setItem=write;
-      other.api.invalidateAccountViews(null);
+      other.api.invalidateAccountViews(null,true);
       write(key,value);
     };
     const nextTrip='55555555-5555-4555-8555-555555555555';
@@ -586,7 +586,7 @@ test('delayed account broadcast and reload observe the durable denial marker',as
   const write=writer.localStorage.setItem;
   writer.localStorage.setItem=(key,value)=>{
     writer.localStorage.setItem=write;
-    other.api.invalidateAccountViews(null);
+    other.api.invalidateAccountViews(null,true);
     write(key,value);
   };
   const nextTrip='55555555-5555-4555-8555-555555555555';
@@ -656,7 +656,7 @@ test('stale storage fallback signals cannot disable a fresh grant',async()=>{
     originalRemove(key);
   };
   sender.localStorage.removeItem=failedRemove;
-  sender.api.invalidateAccountViews(null);
+  sender.api.invalidateAccountViews(null,true);
   sender.localStorage.removeItem=originalRemove;
   const fenceKey=accountInvalidationChannel+':journey';
   const tagged=writes.find(([key,value])=>key===fenceKey&&typeof value==='string'&&value.endsWith(':'+grantExpiry));
@@ -692,7 +692,7 @@ test('invalidation without v2 consent leaves new browsers and v1 grants untouche
   const freshSet=fresh.localStorage.setItem,freshRemove=fresh.localStorage.removeItem;
   fresh.localStorage.setItem=(key,value)=>{if(protectedKeys.has(key))journeyWrites.push(['set',key]);return freshSet(key,value)};
   fresh.localStorage.removeItem=key=>{if(protectedKeys.has(key))journeyWrites.push(['remove',key]);return freshRemove(key)};
-  fresh.api.invalidateAccountViews(null);
+  fresh.api.invalidateAccountViews(null,true);
   assert.deepEqual(journeyWrites,[]);
   assert.equal(fresh.storage.size,0);
   const v1=await browser({consented:false});
@@ -702,7 +702,7 @@ test('invalidation without v2 consent leaves new browsers and v1 grants untouche
   const quota=()=>{throw new DOMException('Storage full','QuotaExceededError')};
   v1.localStorage.setItem=quota;
   v1.localStorage.removeItem=quota;
-  v1.api.invalidateAccountViews(null);
+  v1.api.invalidateAccountViews(null,true);
   assert.equal(v1.storage.get(analyticsConsentDecisionKey),'accepted');
   assert.equal(v1.storage.get(analyticsConsentVersionKey),v1Grant);
   assert.equal(v1.storage.has(accountGenerationKey),false);
@@ -720,7 +720,7 @@ test('unreadable storage signs a fence failure without touching a v1 grant',asyn
   v1.localStorage.getItem=denied;
   v1.localStorage.setItem=denied;
   v1.localStorage.removeItem=denied;
-  v1.api.invalidateAccountViews(null);
+  v1.api.invalidateAccountViews(null,true);
   assert.equal(v1.storage.get(analyticsConsentDecisionKey),'accepted');
   assert.equal(v1.storage.get(analyticsConsentVersionKey),v1Grant);
   assert.equal(v1.storage.has(accountGenerationKey),false);

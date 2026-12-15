@@ -13,7 +13,7 @@ type Session = {snapshot: ProgressSnapshot | null; pending: ProgressIntent | nul
   valid: boolean; epoch: number; controller: AbortController | null};
 type View = Pick<Session, 'snapshot' | 'pending' | 'busy' | 'valid'> & {message: Message};
 
-export function useTripProgress(trip: TripSnapshot, actorId: string) {
+export function useTripProgress(trip: TripSnapshot, actorId: string, journeyMeasurementEnabled = false) {
   const session = useRef<Session>({snapshot: null, pending: null, busy: false, valid: true, epoch: 0, controller: null});
   const [view, setView] = useState<View>({snapshot: null, pending: null, busy: false, valid: true, message: 'loading'});
   const publish = (message: Message) => {
@@ -31,7 +31,7 @@ export function useTripProgress(trip: TripSnapshot, actorId: string) {
         'GET', undefined, current.controller.signal, actorId);
       if (epoch !== current.epoch || !current.valid) return;
       if (!result.ok) {
-        if (result.code === 'AUTH_REQUIRED') {invalidateAccountViews(null); return}
+        if (result.code === 'AUTH_REQUIRED') {invalidateAccountViews(null, journeyMeasurementEnabled); return}
         if (result.code === 'NOT_FOUND') {current.snapshot = null; message = 'removed'}
         return;
       }
@@ -55,7 +55,7 @@ export function useTripProgress(trip: TripSnapshot, actorId: string) {
         'POST', intent, current.controller.signal, actorId);
       if (epoch !== current.epoch || !current.valid) return;
       if (!result.ok) {
-        if (result.code === 'AUTH_REQUIRED') {invalidateAccountViews(null); return}
+        if (result.code === 'AUTH_REQUIRED') {invalidateAccountViews(null, journeyMeasurementEnabled); return}
         if (result.code === 'CONFLICT') message = 'conflict';
         if (result.code === 'NOT_FOUND') {message = 'removed'; current.snapshot = null}
         return;

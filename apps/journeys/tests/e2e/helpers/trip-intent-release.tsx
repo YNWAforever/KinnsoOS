@@ -36,7 +36,7 @@ function ReleaseFixture({releaseIds}: {releaseIds: FixtureIds}) {
   }, []);
   function switchAccount() {
     sessionStorage.setItem('fixture-account', releaseIds.otherAccount);
-    invalidateAccountViews(releaseIds.otherAccount);
+    invalidateAccountViews(releaseIds.otherAccount, true);
     setActor(releaseIds.otherAccount);
   }
   const t = (en: string, zh: string) => locale === 'en' ? en : zh;

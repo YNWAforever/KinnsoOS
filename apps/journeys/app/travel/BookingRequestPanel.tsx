@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid } from '../../lib/api/validation';
 import { bookingLabels, bookingStatus, type BookingLabels } from '../../lib/seo/booking-labels.ts';
 import { publicAccountLanguage, publicLanguage } from '../../lib/seo/public-language.ts';
-import { subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
+import { invalidateAccountViews, subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import { useWorkspaceRecovery } from './useWorkspaceRecovery';
 import { useApp } from './ui';
 
@@ -40,7 +40,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
 
-  const recovery = useWorkspaceRecovery({ actorId, scope: `booking-request:${guideId}`, authorized: true,
+  const recovery = useWorkspaceRecovery({ actorId, scope: `booking-request:${guideId}`, authorized: true, journeyFlowEnabled: measurementEnabled,
     draft: form, pending, dirty: edited, restore: value => {
       const draft = restoredDraft(value.draft);
       if (!draft) return;
@@ -172,12 +172,14 @@ export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = 
   const actor = useRef<string | null>(null);
   const generation = useRef(0);
   const withdrawing = useRef(false);
-  const expire = useCallback(() => {
+  const expire = useCallback((broadcast = true) => {
+    const previous = actor.current;
     generation.current++;
     actor.current = null;
     setActorId(null); setItems([]); setAuthRequired(true); setError('');
     setWithdrawal(''); setWithdrawNotice('');
-  }, []);
+    if (broadcast && previous) invalidateAccountViews(null, journeyEnabled);
+  }, [journeyEnabled]);
   const load = useCallback(async () => {
     const own = ++generation.current;
     try {
@@ -200,7 +202,8 @@ export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = 
     void load();
     const unsubscribe = subscribeAccountInvalidation(next => {
       if (next === actor.current && next !== null) return;
-      expire();
+      if (next === null && actor.current === null) return;
+      expire(false);
       if (next) void load();
     });
     const invalidateLoads = () => { generation.current++; };

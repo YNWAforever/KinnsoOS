@@ -53,7 +53,7 @@ export function PublicGuideActions({guideId,locale,measurementEnabled=true}:{gui
   let journey;
   const selection=measurementEnabled?currentGuideJourney(guideId):'';
   if(pending.desired && measurementEnabled && hasJourneyConsent()){
-   const synced=await synchronizeAccountCache(actorId).then(()=>true,()=>false);
+   const synced=await synchronizeAccountCache(actorId,measurementEnabled).then(()=>true,()=>false);
    if(scope!==generation.current||owner.current!==actorId)return;
    if(synced)journey=guideJourneyHeaders(guideId,pending.id,retry,selection,measurementEnabled);
    else rememberUnlinkedGuideRequest(guideId,pending.id,measurementEnabled);

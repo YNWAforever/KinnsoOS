@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {progressHost,actorA,actorB,tripId,stops} from '../helpers/progress-host.mjs';
+import {accountGenerationKey,journeyTrackingKeys} from '../../lib/journey-flow/consent.ts';
+import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../../lib/telemetry/events.ts';
 const {chromium,expect}=createRequire(import.meta.url)('@playwright/test');
 const evidence=process.env.KINNSO_PROGRESS_MOCK_EVIDENCE;
 const text=(locale,en,zh)=>locale==='en'?en:zh;
@@ -142,6 +144,39 @@ test('PROGRESS_REMOVED_TRIP en/mobile: a missing saved trip clears its previousl
   await expect(region(page,'en')).toContainText('no longer available');
   await expect(page.locator('[aria-current="step"][data-stop-id]')).toHaveCount(0);
   assert.equal(server.calls.filter(call=>call.method==='POST').length,0);
+  await context.close();
+ }finally{await browser?.close();await server.close()}
+});
+test('PROGRESS_SESSION_EXPIRY en/desktop: session expiry during a warm unmeasured trip leaves v2 storage untouched',{timeout:60000},async()=>{
+ const server=await progressHost();let browser;
+ try{
+  browser=await chromium.launch({headless:true});
+  const {page,context}=await server.connect(browser,'en','desktop',actorA,{journeyFlow:false});
+  await expect(region(page,'en')).toBeVisible({timeout:3000});
+  const warm={
+   [accountGenerationKey]:'7',
+   [journeyTrackingKeys[0]]:'{"id":"warm-flow","generation":"7"}',
+   [journeyTrackingKeys[1]]:'{"expiresAt":9999999999999,"generation":"7","trips":{},"openedGuides":{}}',
+   [journeyTrackingKeys[2]]:'{}',
+   [analyticsConsentDecisionKey]:'accepted',
+   [analyticsConsentVersionKey]:'v2:'+(Date.now()+3600000),
+  };
+  await page.evaluate(entries=>{for(const [key,value] of Object.entries(entries))localStorage.setItem(key,value)},warm);
+  await page.reload();
+  await expect(region(page,'en')).toContainText('0 / 3');
+  const read=async()=>{
+   const state=await context.storageState();
+   const stored=new Map((state.origins.find(entry=>entry.origin===server.host.origin)?.localStorage??[]).map(entry=>[entry.name,entry.value]));
+   return Object.fromEntries(Object.keys(warm).map(key=>[key,stored.get(key)??null]));
+  };
+  assert.deepEqual(await read(),warm);
+  await context.clearCookies();
+  const expired=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/trips/'+tripId+'/progress'&&response.request().method()==='GET');
+  await region(page,'en').getByRole('button',{name:'Load latest progress',exact:true}).click();
+  assert.equal((await expired).status(),401);
+  await expect(page.getByRole('link',{name:'Sign in',exact:true})).toBeVisible({timeout:5000});
+  await page.waitForLoadState('load');
+  assert.deepEqual(await read(),warm);
   await context.close();
  }finally{await browser?.close();await server.close()}
 });
