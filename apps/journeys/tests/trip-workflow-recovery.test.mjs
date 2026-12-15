@@ -15,6 +15,18 @@ const tick=()=>new Promise(r=>setImmediate(r));
 const compiled=await transform((await readFile(new URL('../app/travel/TripWorkspace.tsx',import.meta.url),'utf8'))+'\nexport {DayEditor,StopEditor};',{loader:'tsx',format:'cjs',jsx:'automatic'});
 const compiledImport=await transform(await readFile(new URL('../app/travel/ImportPreview.tsx',import.meta.url),'utf8'),{loader:'tsx',format:'cjs',jsx:'automatic'});
 const schedule=await import('../lib/trips/input-validation.ts').catch(()=>({}));
+function draftStore(initial=null){
+ let value=initial?JSON.parse(JSON.stringify(initial)):null;
+ const cleared=[];
+ return{
+  cleared,get value(){return value},
+  drafts:{
+   readLocalDraft:async()=>value?JSON.parse(JSON.stringify(value)):null,
+   saveLocalDraft:async(_owner,_trip,baseRevision,command,requestId)=>{value={baseRevision,command:JSON.parse(JSON.stringify(command)),requestId};},
+   clearLocalDraft:async(owner,tripId,requestId)=>{cleared.push([owner,tripId,requestId]);if(value?.requestId===requestId)value=null;},
+  },
+ };
+}
 async function component(name='TripWorkspace',{locale='en',props={},ports={},search=''}={}){
  const state=[],refs=[],effects=[],invalidators=new Set(),invalidations=[],documentListeners=new Map(),writes=[],navigation=[],localWrites=[];
  let cursor=0,tree,changed=false,query=new URLSearchParams(search),inputProps={actorId:'actor-A',...props};
@@ -146,6 +158,118 @@ test('ownership denial preserves a recoverable edit only for its original owner'
  recovered.button('Retry local draft with revision check').props.onClick();await recovered.settle();
  assert.deepEqual(applied,[[tripId,3,requestId,stored.command,'actor-A']]);
  assert.deepEqual(cleared,[['actor-A',tripId,requestId]]);
+});
+
+for(const [label,value,message] of [
+ ['Duration in minutes','0',/duration/],
+ ['Duration in minutes','1441',/duration/],
+ ['Duration in minutes','1.5',/duration/],
+ ['Start minute of day','1440',/start minute/],
+]){
+ test('Save and leave rejects invalid stop '+label+' '+value+' before journalling', async () => {
+  let guard;
+  const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;}}});
+  const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+  h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+   title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:label.startsWith('Start')?Number(value):stop.startMinuteOfDay,
+   durationMinutes:label.startsWith('Duration')?Number(value):stop.durationMinutes,
+  }});
+  h.render();await h.settle();
+  assert.equal(await guard.saveLatest(),false);
+  h.render();await h.settle();
+  assert.equal(h.localWrites.length,0);
+  assert.equal(h.writes.length,0);
+  assert.match(h.status(),message);
+ });
+}
+
+test('Save and leave journals native-boundary valid stop timing', async () => {
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;}}});
+ const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+ h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+  title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:1439,durationMinutes:1440,
+ }});
+ h.render();await h.settle();
+ assert.equal(await guard.saveLatest(),true);
+ h.render();await h.settle();
+ assert.equal(h.localWrites.length,1);
+ assert.equal(h.writes.length,1);
+ assert.equal(h.writes[0][3].patch.durationMinutes,1440);
+ assert.equal(h.writes[0][3].patch.startMinuteOfDay,1439);
+ assert.match(h.status(),/Saved to your account/);
+});
+
+test('a definitively rejected command is cleared and does not block a later title edit', async () => {
+ const storage=draftStore();
+ const applied=[];
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return applied.length===1
+   ?{ok:false,code:'INVALID',retryable:false}
+   :{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ await h.edit('Time zone','Asia/Hong_Kong');
+ await h.submit(0);
+ assert.match(h.status(),/rejected/);
+ assert.equal(storage.value,null);
+ assert.equal(storage.cleared.length,1);
+ await h.edit('Trip title','Later title');
+ await h.submit(0);
+ assert.equal(applied.length,2);
+ assert.notEqual(applied[1][2],applied[0][2]);
+ assert.equal(applied[1][3].patch.title,'Later title');
+ assert.match(h.status(),/Saved to your account/);
+});
+
+test('an ambiguous stop edit stays recoverable and retries its original request', async () => {
+ const storage=draftStore();
+ const applied=[];
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return applied.length===1
+   ?{ok:false,code:'UNAVAILABLE',retryable:true}
+   :{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ const stop=h.nodes().find(node=>node.type?.name==='StopEditor').props.stop;
+ h.nodes().find(node=>node.type?.name==='StopEditor').props.edited({type:'updateStop',id:stop.id,patch:{
+  title:stop.title,travellerNote:stop.travellerNote,startMinuteOfDay:600,durationMinutes:30,
+ }});
+ h.render();await h.settle();
+ assert.equal(await guard.saveLatest(),false);
+ h.render();await h.settle();
+ assert.equal(applied.length,1);
+ assert.ok(storage.value);
+ assert.equal(storage.cleared.length,0);
+ await guard.discard();
+ assert.ok(storage.value,'an ambiguous command remains recoverable after leaving');
+ h.button('Retry local draft with revision check').props.onClick();await h.settle();
+ assert.equal(applied.length,2);
+ assert.deepEqual(applied[1],applied[0]);
+ assert.equal(storage.value,null);
+ assert.equal(storage.cleared.length,1);
+});
+
+test('an invalid recovered draft is cleared only by explicit discard', async () => {
+ const requestId='44444444-4444-4444-8444-444444444444';
+ const storage=draftStore({requestId,baseRevision:3,command:{type:'updateStop',id:'stop',patch:{durationMinutes:0}}});
+ const applied=[];
+ let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},drafts:storage.drafts,trips:{
+  apply:async(...args)=>{applied.push(JSON.parse(JSON.stringify(args)));return{ok:true,data:{...snapshot(),revision:4}};},
+ }}});
+ h.button('Retry local draft with revision check').props.onClick();await h.settle();
+ assert.match(h.status(),/duration/);
+ assert.equal(applied.length,0);
+ assert.ok(storage.value);
+ assert.ok(storage.cleared.length===0);
+ await guard.discard();
+ h.render();await h.settle();
+ assert.equal(storage.value,null);
+ assert.deepEqual(storage.cleared,[['actor-A',tripId,requestId]]);
+ await h.edit('Trip title','After discard');
+ await h.submit(0);
+ assert.equal(applied.length,1);
+ assert.equal(applied[0][3].patch.title,'After discard');
 });
 
 test('Load current version refreshes the shelf for the same actor, trip and destination while preserving edits', async () => {

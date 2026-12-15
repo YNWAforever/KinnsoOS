@@ -21,7 +21,7 @@ import {TripIntentGuides} from './TripIntentGuides';
 import {TodayItinerary} from './TodayItinerary';
 import {synchronizeAccountCache,saveLocalSnapshot,readLocalSnapshot,saveLocalDraft,readLocalDraft,clearLocalDraft,subscribeAccountInvalidation,invalidateAccountViews,readPendingCreation,savePendingCreation,recordCreatedTrip,clearPendingCreation,clearRejectedCreation,restoreOriginalCreation,type PendingCreation,type CreationInput} from '../../lib/trips/local-drafts';
 import {exportPrivateTrip} from '../../lib/trips/export';
-import {tripScheduleIssue,tripScheduleErrors} from '../../lib/trips/input-validation';
+import {tripScheduleIssue,tripScheduleErrors,tripStopPatchIssue,tripStopErrors} from '../../lib/trips/input-validation';
 
 type TripEdit = Extract<TripCommand,{type:'patchTrip'|'updateDay'|'updateStop'}>;
 function tripEditKey(command:TripEdit){
@@ -98,6 +98,20 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   setMessage(message);setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));
   setAccountValid(!signInRequired);setPrivateDenied(false);setTrip(null);setDistrict(null);setList([]);setNext(null);setTitle('');setDate('');setBusy(false);
  }
+ function localCommandIssue(command:TripCommand,snapshot:TripSnapshot|null){
+  if(command.type==='patchTrip'){
+   const issue=tripScheduleIssue(command.patch.timezone??snapshot?.timezone??'',command.patch.startDate===undefined?snapshot?.startDate??null:command.patch.startDate);
+   return issue?tripScheduleErrors[issue]:null;
+  }
+  if(command.type==='updateStop'){const issue=tripStopPatchIssue(command.patch);return issue?tripStopErrors[issue]:null;}
+  if(command.type==='addStop'){const issue=tripStopPatchIssue(command.input);return issue?tripStopErrors[issue]:null;}
+  return null;
+ }
+ async function discardRejectedDraft(){
+  if(!actorId||!trip||!pending.current?.terminal)return;
+  await clearLocalDraft(actorId,trip.id,pending.current.requestId);
+  pending.current=null;dirtyEdits.current.clear();recoveryReadFailed.current=false;conflicted.current=false;reapply.current=false;editGeneration.current++;
+ }
  async function saveLatest(){
   let snapshot=trip;
   for(const [key,edit] of [...dirtyEdits.current]){
@@ -108,7 +122,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  }
  const editingAccountTrip=!!id&&!!actorId&&accountValid&&trip?.id===id;
  useUnsavedDraftGuard({enabled:editingAccountTrip,dirty:dirtyEdits.current.size>0,busy,
-  scopeKey:actorId+':'+id,kind:'account-trip',saveLatest});
+  scopeKey:actorId+':'+id,kind:'account-trip',saveLatest,discard:discardRejectedDraft});
  function recoveryFailed(){recoveryReadFailed.current=true;setMessage(t('Local draft could not be read. Your input and pending action are kept; retry recovery.','未能讀取本機草稿，輸入及待處理操作已保留，請重試復原。'));}
  useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setPrivateDenied(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
   const invalidate=(nextOwner:string|null)=>{if(nextOwner===actorId)return;clearPrivateView(t('Account changed. Sign in again to review your original action.','帳戶已變更，請重新登入並核對原操作。'),true);router.refresh()};
@@ -147,6 +161,9 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   const trip=tripSnapshot;
   if(!trip||!accountValid||lock.current)return false;
   const generation=epoch.current,key=JSON.stringify(command),submittedEditGeneration=editGeneration.current;
+  const validation=localCommandIssue(command,trip);
+  if(validation){setMessage(t(...validation));return false;}
+  if(pending.current?.terminal&&pending.current.key===key){setMessage(t('This edit was rejected. Correct it or discard the local draft before retrying.','此編輯未獲接納；請修正或捨棄本機草稿後再重試。'));return false;}
   lock.current=true;setBusy(true);
   let stored:Awaited<ReturnType<typeof readLocalDraft>>;
   try{stored=await readLocalDraft(actorId!,trip.id);}catch{if(generation===epoch.current){recoveryFailed();setBusy(false);lock.current=false;}return false;}
@@ -158,15 +175,16 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   if(pending.current&&!pending.current.command||pending.current?.command&&pending.current.key!==key&&!reapply.current&&!pending.current.terminal){
    setMessage(t('Another pending edit must be retried or reviewed first. New input stays in this tab.','請先重試或核對待同步編輯，新輸入會保留在此頁。'));setBusy(false);lock.current=false;return false;
   }
+  if(stored&&!replaceDraft&&JSON.stringify(stored.command)!==key&&pending.current?.terminal){
+   try{await clearLocalDraft(actorId!,trip.id,stored.requestId);}catch{if(generation===epoch.current){setMessage(t('The rejected local draft could not be replaced. Keep this page open and retry.','未能取代已拒絕的本機草稿，請保持此頁開啟並重試。'));setBusy(false);lock.current=false;}return false;}
+   if(generation!==epoch.current)return false;
+   stored=undefined;
+  }
   if(stored&&!replaceDraft){
    if(JSON.stringify(stored.command)!==key){setMessage(t('Another pending edit must be retried or reviewed first. New input stays in this tab.','請先重試或核對待同步編輯，新輸入會保留在此頁。'));setBusy(false);lock.current=false;return false;}
    pending.current={key,requestId:stored.requestId,revision:stored.baseRevision,command:stored.command,editGeneration:pending.current?.requestId===stored.requestId?pending.current.editGeneration:undefined};
   }else if(pending.current?.key!==key||replaceDraft||pending.current?.terminal)pending.current={key,requestId:crypto.randomUUID(),revision:trip.revision,command,editGeneration:submittedEditGeneration};
   const intent=pending.current!;
-  if(intent.command?.type==='patchTrip'){
-   const issue=tripScheduleIssue(intent.command.patch.timezone??trip.timezone,intent.command.patch.startDate===undefined?trip.startDate:intent.command.patch.startDate);
-   if(issue){intent.terminal=true;setMessage(t(...tripScheduleErrors[issue]));setBusy(false);lock.current=false;return false;}
-  }
   try{await saveLocalDraft(actorId!,trip.id,intent.revision,intent.command!,intent.requestId,replaceDraft);}
   catch{if(generation===epoch.current){setMessage(t('Device draft could not be stored. Input is kept; retry the same action.','未能保存裝置草稿，輸入已保留，請重試同一操作。'));setBusy(false);lock.current=false;}return false;}
   if(generation!==epoch.current)return false;
@@ -195,7 +213,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   }else{
    intent.terminal=result.code==='INVALID'&&!result.retryable;
    setMessage(result.code==='INVALID'?t('Check the trip details, date and time zone. The edit was rejected; your input is kept.','請檢查行程資料、日期及時區。編輯未獲接納，輸入已保留。'):!navigator.onLine?t('Offline — local draft is not synced','離線 — 本機草稿尚未同步'):result.code==='CONFLICT'?t('Conflict. Your input is kept. Load the current version before applying it again.','版本衝突，輸入已保留，請載入目前版本後再套用。'):result.code==='AUTH_REQUIRED'?t('Session ended. Input is kept; sign in again.','登入已失效，輸入已保留，請重新登入。'):t('Not saved. Your input is kept; retry the same action.','未保存，輸入已保留，請重試同一操作。'));
-   if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);clearPrivateView(t('Session ended. Input is kept; sign in again.','登入已失效，輸入已保留，請重新登入。'),true)}else if(result.code==='NOT_FOUND'){clearPrivateView(t('Trip not found.','找不到行程。'),false);setPrivateDenied(true)}
+   if(result.code==='AUTH_REQUIRED'){invalidateAccountViews(null,journeyFlowEnabled);clearPrivateView(t('Session ended. Input is kept; sign in again.','登入已失效，輸入已保留，請重新登入。'),true)}else if(result.code==='NOT_FOUND'){clearPrivateView(t('Trip not found.','找不到行程。'),false);setPrivateDenied(true)}else if(intent.terminal){try{await clearLocalDraft(actorId!,trip.id,intent.requestId);if(generation!==epoch.current)return false;}catch{/* Retain the terminal marker so explicit discard can retry cleanup. */}}
   }
   setBusy(false);lock.current=false;return result.ok;
  }
@@ -293,6 +311,8 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   if(!draft){if(pending.current?.command){await apply(pending.current.command);return;}setMessage(t('No pending local draft','沒有待同步草稿'));return;}
   const prior=pending.current;
   pending.current={key:JSON.stringify(draft.command),requestId:draft.requestId,revision:draft.baseRevision,command:draft.command,editGeneration:prior?.requestId===draft.requestId?prior.editGeneration:undefined,terminal:prior?.requestId===draft.requestId?prior.terminal:false};
+  const validation=localCommandIssue(draft.command,trip);
+  if(validation){pending.current.terminal=true;setMessage(t(...validation));return;}
   await apply(draft.command);
  }
  async function discardLocalDraft() {
