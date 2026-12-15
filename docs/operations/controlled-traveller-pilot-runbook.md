@@ -623,13 +623,13 @@ Closed and pilot verifier states:
 | Eight released public pages | `200`, HTML, no parsed same-origin anchor to `/en/workroom/plan` or `/zh-HK/workroom/plan` with `planSource` | Same |
 | Signed-out guide shelf `GET /api/public-guides/matched?...` | `403` | `401` |
 | Guide shelf headers | `Cache-Control` has standalone `private` and `no-store` directives and `Vary` includes `Cookie` | Same |
-| v2 consent `POST /api/telemetry/consent` with `{"accepted":true,"version":"v2"}` and same-origin `Origin` | `403`, no `Set-Cookie`, JSON failure with `code="FORBIDDEN"` | Same |
+| v2 consent `POST /api/telemetry/consent` with `{"accepted":true,"version":"v2"}` and same-origin `Origin` | `403` JSON `FORBIDDEN`, or fail-closed `503` JSON `UNAVAILABLE` with `retryable=true` when the existing production capability list has no `telemetry` capability; both must set no `Set-Cookie` | Same |
 | Journey-flow `POST /api/journey-flow` with JSON `{}` and same-origin `Origin`, no cookie or authorization | `404`, no `Set-Cookie`, JSON `ok=false`, `code="NOT_FOUND"` | Same |
 | Command exit and report status | Exit `0` and `PASS` only when every check passes | Same |
 
 Require all 11 checks. The separate `journey-flow-denial` check uses an empty object with no grant, flow ID, stage or context. It cannot form a recordable event even if tracking is enabled. A `403`, a generic HTML `404` or any other mismatch fails. At every production verification, record the result, time and JSON reference together with the independent Section 3.5 count and delta. An initially absent event table allows `NOT_AVAILABLE` only for the count and delta. The HTTP check must still pass.
 
-The shelf status distinction is intentional. `403` proves pilot-closed behavior. `401` in `pilot` state confirms the signed-out boundary in configured mode while signed-out callers remain denied. It cannot establish cohort readiness. Reject header parsing defects, cross-origin redirects, ambiguous or encoded HTTP authorities, hidden contextual anchors, unexpected denial cookies, mismatched cache headers and successful v2 consent.
+The shelf status distinction is intentional. `403` proves pilot-closed behavior. `401` in `pilot` state confirms the signed-out boundary in configured mode while signed-out callers remain denied. It cannot establish cohort readiness. Reject header parsing defects, cross-origin redirects, ambiguous or encoded HTTP authorities, hidden contextual anchors, unexpected denial cookies, mismatched cache headers and successful v2 consent. A `503 UNAVAILABLE` denial is accepted only with `retryable=true` and no cookie, because a disconnected telemetry capability cannot issue a grant and the current production capability list is preserved. Any other status or JSON failure is a release stop.
 
 Capture the closed production baseline privately:
 
@@ -799,7 +799,7 @@ python scripts/verify-journeys-production.py --expected-sha $CandidateSha
 python scripts/verify-traveller-pilot-production.py --base-url https://kinnso-os.vercel.app --state pilot
 ```
 
-Expected result: both commands exit `0` with `PASS`. Public pages remain clean with no signed-out contextual Plan anchor. The signed-out guide shelf returns `401` in configured pilot state, with `private`, `no-store` in `Cache-Control` and `Cookie` in `Vary`. v2 consent returns `403` with no `Set-Cookie` and JSON `code="FORBIDDEN"`. Require `journey-flow-denial` to report `404` and confirm journey-flow delta exactly `0`.
+Expected result: both commands exit `0` with `PASS`. Public pages remain clean with no signed-out contextual Plan anchor. The signed-out guide shelf returns `401` in configured pilot state, with `private`, `no-store` in `Cache-Control` and `Cookie` in `Vary`. v2 consent returns `403` JSON `FORBIDDEN` when telemetry is connected, or fail-closed `503` JSON `UNAVAILABLE` with `retryable=true` when the preserved production capability list has no `telemetry` capability; neither may set `Set-Cookie`. Require `journey-flow-denial` to report `404` and confirm journey-flow delta exactly `0`.
 
 The `401` result confirms the signed-out boundary in configured mode. It cannot establish cohort readiness. The fresh pre-deployment SQL result establishes cohort readiness. Do not begin the first session until Section 6.4 passes.
 
@@ -948,7 +948,7 @@ python scripts/verify-journeys-production.py --expected-sha $CandidateSha
 python scripts/verify-traveller-pilot-production.py --base-url https://kinnso-os.vercel.app --state closed
 ```
 
-Expected result: both commands exit `0` with `PASS`, the guide shelf returns `403`, public pages have no signed-out contextual Plan anchors and v2 consent returns `403` without a cookie. Require `journey-flow-denial` to pass with `404 NOT_FOUND` and no cookie. Confirm the recorded sitemap and robots hashes remain at baseline and Kinnso.ai and Remix remain live. Confirm the journey-flow event count equals the recorded pre-migration baseline `N` exactly with delta `0`, or is zero exactly when the migration created the table. A drop from a nonzero baseline fails. Confirm saved participant trips and ordinary account data remain available through normal Journeys access. Record the shutdown time and outputs privately.
+Expected result: both commands exit `0` with `PASS`, the guide shelf returns `403`, public pages have no signed-out contextual Plan anchors and v2 consent returns `403 FORBIDDEN` or fail-closed `503 UNAVAILABLE` with `retryable=true`, without a cookie. Require `journey-flow-denial` to pass with `404 NOT_FOUND` and no cookie. Confirm the recorded sitemap and robots hashes remain at baseline and Kinnso.ai and Remix remain live. Confirm the journey-flow event count equals the recorded pre-migration baseline `N` exactly with delta `0`, or is zero exactly when the migration created the table. A drop from a nonzero baseline fails. Confirm saved participant trips and ordinary account data remain available through normal Journeys access. Record the shutdown time and outputs privately.
 
 Rollback and failure handling:
 
