@@ -105,6 +105,15 @@ begin
   perform pg_temp.expect_access(traveller, running_run, false, 'accepted but inactive');
   update kinnso_internal.pilot_participants set status = 'active' where id = slot;
   perform pg_temp.expect_access(traveller, running_run, true, 'active traveller in both runs');
+  update kinnso_internal.pilot_participants
+    set consented_at = (select acceptance_started_at from kinnso_internal.pilot_runs where id = running_run)
+    where id = slot;
+  perform pg_temp.expect_access(traveller, running_run, false, 'consent at acceptance start');
+  update kinnso_internal.pilot_participants
+    set consented_at = (select acceptance_started_at + interval '1 microsecond'
+      from kinnso_internal.pilot_runs where id = running_run)
+    where id = slot;
+  perform pg_temp.expect_access(traveller, running_run, true, 'consent after acceptance start');
   insert into public.places(id, name, timezone, provider, provider_place_id)
     values (source_place, 'Fixture place', 'UTC', 'manual', 'wikidata:Q94000000003');
   insert into public.kinnso_world_place_cities(place_id, place_qid, city_qid)
@@ -168,7 +177,10 @@ begin
   update kinnso_internal.pilot_participants set consent_version = null, consented_at = null where id = slot;
   perform pg_temp.expect_access(traveller, running_run, false, 'missing acceptance');
   update kinnso_internal.pilot_participants
-    set consent_version = 'participation-v1', consented_at = now(), status = 'paused' where id = slot;
+    set consent_version = 'participation-v1',
+      consented_at = (select acceptance_started_at + interval '2 microseconds'
+        from kinnso_internal.pilot_runs where id = running_run),
+      status = 'paused' where id = slot;
   perform pg_temp.expect_access(traveller, running_run, false, 'paused membership');
   update kinnso_internal.pilot_participants set status = 'active' where id = slot;
   update kinnso_internal.pilot_runs set status = 'paused' where id = running_run;

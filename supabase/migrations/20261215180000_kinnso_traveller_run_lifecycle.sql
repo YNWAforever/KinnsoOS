@@ -81,7 +81,7 @@ create function kinnso_internal.pilot_rehearsal_matches(
     where rehearsal.id = rehearsal_id and rehearsal.status = 'completed'
       and rehearsal.data_classification = 'synthetic'
       and rehearsal.candidate_release_sha = run_record.candidate_release_sha
-      and (rehearsal.run_type = 'traveller') = (run_record.run_type = 'traveller')
+      and rehearsal.run_type = run_record.run_type
   )
 $$;
 
@@ -93,25 +93,32 @@ $$;
 alter function kinnso_internal.pilot_begin_ready(kinnso_internal.pilot_runs)
   rename to pilot_non_traveller_begin_ready;
 
+create function kinnso_internal.pilot_traveller_setup_ready(run_record kinnso_internal.pilot_runs)
+returns boolean language sql stable set search_path = '' as $$
+  select (
+    run_record.run_type = 'traveller'
+    and kinnso_internal.pilot_consent_identity(run_record) is not null
+    and run_record.coordinator_reference is not null and run_record.support_owner_reference is not null
+    and run_record.privacy_owner_reference is not null and run_record.alert_owner_reference is not null
+    and run_record.private_channel_reference is not null
+    and (run_record.data_classification = 'synthetic'
+         or kinnso_internal.pilot_rehearsal_matches(run_record, run_record.synthetic_rehearsal_run_id))
+  ) is true
+$$;
+
 create function kinnso_internal.pilot_begin_ready(r kinnso_internal.pilot_runs)
 returns boolean language plpgsql stable set search_path = '' as $$
 begin
   if r.run_type <> 'traveller' then
     return kinnso_internal.pilot_non_traveller_begin_ready(r)
-      and not exists (select 1 from kinnso_internal.pilot_runs rehearsal
-                      where rehearsal.id = r.synthetic_rehearsal_run_id and rehearsal.run_type = 'traveller');
+      and (r.data_classification = 'synthetic'
+           or kinnso_internal.pilot_rehearsal_matches(r, r.synthetic_rehearsal_run_id));
   end if;
-  return (
-    kinnso_internal.pilot_consent_identity(r) is not null
-    and r.coordinator_reference is not null and r.support_owner_reference is not null
-    and r.privacy_owner_reference is not null and r.alert_owner_reference is not null
-    and r.private_channel_reference is not null
-    and (r.data_classification = 'synthetic'
-         or kinnso_internal.pilot_rehearsal_matches(r, r.synthetic_rehearsal_run_id))
-    and (select count(*) >= kinnso_internal.pilot_traveller_minimum(r)
-                and count(*) filter (where status <> 'withdrawn') <= 6
+  return kinnso_internal.pilot_traveller_setup_ready(r) and (
+    select count(*) between kinnso_internal.pilot_traveller_minimum(r) and 6
          from kinnso_internal.pilot_participants
-         where run_id = r.id and role = 'traveller' and pilot_cohort_role = 'required_traveller')
+         where run_id = r.id and role = 'traveller' and pilot_cohort_role = 'required_traveller'
+           and status <> 'withdrawn'
   ) is true;
 end $$;
 
@@ -175,8 +182,12 @@ declare
   complete boolean;
 begin
   select * into run_record from kinnso_internal.pilot_runs where id = p_run;
+  if not found then return kinnso_internal.pilot_non_traveller_snapshot(p_run); end if;
   if run_record.run_type is distinct from 'traveller' then
-    return kinnso_internal.pilot_non_traveller_snapshot(p_run);
+    snapshot := kinnso_internal.pilot_non_traveller_snapshot(p_run);
+    return jsonb_set(snapshot, '{beginFacts,syntheticRehearsalPassed}',
+      to_jsonb(kinnso_internal.pilot_rehearsal_matches(
+        run_record, run_record.synthetic_rehearsal_run_id)));
   end if;
   snapshot := kinnso_internal.pilot_base_snapshot(p_run);
   begin_facts := (snapshot->'beginFacts') || jsonb_build_object(
@@ -185,7 +196,7 @@ begin
       run_record, run_record.synthetic_rehearsal_run_id),
     'requiredRoles', (select coalesce(jsonb_agg(role order by id), '[]'::jsonb)
       from kinnso_internal.pilot_participants where run_id = p_run
-        and role = 'traveller' and pilot_cohort_role = 'required_traveller')
+        and role = 'traveller' and pilot_cohort_role = 'required_traveller' and status <> 'withdrawn')
   );
   ready := run_record.status in ('draft', 'recruiting') and kinnso_internal.pilot_begin_ready(run_record);
   complete := kinnso_internal.pilot_execution_complete(p_run);
@@ -225,6 +236,7 @@ revoke all on function
   kinnso_internal.pilot_non_traveller_reference_allowed(uuid,text,text,uuid,uuid),
   kinnso_internal.pilot_rehearsal_matches(kinnso_internal.pilot_runs,uuid),
   kinnso_internal.pilot_traveller_minimum(kinnso_internal.pilot_runs),
+  kinnso_internal.pilot_traveller_setup_ready(kinnso_internal.pilot_runs),
   kinnso_internal.pilot_begin_ready(kinnso_internal.pilot_runs),
   kinnso_internal.pilot_non_traveller_begin_ready(kinnso_internal.pilot_runs),
   kinnso_internal.pilot_traveller_cohort_ready(kinnso_internal.pilot_runs),
@@ -421,8 +433,14 @@ begin
         or (run_record.status = 'paused' and next_status in ('recruiting','running','cancelled'))) then
         raise exception 'CONFLICT';
       end if;
-      if next_status in ('recruiting','running') and kinnso_internal.pilot_begin_ready(run_record) is not true then
-        raise exception 'CONFLICT';
+      if next_status in ('recruiting','running') then
+        if run_record.run_type = 'traveller' and run_record.status = 'paused' and next_status = 'recruiting'
+          and run_record.acceptance_started_at is not null
+          and kinnso_internal.pilot_traveller_setup_ready(run_record) then
+          null;
+        elsif kinnso_internal.pilot_begin_ready(run_record) is not true then
+          raise exception 'CONFLICT';
+        end if;
       end if;
       if next_status = 'completed' and run_record.run_type <> 'traveller' then
         perform 1 from public.guides guide
@@ -652,7 +670,7 @@ begin
     where run.id = p_run_id and run.run_type = 'traveller' and run.status = 'running'
       and participant.user_id = actor_id and participant.status = 'active'
       and participant.role = 'traveller' and participant.pilot_cohort_role = 'required_traveller'
-      and participant.consented_at is not null
+      and participant.consented_at > run.acceptance_started_at
       and participant.consent_version = run.participation_notice_version
       and participant.consent_digest = kinnso_internal.pilot_consent_identity(run)
   );

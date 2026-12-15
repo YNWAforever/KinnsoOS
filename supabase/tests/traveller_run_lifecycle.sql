@@ -111,10 +111,14 @@ declare
   walk uuid := gen_random_uuid();
   other_release uuid := gen_random_uuid();
   legacy_real uuid := gen_random_uuid();
+  collaboration_target uuid := gen_random_uuid();
+  walk_target uuid := gen_random_uuid();
   intake_id uuid := gen_random_uuid();
   slots uuid[] := '{}';
+  walk_participants uuid[] := '{}';
   replacement uuid;
   walk_slot_id uuid;
+  target_config jsonb;
   create_command jsonb := jsonb_build_object('type', 'createRun', 'name', 'Registry test',
     'runType', 'traveller', 'dataClassification', 'synthetic', 'candidateReleaseSha', repeat('a', 40),
     'environmentOrigin', 'http://127.0.0.1');
@@ -130,6 +134,7 @@ declare
   snapshot jsonb;
   invitation jsonb;
   acceptance_start timestamptz;
+  real_acceptance_start timestamptz;
   current_consent timestamptz;
   expected_codes text[] := array['alert_owner','nvda','physical_android','physical_ios',
                                   'privacy_support','traveller_usability','voiceover'];
@@ -231,7 +236,7 @@ begin
   snapshot := pg_temp.transition(operator_id, rehearsal, 'recruiting');
   acceptance_start := (snapshot #>> '{run,acceptanceStartedAt}')::timestamptz;
   perform pg_temp.require_result(snapshot #> '{beginFacts,requiredRoles}' = '["traveller","traveller"]'::jsonb
-    and acceptance_start is not null, 'two historical slots allow recruitment');
+    and acceptance_start is not null, 'two current slots allow recruitment');
   perform pg_temp.transition(operator_id, rehearsal, 'running', 'CONFLICT');
   invitation := pg_temp.command(operator_id, jsonb_build_object('type', 'createInvite', 'id', gen_random_uuid(),
     'participantId', slots[1], 'expectedRevision', 1, 'expiresInHours', 1));
@@ -253,8 +258,9 @@ begin
   perform pg_temp.transition(operator_id, rehearsal, 'running', 'CONFLICT');
   snapshot := pg_temp.transition(operator_id, rehearsal, 'recruiting');
   perform pg_temp.require_result(jsonb_array_length(snapshot->'participants') = 1
-    and jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 2
-    and (snapshot #>> '{run,acceptanceStartedAt}')::timestamptz = acceptance_start, 'withdrawal preserves recruitment history');
+    and jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 1
+    and snapshot #>> '{readiness,readyToBegin}' = 'false'
+    and (snapshot #>> '{run,acceptanceStartedAt}')::timestamptz = acceptance_start, 'paused withdrawal opens roster recovery');
   replacement := pg_temp.new_slot(operator_id, rehearsal);
   perform pg_temp.enrol(operator_id, replacement, people[3]);
   perform pg_temp.transition(operator_id, rehearsal, 'running');
@@ -290,25 +296,112 @@ begin
     'participantId',slots[1],'expectedRevision',1,'expiresInHours',1), 'CONFLICT');
   configuration := configuration || jsonb_build_object('expectedRevision', 2, 'id', real_run);
   update kinnso_internal.pilot_runs set status = 'completed' where id in (collaboration, walk);
+  target_config := configuration - 'id' - 'expectedRevision';
+  perform pg_temp.command(operator_id, real_command ||
+    jsonb_build_object('id', collaboration_target, 'runType', 'collaboration'));
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', collaboration_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', walk), 'CONFLICT');
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', collaboration_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', rehearsal), 'CONFLICT');
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', collaboration_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', collaboration));
+  perform pg_temp.new_slot(operator_id, collaboration_target, 'creator', 'required_creator');
+  perform pg_temp.new_slot(operator_id, collaboration_target);
+  perform pg_temp.new_slot(operator_id, collaboration_target, 'merchant', 'required_merchant');
+  perform pg_temp.require_result((select kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'true'
+    from kinnso_internal.pilot_runs run where id = collaboration_target), 'collaboration accepts exact rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = walk
+    where id = collaboration_target;
+  perform pg_temp.require_result((select not kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'false'
+    from kinnso_internal.pilot_runs run where id = collaboration_target), 'collaboration rejects walk rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = rehearsal
+    where id = collaboration_target;
+  perform pg_temp.require_result((select not kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'false'
+    from kinnso_internal.pilot_runs run where id = collaboration_target), 'collaboration rejects traveller rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = collaboration
+    where id = collaboration_target;
+
+  perform pg_temp.command(operator_id, real_command ||
+    jsonb_build_object('id', walk_target, 'runType', 'walk'));
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', walk_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', collaboration), 'CONFLICT');
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', walk_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', rehearsal), 'CONFLICT');
+  perform pg_temp.command(operator_id, target_config || content_pair || jsonb_build_object(
+    'id', walk_target, 'expectedRevision', 1, 'syntheticRehearsalRunId', walk));
+  for slot_number in 1..4 loop
+    walk_participants[slot_number] := pg_temp.new_slot(operator_id, walk_target, 'creator', 'required_creator');
+  end loop;
+  walk_participants[5] := pg_temp.new_slot(operator_id, walk_target);
+  walk_participants[6] := pg_temp.new_slot(operator_id, walk_target, 'merchant', 'required_merchant');
+  for market_index in 0..1 loop
+    for creator_index in 0..1 loop
+      perform pg_temp.command(operator_id, jsonb_build_object('type', 'assignWalkMarket', 'runId', walk_target,
+        'participantId', walk_participants[1 + market_index * 2 + creator_index],
+        'market', case when market_index = 0 then 'xinyi' else 'west-kowloon' end, 'branch', null,
+        'expectedRevision', (select revision from kinnso_internal.pilot_runs where id = walk_target)));
+    end loop;
+    for slot_position in 5..6 loop
+      perform pg_temp.command(operator_id, jsonb_build_object('type', 'assignWalkMarket', 'runId', walk_target,
+        'participantId', walk_participants[slot_position],
+        'market', case when market_index = 0 then 'xinyi' else 'west-kowloon' end, 'branch', null,
+        'expectedRevision', (select revision from kinnso_internal.pilot_runs where id = walk_target)));
+    end loop;
+  end loop;
+  perform pg_temp.require_result((select kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'true'
+    from kinnso_internal.pilot_runs run where id = walk_target), 'walk accepts exact rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = collaboration
+    where id = walk_target;
+  perform pg_temp.require_result((select not kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'false'
+    from kinnso_internal.pilot_runs run where id = walk_target), 'walk rejects collaboration rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = rehearsal
+    where id = walk_target;
+  perform pg_temp.require_result((select not kinnso_internal.pilot_begin_ready(run)
+    and (kinnso_internal.pilot_snapshot(run.id) #>> '{beginFacts,syntheticRehearsalPassed}') = 'false'
+    from kinnso_internal.pilot_runs run where id = walk_target), 'walk rejects traveller rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = walk
+    where id = walk_target;
+
   perform pg_temp.command(operator_id, configuration || jsonb_build_object('syntheticRehearsalRunId', collaboration), 'CONFLICT');
   perform pg_temp.command(operator_id, configuration || jsonb_build_object('syntheticRehearsalRunId', walk), 'CONFLICT');
   snapshot := pg_temp.command(operator_id, configuration || jsonb_build_object('syntheticRehearsalRunId', rehearsal))->'snapshot';
   perform pg_temp.require_result(snapshot #>> '{beginFacts,syntheticRehearsalPassed}' = 'true'
     and snapshot #>> '{beginFacts,noticesPinned}' = 'true' and snapshot #>> '{run,candidateReleaseSha}' = repeat('a',40)
     and snapshot #>> '{run,contentConsentVersion}' is null, 'exact-release traveller rehearsal');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = collaboration
+    where id = real_run;
+  perform pg_temp.require_result(kinnso_internal.pilot_snapshot(real_run)
+    #>> '{beginFacts,syntheticRehearsalPassed}' = 'false', 'traveller rejects collaboration rehearsal projection');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = walk
+    where id = real_run;
+  perform pg_temp.require_result(kinnso_internal.pilot_snapshot(real_run)
+    #>> '{beginFacts,syntheticRehearsalPassed}' = 'false', 'traveller rejects walk rehearsal projection');
+  update kinnso_internal.pilot_runs set synthetic_rehearsal_run_id = rehearsal
+    where id = real_run;
+  replacement := pg_temp.new_slot(operator_id, real_run);
+  perform pg_temp.change_slot(operator_id, replacement, 'withdrawn');
+  perform pg_temp.require_result((select not kinnso_internal.pilot_begin_ready(run)
+    and (select count(*) = 4 from kinnso_internal.pilot_participants where run_id = real_run)
+    and (select count(*) = 3 from kinnso_internal.pilot_participants where run_id = real_run and status <> 'withdrawn')
+    from kinnso_internal.pilot_runs run where run.id = real_run), 'withdrawn slot excluded from real minimum');
   perform pg_temp.transition(operator_id, real_run, 'recruiting', 'CONFLICT');
   slots[4] := pg_temp.new_slot(operator_id, real_run);
-  perform pg_temp.change_slot(operator_id, slots[4], 'withdrawn');
+  snapshot := kinnso_internal.pilot_snapshot(real_run);
+  perform pg_temp.require_result(jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 4
+    and jsonb_array_length(snapshot->'participants') = 4, 'requiredRoles projects current slots only');
   snapshot := pg_temp.transition(operator_id, real_run, 'recruiting');
   perform pg_temp.require_result(jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 4
-    and jsonb_array_length(snapshot->'participants') = 3, 'real historical threshold');
+    and jsonb_array_length(snapshot->'participants') = 4, 'four current slots allow real recruitment');
   for slot_number in 1..3 loop
     perform pg_temp.enrol(operator_id, slots[slot_number], people[slot_number + 3]);
   end loop;
-  perform pg_temp.transition(operator_id, real_run, 'running', 'CONFLICT');
-  for slot_number in 4..6 loop
-    slots[slot_number] := pg_temp.new_slot(operator_id, real_run);
-  end loop;
+  slots[5] := pg_temp.new_slot(operator_id, real_run);
+  slots[6] := pg_temp.new_slot(operator_id, real_run);
   perform pg_temp.new_slot(operator_id, real_run, 'traveller', 'required_traveller', 'CONFLICT');
   replacement := slots[6];
   for rotation in 1..15 loop
@@ -348,7 +441,29 @@ begin
   update public.creators set status = 'suspended' where id = people[4];
   perform pg_temp.transition(operator_id, real_run, 'running', 'CONFLICT');
   update public.creators set status = 'onboarding' where id = people[4];
-  perform pg_temp.transition(operator_id, real_run, 'running');
+  select acceptance_started_at into real_acceptance_start
+    from kinnso_internal.pilot_runs where id = real_run;
+  perform pg_temp.transition(operator_id, real_run, 'paused');
+  perform pg_temp.command(people[7], jsonb_build_object('type','withdrawParticipation','runId',real_run,
+    'participantId',slots[4],'expectedRevision',(select revision from kinnso_internal.pilot_participants where id = slots[4])));
+  snapshot := kinnso_internal.pilot_snapshot(real_run);
+  perform pg_temp.require_result(snapshot #>> '{run,status}' = 'paused'
+    and jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 3
+    and snapshot #>> '{readiness,readyToBegin}' = 'false', 'real pause below minimum projects current slots only');
+  snapshot := pg_temp.transition(operator_id, real_run, 'recruiting');
+  perform pg_temp.require_result(snapshot #>> '{run,status}' = 'recruiting'
+    and jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 3
+    and snapshot #>> '{readiness,readyToBegin}' = 'false'
+    and (snapshot #>> '{run,acceptanceStartedAt}')::timestamptz = real_acceptance_start,
+    'real paused traveller can recover recruitment after withdrawal');
+  perform pg_temp.transition(operator_id, real_run, 'running', 'CONFLICT');
+  slots[4] := pg_temp.new_slot(operator_id, real_run);
+  perform pg_temp.enrol(operator_id, slots[4], people[8]);
+  snapshot := pg_temp.transition(operator_id, real_run, 'running');
+  perform pg_temp.require_result(snapshot #>> '{run,status}' = 'running'
+    and jsonb_array_length(snapshot #> '{beginFacts,requiredRoles}') = 4
+    and (snapshot #>> '{run,acceptanceStartedAt}')::timestamptz = real_acceptance_start,
+    'real replacement restores cohort and running eligibility');
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', people[4], 'session_id', people[4], 'role', 'authenticated')::text, true);
   set local role authenticated;
@@ -411,11 +526,11 @@ begin
   perform pg_temp.require_result(snapshot #>> '{run,status}' = 'completed'
     and snapshot #>> '{readiness,executionComplete}' = 'true'
     and (select count(*) = 4 from kinnso_internal.pilot_participants where run_id = real_run and status = 'completed')
-    and (select count(*) = 4 from kinnso_internal.pilot_participant_audit
+    and (select count(*) = 5 from kinnso_internal.pilot_participant_audit
          where run_id = real_run and command_type = 'acceptConsent')
     and (select count(*) = 7 from public.ops_audit_log
          where metadata->>'runId' = real_run::text and action = 'pilot.setManualCheck' and actor_ops_member_id = operator_id)
-    and (select count(*) = 3 from public.ops_audit_log
+    and (select count(*) = 5 from public.ops_audit_log
          where entity_id = real_run and action = 'pilot.setRunStatus' and actor_ops_member_id = operator_id),
     'real completion, cohort and atomic audit');
   perform pg_temp.require_result((select count(*) from kinnso_internal.journey_flow_events) = initial_events,
