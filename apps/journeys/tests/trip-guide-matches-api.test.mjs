@@ -275,7 +275,9 @@ test('any pilot setting takes precedence over the public opt-in for both endpoin
 
 test('mapping outages show retryable shelves only to authorized members while denials and blank configs stay closed', async () => {
   for (const [buildRoute, path] of [[publicRoute, devicePath], [ownerRoute, ownerPath]]) {
-    const outage = await route(buildRoute, { pilot: true, approvals: () => new Response(null, { status: 503 }) });
+    const outage = await route(buildRoute, {
+      pilot: true, cityIds: 'Q8646,Q1867', approvals: () => new Response(null, { status: 503 }),
+    });
     const response = await outage.get(path);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
@@ -284,15 +286,52 @@ test('mapping outages show retryable shelves only to authorized members while de
     assert.equal(outage.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
     assert.equal(outage.calls.filter(call => call.name === 'can_use_kinnso_traveller_pilot').length, 1);
 
-    const unapproved = await route(buildRoute, { pilot: true, approvals: [] });
+    const unapproved = await route(buildRoute, { pilot: true, cityIds: 'Q8646,Q1867', approvals: [] });
     assert.equal((await unapproved.get(path)).status, 403);
     assert.equal(unapproved.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+
+    const outsider = await route(buildRoute, {
+      pilot: true, member: false, cityIds: 'Q8646,Q1867', approvals: () => new Response(null, { status: 503 }),
+    });
+    assert.equal((await outsider.get(path)).status, 403);
+    assert.equal(outsider.requests.length, 0);
 
     const blank = await route(buildRoute, { env: { ...publicEnv, KINNSO_TRAVELLER_PILOT_CITY_IDS: '   ' } });
     assert.equal((await blank.get(path)).status, 403);
     assert.equal(blank.sessions(), 0);
     assert.equal(blank.requests.length, 0);
   }
+});
+
+test('partial mapping outages keep healthy cities available and resolve unresolved requests unavailable', async () => {
+  const partial = city => city === 'eq.Q8646' ? [{ destination_id: destination }] : new Response(null, { status: 503 });
+  const healthyPublic = await route(publicRoute, { pilot: true, cityIds: 'Q8646,Q1867', approvals: partial });
+  const publicResponse = await healthyPublic.get(devicePath);
+  assert.equal(publicResponse.status, 200);
+  assert.equal((await publicResponse.json()).data.status, 'ready');
+  assert.equal(healthyPublic.requests.filter(request => request.pathname === '/rest/v1/guides').length, 1);
+
+  const downPublic = await route(publicRoute, { pilot: true, cityIds: 'Q8646,Q1867', approvals: partial });
+  const downCity = publicPath + '?destinationId=' + otherDestination + '&cityId=Q1867';
+  const downResponse = await downPublic.get(downCity);
+  assert.equal(downResponse.status, 200);
+  assert.deepEqual(await downResponse.json(), { ok: true, data: { status: 'unavailable', items: [] } });
+  assert.equal(downPublic.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+
+  const healthyOwner = await route(ownerRoute, { pilot: true, cityIds: 'Q8646,Q1867', approvals: partial });
+  const ownerResponse = await healthyOwner.get(ownerPath);
+  assert.equal(ownerResponse.status, 200);
+  assert.equal((await ownerResponse.json()).data.status, 'ready');
+  assert.equal(healthyOwner.requests.filter(request => request.pathname === '/rest/v1/guides').length, 1);
+
+  const downOwner = await route(ownerRoute, {
+    pilot: true, cityIds: 'Q8646,Q1867', approvals: partial,
+    snapshot: { id: trip, destinationId: otherDestination, title: 'Private title', days: [] },
+  });
+  const unavailableOwner = await downOwner.get(ownerPath);
+  assert.equal(unavailableOwner.status, 200);
+  assert.deepEqual(await unavailableOwner.json(), { ok: true, data: { status: 'unavailable', items: [] } });
+  assert.equal(downOwner.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
 });
 
 test('a pilot device request carrying an old actor is denied after an account change', async () => {

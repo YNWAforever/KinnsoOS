@@ -12,8 +12,7 @@ const qid = /^Q[1-9][0-9]{0,10}$/;
 
 export type TravellerPilotDestinationAccess =
   | { status: 'denied' }
-  | { status: 'unavailable' }
-  | { status: 'ready'; destinations: ReadonlyMap<string, string> };
+  | { status: 'authorized'; destinations: ReadonlyMap<string, string>; unresolved: ReadonlySet<string> };
 
 async function pilotPermission(
   client: RpcClient | null, runId: PilotSelfRunView['id'] | undefined,
@@ -32,7 +31,7 @@ async function pilotPermission(
   }
 }
 
-async function resolveTravellerPilotDestinations(
+export async function readTravellerPilotDestinationAccess(
   client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
 ): Promise<TravellerPilotDestinationAccess> {
   const configured = env.KINNSO_TRAVELLER_PILOT_CITY_IDS;
@@ -42,26 +41,22 @@ async function resolveTravellerPilotDestinations(
   if (!await pilotPermission(client, env.KINNSO_TRAVELLER_PILOT_RUN_ID)) return { status: 'denied' };
 
   const mappings = await Promise.all(cities.map(city => resolveDestinationIdForCityResult(city, env, transport)));
-  if (mappings.some(mapping => mapping.status === 'unavailable')) return { status: 'unavailable' };
   const destinations = new Map<string, string>();
+  const unresolved = new Set<string>();
   for (const [index, city] of cities.entries()) {
     const mapping = mappings[index];
     if (mapping.status === 'mapped') destinations.set(city, mapping.destinationId);
+    else if (mapping.status === 'unavailable') unresolved.add(city);
   }
-  return destinations.size ? { status: 'ready', destinations } : { status: 'denied' };
-}
-
-export async function readTravellerPilotDestinationAccess(
-  client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
-): Promise<TravellerPilotDestinationAccess> {
-  return resolveTravellerPilotDestinations(client, env, transport);
+  return destinations.size || unresolved.size
+    ? { status: 'authorized', destinations, unresolved } : { status: 'denied' };
 }
 
 export async function getTravellerPilotDestinations(
   client: RpcClient | null, env: Environment, transport: typeof fetch = fetch,
 ): Promise<ReadonlyMap<string, string> | null> {
-  const access = await resolveTravellerPilotDestinations(client, env, transport);
-  return access.status === 'ready' ? access.destinations : null;
+  const access = await readTravellerPilotDestinationAccess(client, env, transport);
+  return access.status === 'authorized' && access.destinations.size ? access.destinations : null;
 }
 
 export async function getTravellerPilotAccess(

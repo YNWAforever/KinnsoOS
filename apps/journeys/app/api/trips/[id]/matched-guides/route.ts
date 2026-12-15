@@ -32,7 +32,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (mode === 'pilot') {
       const access = await readTravellerPilotDestinationAccess(ctx.client, process.env);
       if (access.status === 'denied') return failure('FORBIDDEN', 403);
-      if (access.status === 'unavailable') return reply({ ok: true, data: { status: 'unavailable', items: [] } });
       const current = approvedTravellerPilotTripDestination(access.destinations, destinationId);
       if (!current) return reply({ ok: true, data: { status: 'unavailable', items: [] } });
       destinationId = current;

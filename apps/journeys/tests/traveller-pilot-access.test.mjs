@@ -116,13 +116,40 @@ test('withdrawn, ambiguous, corrupt and unavailable mappings cannot reuse an ear
   assert.equal(await getTravellerPilotAccess(client, env, async () => new Response(null, { status: 503 })), null);
 });
 
-test('mapping outages are unavailable only for authorized members; denials and unapproved mappings stay denied', async () => {
-  const outage = await readTravellerPilotDestinationAccess(actor(), env, async () => new Response(null, { status: 503 }));
-  assert.deepEqual(outage, { status: 'unavailable' });
-  assert.equal(await getTravellerPilotDestinations(actor(), env, async () => new Response(null, { status: 503 })), null);
+test('partial mapping outages preserve healthy cities and mark only unresolved configured cities', async () => {
+  const twoCities = { ...env, KINNSO_TRAVELLER_PILOT_CITY_IDS: 'Q8646,Q1867' };
+  let reads = 0;
+  const partial = async url => {
+    reads++;
+    assert.equal(url.pathname, '/rest/v1/kinnso_trip_destination_approvals');
+    return url.searchParams.get('city_qid') === 'eq.Q8646'
+      ? Response.json(approved) : new Response(null, { status: 503 });
+  };
+  const partialAccess = await readTravellerPilotDestinationAccess(actor(), twoCities, partial);
+  assert.deepEqual(partialAccess, {
+    status: 'authorized', destinations: new Map([['Q8646', destination]]), unresolved: new Set(['Q1867']),
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(await getTravellerPilotDestinations(actor(), twoCities, partial), new Map([['Q8646', destination]]));
+
+  const down = async () => new Response(null, { status: 503 });
+  assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), twoCities, down), {
+    status: 'authorized', destinations: new Map(), unresolved: new Set(['Q8646', 'Q1867']),
+  });
+  assert.equal(await getTravellerPilotDestinations(actor(), twoCities, down), null);
+  assert.equal(await getTravellerPilotAccess(actor(), twoCities, down), null);
   assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), {
-    ...env, KINNSO_SUPABASE_URL: '', KINNSO_APPROVED_SUPABASE_ORIGIN: '', KINNSO_LEGACY_AUTH_ORIGIN: '',
-  }), { status: 'unavailable' });
+    ...twoCities, KINNSO_SUPABASE_URL: '', KINNSO_APPROVED_SUPABASE_ORIGIN: '', KINNSO_LEGACY_AUTH_ORIGIN: '',
+  }, async () => Response.json(approved)), {
+    status: 'authorized', destinations: new Map(), unresolved: new Set(['Q8646', 'Q1867']),
+  });
+
+  let deniedReads = 0;
+  const denied = await readTravellerPilotDestinationAccess(
+    actor({ data: false, error: null }), twoCities, async () => { deniedReads++; return Response.json(approved); },
+  );
+  assert.deepEqual(denied, { status: 'denied' });
+  assert.equal(deniedReads, 0);
   for (const client of [null, actor({ data: false, error: null }), actor({ data: null, error: null }), actor({ data: 'true', error: null })]) {
     assert.deepEqual(await readTravellerPilotDestinationAccess(client, env, async () => Response.json(approved)), { status: 'denied' });
   }
@@ -131,7 +158,7 @@ test('mapping outages are unavailable only for authorized members; denials and u
   }
   const other = '66666666-6666-4666-8666-666666666666';
   assert.deepEqual(await readTravellerPilotDestinationAccess(actor(), env, async () => Response.json([{ destination_id: other }])), {
-    status: 'ready', destinations: new Map([['Q8646', other]]),
+    status: 'authorized', destinations: new Map([['Q8646', other]]), unresolved: new Set(),
   });
 });
 
