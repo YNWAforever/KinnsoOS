@@ -12,8 +12,13 @@ export function PilotParticipants({ snapshot, canWrite, regular, confirm }: Pilo
   const { t } = useApp();
   const { run, participants, collaboration } = snapshot;
   if (!run) return null;
+  const travellerOnly = run.runType === 'traveller';
+  const collaborationRun = run.runType === undefined || run.runType === 'collaboration';
+  const currentCount = participants.filter(slot => slot.status !== 'withdrawn').length;
+  const canAddParticipant = regular && (travellerOnly ? currentCount < 6 : participants.length < 20);
   return <section className="k-card">
     <h2>{t('Participant slots','參與者名額')}</h2>
+    {travellerOnly && <p>{t('A traveller-only run allows up to six required traveller slots. A real pilot needs 4–6 travellers.', '只限旅客試行計劃最多可設六個必要旅客名額。真實試行需要 4 至 6 位旅客。')}</p>}
     {!participants.length && <p>{t('Participant slot records are missing.','缺少參與者名額紀錄。')}</p>}
     {participants.map(slot => <article className="k-card" key={slot.id}>
       <h3>{t(roles[slot.role][0], roles[slot.role][1])} · {slot.cohortRole === 'observer' ? t('Observer','觀察員') : t('Required slot','必要名額')}</h3>
@@ -21,20 +26,25 @@ export function PilotParticipants({ snapshot, canWrite, regular, confirm }: Pilo
       <p>{slot.userLinked ? t('Account linked','已連結帳戶') : t('Account link missing','未連結帳戶')} · {slot.consentAccepted ? t('Consent recorded','已記錄同意') : t('Consent missing','缺少同意紀錄')}</p>
       {canWrite && <SlotActions slot={slot} regular={regular} confirm={confirm}/>}
     </article>)}
-    {regular && participants.length < 20 && <form style={formStyle} onSubmit={event => {
+    {canAddParticipant && <form style={formStyle} onSubmit={event => {
       const { value, opener } = submitData(event);
-      const role = value('role') as PilotRole;
+      const role: PilotRole = travellerOnly ? 'traveller' : value('role') as PilotRole;
       if (!Object.hasOwn(roles, role)) return;
+      const cohortRole = travellerOnly ? 'required_traveller'
+        : value('cohort') === 'observer' ? 'observer'
+          : role === 'traveller' ? 'required_traveller' : role === 'creator' ? 'required_creator' : 'required_merchant';
       confirm({type:'addParticipant', id:crypto.randomUUID(), runId:run.id, role,
-        cohortRole:value('cohort') === 'observer' ? 'observer' : `required_${role}`, displayLabel:value('label')},
+        cohortRole, displayLabel:value('label')},
         t('Add participant slot','新增參與者名額'), opener);
     }}>
-      <label>{t('Role','角色')}<select style={inputStyle} name="role">{Object.entries(roles).map(([role, label]) => <option value={role} key={role}>{t(label[0], label[1])}</option>)}</select></label>
-      <label>{t('Cohort role','組別角色')}<select style={inputStyle} name="cohort"><option value="required">{t('Required slot','必要名額')}</option><option value="observer">{t('Observer','觀察員')}</option></select></label>
+      {!travellerOnly && <>
+        <label>{t('Role','角色')}<select style={inputStyle} name="role">{Object.entries(roles).map(([role, label]) => <option value={role} key={role}>{t(label[0], label[1])}</option>)}</select></label>
+        <label>{t('Cohort role','組別角色')}<select style={inputStyle} name="cohort"><option value="required">{t('Required slot','必要名額')}</option><option value="observer">{t('Observer','觀察員')}</option></select></label>
+      </>}
       <label>{t('Slot label (no personal details)','名額代號（請勿填寫個人資料）')}<input style={inputStyle} name="label" maxLength={80} required/></label>
       <button className="k-btn">{t('Add participant slot','新增參與者名額')}</button>
     </form>}
-    {run.runType !== 'walk' && <><h3>{t('Campaign collaboration','活動協作')}</h3>
+    {collaborationRun && <><h3>{t('Campaign collaboration','活動協作')}</h3>
     {collaboration?.missionId ? <>
       <p>{t('Bound campaign record','已連結的活動紀錄')} <code>{collaboration.missionId}</code></p>
       <ul>{collaboration.steps.map(step => <li key={step.code}>{step.code.replaceAll('_',' ')}: {step.status}</li>)}</ul>

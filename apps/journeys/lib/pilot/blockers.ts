@@ -45,6 +45,9 @@ const messages = {
   "pilot.readiness.required_creator_missing": ["cohort", "Required creator slot is missing.", "缺少必要創作者名額。"],
   "pilot.readiness.required_merchant_missing": ["cohort", "Required merchant slot is missing.", "缺少必要商戶名額。"],
   "pilot.readiness.required_traveller_not_ready": ["cohort", "Required traveller slot lacks active membership, account link or consent.", "必要旅客名額缺少有效身分、帳戶連結或同意。"],
+  "pilot.readiness.traveller_slots_insufficient": ["cohort", "Traveller-only runs do not have enough required traveller slots.", "只限旅客試行計劃的必要旅客名額不足。"],
+  "pilot.readiness.traveller_slots_exceeded": ["cohort", "Traveller-only runs allow at most six current required traveller slots.", "只限旅客試行計劃最多只可有六個現行必要旅客名額。"],
+  "pilot.readiness.traveller_only_roles": ["cohort", "Traveller-only runs may contain only travellers in the required traveller cohort.", "只限旅客試行計劃只可包含必要旅客組別的旅客。"],
   "pilot.readiness.required_creator_not_ready": ["cohort", "Required creator slot lacks active membership, account link or consent.", "必要創作者名額缺少有效身分、帳戶連結或同意。"],
   "pilot.readiness.required_merchant_not_ready": ["cohort", "Required merchant slot lacks active membership, account link or consent.", "必要商戶名額缺少有效身分、帳戶連結或同意。"],
   "pilot.readiness.distinct_auth_users": ["cohort", "Required slots do not have distinct verified accounts.", "必要名額未各自連結不同的已核實帳戶。"],
@@ -52,6 +55,7 @@ const messages = {
   "pilot.readiness.guide_not_exact": ["content", "Published guide does not match its approved draft.", "已發布指南與已批准草稿不符。"],
   "pilot.readiness.guide_binding_duplicate": ["content", "A guide is linked to more than one intake.", "同一指南已連結多份內容提交。"],
   "pilot.readiness.published_guides_missing": ["content", "Required approved guide publication records are missing.", "缺少必要的已批准指南發布紀錄。"],
+  "pilot.readiness.traveller_content_unexpected": ["content", "Traveller-only runs cannot contain content intakes.", "只限旅客試行計劃不可包含內容提交。"],
   "pilot.readiness.mission_binding_missing": ["collaboration", "Campaign binding record is missing.", "缺少活動連結紀錄。"],
   "pilot.readiness.merchant_approved": ["collaboration", "Merchant approval evidence is missing.", "缺少商戶批准證據。"],
   "pilot.readiness.mission_published": ["collaboration", "Campaign publication evidence is missing.", "缺少活動發布證據。"],
@@ -59,6 +63,7 @@ const messages = {
   "pilot.readiness.submission_approved": ["collaboration", "Final approved submission evidence is missing.", "缺少最終提交批准證據。"],
   "pilot.readiness.submission.approved": ["collaboration", "Notification for the final approved submission is missing.", "缺少最終提交獲批准的通知。"],
   "pilot.readiness.notification_acknowledged": ["collaboration", "Acknowledgement of the final approval notification is missing.", "缺少最終批准通知的確認紀錄。"],
+  "pilot.readiness.traveller_collaboration_unexpected": ["collaboration", "Traveller-only runs cannot contain campaign collaborations.", "只限旅客試行計劃不可包含活動協作。"],
   "pilot.readiness.guide_discovered": ["traveller", "Guide discovery evidence is missing.", "缺少發現指南的證據。"],
   "pilot.readiness.guide_saved": ["traveller", "Guide save evidence is missing.", "缺少儲存指南的證據。"],
   "pilot.readiness.trip_adopted": ["traveller", "Trip adoption evidence is missing.", "缺少採用行程的證據。"],
@@ -72,6 +77,7 @@ const messages = {
   "pilot.readiness.physical_android": ["manual", "Physical Android device evidence is missing.", "缺少 Android 實體裝置證據。"],
   "pilot.readiness.voiceover": ["manual", "VoiceOver verification evidence is missing.", "缺少 VoiceOver 驗證證據。"],
   "pilot.readiness.nvda": ["manual", "NVDA verification evidence is missing.", "缺少 NVDA 驗證證據。"],
+  "pilot.readiness.traveller_usability": ["manual", "Observed traveller exercise evidence is missing.", "缺少觀察旅客操作練習的證據。"],
 } as const;
 
 type MessageKey = keyof typeof messages;

@@ -39,7 +39,7 @@ function selfView({ run, walkAssignments, participant, nextStep, readiness, cont
 
   return {
     ...(run?.runType === 'walk' ? {walkAssignments:active && run.status==='running' ? walkAssignments ?? [] : []} : {}),
-    run: run && { ...(run.runType==='walk'?{runType:run.runType}:{}), id: run.id, name: run.name, status: run.status,
+    run: run && { ...(run.runType==='walk' || run.runType==='traveller' ? {runType:run.runType} : {}), id: run.id, name: run.name, status: run.status,
       participationNoticeVersion: (run.participationNoticeVersion === null || typeof run.participationNoticeVersion === 'string') ? run.participationNoticeVersion : undefined,
       participationNoticeDigest: run.participationNoticeDigest === undefined ? undefined : digest(run.participationNoticeDigest),
       privacyNoticeVersion: (run.privacyNoticeVersion === null || typeof run.privacyNoticeVersion === 'string') ? run.privacyNoticeVersion : undefined,

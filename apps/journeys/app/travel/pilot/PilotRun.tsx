@@ -51,6 +51,7 @@ const transitions: Record<PilotRunStatus, PilotRunStatus[]> = {
 export function PilotRun({ snapshot, canWrite, confirm }: PilotSectionProps) {
   const { t } = useApp();
   const { run, readiness } = snapshot;
+  const travellerOnly = run?.runType === 'traveller';
   const statuses = run ? transitions[run.status].filter(status =>
     status === 'completed' ? readiness.executionComplete
       : !['recruiting','running'].includes(status) || readiness.readyToBegin || run.status === 'paused') : [];
@@ -64,13 +65,14 @@ export function PilotRun({ snapshot, canWrite, confirm }: PilotSectionProps) {
     </> : <p>{t('Pilot run record is missing.', '缺少試行計劃紀錄。')}</p>}
     {canWrite && (!run || ['completed','cancelled'].includes(run.status)) && <form style={formStyle} onSubmit={event => {
       const { value, opener } = submitData(event);
+      const runType = value('runType');
       confirm({type:'createRun', id:crypto.randomUUID(), name:value('name'),
-        ...(value('runType')==='walk'?{runType:'walk' as const}:{}),
+        ...(runType === 'walk' || runType === 'traveller' ? {runType} : {}),
         dataClassification:value('classification') === 'real' ? 'real' : 'synthetic',
         candidateReleaseSha:value('sha'), environmentOrigin:value('origin')}, t('Create pilot run','建立試行計劃'), opener);
     }}>
       <label>{t('Run name','計劃名稱')}<input style={inputStyle} name="name" maxLength={200} required/></label>
-      <label>{t('Pilot type','試行類型')}<select name="runType"><option value="collaboration">{t('Campaign collaboration','活動協作')}</option><option value="walk">{t('Two-market walk pilot','兩地步行試行')}</option></select></label>
+      <label>{t('Pilot type','試行類型')}<select name="runType"><option value="collaboration">{t('Campaign collaboration','活動協作')}</option><option value="walk">{t('Two-market walk pilot','兩地步行試行')}</option><option value="traveller">{t('Traveller-only pilot','只限旅客試行計劃')}</option></select></label>
       <label>{t('Data classification','資料分類')}<select style={inputStyle} name="classification"><option value="synthetic">{t('Synthetic rehearsal','模擬演練')}</option><option value="real">{t('Real participation','真實參與')}</option></select></label>
       <label>{t('Candidate release SHA','候選版本 SHA')}<input style={inputStyle} name="sha" maxLength={80} required/></label>
       <label>{t('Environment origin','環境來源網址')}<input style={inputStyle} type="url" name="origin" maxLength={2048} required/></label>
@@ -80,14 +82,14 @@ export function PilotRun({ snapshot, canWrite, confirm }: PilotSectionProps) {
       const { value, opener } = submitData(event);
       confirm({type:'configureRun', id:run.id, expectedRevision:run.revision,
         participationNoticeVersion:value('participationNoticeVersion'), participationNoticeDigest:value('participationNoticeDigest'), privacyNoticeVersion:value('privacyNoticeVersion'), privacyNoticeDigest:value('privacyNoticeDigest'),
-        contentConsentVersion:value('contentConsentVersion'), contentConsentDigest:value('contentConsentDigest'), coordinatorReference:value('coordinatorReference'),
+        ...(travellerOnly ? {} : {contentConsentVersion:value('contentConsentVersion'), contentConsentDigest:value('contentConsentDigest')}), coordinatorReference:value('coordinatorReference'),
         supportOwnerReference:value('supportOwnerReference'), privacyOwnerReference:value('privacyOwnerReference'),
         alertOwnerReference:value('alertOwnerReference'), privateChannelReference:value('privateChannelReference'),
         syntheticRehearsalRunId:value('rehearsal') || null}, t('Configure run','設定計劃'), opener);
     }}>
       <h3>{t('Run setup','計劃設定')}</h3>
       <p>{t('Use opaque references for owners and channels. Do not enter contact details.', '請使用代號作為負責人及渠道參照。請勿輸入聯絡資料。')}</p>
-      {configuration.map(([name,en,zh]) => <label key={name}>{t(en,zh)}
+      {configuration.filter(([name]) => !travellerOnly || !name.startsWith('contentConsent')).map(([name,en,zh]) => <label key={name}>{t(en,zh)}
         <input style={inputStyle} name={name} pattern={name.endsWith('Digest') ? '[0-9a-f]{64}' : undefined} maxLength={name.endsWith('Digest') ? 64 : name.endsWith('Version') ? 120 : 200} required defaultValue={name === 'participationNoticeVersion' || name === 'privacyNoticeVersion' || name === 'contentConsentVersion' ? run[name] ?? '' : ''}/>
       </label>)}
       <label>{t('Completed rehearsal run ID','已完成演練的計劃 ID')}<input style={inputStyle} name="rehearsal" pattern={uuidPattern} required={run.dataClassification === 'real'}/></label>

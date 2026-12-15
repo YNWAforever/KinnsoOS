@@ -362,6 +362,46 @@ test('GET and POST derive execution completion from exact source facts rather th
   assert.ok(body.data.readiness.blockers.some(blocker => blocker.code === 'guide_not_exact'));
 });
 
+test('traveller snapshots keep all seven manual checks while projecting no walk, collaboration or private facts', async () => {
+  const codes = ['privacy_support','alert_owner','physical_ios','physical_android','voiceover','nvda','traveller_usability'];
+  const checks = codes.map((code, index) => ({
+    code, category: 'manual', status: 'pass', derived: false, revision: 1,
+    evidenceReference: 'ref:' + (index + 1), observedSummary: 'Synthetic observation',
+    beginFacts: { privateMarker: 'PRIVATE_AUTH_SOURCE' },
+  }));
+  const participants = Array.from({ length: 4 }, (_, index) => ({
+    id: 'traveller-' + (index + 1), role: 'traveller', cohortRole: 'required_traveller',
+    displayLabel: 'Synthetic traveller', status: 'active', userLinked: true, consentAccepted: true, revision: 1,
+    nested: { privateMarker: 'PRIVATE_AUTH_SOURCE' },
+  }));
+  const data = snapshot('running');
+  data.run = { ...data.run, runType: 'traveller', contentConsentVersion: null, contentConsentDigest: null };
+  data.participants = participants;
+  data.contentIntakes = [];
+  data.collaboration = null;
+  data.checks = checks;
+  data.facts = {
+    ...emptyFacts(),
+    checks: codes.map((code, index) => ({
+      runId, dataClassification: 'synthetic', capturedAt: '2026-11-07T00:00:01Z',
+      entityId: 'check-' + index, code, status: 'pass', privateMarker: 'PRIVATE_AUTH_SOURCE',
+    })),
+  };
+  const {state, route} = setup({data});
+  const body = await (await route.GET(request())).json();
+  assert.equal(body.data.run.runType, 'traveller');
+  assert.equal('walk' in body.data, false);
+  assert.equal(body.data.collaboration, null);
+  assert.deepEqual(body.data.checks.map(check => check.code), codes);
+  assert.ok(body.data.checks.every(check => check.status === 'pass' && check.derived === false && check.revision === 1));
+  assert.equal(body.data.readiness.executionComplete, true);
+  assert.equal(body.data.readiness.stage, 'execution_complete');
+  assertRedacted(body);
+  const command = {...createRun, runType: 'traveller'};
+  await route.POST(request({requestId, command}));
+  assert.deepEqual(JSON.parse(JSON.stringify(state.calls.at(-1).args.p_command)), command);
+});
+
 test('each confirmed operations command emits exactly one matching allowlisted event', async () => {
   const {state, route} = setup();
   for (const [command, action] of [
@@ -608,6 +648,20 @@ test('participant route accepts only self requests and projects RPC readiness un
   assert.equal(state.calls.length, 0);
   assert.deepEqual(await (await route.GET(request())).json(), {ok: true, data: self});
   assert.equal(state.calls[0].name, 'get_kinnso_pilot_self');
+});
+
+test('participant route propagates traveller runType without adding walk assignments', async () => {
+  const data = {
+    ...self,
+    run: { ...self.run, runType: 'traveller' },
+    participant: { ...self.participant, role: 'traveller' },
+    walkAssignments: [{ market: 'xinyi', branchId: null, walks: [] }],
+  };
+  const {state} = setup({data});
+  const route = load(participantCode, state);
+  const output = (await (await route.GET(request())).json()).data;
+  assert.equal(output.run.runType, 'traveller');
+  assert.equal('walkAssignments' in output, false);
 });
 
 test('participant claim denials are indistinguishable and success uses only the command snapshot', async () => {

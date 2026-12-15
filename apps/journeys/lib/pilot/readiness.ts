@@ -104,19 +104,29 @@ export function pilotBeginReadiness(input: PilotBeginReadinessInput): PilotReadi
   const { run } = input;
   const blockers: Blockers = [];
   const real = run.dataClassification === 'real';
+  const travellerOnly = run.runType === 'traveller';
   const add = (code: string) => block(blockers, 'setup', code, run.id);
   if (!real && run.dataClassification !== 'synthetic') add('classification_unknown');
   if (!validOrigin(run.environmentOrigin, real)) add('source_missing');
   if (!present(run.candidateReleaseSha) || (real && !/^[0-9a-f]{40}$/.test(run.candidateReleaseSha))) add('release_missing');
   if (input.capabilityConnected !== true) add('capability_disconnected');
   if (input.ownersConfigured !== true) add('owners_missing');
-  if (input.noticesPinned !== true || ![
-    run.participationNoticeVersion, run.privacyNoticeVersion, run.contentConsentVersion,
-  ].every(present)) add('notices_unpinned');
+  const requiredNotices = travellerOnly
+    ? [run.participationNoticeVersion, run.privacyNoticeVersion]
+    : [run.participationNoticeVersion, run.privacyNoticeVersion, run.contentConsentVersion];
+  if (input.noticesPinned !== true || !requiredNotices.every(present)) add('notices_unpinned');
   // Synthetic rehearsals bootstrap this gate; real runs require the persisted verdict.
   if (real && input.syntheticRehearsalPassed !== true) add('rehearsal_missing');
-  for (const role of ['traveller','creator','merchant']) {
-    if (!Array.isArray(input.requiredRoles) || input.requiredRoles.filter(value => value === role).length !== 1) block(blockers, 'cohort', 'required_' + role + '_missing');
+  if (travellerOnly) {
+    const requiredRoles = Array.isArray(input.requiredRoles) ? input.requiredRoles : [];
+    const travellerSlots = requiredRoles.filter(value => value === 'traveller').length;
+    if (travellerSlots === 0) block(blockers, 'cohort', 'required_traveller_missing');
+    if (requiredRoles.some(value => value !== 'traveller')) block(blockers, 'cohort', 'traveller_only_roles');
+    if (travellerSlots < (real ? 4 : 2)) block(blockers, 'cohort', 'traveller_slots_insufficient');
+  } else {
+    for (const role of ['traveller','creator','merchant']) {
+      if (!Array.isArray(input.requiredRoles) || input.requiredRoles.filter(value => value === role).length !== 1) block(blockers, 'cohort', 'required_' + role + '_missing');
+    }
   }
   const canBegin = run.status === 'draft' || run.status === 'recruiting';
   if (!canBegin) add('run_not_beginable');
@@ -138,6 +148,10 @@ const travellerChecks = [
 const manualChecks = [
   'guide_discovered', 'trip_recovered', 'privacy_support', 'alert_owner',
   'physical_ios', 'physical_android', 'voiceover', 'nvda',
+] as const;
+const travellerManualChecks = [
+  'privacy_support', 'alert_owner', 'physical_ios', 'physical_android',
+  'voiceover', 'nvda', 'traveller_usability',
 ] as const;
 
 function uniquePass<T extends { code: string; status: string }>(records: T[], code: string): T | undefined {
@@ -161,6 +175,43 @@ export function pilotExecutionReadiness(input: PilotExecutionReadinessInput): Pi
   if (!present(run.acceptanceStartedAt) || !Number.isFinite(Date.parse(run.acceptanceStartedAt))) {
     block(blockers, 'execution', 'acceptance_start_missing', run.id);
   }
+  const eligible = (fact: PilotEvidenceFact) =>
+    fact.runId === run.id && fact.dataClassification === run.dataClassification &&
+    present(fact.entityId) && afterAcceptanceStart(fact.capturedAt, run.acceptanceStartedAt);
+  if (run.runType === 'traveller') {
+    const real = run.dataClassification === 'real';
+    const current = participants.filter(participant => participant.status !== 'withdrawn');
+    const travellers = current.filter(participant => participant.cohortRole === 'required_traveller');
+    if (current.some(participant => participant.role !== 'traveller' || participant.cohortRole !== 'required_traveller')) {
+      block(blockers, 'cohort', 'traveller_only_roles');
+    }
+    if (travellers.length === 0) block(blockers, 'cohort', 'required_traveller_missing');
+    if (travellers.length < (real ? 4 : 2)) block(blockers, 'cohort', 'traveller_slots_insufficient');
+    if (travellers.length > 6) block(blockers, 'cohort', 'traveller_slots_exceeded');
+    for (const participant of travellers) {
+      const ready = (participant.status === 'active' || (run.status === 'completed' && participant.status === 'completed')) &&
+        participant.userLinked === true && participant.consentAccepted === true && participant.role === 'traveller' && present(participant.id);
+      if (!ready) block(blockers, 'cohort', 'required_traveller_not_ready', present(participant.id) ? participant.id : undefined);
+    }
+    if (contentIntakes.length > 0) block(blockers, 'content', 'traveller_content_unexpected');
+    if (collaboration) block(blockers, 'collaboration', 'traveller_collaboration_unexpected');
+    if (real) {
+      for (const code of travellerManualChecks) {
+        const check = uniquePass(checks, code);
+        const fact = uniquePass(facts?.checks ?? [], code);
+        if (!check || check.derived !== false || !fact || !eligible(fact) ||
+            !present(check.evidenceReference) || !present(check.observedSummary)) {
+          block(blockers, 'manual', code);
+        }
+      }
+    }
+    const executionComplete = blockers.length === 0;
+    return {
+      stage: run.status === 'completed' ? 'completed' : !assessable ? 'blocked'
+        : executionComplete ? 'execution_complete' : 'executing',
+      readyToBegin: false, executionComplete, blockers,
+    };
+  }
   const slots = roles.map(role => {
     const matches = participants.filter(p => p.cohortRole === 'required_' + role);
     const participant = matches.length === 1 ? matches[0] : undefined;
@@ -174,10 +225,6 @@ export function pilotExecutionReadiness(input: PilotExecutionReadinessInput): Pi
     return participant.id;
   });
   const [, creatorId, merchantId] = slots;
-
-  const eligible = (fact: PilotEvidenceFact) =>
-    fact.runId === run.id && fact.dataClassification === run.dataClassification &&
-    present(fact.entityId) && afterAcceptanceStart(fact.capturedAt, run.acceptanceStartedAt);
 
   function checkFactPasses(code: string, missionId?: string): boolean {
     const fact = uniquePass(facts?.checks ?? [], code);
