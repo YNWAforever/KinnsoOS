@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {mount} from './helpers/guide-workspace-harness.mjs';
 import {createWebLocks} from './helpers/web-locks.mjs';
 import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../lib/telemetry/events.ts';
-import {accountGenerationKey,journeyTrackingKeys} from '../lib/journey-flow/consent.ts';
+import {accountGenerationKey,accountInvalidationChannel,journeyFenceFailureSignal,journeyTrackingKeys} from '../lib/journey-flow/consent.ts';
 import {actor,context,tripId,guideId,requestId} from './helpers/journey-api.mjs';
 
 const bundle = await build({stdin:{contents:`
@@ -41,7 +41,13 @@ async function browser({consented=true,shared,broadcast,generation:initialGenera
   const fetch=async (url,init)=>{calls.push({url,...init,body:init.body && JSON.parse(init.body)});return Response.json({ok:true})};
   const module={exports:{}};
   const BrowserDate=class extends Date{static now(){return clock.now}};
-  const window={localStorage,location:{hash:''},BroadcastChannel:broadcast,addEventListener(){},removeEventListener(){},dispatchEvent(){}};
+  const listeners=new Map();
+  const window={localStorage,location:{hash:''},BroadcastChannel:broadcast,
+    addEventListener(type,listener){const list=listeners.get(type);if(list)list.push(listener);else listeners.set(type,[listener]);},
+    removeEventListener(type,listener){const list=listeners.get(type);if(list)listeners.set(type,list.filter(item=>item!==listener));},
+    dispatchEvent(event){for(const listener of [...(listeners.get(event.type)??[])])listener(event);return true;}
+  };
+  const emitStorage=(key,newValue)=>{for(const listener of [...(listeners.get('storage')??[])])listener({key,newValue});};
   new Function('module','exports','localStorage','navigator','fetch','window','Date','BroadcastChannel',bundle.outputFiles[0].text)(
     module,module.exports,localStorage,navigator,fetch,window,BrowserDate,broadcast);
   const api=module.exports;
@@ -56,7 +62,7 @@ async function browser({consented=true,shared,broadcast,generation:initialGenera
   }
   const id=consented ? await grantAndPlan() : null;
   const openGuide=(trip,guide)=>window.location.hash=api.recordMatchedGuideOpened(trip,guide);
-  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate,grantAndPlan,window,openGuide};
+  return {api,storage,clock,calls,id,navigator,localStorage,BrowserDate,grantAndPlan,window,openGuide,emitStorage};
 }
 
 test('device readback binds only the selected flow and never emits an account stage',async()=>{
@@ -600,11 +606,6 @@ test('delayed account broadcast and reload observe the durable denial marker',as
   assert.equal(reloaded.api.flowIdForWithdrawal(),undefined);
   await reloaded.api.startJourneyFlow(context,'google');
   assert.deepEqual(reloaded.calls,[]);
-  bus.deliver();
-  assert.equal(writer.api.hasJourneyConsent(),false);
-  assert.equal(other.api.hasJourneyConsent(),false);
-  assert.equal(reloaded.api.hasJourneyConsent(),false);
-  assert.equal(storage.get(marker),String(grantExpiry));
   writer.localStorage.removeItem=restoreWriterRemove;
   other.localStorage.removeItem=restoreOtherRemove;
   reloaded.localStorage.removeItem=restoreReloadedRemove;
@@ -618,10 +619,70 @@ test('delayed account broadcast and reload observe the durable denial marker',as
   assert.notEqual(regranted,id);
   assert.equal(storage.has(marker),false);
   assert.equal(writer.api.hasJourneyConsent(),true);
+  assert.equal(other.api.hasJourneyConsent(),true);
   assert.equal(reloaded.api.hasJourneyConsent(),true);
   assert.equal(writer.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(other.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(reloaded.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(bus.pending.length,1);
+  bus.deliver();
+  assert.equal(storage.has(marker),false);
+  assert.equal(writer.api.hasJourneyConsent(),true);
+  assert.equal(other.api.hasJourneyConsent(),true);
+  assert.equal(reloaded.api.hasJourneyConsent(),true);
+  assert.equal(writer.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(other.api.journeyFlowHeaders(regranted)[header],regranted);
   assert.equal(reloaded.api.journeyFlowHeaders(regranted)[header],regranted);
   assert.equal(reloaded.api.bindTripFlow(nextTrip,regranted),true);
+});
+
+test('stale storage fallback signals cannot disable a fresh grant',async()=>{
+  const sender=await browser({consented:false,generation:'1'});
+  const storage=sender.storage,grantExpiry=sender.clock.now+7*day,failureTime=sender.clock.now;
+  storage.set(analyticsConsentDecisionKey,'accepted');
+  storage.set(analyticsConsentVersionKey,'v2:'+grantExpiry);
+  const id=await sender.grantAndPlan();
+  assert.equal(sender.api.bindTripFlow(tripId,id),true);
+  const receiver=await browser({consented:false,shared:storage});
+  const invalidateWrite=sender.localStorage.setItem,writes=[];
+  sender.localStorage.setItem=(key,value)=>{
+    if(key===accountGenerationKey)throw new DOMException('Storage full','QuotaExceededError');
+    writes.push([key,value]);
+    invalidateWrite(key,value);
+  };
+  const originalRemove=sender.localStorage.removeItem;
+  const failedRemove=key=>{
+    if(key===analyticsConsentVersionKey)return;
+    originalRemove(key);
+  };
+  sender.localStorage.removeItem=failedRemove;
+  sender.api.invalidateAccountViews(null);
+  sender.localStorage.removeItem=originalRemove;
+  const fenceKey=accountInvalidationChannel+':journey';
+  const tagged=writes.find(([key,value])=>key===fenceKey&&typeof value==='string'&&value.endsWith(':'+grantExpiry));
+  assert.ok(tagged,'tagged storage fallback signal');
+  assert.equal(storage.get(sender.api.journeyFenceDeniedKey),String(grantExpiry));
+  storage.set(analyticsConsentDecisionKey,'denied');
+  storage.delete(analyticsConsentVersionKey);
+  assert.equal(sender.api.hasJourneyConsent(),false);
+  assert.equal(receiver.api.hasJourneyConsent(),false);
+  sender.clock.now++;
+  receiver.clock.now=sender.clock.now;
+  const regranted=await sender.grantAndPlan();
+  assert.notEqual(regranted,id);
+  assert.equal(storage.has(sender.api.journeyFenceDeniedKey),false);
+  assert.equal(sender.api.hasJourneyConsent(),true);
+  assert.equal(receiver.api.hasJourneyConsent(),true);
+  assert.equal(sender.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(receiver.api.journeyFlowHeaders(regranted)[header],regranted);
+  receiver.emitStorage(fenceKey,tagged[1]);
+  receiver.emitStorage(fenceKey,journeyFenceFailureSignal+':at:'+failureTime);
+  receiver.emitStorage(accountInvalidationChannel,journeyFenceFailureSignal);
+  assert.equal(storage.has(sender.api.journeyFenceDeniedKey),false);
+  assert.equal(sender.api.hasJourneyConsent(),true);
+  assert.equal(receiver.api.hasJourneyConsent(),true);
+  assert.equal(sender.api.journeyFlowHeaders(regranted)[header],regranted);
+  assert.equal(receiver.api.journeyFlowHeaders(regranted)[header],regranted);
 });
 
 test('invalidation without v2 consent leaves new browsers and v1 grants untouched',async()=>{

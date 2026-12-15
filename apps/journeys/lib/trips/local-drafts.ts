@@ -60,15 +60,31 @@ export function invalidateAccountViews(ownerId:string|null,journeyMeasurementEna
    try{disableJourneyMeasurementForGrant()}catch{/* Account cleanup must proceed without storage. */}
   }
  }
- window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId,journeyFenceFailed}}));
+ let fenceGrant:string|undefined,fenceAt:string|undefined,fenceSignal:string|undefined;
+ if(journeyFenceFailed){
+  try{
+   if(journeyGrantState(window.localStorage)===true){
+    const [kind,expiry,...extra]=window.localStorage.getItem(analyticsConsentVersionKey)?.split(':')??[];
+    if(kind===journeyConsentVersion&&/^\d+$/.test(expiry??'')&&!extra.length)fenceGrant=expiry;
+   }
+  }catch{/* Use failure time when the grant cannot be read. */}
+  if(!fenceGrant)fenceAt=String(Date.now());
+  fenceSignal=fenceGrant?journeyFenceFailureSignal+':'+fenceGrant:journeyFenceFailureSignal+':at:'+fenceAt;
+ }
+ window.dispatchEvent(new CustomEvent(accountEvent,{detail:{ownerId,journeyFenceFailed,journeyFenceGrant:fenceGrant,journeyFenceAt:fenceAt}}));
  const channel=accountChannel();
  if(channel){
-  try{channel.postMessage({ownerId,journeyFenceFailed});return}
+  try{channel.postMessage({ownerId,journeyFenceFailed,journeyFenceGrant:fenceGrant,journeyFenceAt:fenceAt});return}
   catch{/* Some WebViews expose BroadcastChannel but disallow sending. */}
   finally{channel.close()}
  }
  // The storage fallback is only a signal. Never persist identifiers or draft data.
- try{window.localStorage.setItem(channelName,journeyFenceFailed?journeyFenceFailureSignal:'1');window.localStorage.removeItem(channelName)}
+ try{
+  window.localStorage.setItem(channelName,journeyFenceFailed?journeyFenceFailureSignal:'1');
+  if(fenceSignal)window.localStorage.setItem(channelName+':journey',fenceSignal);
+  window.localStorage.removeItem(channelName);
+  if(fenceSignal)window.localStorage.removeItem(channelName+':journey');
+ }
  catch{/* The current tab must still finish clearing its account cache. */}
 }
 

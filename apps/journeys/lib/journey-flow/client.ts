@@ -89,19 +89,45 @@ function journeyFenceAllows(storage: Storage): boolean {
   return true;
 }
 
+function parseFenceFailureSignal(value: string | null): {grant?: string; at?: string} | null {
+  if (!value || !value.startsWith(journeyFenceFailureSignal + ':')) return null;
+  const tag = value.slice(journeyFenceFailureSignal.length + 1);
+  if (/^\d+$/.test(tag)) return {grant:tag};
+  if (tag.startsWith('at:') && /^\d+$/.test(tag.slice(3))) return {at:tag.slice(3)};
+  return null;
+}
+
+function signalTargetsCurrentGrant(grantTag: unknown, timeTag: unknown): boolean {
+  let current: string | null;
+  try { current = localStorage.getItem(analyticsConsentVersionKey); }
+  catch { return false; }
+  const expiry = journeyGrantExpiry(current);
+  if (expiry === null || !readJourneyConsent(localStorage)) return false;
+  if (typeof grantTag === 'string' && /^\d+$/.test(grantTag)) return expiry <= Number(grantTag);
+  if (typeof timeTag === 'string' && /^\d+$/.test(timeTag)) return expiry <= Number(timeTag) + analyticsConsentMaxAge * 1000;
+  return false;
+}
+
+function handleFenceFailureSignal(grantTag: unknown, timeTag: unknown): void {
+  if (signalTargetsCurrentGrant(grantTag, timeTag)) disableJourneyMeasurementForGrant();
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener(accountInvalidationEvent, event => {
-    if ((event as CustomEvent<{journeyFenceFailed?: unknown}>).detail?.journeyFenceFailed === true) disableJourneyMeasurementForGrant();
+    const detail = (event as CustomEvent<{journeyFenceFailed?: unknown; journeyFenceGrant?: unknown; journeyFenceAt?: unknown}>).detail;
+    if (detail?.journeyFenceFailed === true) handleFenceFailureSignal(detail.journeyFenceGrant, detail.journeyFenceAt);
   });
   window.addEventListener('storage', event => {
-    if (event.key === accountInvalidationChannel && event.newValue === journeyFenceFailureSignal) disableJourneyMeasurementForGrant();
+    if (event.key !== accountInvalidationChannel && event.key !== accountInvalidationChannel + ':journey') return;
+    const signal = parseFenceFailureSignal(event.newValue);
+    if (signal) handleFenceFailureSignal(signal.grant, signal.at);
   });
   const Channel = (window as typeof window & {BroadcastChannel?: typeof BroadcastChannel}).BroadcastChannel;
   if (typeof Channel === 'function') {
     try {
       lifecycleChannel = new Channel(accountInvalidationChannel);
       lifecycleChannel.onmessage = event => {
-        if (event.data?.journeyFenceFailed === true) disableJourneyMeasurementForGrant();
+        if (event.data?.journeyFenceFailed === true) handleFenceFailureSignal(event.data.journeyFenceGrant, event.data.journeyFenceAt);
       };
       (lifecycleChannel as BroadcastChannel & {unref?: () => void}).unref?.();
     } catch { /* Account broadcast is optional. */ }
