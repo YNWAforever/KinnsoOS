@@ -416,6 +416,15 @@ test('TC02 deleting cannot bypass failed recovery read',async()=>{
  const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:{readLocalDraft:async()=>{throw Error('LOCAL_STORAGE_UNAVAILABLE');}}}});
  await h.edit('Trip title','Pending');await h.submit();h.button('Delete trip').props.onClick();await h.settle();assert.equal(h.writes.length,0);
 });
+test('a pending trip deletion is not presented as an unsaved-edit navigation guard',async()=>{
+ const removal=Promise.withResolvers();let guard;
+ const h=await component('TripWorkspace',{props:{id:tripId},ports:{observeGuard:state=>{guard=state;},trips:{remove:()=>removal.promise}}});
+ assert.equal(guard.dirty,false);assert.equal(guard.busy,false);
+ h.button('Delete trip').props.onClick();await h.settle();
+ assert.equal(guard.dirty,false);assert.equal(guard.busy,false);
+ removal.resolve({ok:false,code:'UNAVAILABLE',retryable:true});await h.settle();
+ assert.equal(guard.busy,false);
+});
 test('TC02 failed current-version read does not authorize conflict reapply',async()=>{
  let reads=0;const calls=[],stored={command:{type:'updateStop',id:'stop',patch:{travellerNote:'Pending'}},requestId:'33333333-3333-4333-8333-333333333333',baseRevision:3};
  const h=await component('TripWorkspace',{props:{id:tripId},ports:{drafts:{readLocalDraft:async()=>stored},trips:{get:async()=>++reads===1?{ok:true,data:snapshot()}:{ok:false,code:'UNAVAILABLE',retryable:true},apply:async(...args)=>{calls.push(args);return{ok:false,code:'CONFLICT',retryable:false};}}}});

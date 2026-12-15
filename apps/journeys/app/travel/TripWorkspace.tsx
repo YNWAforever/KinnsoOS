@@ -70,6 +70,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  const listPath=href('trips')+(returnIntent?'?next='+encodeURIComponent(adoptionPath(locale,returnIntent.guideId,undefined,returnIntent.flowId??undefined,returnIntent.version,returnIntent.creationId)):'');
  const creation=useRef<{intent:PendingCreation;input:CreationInput|null;editGeneration?:number;fromGuide?:string|null}|null>(null),[creationState,setCreationState]=useState<typeof creation.current>(null),[creationReady,setCreationReady]=useState(false),[sourceVersion,setSourceVersion]=useState<number|null>(null),[originalFieldsRequired,setOriginalFieldsRequired]=useState(false);
  const pending=useRef<{key:string;requestId:string;revision:number;command?:TripCommand;input?:Pick<TripSnapshot,'title'|'timezone'|'startDate'>;fromGuide?:string|null;editGeneration?:number;terminal?:boolean}|null>(null),lock=useRef(false),epoch=useRef(0),conflicted=useRef(false),reapply=useRef(false),preserveInputs=useRef(false);
+ const deleting=useRef(false);
  const candidate=query?.get('fromGuide'),validGuide=candidate&&query?.getAll('fromGuide').length===1&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate)?candidate:null;
  const [origin,setOrigin]=useState<{actorId:string;id:string}|null>(actorId&&validGuide?{actorId,id:validGuide}:null);
  const originActor=useRef(actorId),readVersion=useRef(0),editGeneration=useRef(0),dirtyEdits=useRef(new Map<string,{generation:number;command?:TripEdit}>()),recoveryReadFailed=useRef(false);
@@ -121,7 +122,7 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
   return dirtyEdits.current.size===0;
  }
  const editingAccountTrip=!!id&&!!actorId&&accountValid&&trip?.id===id;
- useUnsavedDraftGuard({enabled:editingAccountTrip,dirty:dirtyEdits.current.size>0,busy,
+ useUnsavedDraftGuard({enabled:editingAccountTrip,dirty:dirtyEdits.current.size>0,busy:busy&&!deleting.current,
   scopeKey:actorId+':'+id,kind:'account-trip',saveLatest,discard:discardRejectedDraft});
  function recoveryFailed(){recoveryReadFailed.current=true;setMessage(t('Local draft could not be read. Your input and pending action are kept; retry recovery.','未能讀取本機草稿，輸入及待處理操作已保留，請重試復原。'));}
  useEffect(()=>{if(originActor.current!==actorId){originActor.current=actorId;setOrigin(null);if(query?.has('fromGuide'))router.replace(href(id?'trips/'+id:'trips'));}editGeneration.current=0;dirtyEdits.current.clear();recoveryReadFailed.current=false;readVersion.current++;creation.current=null;setCreationState(null);setCreationReady(false);setSourceVersion(null);setOriginalFieldsRequired(false);setFormGeneration(0);epoch.current++;setAccountValid(!!actorId);setPrivateDenied(false);setTrip(null);setList([]);setNext(null);setTitle('');setDate('');pending.current=null;preserveInputs.current=false;conflicted.current=false;reapply.current=false;lock.current=false;setBusy(false);
@@ -289,11 +290,12 @@ export function TripWorkspace({id,actorId,initialHeading=null,mediaEnabled=false
  async function remove() {
   if(recoveryReadFailed.current||pending.current&&pending.current.key!=='delete:'+trip?.id){setMessage(t('Recover or retry the pending edit before deleting. Your input is kept.','刪除前請先復原或重試待處理編輯，輸入已保留。'));return;}
   if(!trip||!accountValid||lock.current||!confirm(t('Delete this private trip?','刪除此私人行程？')))return;
-  const generation=epoch.current;lock.current=true;setBusy(true);const key='delete:'+trip.id;
+  const generation=epoch.current;lock.current=true;deleting.current=true;setBusy(true);const key='delete:'+trip.id;
   if(pending.current?.key!==key)pending.current={key,requestId:crypto.randomUUID(),revision:trip.revision};
   const result=await trips.remove(trip.id,pending.current.revision,pending.current.requestId,actorId!);
   if(generation!==epoch.current)return;
   if(result.ok){pending.current=null;router.push(href('trips'))}else setMessage(t('Deletion was not confirmed. Reload and retry.','未確認刪除，請重新載入後重試。'));
+  deleting.current=false;
   setBusy(false);lock.current=false;
  }
  async function loadMore() {
