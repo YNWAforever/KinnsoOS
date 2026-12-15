@@ -10,20 +10,25 @@ import {hasJourneyGrant, parseJourneyStage, type WriteJourneyStage} from './serv
 
 export type {WriteJourneyStage} from './server';
 
-export async function writeJourneyStage(input: WriteJourneyStage, deadline?: AbortSignal): Promise<boolean> {
+export async function writeJourneyStage(
+  input: WriteJourneyStage, deadline?: AbortSignal, importProof?: string,
+): Promise<boolean> {
   try {
     const requestHeaders = await headers();
     if (!journeyMeasurementEnabled(process.env) || !hasJourneyGrant(requestHeaders)) return false;
     const {flowId, stage, context, source, subjectId, guideId, outcome} = parseJourneyStage(input, false);
     const service = telemetryService(process.env,deadline);
     if (!service || deadline?.aborted) return false;
+    const referralAllowed = allowsReferral(requestHeaders);
     const result = await rpc<{accepted:boolean}>(service, 'record_kinnso_journey_flow', {
       p_flow_id:flowId, p_stage:stage, p_city_id:context.cityId,
-      p_source:stage === 'plan_started' ? (allowsReferral(requestHeaders) ? source ?? 'unknown' : 'unknown') : null,
+      p_source:stage === 'plan_started' ? (referralAllowed ? source ?? 'unknown' : 'unknown') :
+        referralAllowed ? null : 'unknown',
       p_surface:context.planSource, p_locale:context.locale,
       p_content:context.placeId ?? context.topic ?? context.cityId,
       ...(outcome ? {p_outcome:outcome} : {}),
       p_subject_id:subjectId ?? null, p_guide_id:guideId ?? null,
+      ...(importProof ? {p_import_proof:importProof} : {}),
     });
     return result?.accepted === true;
   } catch { return false; }
@@ -52,7 +57,7 @@ export function confirmedTripId(data: {id?:unknown; revision?:unknown} | null): 
 // Authenticated routes supply only the acknowledged subject. The ledger checks
 // the bounded dimensions against the initial observation and deduplicates replays.
 export async function confirmedJourney(request: Request, stage: ConfirmedStage, subjectId?: string,
-  details: {selection?: TripIntentContext; bookingGuideId?: string} = {},
+  details: {selection?: TripIntentContext; bookingGuideId?: string; importProof?: unknown} = {},
 ) {
   const {selection,bookingGuideId} = details;
   try {
@@ -64,9 +69,14 @@ export async function confirmedJourney(request: Request, stage: ConfirmedStage, 
     const context = readTripIntentContext(JSON.parse(raw));
     if (stage === 'account_trip_saved' && !selection) return {};
     if (!context || (selection && !sameTripIntentSelection(selection, context))) return {};
+    const importProof = stage === 'account_trip_saved' ? details.importProof : undefined;
+    if (stage === 'account_trip_saved' &&
+        (typeof importProof !== 'string' || !/^[0-9a-f]{64}$/.test(importProof))) return {};
     const guideId = stage === 'booking_interest' ? bookingGuideId :
       stage === 'matched_guide_bookmarked' ? subjectId : undefined;
-    const accepted = await boundedMeasurement(signal => writeJourneyStage({flowId,stage,context,subjectId,guideId},signal));
+    const accepted = await boundedMeasurement(signal =>
+      writeJourneyStage({flowId,stage,context,subjectId,guideId},signal,
+        typeof importProof === 'string' ? importProof : undefined));
     if (accepted) return {};
   } catch { /* A bad measurement header or writer cannot undo a committed command. */ }
   return {measurementUnavailable:true};

@@ -23,6 +23,8 @@ declare
   trip uuid := gen_random_uuid();
   weekly jsonb;
   events jsonb;
+  source_before jsonb;
+  source_after jsonb;
   fn regprocedure := 'public.get_kinnso_journey_flow_report(integer,date)'::regprocedure;
 begin
   if has_function_privilege('anon',fn,'execute') or has_function_privilege('service_role',fn,'execute')
@@ -78,6 +80,19 @@ begin
   weekly := public.get_kinnso_journey_flow_report(7,'2001-01-15');
   events := public.get_kinnso_journey_flow_report(28,'2001-01-15');
   reset role;
+  -- A flow with several same-stage observations uses one cohort source bucket,
+  -- with referral withdrawal represented by unknown taking precedence.
+  insert into kinnso_internal.journey_flow_events
+    (flow_digest,stage,subject_digest,guide_id,recorded_at,source,surface,locale,content,city_id)
+  values
+    (repeat('e',64),'plan_started',repeat('0',64),null,'2004-02-01 00:01Z','google','city','en','Q1490','Q1490'),
+    (repeat('e',64),'planner_opened',repeat('0',64),null,'2004-02-01 01:00Z','google','city','en','Q1490','Q1490'),
+    (repeat('e',64),'matched_guide_opened',repeat('1',64),guide_one,'2004-02-02 00:00Z','google','city','en','Q1490','Q1490'),
+    (repeat('e',64),'matched_guide_opened',repeat('2',64),guide_two,'2004-02-02 01:00Z','unknown','city','en','Q1490','Q1490');
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',operator,'session_id',operator,'role','authenticated')::text,true);
+  set local role authenticated;
+  source_before:=public.get_kinnso_journey_flow_report(7,'2004-02-15');
+  reset role;
   -- A busy place/answer ranking must leave space for city pages, even when
   -- every non-city entry has more flows than any city entry.
   insert into kinnso_internal.journey_flow_events
@@ -111,10 +126,11 @@ begin
   if not public.get_kinnso_journey_flow_report(7,'2003-01-15')->'stages' @>
     '[{"stage":"plan_started","flows":1},{"stage":"planner_opened","flows":1},{"stage":"device_trip_saved","flows":1}]'
     then raise exception 'lost or duplicated completed cohort after pruning'; end if;
+  source_after:=public.get_kinnso_journey_flow_report(7,'2004-02-15');
   raise notice 'funnel:%',jsonb_build_array(weekly,events,
     public.get_kinnso_journey_flow_report(28,'2002-01-15'),
     public.get_kinnso_journey_flow_report(7,'2001-01-15'),
-    public.get_kinnso_journey_flow_report(28,'2001-01-15'))::text;
+    public.get_kinnso_journey_flow_report(28,'2001-01-15'),source_before,source_after)::text;
 
   reset role;
   update public.kinnso_ops_members set status='paused' where user_id=operator;
@@ -130,7 +146,8 @@ rollback;`;
   const result = spawnSync('docker',['exec','-i',identity.dbId,'psql','-U','postgres','-Xq','-v','ON_ERROR_STOP=1'],
     {input:sql,encoding:'utf8',windowsHide:true});
   assert.equal(result.status, 0, result.stderr || result.error?.message);
-  const [weekly,events,ranked,prunedWeekly,prunedEvents] = JSON.parse(result.stderr.match(/funnel:(\[.+\])/)[1]);
+  const [weekly,events,ranked,prunedWeekly,prunedEvents,sourceBefore,sourceAfter] =
+    JSON.parse(result.stderr.match(/funnel:(\[.+\])/)[1]);
   const {parseJourneyFlowReport, journeyFlowRates} = await import('../../lib/journey-flow/report.ts');
   assert.ok(parseJourneyFlowReport(weekly));
   assert.ok(parseJourneyFlowReport(events));
@@ -166,5 +183,10 @@ rollback;`;
   assert.equal(counts(events).matched_guide_opened,2);
   assert.equal(counts(events).booking_interest,2);
   assert.equal(counts(prunedEvents).account_trip_saved, 3);
+  assert.ok(parseJourneyFlowReport(sourceBefore));
+  assert.equal(counts(sourceBefore).matched_guide_opened, 1);
+  assert.deepEqual(sourceBefore.bySource.filter(row => row.stage === 'matched_guide_opened'),
+    [{source:'unknown',stage:'matched_guide_opened',flows:1}]);
+  assert.deepEqual(sourceAfter, sourceBefore);
   assert.doesNotMatch(JSON.stringify([weekly,events,ranked,prunedWeekly,prunedEvents]), /[a-f0-9]{64}|digest|actorId|tripId|flowId/i);
 });

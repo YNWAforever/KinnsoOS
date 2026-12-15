@@ -9,8 +9,12 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
   const guide=randomUUID(), other=randomUUID(), author={id:randomUUID()}, traveller=randomUUID();
   const firstBooking=randomUUID(), secondBooking=randomUUID(), destination=randomUUID(), place=randomUUID();
   const flow = randomUUID(), trip = randomUUID(), second = randomUUID();
-  const record = (stage, {id=flow, source='google', surface='city', locale='en', content='Q98765432101', subject=null, guideId=null,outcome='ok'}={}) =>
-    'public.record_kinnso_journey_flow(' + [id,stage,source,surface,locale,content,subject,guideId,surface==='city'?content:'Q98765432101',outcome]
+  const unlinked = randomUUID(), unlinkedPlace = randomUUID(), unlinkedApproved = randomUUID();
+  const unlinkedRequest = randomUUID(), unrelated = randomUUID();
+  const withdrawnFlow = randomUUID(), withdrawnRequest = randomUUID();
+  const legacyRequest = randomUUID();
+  const record = (stage, {id=flow, source='google', surface='city', locale='en', content='Q98765432101', subject=null, guideId=null,outcome='ok',city=surface==='city'?content:'Q98765432101',proof=null}={}) =>
+    'public.record_kinnso_journey_flow(' + [id,stage,source,surface,locale,content,subject,guideId,city,outcome,...(proof ? [proof] : [])]
       .map(value => value === null ? 'null' : "'"+value+"'").join(',') + ')';
   const reject = call => `begin
     perform ${call};
@@ -28,6 +32,13 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
     declare
       role_name text;
       imported jsonb;
+      contextual jsonb;
+      unlinked_id uuid;
+      unlinked_proof text;
+      withdrawn_proof text;
+      legacy_result jsonb;
+      legacy_id uuid;
+      ledger_before bigint;
       payload jsonb := '{"title":"Private itinerary","timezone":"UTC","startDate":null,"pendingPhotos":[],
         "days":[{"offset":0,"title":"First day","stops":[{"title":"Station","travellerNote":"","startMinuteOfDay":null,"durationMinutes":null}]}],
         "destinationSelection":{"cityId":"Q98765432101"}}';
@@ -71,9 +82,11 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
         if has_table_privilege(role_name,'kinnso_internal.journey_daily_counts','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
           or has_function_privilege(role_name,'kinnso_internal.journey_counts(boolean,timestamptz,timestamptz)','execute')
           or has_table_privilege(role_name,'kinnso_internal.journey_flow_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          or has_function_privilege(role_name,'kinnso_internal.journey_import_proof(uuid,text,text,text)','execute')
+          or to_regclass('kinnso_internal.journey_import_selections') is not null
           then raise exception 'direct table grant'; end if;
         foreach fn in array array[
-          'public.record_kinnso_journey_flow(uuid,text,text,text,text,text,uuid,uuid,text,text)'::regprocedure,
+          'public.record_kinnso_journey_flow(uuid,text,text,text,text,text,uuid,uuid,text,text,text)'::regprocedure,
           'public.delete_kinnso_journey_flow(uuid)'::regprocedure,
           'public.prune_kinnso_journey_flow()'::regprocedure
         ] loop
@@ -185,6 +198,93 @@ test('private ledger enforces transitions, replays, withdrawal, grants and seven
       if ${restart} <> '{"accepted":true,"replayed":false}'::jsonb
         then raise exception 'digest remained blocked after full expiry'; end if;
       ${reject(record('account_trip_saved',{...changed,subject:trip}))}
+
+      -- Referral permission can end while the v2 grant remains. Later stages
+      -- carry unknown, never a replacement provider, and source breakdowns
+      -- credit a stage at most once per flow.
+      perform ${record('plan_started',{id:second,source:'google'})};
+      perform ${record('planner_opened',{id:second,source:'unknown'})};
+      perform ${record('device_trip_saved',{id:second,source:'unknown',subject:other})};
+      ${reject(record('planner_opened',{id:second,source:'bing'}))}
+      if (select source from kinnso_internal.journey_flow_events
+          where flow_digest=kinnso_internal.request_digest('${second}') and stage='planner_opened') <> 'unknown'
+        then raise exception 'later referral withdrawal was ignored'; end if;
+
+      -- Keep the city approval live while the selected place has no review membership.
+      insert into public.places(id,destination_id,name,timezone,provider,provider_place_id,status)
+        values ('${unlinkedPlace}','${destination}','Unlinked place','UTC','manual','wikidata:Q98765432103','active'),
+               ('${unlinkedApproved}','${destination}','Approved city place','UTC','manual','wikidata:Q98765432102','active');
+      insert into public.kinnso_trip_destination_approvals values ('Q98765432102','${unlinkedApproved}','${destination}');
+      contextual:=jsonb_set(jsonb_set(payload,'{destinationSelection,cityId}','"Q98765432102"'),
+        '{destinationSelection,place}','{"id":"${unlinkedPlace}","qid":"Q98765432103"}');
+      ledger_before:=(select count(*) from kinnso_internal.journey_flow_events);
+      set local role authenticated;
+      imported:=public.import_local_trip('${unlinkedRequest}','local:unlinked:${unlinked}',contextual);
+      if imported->'destinationId' is distinct from 'null'::jsonb
+        or imported#>>'{days,0,stops,0,title}' is distinct from 'Station'
+        then raise exception 'contextual receipt lost the valid unlinked itinerary'; end if;
+      unlinked_id:=(imported->>'id')::uuid;
+      unlinked_proof:=imported->>'journeyProof';
+      if unlinked_proof !~ '^[0-9a-f]{64}$' then raise exception 'contextual receipt lost its transient proof'; end if;
+      if public.import_local_trip('${unlinkedRequest}','local:unlinked:${unlinked}',contextual) is distinct from imported
+        then raise exception 'unlinked receipt replay changed'; end if;
+      legacy_result:=public.import_local_trip('${legacyRequest}','local:legacy:${legacyRequest}',payload-'destinationSelection');
+      if legacy_result ? 'journeyProof' then raise exception 'legacy import gained a proof'; end if;
+      legacy_id:=(legacy_result->>'id')::uuid;
+      legacy_result:=public.import_local_trip('${legacyRequest}','local:legacy:${legacyRequest}',contextual);
+      if legacy_result ? 'journeyProof' or legacy_result->>'id' <> legacy_id::text
+        then raise exception 'legacy upgrade replay gained contextual authority'; end if;
+      reset role;
+      if (select count(*) from kinnso_internal.journey_flow_events)<>ledger_before
+        then raise exception 'measurement-off imports wrote journey data'; end if;
+      if exists(select from kinnso_internal.trip_requests where result ? 'journeyProof')
+        then raise exception 'transient import proof was persisted'; end if;
+      perform ${record('plan_started',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102'})};
+      perform ${record('planner_opened',{id:unlinked,surface:'place',content:'Q98765432103',source:'unknown',city:'Q98765432102'})};
+      update public.trips set destination_id='${destination}' where id=unlinked_id;
+      ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
+        'Q98765432103',unlinked_id,null,'Q98765432102','ok',unlinked_proof)`)}
+      update public.trips set destination_id=null where id=unlinked_id;
+      if public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en','Q98765432103',
+        unlinked_id,null,'Q98765432102','ok',unlinked_proof) <> '{"accepted":true,"replayed":false}'::jsonb
+        or public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en','Q98765432103',
+        unlinked_id,null,'Q98765432102','ok',unlinked_proof) <> '{"accepted":true,"replayed":true}'::jsonb
+        then raise exception 'unlinked save replay must deduplicate'; end if;
+      if (select count(*) from kinnso_internal.journey_flow_events
+          where flow_digest=kinnso_internal.request_digest('${unlinked}')
+            and stage='account_trip_saved' and destination_id is null and outcome='ok')<>1
+        then raise exception 'confirmed null-destination import must count once'; end if;
+      insert into public.trips(id,owner_user_id,title) values ('${unrelated}','${traveller}','Unrelated trip');
+      ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
+        'Q98765432103','${unrelated}'::uuid,null,'Q98765432102','ok',unlinked_proof)`)}
+      ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
+        'Q98765432103',legacy_id,null,'Q98765432102','ok')`)}
+      ${reject(`public.record_kinnso_journey_flow('${unlinked}','account_trip_saved','unknown','place','en',
+        'Q98765432103',legacy_id,null,'Q98765432102','ok','${'b'.repeat(64)}')`)}
+      ${reject(record('matched_guide_opened',{id:unlinked,surface:'place',content:'Q98765432103',city:'Q98765432102',subject:guide,guideId:guide,source:'unknown'}))}
+
+      -- The same null-destination authority is retained when a selected place's membership is withdrawn.
+      update public.places set status='hidden' where id='${place}';
+      contextual:=jsonb_set(payload,'{destinationSelection,place}','{"id":"${place}","qid":"Q98765432101"}');
+      set local role authenticated;
+      imported:=public.import_local_trip('${withdrawnRequest}','local:withdrawn:${withdrawnFlow}',contextual);
+      if imported->'destinationId' is distinct from 'null'::jsonb then raise exception 'withdrawn membership linked a destination'; end if;
+      unlinked_id:=(imported->>'id')::uuid;
+      withdrawn_proof:=imported->>'journeyProof';
+      if withdrawn_proof !~ '^[0-9a-f]{64}$' then raise exception 'withdrawn import lost its transient proof'; end if;
+      reset role;
+      perform ${record('plan_started',{id:withdrawnFlow,surface:'place',content:'Q98765432101'})};
+      perform ${record('planner_opened',{id:withdrawnFlow,surface:'place',content:'Q98765432101',source:'unknown'})};
+      perform public.record_kinnso_journey_flow('${withdrawnFlow}','account_trip_saved','unknown','place','en','Q98765432101',
+        unlinked_id,null,'Q98765432101','ok',withdrawn_proof);
+      if not exists(select from kinnso_internal.journey_flow_events where flow_digest=kinnso_internal.request_digest('${withdrawnFlow}')
+        and stage='account_trip_saved' and destination_id is null)
+        then raise exception 'withdrawn place import did not retain null destination authority'; end if;
+      ${reject(`public.record_kinnso_journey_flow('${withdrawnFlow}','shelf_observed','unknown','place','en',
+        'Q98765432101',unlinked_id,null,'Q98765432101','empty')`)}
+      ${reject(record('matched_guide_opened',{id:withdrawnFlow,surface:'place',content:'Q98765432101',subject:guide,guideId:guide,source:'unknown'}))}
+      if exists(select from kinnso_internal.trip_requests where result ? 'journeyProof')
+        then raise exception 'transient import proof was persisted'; end if;
     end $checks$;
     rollback;`;
   execFileSync('docker',['exec','-i',identity.dbId,'psql','-U','postgres','-Xq','-v','ON_ERROR_STOP=1'],

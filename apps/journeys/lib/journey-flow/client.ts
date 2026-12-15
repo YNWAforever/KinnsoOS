@@ -27,7 +27,7 @@ function persist(key: string, value: {generation?: string; expiresAt: number}) {
   const encoded = JSON.stringify(value);
   localStorage.setItem(key, encoded);
   if (current()) return true;
-  if (localStorage.getItem(key) === encoded) localStorage.removeItem(key);
+  try { if (localStorage.getItem(key) === encoded) localStorage.removeItem(key); } catch { /* The grant fence already rejected this write. */ }
   return false;
 }
 

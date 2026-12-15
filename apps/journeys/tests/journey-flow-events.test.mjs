@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {mount} from './helpers/guide-workspace-harness.mjs';
 import {createWebLocks} from './helpers/web-locks.mjs';
 import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../lib/telemetry/events.ts';
-import {journeyTrackingKeys} from '../lib/journey-flow/consent.ts';
+import {accountGenerationKey,journeyTrackingKeys} from '../lib/journey-flow/consent.ts';
 import {actor,context,tripId,guideId,requestId} from './helpers/journey-api.mjs';
 
 const bundle = await build({stdin:{contents:`
@@ -427,4 +427,45 @@ test('invalidation fences even the first Plan mutation in a fresh grant',async()
   await api.startJourneyFlow(context,'unknown');
   assert.equal(other.api.flowIdForWithdrawal(),undefined);
   assert.deepEqual(calls,[]);
+});
+
+test('another tab hitting quota during account invalidation disables the stale grant',async()=>{
+  const {api,id,localStorage,storage,clock,calls,grantAndPlan}=await browser();
+  const other=await browser({consented:false,shared:storage});
+  const invalidateWrite=other.localStorage.setItem;
+  other.localStorage.setItem=(key,value)=>{
+    if(key===accountGenerationKey)throw new DOMException('Storage full','QuotaExceededError');
+    invalidateWrite(key,value);
+  };
+  const write=localStorage.setItem;
+  localStorage.setItem=(key,value)=>{
+    localStorage.setItem=write;
+    other.api.invalidateAccountViews(null);
+    write(key,value);
+  };
+  assert.equal(api.bindTripFlow(tripId,id),false);
+  assert.equal(api.hasJourneyConsent(),false);
+  assert.equal(other.api.readTripFlow(tripId),null);
+  assert.deepEqual(other.api.journeyFlowHeaders(id),{});
+  await api.startJourneyFlow(context,'google');
+  assert.deepEqual(calls,[]);
+  const ordinaryWrite=await api.request('/api/trips/import','POST',{requestId},undefined,actor,api.journeyFlowHeaders(id));
+  assert.deepEqual(ordinaryWrite,{ok:true});
+  assert.equal(calls[0].headers[header],undefined);
+  assert.equal(calls[0].headers['X-Kinnso-Intent-Actor'],actor);
+  assert.deepEqual(calls[0].body,{requestId});
+  calls.length=0;
+  storage.set(analyticsConsentDecisionKey,'denied');
+  storage.delete(analyticsConsentVersionKey);
+  assert.equal(other.api.flowIdForWithdrawal(),undefined);
+  clock.now++;
+  other.clock.now=clock.now;
+  const regranted=await grantAndPlan();
+  assert.notEqual(regranted,id);
+  assert.deepEqual(other.api.journeyFlowHeaders(id),{});
+  assert.equal(api.hasJourneyConsent(),true);
+  assert.equal(storage.get('kinnso.analytics.withdrawal-pending'),undefined);
+  assert.ok(storage.get(journeyTrackingKeys[0]));
+  assert.equal(api.flowIdForWithdrawal(),regranted);
+  assert.equal(api.bindTripFlow(tripId,regranted),true);
 });

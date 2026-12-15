@@ -150,12 +150,12 @@ test('the browser posts only approved dimensions and client stages, with failure
   assert.equal((await api.post(event)).status, 503);
 });
 
-test('the server can start without a referral source and later stages inherit the original source', async () => {
+test('the server can start without a referral source and suppresses later attribution without a current grant', async () => {
   const api = await load('lib/journey-flow/write.ts');
   assert.equal(await api.writeJourneyStage({flowId, stage:'plan_started', context}), true);
   assert.equal(api.calls[0][1].p_source, 'unknown');
   assert.equal(await api.writeJourneyStage({flowId, stage:'planner_opened', context}), true);
-  assert.equal(api.calls[1][1].p_source, null);
+  assert.equal(api.calls[1][1].p_source, 'unknown');
 });
 
 test('server writer checks consent and subjects independently of browser stage restrictions', async () => {
@@ -218,4 +218,19 @@ test('shelf observations allow only an exact trip and a conclusive outcome',asyn
     {guideId:subjectId},{stage:'device_trip_saved'}])assert.equal((await api.post({...shelf,...patch})).status,400);
   assert.equal((await api.post(shelf)).status,204);
   assert.equal(api.calls[0][1].p_outcome,'empty');
+});
+
+test('an attributed flow honors referral withdrawal and privacy signals at every later write', async () => {
+  const api = await load(route);
+  const granted = cookie+'; __Host-kinnso-discovery=v1:accepted:'+((Math.floor(Date.now()/3600000)+1)*3600000);
+  const denied = cookie+'; __Host-kinnso-discovery=v1:denied';
+  assert.equal((await api.post(event,{cookie:granted})).status,204);
+  const opened = {...event,stage:'planner_opened',source:'unknown'};
+  const saved = {...event,stage:'device_trip_saved',subjectId,source:'unknown'};
+  for (const extra of [{cookie:granted},{cookie:denied},{cookie:granted,dnt:'1'},{cookie:granted,'sec-gpc':'1'}]) {
+    assert.equal((await api.post(opened,extra)).status,204);
+    assert.equal((await api.post(saved,extra)).status,204);
+  }
+  assert.deepEqual(api.calls.map(([,args])=>args.p_source),['google',null,null,
+    'unknown','unknown','unknown','unknown','unknown','unknown']);
 });

@@ -4,6 +4,7 @@ import {route,context,requestId,tripId,guideId} from './helpers/journey-api.mjs'
 
 const create = {requestId,input:{title:'private',timezone:'UTC'}};
 const receipt = {id:tripId,revision:1};
+const importProof = 'a'.repeat(64);
 
 test('generic trip creation ignores abandoned journey headers even on a replay',async()=>{
   const api=await route('trips',receipt);
@@ -13,12 +14,39 @@ test('generic trip creation ignores abandoned journey headers even on a replay',
 });
 
 test('account import measures its new account receipt, never the device ID', async () => {
-  const api = await route('trips/import',{...receipt,pendingPhotos:[]});
+  const api = await route('trips/import',{...receipt,pendingPhotos:[],journeyProof:importProof});
   const input = {requestId,sourceId:'local:guest:'+guideId,payload:{...create.input,tripIntent:context}};
-  assert.equal((await api.post(input)).status,200);
+  const first=await api.post(input);
+  assert.equal(first.status,200);
+  assert.deepEqual(await first.json(),{ok:true,data:{...receipt,pendingPhotos:[]}});
   assert.deepEqual(api.events.map(e=>[e.p_stage,e.p_subject_id]),[['account_trip_saved',tripId]]);
+  assert.equal(api.events[0].p_import_proof,importProof);
   await api.post(input,{'X-Kinnso-Journey-Context':JSON.stringify({...context,cityId:'Q90'})});
   assert.equal(api.events.length,1);
+});
+
+test('contextual import strips the proof and writes no journey data when measurement is disabled or unconsented', async () => {
+  const api = await route('trips/import',{...receipt,pendingPhotos:[],journeyProof:importProof});
+  const input = {requestId,sourceId:'local:guest:'+guideId,payload:{...create.input,tripIntent:context}};
+  api.env.KINNSO_JOURNEY_FLOW_ENABLED='false';
+  const disabled=await api.post(input);
+  assert.equal(disabled.status,200);
+  assert.deepEqual(await disabled.json(),{ok:true,data:{...receipt,pendingPhotos:[]}});
+  assert.deepEqual(api.events,[]);
+  api.env.KINNSO_JOURNEY_FLOW_ENABLED='true';
+  const unconsented=await api.post(input,{cookie:''});
+  assert.equal(unconsented.status,200);
+  assert.deepEqual(await unconsented.json(),{ok:true,data:{...receipt,pendingPhotos:[]}});
+  assert.deepEqual(api.events,[]);
+});
+
+test('an import receipt without a proof preserves its response without linking measurement', async () => {
+  const api = await route('trips/import',{...receipt,pendingPhotos:[]});
+  const input = {requestId,sourceId:'local:guest:'+guideId,payload:{...create.input,tripIntent:context}};
+  const response=await api.post(input);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{ok:true,data:{...receipt,pendingPhotos:[]}});
+  assert.deepEqual(api.events,[]);
 });
 
 test('failed, malformed, unknown or wrong-account trip writes never link', async () => {
@@ -47,7 +75,7 @@ test('missing or expired grant, disabled flag and malformed flow headers preserv
 });
 
 test('writer 503 reports measurementUnavailable without failing the trip', async () => {
-  const api = await route('trips/import',receipt);
+  const api = await route('trips/import',{...receipt,journeyProof:importProof});
   api.state.down=true;
   const response=await api.post({requestId,sourceId:'local:guest:'+guideId,payload:{...create.input,tripIntent:context}});
   assert.equal(response.status,200);

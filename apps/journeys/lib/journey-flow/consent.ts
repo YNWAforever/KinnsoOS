@@ -30,16 +30,19 @@ export function clearJourneyTracking(storage: Pick<Storage, 'removeItem'>): void
 
 // A generation is local to the consent grant and never sent to a server.
 export const accountGenerationKey = 'kinnso.trip-intent.generation';
-export function invalidateJourneyAccount(storage: Storage, granted: boolean) {
-  if (!granted) return clearJourneyTracking(storage);
+export function invalidateJourneyAccount(storage: Storage, granted: boolean): boolean {
+  if (!granted) { clearJourneyTracking(storage); return true; }
+  let rotated = false;
   try {
     // A local counter, independent of any identity. Rotate it even if another
     // tab is just about to persist the very first Plan click for this grant.
     const current = Number(storage.getItem(accountGenerationKey)) || 0;
-    storage.setItem(accountGenerationKey, String(current + 1));
-  } finally {
-    for (const key of journeyTrackingKeys) {
-      try { storage.removeItem(key); } catch { /* Continue invalidating the other bindings. */ }
-    }
+    const next = String(current + 1);
+    storage.setItem(accountGenerationKey, next);
+    rotated = storage.getItem(accountGenerationKey) === next;
+  } catch { /* A quota or unavailable storage cannot confirm the fence. */ }
+  for (const key of journeyTrackingKeys) {
+    try { storage.removeItem(key); } catch { /* Continue invalidating the other bindings. */ }
   }
+  return rotated;
 }

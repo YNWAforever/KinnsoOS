@@ -21,7 +21,18 @@ export async function POST(request:Request) {
   const result=await timedRpc(ctx.client,'import_local_trip',{p_request_id:body.requestId,p_source_id:body.sourceId,p_payload:payload},ctx.actor);
   if(result.error)return backendFailure(result.error);
   try{await successEvent(ctx.actor,'trip_imported',body.requestId)}catch{/* Import already succeeded. */}
-  const measurement=context ? await confirmedJourney(request,'account_trip_saved',confirmedTripId(result.data),{selection:context}) : {};
-  return reply({ok:true,data:result.data,...measurement});
+  const raw=result.data && typeof result.data==='object' && !Array.isArray(result.data)
+   ? result.data as Record<string,unknown> : null;
+  const journeyProof=raw && typeof raw.journeyProof==='string' && /^[0-9a-f]{64}$/.test(raw.journeyProof)
+   ? raw.journeyProof : undefined;
+  let receipt=result.data;
+  if(raw && Object.hasOwn(raw,'journeyProof')){
+   const {journeyProof:_,...data}=raw;
+   receipt=data as typeof result.data;
+  }
+  const measurement=context && journeyProof
+   ? await confirmedJourney(request,'account_trip_saved',confirmedTripId(receipt),{selection:context,importProof:journeyProof})
+   : {};
+  return reply({ok:true,data:receipt,...measurement});
  }catch{return failure('INVALID',400)}
 }

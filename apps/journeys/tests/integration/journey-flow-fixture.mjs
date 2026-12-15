@@ -26,4 +26,8 @@ select to_regclass('kinnso_internal.journey_daily_counts') is null as finalizati
 \if :finalization
 ${migration('20261215120000_kinnso_journey_finalization')}
 \endif
+select to_regprocedure('public.record_kinnso_journey_flow(uuid,text,text,text,text,text,uuid,uuid,text,text,text)') is null as privacy \gset
+\if :privacy
+${migration('20261215122000_kinnso_journey_measurement_privacy')}
+\endif
 `;

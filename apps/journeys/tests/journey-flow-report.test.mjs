@@ -128,20 +128,37 @@ test('both Ops languages show cohort rates, event counts, public links and measu
   new Function('module','exports','require',result.outputFiles.find(file => file.path.endsWith(".js")).text)(module,module.exports,createRequire(import.meta.url));
   const render = props => renderToStaticMarkup(createElement(module.exports.TripIntentReport,props));
   for (const locale of ['en','zh-HK']) {
-    const monthly = {...events, byContent:[...events.byContent,
+    const completed = {...weekly,shelves:[...weekly.shelves,{cityId:'Q90',locale:'ja',observations:2,empty:0}]};
+    const monthly = {...events,shelves:[{cityId:'Q1490',locale:'zh-HK',observations:9,empty:1},
+      {cityId:'Q8646',locale:'en',observations:3,empty:3}], byContent:[...events.byContent,
       {surface:'answer',locale:'ja',content:'asakusa-walk',stage:'plan_started',flows:1}], stages:events.stages.map(row => ({...row,flows:row.flows * 2}))};
-    const html = render({locale, reports:{weekly,monthly}});
+    const html = render({locale, reports:{weekly:completed,monthly}});
     assert.match(html, locale === 'en' ? /Consent coverage unknown/ : /同意追蹤的覆蓋率不明/);
     assert.match(html, locale === 'en' ? /Incomplete 28-day lookahead/ : /28 天觀察期尚未完成/);
     assert.match(html, /75%/);
-    assert.match(html, /40%/);
+    const shelfTitle = locale === 'en' ? 'Weekly guide shelf empty rate' : '每週攻略列表空白比率';
+    const shelfTable = html.split('aria-label="'+shelfTitle+'"')[1]?.split('</table>')[0];
+    assert.match(shelfTable ?? '', /<th role="rowheader" scope="row">Q1490<\/th><td role="cell"><span aria-hidden="true">[^<]+<\/span>zh-HK<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>5<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>2<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>40%<\/td>/);
+    assert.match(shelfTable ?? '', /<th role="rowheader" scope="row">Q90<\/th><td role="cell"><span aria-hidden="true">[^<]+<\/span>ja<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>2<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>0<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>0%<\/td>/);
+    assert.doesNotMatch(shelfTable, /Q8646/);
+    const monthlyTitle = locale === 'en' ? '28-day guide shelf counts' : '28 天攻略列表次數';
+    const monthlyTable = html.split('aria-label="'+monthlyTitle+'"')[1]?.split('</table>')[0];
+    assert.match(monthlyTable ?? '', /<th role="rowheader" scope="row">Q1490<\/th><td role="cell"><span aria-hidden="true">[^<]+<\/span>zh-HK<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>9<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>1<\/td>/);
+    assert.match(monthlyTable ?? '', /<th role="rowheader" scope="row">Q8646<\/th><td role="cell"><span aria-hidden="true">[^<]+<\/span>en<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>3<\/td><td role="cell"><span aria-hidden="true">[^<]+<\/span>3<\/td>/);
+    assert.doesNotMatch(monthlyTable ?? '', /%/);
     assert.ok(html.includes('href="/ja/readings#answer-asakusa-walk"'));
     assert.match(html, />0% <small/);
     assert.match(html, />8<\/td>/);
     assert.ok(html.includes('href="/zh-HK/places/cities/q1490"'));
     assert.ok(html.includes('href="/' + locale + '/g/' + guideId + '"'));
+    const missingShelf = render({locale,reports:{weekly:{...weekly,shelves:[]},monthly}});
+    assert.ok(missingShelf.includes('<h3>' + shelfTitle + '</h3>'));
+    assert.ok(!missingShelf.includes('aria-label="' + shelfTitle + '"'));
+    assert.ok(missingShelf.includes('<h3>' + shelfTitle + '</h3><p role="status">' +
+      (locale === 'en' ? 'Measurement unavailable.' : '暫無量測資料。') + '</p>'));
+    assert.doesNotMatch(missingShelf, /NaN%/);
     const zeroWeekly = {...weekly, stages:weekly.stages.map(row => ({...row,flows:0})),
-      bySource:[], bySurface:[], byLocale:[], byContent:[], topGuides:[]};
+      shelves:[], bySource:[], bySurface:[], byLocale:[], byContent:[], topGuides:[]};
     const pruned = render({locale,reports:{weekly:zeroWeekly,monthly}});
     const weeklyLabel = locale === 'en' ? 'Seven-day completed cohort' : '已完成觀察的七天群組';
     assert.ok(pruned.includes('<h3>' + weeklyLabel + '</h3>'));

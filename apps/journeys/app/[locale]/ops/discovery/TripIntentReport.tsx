@@ -58,7 +58,9 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
     };
     const contentKey = (row: JourneyFlowReport['byContent'][number]) => [row.surface,row.locale,row.content].join('|');
     const weeklyTitle = t('Seven-day completed cohort','已完成觀察的七天群組');
+    const weeklyShelfTitle = t('Weekly guide shelf empty rate','每週攻略列表空白比率');
     const monthlyTitle = t('28-day stage counts','28 天各階段次數');
+    const monthlyShelfTitle = t('28-day guide shelf counts','28 天攻略列表次數');
     content = <>
       {!weekly && !monthly && <p role="status">{unavailable}</p>}
       {(weekly || monthly) && <>
@@ -76,6 +78,13 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
                 <>{percent.format(rate)} <small className={styles.rateBase}>{t('of','佔')}{' '}{stages[base]}</small></> : missing]};
             })}/>
           : <section className={styles.card}><h3>{weeklyTitle}</h3><p role="status">{unavailable}</p></section>}
+        {weekly && (weekly.shelves.length ?
+          <Breakdown heading="h3" title={weeklyShelfTitle}
+            labels={[t('City','城市'),t('Locale','語言地區'),t('Observed shelves','已觀察列表'),t('Empty','空白'),t('Empty rate','空白比率')]}
+            rows={weekly.shelves.map(({cityId,locale,observations,empty})=>({
+              key:cityId+'|'+locale,cells:[cityId,locale,observations,empty,percent.format(empty/observations)],
+            }))} empty={empty}/>
+          : <section className={styles.card}><h3>{weeklyShelfTitle}</h3><p role="status">{unavailable}</p></section>)}
         {monthly ? <>
           <Breakdown heading="h3" title={monthlyTitle} labels={[labels[0],t('Events','事件次數')]} empty={empty}
             note={<p>{t('Incomplete 28-day lookahead. Conversion rates are unavailable.', '28 天觀察期尚未完成，暫無轉換率。')}
@@ -89,10 +98,10 @@ export function TripIntentReport({locale,reports}: {locale: Language; reports: T
             rows={breakdownRows(monthly.byLocale,row => row.locale,row => row.locale)}/>
           <Breakdown heading="h3" title={t('By destination city','按目的地城市')} labels={monthlyLabels} empty={empty}
             rows={breakdownRows(monthly.byCity,row=>row.cityId,row=>row.cityId)}/>
-          <Breakdown heading="h3" title={t('Guide shelves by city and locale','按城市及語言地區統計攻略列表')} empty={empty}
-            labels={[t('City','城市'),t('Locale','語言地區'),t('Observed shelves','已觀察列表'),t('Empty','空白'),t('Empty rate','空白比率')]}
+          <Breakdown heading="h3" title={monthlyShelfTitle} empty={empty}
+            labels={[t('City','城市'),t('Locale','語言地區'),t('Observed shelves','已觀察列表'),t('Empty','空白')]}
             rows={monthly.shelves.map(({cityId,locale,observations,empty})=>({
-              key:cityId+'|'+locale,cells:[cityId,locale,observations,empty,percent.format(empty/observations)],
+              key:cityId+'|'+locale,cells:[cityId,locale,observations,empty],
             }))}/>
           <Breakdown heading="h3" title={t('By city page','按城市頁')} labels={monthlyLabels} empty={empty}
             rows={breakdownRows(monthly.byContent.filter(row => row.surface === 'city'),contentKey,publicContent)}/>
