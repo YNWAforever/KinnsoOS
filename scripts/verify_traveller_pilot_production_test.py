@@ -72,17 +72,20 @@ class LoopbackFixture:
                     })
                 return headers
 
-            def respond(self, method, status, headers, body):
+            def respond(self, method, status, headers, body, raw_body=False):
                 if isinstance(body, str):
                     body = body.encode('utf-8')
                 headers = list(headers)
+                has_transfer = any(key.lower() == 'transfer-encoding' for key, _ in headers)
                 chunked = any(
                     key.lower() == 'transfer-encoding' and value.strip().lower() == 'chunked'
                     for key, value in headers
                 )
-                if not chunked and not any(key.lower() == 'content-length' for key, _ in headers):
+                if not raw_body and not has_transfer and not any(
+                    key.lower() == 'content-length' for key, _ in headers
+                ):
                     headers.append(('Content-Length', str(len(body))))
-                if chunked:
+                if chunked and not raw_body:
                     body = f'{len(body):X}\r\n'.encode('ascii') + body + b'\r\n0\r\n\r\n'
                 with fixture.lock:
                     fixture.responses.append({
@@ -99,22 +102,23 @@ class LoopbackFixture:
 
             def do_GET(self):
                 self.record('GET')
+                override = fixture.page_overrides.get(self.path)
+                if override is not None:
+                    self.respond(
+                        'GET',
+                        override['status'],
+                        override.get('headers', []),
+                        override.get('body', b''),
+                        raw_body=override.get('raw_body', False),
+                    )
+                    return
                 if self.path in PAGES:
-                    override = fixture.page_overrides.get(self.path)
-                    if override is not None:
-                        self.respond(
-                            'GET',
-                            override['status'],
-                            override.get('headers', []),
-                            override.get('body', b''),
-                        )
-                    else:
-                        self.respond(
-                            'GET',
-                            200,
-                            [('Content-Type', 'text/html; charset=utf-8')],
-                            fixture.clean_page(),
-                        )
+                    self.respond(
+                        'GET',
+                        200,
+                        [('Content-Type', 'text/html; charset=utf-8')],
+                        fixture.clean_page(),
+                    )
                     return
                 if self.path == SHELF_PATH:
                     default_status = 403 if fixture.state == 'closed' else 401
@@ -371,6 +375,18 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 }
                 self.assert_fails(fixture, 'closed')
 
+            with self.subTest(label='mixed-encoded-and-literal-dot-segment-anchor'):
+                fixture.reset('closed')
+                fixture.page_overrides[target_page] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                    'body': fixture.clean_page() + (
+                        '<a href="/en/workroom/%2e%2e/../en/workroom/plan?planSource=city'
+                        '&amp;cityId=Q8646">Plan</a>'
+                    ),
+                }
+                self.assert_fails(fixture, 'closed')
+
             with self.subTest(label='encoded-dot-segment-redirect'):
                 fixture.reset('closed')
                 fixture.page_overrides[PAGES[0]] = {
@@ -382,6 +398,47 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 }
                 self.assert_fails(fixture, 'closed')
                 self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='mixed-dot-segment-redirect'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [
+                        ('Location', '/en/workroom/%2e%2e/../en/workroom/plan?planSource=city'),
+                    ],
+                    'body': b'',
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='invalid-percent-escape-removed-by-dot-segment'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', '/en/places/cities/%zz/../q334')],
+                    'body': b'',
+                }
+                self.assert_fails(fixture, 'closed')
+                self.assertEqual(len(fixture.requests), 1)
+
+            with self.subTest(label='valid-relative-redirect-preserves-percent-escape'):
+                fixture.reset('closed')
+                advertised = '/en/places/cities/q%2F334'
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 302,
+                    'headers': [('Location', '../cities/q%2F334')],
+                    'body': b'',
+                }
+                fixture.page_overrides[advertised] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                    'body': fixture.clean_page(),
+                }
+                report = run_verify(fixture, 'closed')
+                self.assertEqual(len(report['checks']), 10)
+                requested = [request['path'] for request in fixture.requests]
+                self.assertIn(advertised, requested)
+                self.assertNotIn('/en/places/cities/q/334', requested)
 
             with self.subTest(label='malformed-triple-slash-redirect'):
                 fixture.reset('closed')
@@ -406,6 +463,30 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 fixture.reset('closed')
                 self.assert_fails(fixture, 'closed', base_url=fixture.base_url + '/')
                 self.assertEqual(fixture.requests, [])
+
+    def test_template_base_cannot_hide_contextual_anchor(self):
+        with LoopbackFixture() as inert_origin, LoopbackFixture() as fixture:
+            target_page = PAGES[-1]
+            bodies = (
+                (
+                    f'<template><base href="{inert_origin.base_url}/"></template>'
+                    '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ),
+                (
+                    f'<template/><base href="{inert_origin.base_url}/"></template>'
+                    '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ),
+            )
+            for label, body in zip(('template', 'self-closing-template'), bodies):
+                with self.subTest(label=label):
+                    fixture.reset('closed')
+                    fixture.page_overrides[target_page] = {
+                        'status': 200,
+                        'headers': [('Content-Type', 'text/html; charset=utf-8')],
+                        'body': body,
+                    }
+                    self.assert_fails(fixture, 'closed')
+            self.assertEqual(inert_origin.requests, [])
 
     def test_api_outcome_headers_or_set_cookie_mismatch_fails_closed(self):
         with LoopbackFixture() as fixture:
@@ -534,6 +615,72 @@ class TravellerPilotProductionVerifierTest(unittest.TestCase):
                 report = run_verify(fixture, 'closed')
                 self.assertEqual(len(report['checks']), 10)
                 self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
+            with self.subTest(label='vary-assignment-is-not-a-field-name'):
+                fixture.reset('closed')
+                fixture.shelf_headers = [
+                    ('Content-Type', 'application/json'),
+                    ('Cache-Control', 'private, no-store'),
+                    ('Vary', 'Cookie=ignored'),
+                ]
+                self.assert_fails(fixture, 'closed')
+
+            contextual_page = (
+                fixture.clean_page()
+                + '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+            )
+            with self.subTest(label='utf-16-contextual-page-with-charset'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[-1]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-16')],
+                    'body': contextual_page.encode('utf-16'),
+                }
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='utf-16-contextual-page-with-bom'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[-1]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html')],
+                    'body': contextual_page.encode('utf-16'),
+                }
+                self.assert_fails(fixture, 'closed')
+
+            with self.subTest(label='utf-16-clean-page-is-valid'):
+                fixture.reset('closed')
+                fixture.page_overrides[PAGES[0]] = {
+                    'status': 200,
+                    'headers': [('Content-Type', 'text/html; charset=utf-16')],
+                    'body': fixture.clean_page().encode('utf-16'),
+                }
+                report = run_verify(fixture, 'closed')
+                self.assertEqual(len(report['checks']), 10)
+                self.assertTrue(all(check['result'] == 'PASS' for check in report['checks']))
+
+            with self.subTest(label='chunked-header-whitespace-with-split-anchor'):
+                fixture.reset('closed')
+                full_page = (
+                    fixture.clean_page()
+                    + '<a href="/en/workroom/plan?planSource=city&amp;cityId=Q8646">Plan</a>'
+                ).encode('utf-8')
+                split = full_page.rindex(b'<a href="/en/workroom/plan') + 5
+                first, second = full_page[:split], full_page[split:]
+                wire_body = (
+                    f'{len(first):X}\r\n'.encode('ascii') + first + b'\r\n'
+                    + f'{len(second):X}\r\n'.encode('ascii') + second + b'\r\n'
+                    + b'0\r\n\r\n'
+                )
+                fixture.page_overrides[PAGES[-1]] = {
+                    'status': 200,
+                    'headers': [
+                        ('Content-Type', 'text/html; charset=utf-8'),
+                        ('Transfer-Encoding', 'chunked '),
+                    ],
+                    'raw_body': True,
+                    'body': wire_body,
+                }
+                self.assert_fails(fixture, 'closed')
 
             with self.subTest(label='chunked-page-is-valid'):
                 fixture.reset('closed')

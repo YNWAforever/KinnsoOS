@@ -11,6 +11,20 @@ const group = github => {
   assert.ok(value, 'workflow must declare its group');
   return value.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => evaluate(expression, github));
 };
+const travellerPilotVerifyStep = source => {
+  const verify = source.split('  verify:')[1]?.split('  connected:')[0];
+  if (!verify) return null;
+  const lines = verify.split(/\r?\n/);
+  const start = lines.indexOf('      - name: Traveller pilot production boundary contracts (owned HTTP fixture)');
+  if (start === -1) return null;
+  const step = [];
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^      - /.test(lines[index])) break;
+    step.push(lines[index]);
+  }
+  while (step.length && step.at(-1) === '') step.pop();
+  return step;
+};
 
 test('a stuck old owned Journeys run cannot serialize mandatory acceptance for another source SHA', () => {
   for (const event_name of ['push', 'pull_request']) {
@@ -43,18 +57,35 @@ test('PR CI runs traveller pilot presentation and rollback-only SQL contracts', 
 });
 
 test('PR CI runs the traveller pilot production boundary contracts in verify', () => {
-  const verify = workflow.split('  verify:')[1]?.split('  connected:')[0];
-  assert.ok(verify, 'verify job must exist');
-  const lines = verify.split(/\r?\n/);
-  const start = lines.indexOf('      - name: Traveller pilot production boundary contracts (owned HTTP fixture)');
-  assert.notEqual(start, -1, 'traveller pilot boundary fixture step must exist');
-  const step = [];
-  for (let index = start + 1; index < lines.length && /^ {8}\S/.test(lines[index]); index += 1) {
-    step.push(lines[index]);
-  }
-  assert.deepEqual(step, [
+  const expected = [
     '        run: python -m unittest discover -s ../../scripts -p verify_traveller_pilot_production_test.py -v',
-  ], 'the named verify step must contain only the exact owned-fixture invocation');
+  ];
+  assert.deepEqual(
+    travellerPilotVerifyStep(workflow),
+    expected,
+    'the named verify step must contain only the exact owned-fixture invocation',
+  );
+  const deeperContinuation = workflow.replace(expected[0], `${expected[0]}\n          || true`);
+  assert.notEqual(deeperContinuation, workflow);
+  assert.notDeepEqual(
+    travellerPilotVerifyStep(deeperContinuation),
+    expected,
+    'deeper-indented YAML continuations must not be ignored',
+  );
+  const commentedContinuation = workflow.replace(
+    expected[0],
+    `${expected[0]}\n# decoy comment\n          || true`,
+  );
+  assert.notDeepEqual(
+    travellerPilotVerifyStep(commentedContinuation),
+    expected,
+    'less-indented comments must not hide a deeper continuation',
+  );
+  const commentedDecoy = workflow.replace(
+    expected[0],
+    `${expected[0]}\n        # run: python -m unittest discover -s ../../scripts -p verify_traveller_pilot_production_test.py -v`,
+  );
+  assert.notDeepEqual(travellerPilotVerifyStep(commentedDecoy), expected);
 });
 
 test('operations release assessment is required after collection and retains evidence on rejection',()=>{

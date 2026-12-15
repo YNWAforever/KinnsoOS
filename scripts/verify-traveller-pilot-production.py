@@ -1,14 +1,14 @@
 """Bounded, credential-free checks for the traveller pilot production boundary."""
 import argparse
+import codecs
 import json
-import posixpath
 import re
 import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
@@ -32,8 +32,20 @@ CONSENT_PATH = '/api/telemetry/consent'
 CONTEXTUAL_PATHS = frozenset(('/en/workroom/plan', '/zh-HK/workroom/plan'))
 REDIRECT_STATUSES = frozenset((301, 302, 303, 307, 308))
 LOOPBACK_ORIGIN = re.compile(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})\Z')
-SCHEME_PREFIX = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*):')
-MEDIA_TYPE_TOKEN = re.compile(r'[A-Za-z0-9!#$&^_.+-]+\Z')
+TOKEN_PUNCTUATION = frozenset("!#$%&'*+-.^_`|~")
+HEX_DIGITS = frozenset('0123456789abcdefABCDEF')
+SUPPORTED_HTML_CODECS = {
+    'utf-8': 'utf-8-sig',
+    'utf8': 'utf-8-sig',
+    'us-ascii': 'ascii',
+    'ascii': 'ascii',
+    'utf-16': 'utf-16',
+    'utf16': 'utf-16',
+    'utf-16le': 'utf-16-le',
+    'utf-16-le': 'utf-16-le',
+    'utf-16be': 'utf-16-be',
+    'utf-16-be': 'utf-16-be',
+}
 URL_WHITESPACE = ' \t\r\n\f'
 TIMEOUT_SECONDS = 15
 RESPONSE_LIMIT = 4 * 1024 * 1024
@@ -57,6 +69,15 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+    def _no_redirect(self, req, fp, code, msg, headers):
+        return None
+
+    http_error_301 = _no_redirect
+    http_error_302 = _no_redirect
+    http_error_303 = _no_redirect
+    http_error_307 = _no_redirect
+    http_error_308 = _no_redirect
+
 
 class AnchorParser(HTMLParser):
     def __init__(self):
@@ -64,10 +85,13 @@ class AnchorParser(HTMLParser):
         self.hrefs = []
         self.base_href = None
         self.has_base_href = False
+        self.template_depth = 0
 
     def handle_starttag(self, tag, attrs):
         name = tag.lower()
-        if name == 'base' and not self.has_base_href:
+        if name == 'template':
+            self.template_depth += 1
+        elif name == 'base' and self.template_depth == 0 and not self.has_base_href:
             for key, value in attrs:
                 if key.lower() == 'href' and value is not None:
                     self.base_href = value
@@ -79,10 +103,24 @@ class AnchorParser(HTMLParser):
                 if key.lower() == 'href' and value is not None:
                     self.hrefs.append(value)
 
+    def handle_endtag(self, tag):
+        if tag.lower() == 'template' and self.template_depth > 0:
+            self.template_depth -= 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
 
 def require(condition, message):
     if not condition:
         raise CheckFailed(message)
+
+
+def is_http_token(value):
+    return bool(value) and all(
+        character.isascii() and (character.isalnum() or character in TOKEN_PUNCTUATION)
+        for character in value
+    )
 
 
 def origin(value):
@@ -143,7 +181,7 @@ def header_values(headers, name):
     return values
 
 
-def split_header_list(value):
+def split_quoted_header(value, delimiter):
     items = []
     current = []
     quoted = False
@@ -158,7 +196,7 @@ def split_header_list(value):
         elif character == '"':
             current.append(character)
             quoted = not quoted
-        elif character == ',' and not quoted:
+        elif character == delimiter and not quoted:
             items.append(''.join(current))
             current = []
         else:
@@ -167,6 +205,10 @@ def split_header_list(value):
         return []
     items.append(''.join(current))
     return items
+
+
+def split_header_list(value):
+    return split_quoted_header(value, ',')
 
 
 def header_item_names(headers, name):
@@ -182,18 +224,61 @@ def header_item_names(headers, name):
     return names
 
 
-def require_media_type(headers, expected, message):
+def vary_field_names(headers, message):
+    names = set()
+    for value in header_values(headers, 'vary'):
+        for part in value.split(','):
+            field_name = part.strip()
+            require(is_http_token(field_name), message)
+            names.add(field_name.lower())
+    return names
+
+
+def media_type_parameters(headers, expected, message):
     values = header_values(headers, 'content-type')
     require(len(values) == 1, message)
-    essence = values[0].split(';', 1)[0].strip().lower()
+    parts = split_quoted_header(values[0], ';')
+    require(bool(parts), message)
+    essence = parts[0].strip().lower()
     type_part, separator, subtype_part = essence.partition('/')
     require(
         bool(separator)
-        and bool(MEDIA_TYPE_TOKEN.fullmatch(type_part))
-        and bool(MEDIA_TYPE_TOKEN.fullmatch(subtype_part))
+        and is_http_token(type_part)
+        and is_http_token(subtype_part)
         and essence == expected,
         message,
     )
+    parameters = {}
+    for raw_item in parts[1:]:
+        item = raw_item.strip()
+        require(bool(item) and '=' in item, message)
+        name, value = item.split('=', 1)
+        name = name.strip().lower()
+        value = value.strip()
+        require(is_http_token(name), message)
+        if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+            inner = value[1:-1]
+            decoded = []
+            escaped = False
+            for character in inner:
+                if escaped:
+                    decoded.append(character)
+                    escaped = False
+                elif character == '\\':
+                    escaped = True
+                else:
+                    decoded.append(character)
+            require(not escaped, message)
+            value = ''.join(decoded)
+        else:
+            require(is_http_token(value), message)
+        require(name not in parameters, message)
+        parameters[name] = value
+    return parameters
+
+
+def require_media_type(headers, expected, message):
+    return media_type_parameters(headers, expected, message)
 
 
 def require_identity_encoding(headers, message):
@@ -205,12 +290,6 @@ def require_identity_encoding(headers, message):
 
 def validate_framing(headers, body, message):
     transfer_values = header_values(headers, 'transfer-encoding')
-    transfer_codings = []
-    for value in transfer_values:
-        for part in value.split(','):
-            coding = part.strip().lower()
-            if coding:
-                transfer_codings.append(coding)
     lengths = []
     for value in header_values(headers, 'content-length'):
         for part in value.split(','):
@@ -218,7 +297,12 @@ def validate_framing(headers, body, message):
             require(bool(part) and part.isdigit(), message)
             lengths.append(int(part))
     if transfer_values:
-        require(transfer_codings == ['chunked'] and not lengths, message)
+        require(
+            len(transfer_values) == 1
+            and transfer_values[0].lower() == 'chunked'
+            and not lengths,
+            message,
+        )
         return
     if lengths:
         require(len(set(lengths)) == 1 and len(body) == lengths[0], message)
@@ -234,20 +318,77 @@ def response_json(headers, body, message):
     return data
 
 
-def normalize_path(path):
-    decoded = unquote(path or '/')
-    last_segment = decoded.rsplit('/', 1)[-1]
-    trailing_slash = decoded.endswith('/') or last_segment in ('.', '..')
-    normalized = posixpath.normpath(decoded)
-    while normalized.startswith('//'):
-        normalized = normalized[1:]
-    if not normalized.startswith('/'):
-        normalized = '/' + normalized
-    if normalized == '/.':
-        normalized = '/'
-    if trailing_slash and normalized != '/':
-        normalized += '/'
-    return normalized
+def decode_html(headers, body):
+    parameters = require_media_type(headers, 'text/html', 'Public page is unavailable')
+    charset = parameters.get('charset')
+    if charset is None:
+        if body.startswith(codecs.BOM_UTF8):
+            codec = 'utf-8-sig'
+        elif body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            codec = 'utf-16'
+        else:
+            codec = 'utf-8'
+    else:
+        codec = SUPPORTED_HTML_CODECS.get(charset.lower())
+        require(codec is not None, 'Unsupported public page charset')
+    try:
+        text = body.decode(codec, errors='strict')
+    except (UnicodeDecodeError, LookupError):
+        raise CheckFailed('Malformed public page encoding') from None
+    if codec in ('utf-16-le', 'utf-16-be') and text.startswith('\ufeff'):
+        text = text[1:]
+    require('\x00' not in text, 'Malformed public page encoding')
+    return text
+
+
+def validate_percent_escapes(text, message):
+    index = 0
+    while True:
+        percent = text.find('%', index)
+        if percent < 0:
+            return
+        require(
+            percent + 2 < len(text)
+            and text[percent + 1] in HEX_DIGITS
+            and text[percent + 2] in HEX_DIGITS,
+            message,
+        )
+        index = percent + 3
+
+
+def normalize_path_segments(path):
+    if not path:
+        return '/'
+    if not path.startswith('/'):
+        path = '/' + path
+    segments = path.split('/')
+    normalized = [segments[0]]
+    last_index = len(segments) - 1
+    for index in range(1, len(segments)):
+        segment = segments[index]
+        lowered = segment.lower()
+        if lowered in ('.', '%2e'):
+            if index == last_index:
+                normalized.append('')
+            continue
+        if lowered in ('..', '.%2e', '%2e.', '%2e%2e'):
+            if len(normalized) > 1:
+                normalized.pop()
+            if index == last_index:
+                normalized.append('')
+            continue
+        normalized.append(segment)
+    return '/'.join(normalized) or '/'
+
+
+def merge_reference_path(base_path, reference_path):
+    if reference_path == '':
+        return base_path or '/'
+    if reference_path.startswith('/'):
+        return reference_path
+    separator = base_path.rfind('/')
+    directory = base_path[:separator + 1] if separator >= 0 else '/'
+    return directory + reference_path
 
 
 def resolve_reference(reference, base_url, message, require_http=False):
@@ -259,57 +400,68 @@ def resolve_reference(reference, base_url, message, require_http=False):
         and '\\' not in text,
         message,
     )
-    scheme_match = SCHEME_PREFIX.match(text)
-    if scheme_match:
-        reference_scheme = scheme_match.group(1).lower()
-        if reference_scheme in ('http', 'https'):
-            remainder = text[scheme_match.end():]
-            require(remainder.startswith('//'), message)
-            authority = remainder[2:]
-            for delimiter in ('/', '?', '#'):
-                authority = authority.split(delimiter, 1)[0]
-            require(bool(authority), message)
-        elif require_http:
-            raise CheckFailed(message)
-    elif text.startswith('//'):
-        require(len(text) > 2 and text[2] not in '/?#', message)
-        authority = text[2:]
-        for delimiter in ('/', '?', '#'):
-            authority = authority.split(delimiter, 1)[0]
-        require(bool(authority), message)
+    validate_percent_escapes(text, message)
     try:
-        resolved = base_url if text == '' else urljoin(base_url, text)
-        parsed = urlsplit(resolved)
+        reference_parts = urlsplit(text)
+        base_parts = urlsplit(base_url)
+    except (TypeError, ValueError):
+        raise CheckFailed(message) from None
+    reference_scheme = reference_parts.scheme.lower()
+    if reference_scheme:
+        if reference_scheme not in ('http', 'https'):
+            if require_http:
+                raise CheckFailed(message)
+            return None
+        scheme = reference_scheme
+        netloc = reference_parts.netloc
+        require(bool(netloc), message)
+        merged_path = reference_parts.path
+        query = reference_parts.query
+    elif text.startswith('//'):
+        scheme = base_parts.scheme.lower()
+        netloc = reference_parts.netloc
+        require(bool(netloc), message)
+        merged_path = reference_parts.path
+        query = reference_parts.query
+    else:
+        scheme = base_parts.scheme.lower()
+        netloc = base_parts.netloc
+        merged_path = merge_reference_path(base_parts.path, reference_parts.path)
+        if reference_parts.path:
+            query = reference_parts.query
+        elif '?' in text.split('#', 1)[0]:
+            query = reference_parts.query
+        else:
+            query = base_parts.query
+    normalized_path = normalize_path_segments(merged_path)
+    normalized_url = urlunsplit((scheme, netloc, normalized_path, query, ''))
+    try:
+        parsed = urlsplit(normalized_url)
         port = parsed.port
         hostname = parsed.hostname
         username = parsed.username
         secret = parsed.password
     except (TypeError, ValueError):
         raise CheckFailed(message) from None
-    scheme = parsed.scheme.lower()
-    if scheme not in ('http', 'https'):
-        if require_http:
-            raise CheckFailed(message)
-        return None
-    require(username is None and secret is None, 'URL credentials are forbidden')
+    require(parsed.scheme.lower() in ('http', 'https'), message)
     require(bool(hostname), message)
+    require(username is None and secret is None, 'URL credentials are forbidden')
     if port is None:
         port = 443 if scheme == 'https' else 80
-    normalized_path = normalize_path(parsed.path)
-    encoded_path = quote(normalized_path, safe="/:@-._~!$&'()*+,;=")
-    normalized_url = urlunsplit((scheme, parsed.netloc, encoded_path, parsed.query, ''))
     return {
         'url': normalized_url,
         'origin': (scheme, hostname.lower(), port),
         'path': normalized_path,
-        'query': parsed.query,
+        'query': query,
     }
 
 
 def is_contextual_target(target, expected_origin):
     if target is None or target['origin'] != expected_origin:
         return False
-    path = target['path'].rstrip('/') or '/'
+    decoded_path = normalize_path_segments(unquote(target['path']))
+    compact = '/'.join(part for part in decoded_path.split('/') if part)
+    path = ('/' + compact).rstrip('/') or '/'
     return path in CONTEXTUAL_PATHS and 'planSource' in parse_qs(
         target['query'],
         keep_blank_values=True,
@@ -375,8 +527,7 @@ def verify(args, report):
                 current_url = target['url']
                 continue
             require(status == 200, 'Public page is unavailable')
-            require_media_type(headers, 'text/html', 'Public page is unavailable')
-            text = body.decode('utf-8', errors='replace')
+            text = decode_html(headers, body)
             parser = AnchorParser()
             try:
                 parser.feed(text)
@@ -418,7 +569,8 @@ def verify(args, report):
         {'private', 'no-store'} <= header_item_names(headers, 'cache-control'),
         'Guide shelf cache fence missing',
     )
-    require('cookie' in header_item_names(headers, 'vary'), 'Guide shelf vary header missing Cookie')
+    vary_names = vary_field_names(headers, 'Guide shelf vary header is invalid')
+    require('cookie' in vary_names, 'Guide shelf vary header missing Cookie')
     shelf = response_json(headers, body, 'Signed-out guide shelf response is invalid')
     require(
         shelf.get('ok') is False and shelf.get('code') == expected_shelf_code,
