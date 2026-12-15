@@ -1,13 +1,17 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { journeyTrackingKeys } from '../../../lib/journey-flow/consent';
+import { accountGenerationKey, analyticsConsentCookie, journeyTrackingKeys } from '../../../lib/journey-flow/consent';
 import { runPilotCleanup } from '../../../scripts/pilot-cleanup.mjs';
+import {
+  analyticsConsentDecisionKey, analyticsConsentSessionKey, analyticsConsentVersionKey,
+} from '../../../lib/telemetry/events';
 import { connectedPilotFixture } from './connected-pilot-fixture';
 
 type AccountKey = 'en' | 'zhHK' | 'revoked' | 'outsider';
 type SavedState = Awaited<ReturnType<BrowserContext['storageState']>>;
-export type TravellerPilotCity = 'Q8646' | 'Q1867' | 'Q1490';
+export type TravellerPilotCity = 'Q8646' | 'Q1867' | 'Q334' | 'Q1490';
+export type TravellerPilotPartnerCity = 'Q1867' | 'Q334';
 type CityKey = TravellerPilotCity;
 type PlaceEntry = { id: string; qid: string; slug: string; name: string };
 type GuideInfo = { id: string; title: string; version: number };
@@ -35,9 +39,11 @@ type ReadResponse = {
 };
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const literalPattern = (value: string) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 const cityMeta: Record<CityKey, { label: string; timezone: string }> = {
   Q8646: { label: 'Hong Kong', timezone: 'Asia/Hong_Kong' },
   Q1867: { label: 'Taipei', timezone: 'Asia/Taipei' },
+  Q334: { label: 'Singapore', timezone: 'Asia/Singapore' },
   Q1490: { label: 'Tokyo', timezone: 'Asia/Tokyo' },
 };
 const places: Record<CityKey, readonly PlaceEntry[]> = {
@@ -54,6 +60,14 @@ const places: Record<CityKey, readonly PlaceEntry[]> = {
     { id: '91068d70-042c-56b9-a4df-8f3c7b29de5c', qid: 'Q540794', slug: 'q540794', name: 'Chiang Kai-shek Memorial Hall' },
     { id: '8e3e2137-6080-5dfa-ad40-eb7bdbf71520', qid: 'Q706761', slug: 'q706761', name: 'Bangka Lungshan Temple' },
     { id: 'c34cfd95-6592-59b9-b16e-4f5cf9baee6b', qid: 'Q717882', slug: 'q717882', name: 'Taipei Grand Mosque' },
+  ],
+  Q334: [
+    { id: '902c7717-af27-580d-b516-28d69efd2b18', qid: 'Q17750009', slug: 'q17750009', name: 'Bayfront Bridge' },
+    { id: 'fea03816-3144-504d-bcc2-76936cd79fb9', qid: 'Q630135', slug: 'q630135', name: 'Gardens by the Bay' },
+    { id: 'fed312e1-3ab0-562a-ae1c-17268544a12f', qid: 'Q3046409', slug: 'q3046409', name: 'Singapore Botanic Gardens' },
+    { id: '9a107c90-d567-5f53-8195-d1b87c44a494', qid: 'Q2744014', slug: 'q2744014', name: 'ArtScience Museum' },
+    { id: '896fcac4-da7f-56cb-8b47-733471cccbac', qid: 'Q6819812', slug: 'q6819812', name: 'Merlion Park' },
+    { id: '7754cbd8-dff3-542e-b726-9c6702464738', qid: 'Q2681107', slug: 'q2681107', name: 'The Helix Bridge' },
   ],
   Q1490: [
     { id: 'edade34e-75b1-5aba-a31b-da600c8789c4', qid: 'Q615183', slug: 'q615183', name: 'Sensō-ji Temple' },
@@ -93,6 +107,7 @@ const copy = {
     requestUncertain: 'The result is uncertain. Retry this request to check what was saved.',
     requestSaved: 'Request saved. Check My requests for the latest status.',
     continueEditing: 'Continue editing',
+    withdrawPermission: 'Withdraw permission',
   },
   'zh-HK': {
     planPlace: '規劃這趟旅程',
@@ -127,6 +142,7 @@ const copy = {
     requestUncertain: '申請結果未明。請重試同一申請以核對儲存結果。',
     requestSaved: '申請已儲存。請到「我的申請」查看最新狀態。',
     continueEditing: '繼續編輯',
+    withdrawPermission: '撤回同意',
   },
 } as const;
 
@@ -135,6 +151,8 @@ export function travellerPilotFixture(prefix: string) {
   const { origin, suiteLabel, sql } = base;
   let runId = '';
   let cityIds: CityKey[] = [];
+  let partnerCity: TravellerPilotPartnerCity = 'Q1867';
+  let unselectedCity: TravellerPilotPartnerCity = 'Q334';
   let configuredNotices: {
     participationNoticeVersion: string;
     participationNoticeDigest: string;
@@ -237,7 +255,14 @@ export function travellerPilotFixture(prefix: string) {
     runId = configuredRun;
     cityIds = (process.env.KINNSO_TRAVELLER_PILOT_CITY_IDS ?? '')
       .split(',').map(value => value.trim()).filter(Boolean) as CityKey[];
-    if (cityIds.length !== 2 || !cityIds.includes('Q8646') || !cityIds.includes('Q1867') ||
+    const pair = [...cityIds].sort().join(',');
+    if (cityIds.length !== 2 || new Set(cityIds).size !== 2 || cityIds.includes('Q1490') ||
+        (pair !== 'Q1867,Q8646' && pair !== 'Q334,Q8646')) {
+      throw Error('BLOCKED: traveller pilot requires only the Hong Kong+Taipei or Hong Kong+Singapore pair');
+    }
+    partnerCity = pair === 'Q334,Q8646' ? 'Q334' : 'Q1867';
+    unselectedCity = partnerCity === 'Q334' ? 'Q1867' : 'Q334';
+    if (
         process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED !== 'true' ||
         process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED !== 'true' ||
         process.env.KINNSO_JOURNEY_FLOW_ENABLED !== 'false' ||
@@ -258,19 +283,21 @@ export function travellerPilotFixture(prefix: string) {
     try {
       const token = randomUUID().slice(0, 8);
       const destinationIds: Record<CityKey, string> = {
-        Q8646: randomUUID(), Q1867: randomUUID(), Q1490: randomUUID(),
+        Q8646: randomUUID(), Q1867: randomUUID(), Q334: randomUUID(), Q1490: randomUUID(),
       };
       const destinationNames: Record<CityKey, string> = {
         Q8646: 'Connected Hong Kong ' + token,
         Q1867: 'Connected Taipei ' + token,
+        Q334: 'Connected Singapore ' + token,
         Q1490: 'Connected Tokyo ' + token,
       };
       const destinationSlugs: Record<CityKey, string> = {
         Q8646: 'connected-hong-kong-' + token,
         Q1867: 'connected-taipei-' + token,
+        Q334: 'connected-singapore-' + token,
         Q1490: 'connected-tokyo-' + token,
       };
-      const allCityKeys: CityKey[] = ['Q8646', 'Q1867', 'Q1490'];
+      const allCityKeys: CityKey[] = ['Q8646', 'Q1867', 'Q334', 'Q1490'];
       const fixedPlaceIds = allCityKeys.flatMap(cityKey => places[cityKey].map(entry => entry.id));
       expect(sql(`select count(*) from public.places where id = any(${sqlArray(fixedPlaceIds)})`),
         'The reviewed fixture place IDs must be free before seeding').toBe('0');
@@ -419,6 +446,7 @@ export function travellerPilotFixture(prefix: string) {
       const guideTitles: Record<CityKey, string> = {
         Q8646: 'Victoria harbour walk ' + token,
         Q1867: 'Museum garden walk ' + token,
+        Q334: 'Bayfront gardens walk ' + token,
         Q1490: 'Senso-ji riverside walk ' + token,
       };
       for (const cityKey of allCityKeys) {
@@ -528,11 +556,16 @@ export function travellerPilotFixture(prefix: string) {
     locale: Locale;
     entry: EntryKind;
     mobile?: boolean;
+    cityKey?: CityKey;
   }) {
     const { locale, entry, mobile = false } = options;
     const words = copy[locale];
+    let expectedEntry: RegExp = /天星小輪/;
     if (entry === 'place') {
-      await page.goto('/en/places/q17541');
+      const placeCity = options.cityKey ?? partnerCity;
+      const place = city(placeCity).places[0];
+      expectedEntry = literalPattern(place.name);
+      await page.goto('/en/places/' + place.slug);
       const plan = page.getByRole('link', { name: words.planPlace, exact: true });
       await expect(plan).toBeVisible();
       await plan.focus();
@@ -540,14 +573,16 @@ export function travellerPilotFixture(prefix: string) {
       await page.waitForURL(url => url.pathname === '/en/workroom/plan');
       const params = new URL(page.url()).searchParams;
       expect(params.get('planSource')).toBe('place');
-      expect(params.get('cityId')).toBe('Q8646');
-      expect(params.get('placeId')).toBe('Q17541');
+      expect(params.get('cityId')).toBe(placeCity);
+      expect(params.get('placeId')).toBe(place.qid);
       await expect(page.locator('#studio-question')).toHaveCount(1, { timeout: 15_000 });
-      await expect(page.getByRole('heading', { name: 'Victoria Peak · Hong Kong', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', {
+        name: place.name + ' · ' + cityMeta[placeCity].label, exact: true,
+      })).toBeVisible();
       await expect(page.locator('#studio-question')).toHaveValue('');
       await page.getByRole('button', { name: words.startPlace, exact: true }).focus();
       await page.keyboard.press('Enter');
-      await expect(page.locator('#studio-question')).toHaveValue(/Victoria Peak/);
+      await expect(page.locator('#studio-question')).toHaveValue(expectedEntry);
     } else {
       await page.goto('/zh-HK/places/cities/q8646');
       const answer = page.locator('#answer-star-ferry-piers');
@@ -572,14 +607,12 @@ export function travellerPilotFixture(prefix: string) {
     await page.keyboard.press('Enter');
     await page.waitForURL(url => url.pathname === '/' + locale + '/workroom' && url.searchParams.get('template') === 'T1');
     await expect(page.locator('.cs-task-starter')).toHaveCount(1, { timeout: 15_000 });
-    await expect(page.locator('.cs-task-starter textarea').first())
-      .toHaveValue(entry === 'place' ? /Victoria Peak/ : /天星小輪/);
+    await expect(page.locator('.cs-task-starter textarea').first()).toHaveValue(expectedEntry);
     const reviewBrief = page.getByRole('button', { name: words.reviewBrief, exact: true });
     await expect(reviewBrief).toBeEnabled();
     await reviewBrief.focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.cs-brief-preview textarea').first())
-      .toHaveValue(entry === 'place' ? /Victoria Peak/ : /天星小輪/);
+    await expect(page.locator('.cs-brief-preview textarea').first()).toHaveValue(expectedEntry);
     await page.getByRole('button', { name: words.prepareDraft, exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('textbox', { name: words.tripTitle, exact: true })).toBeVisible();
@@ -590,11 +623,13 @@ export function travellerPilotFixture(prefix: string) {
     title: string;
     stop: string;
     note: string;
+    cityKey?: CityKey;
   }) {
     const { locale, title, stop, note } = options;
     const words = copy[locale];
-    const hongKong = city('Q8646');
-    const guide = hongKong.guide;
+    const cityKey = options.cityKey ?? partnerCity;
+    const targetCity = city(cityKey);
+    const guide = targetCity.guide;
     await page.getByRole('textbox', { name: words.tripTitle, exact: true }).fill(title);
     await page.getByRole('textbox', { name: words.stops, exact: true }).fill(stop);
     await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(note);
@@ -603,8 +638,8 @@ export function travellerPilotFixture(prefix: string) {
     const deviceShelf = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === '/api/public-guides/matched' &&
-        url.searchParams.get('destinationId') === hongKong.destinationId &&
-        url.searchParams.get('cityId') === 'Q8646' && response.request().method() === 'GET';
+        url.searchParams.get('destinationId') === targetCity.destinationId &&
+        url.searchParams.get('cityId') === cityKey && response.request().method() === 'GET';
     });
     await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
     await page.keyboard.press('Enter');
@@ -627,8 +662,8 @@ export function travellerPilotFixture(prefix: string) {
   }) {
     const { locale, entry, mobile = false } = options;
     const words = copy[locale];
-    const hongKong = city('Q8646');
-    const guide = hongKong.guide;
+    const journeyCityKey: CityKey = entry === 'place' ? partnerCity : 'Q8646';
+    const guide = city(journeyCityKey).guide;
     const context = await as(browser, options.account, mobile ? { width: 390, height: 844 } : undefined);
     const page = await context.newPage();
     const observed = track(context);
@@ -636,12 +671,14 @@ export function travellerPilotFixture(prefix: string) {
     page.on('pageerror', error => pageErrors.push(error.message));
     const ledgerBefore = Number(sql('select count(*) from kinnso_internal.journey_flow_events'));
     const title = (locale === 'en' ? 'Connected English journey ' : '已連接中文旅程 ') + randomUUID().slice(0, 8);
-    const stop = locale === 'en' ? 'Victoria Peak tram' : '太平山頂纜車';
+    const stop = locale === 'en'
+      ? (partnerCity === 'Q334' ? 'Bayfront Bridge walk' : 'National Palace Museum walk')
+      : '太平山頂纜車';
     const note = locale === 'en' ? 'Private connected note' : '私人連接筆記';
     try {
-      await openDraftEditor(page, { locale, entry, mobile });
+      await openDraftEditor(page, { locale, entry, mobile, cityKey: journeyCityKey });
       expect(observed.filter(isAutomaticAiRequest)).toEqual([]);
-      await saveDeviceDraft(page, { locale, title, stop, note });
+      await saveDeviceDraft(page, { locale, title, stop, note, cityKey: journeyCityKey });
       if (mobile) await noOverflow(page);
 
       await page.goto('/' + locale + '/trips');
@@ -782,6 +819,110 @@ export function travellerPilotFixture(prefix: string) {
     }
   }
 
+  async function runWarmMeasurementExercise(browser: Browser) {
+    const context = await as(browser, 'en');
+    const page = await context.newPage();
+    const observed = track(context);
+    const target = city(partnerCity);
+    const place = target.places[0];
+    const flowId = randomUUID();
+    const expiry = Date.now() + 3600000;
+    const generation = '7';
+    const watchedKeys = [
+      ...journeyTrackingKeys, accountGenerationKey, analyticsConsentDecisionKey,
+      analyticsConsentSessionKey, analyticsConsentVersionKey,
+    ];
+    const existingFlow = {
+      id: flowId,
+      context: {
+        planSource: 'place', cityId: partnerCity, placeId: place.qid,
+        destinationId: target.destinationId, locale: 'en',
+      },
+      source: 'google', generation, plannerOpened: true,
+      createdAt: new Date().toISOString(), expiresAt: expiry,
+    };
+    try {
+      await context.addCookies([{
+        name: analyticsConsentCookie, value: 'v2:accepted', url: origin + '/',
+        httpOnly: true, sameSite: 'Strict',
+      }]);
+      await page.goto(origin + '/en');
+      await page.evaluate(({ entries }) => {
+        for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
+      }, { entries: {
+        [analyticsConsentDecisionKey]: 'accepted',
+        [analyticsConsentSessionKey]: randomUUID(),
+        [analyticsConsentVersionKey]: 'v2:' + expiry,
+        [accountGenerationKey]: generation,
+        [journeyTrackingKeys[0]]: JSON.stringify(existingFlow),
+        [journeyTrackingKeys[1]]: JSON.stringify({
+          expiresAt: expiry, generation, trips: {}, openedGuides: {}, guideSelections: {}, guideRequests: {},
+        }),
+        [journeyTrackingKeys[2]]: JSON.stringify({}),
+      }});
+      const readState = () => page.evaluate(keys => Object.fromEntries(
+        keys.map(key => [key, localStorage.getItem(key)])), watchedKeys);
+      const baseline = await readState();
+      const ledgerBefore = Number(sql('select count(*) from kinnso_internal.journey_flow_events'));
+      const title = 'Warm browser draft ' + randomUUID().slice(0, 8);
+      await openDraftEditor(page, { locale: 'en', entry: 'place', cityKey: partnerCity });
+      await saveDeviceDraft(page, {
+        locale: 'en', cityKey: partnerCity, title,
+        stop: 'Warm bridge walk', note: 'Warm private note',
+      });
+      await page.getByRole('link', { name: copy.en.openGuide, exact: true }).click();
+      await page.waitForURL(url => url.pathname === '/en/g/' + target.guide.id);
+      expect(new URL(page.url()).hash).toBe('');
+
+      expect(observed.filter(request => request.path === '/api/journey-flow')).toEqual([]);
+      expect(observed.filter(request => request.path === '/api/telemetry/consent')).toEqual([]);
+      expect(Number(sql('select count(*) from kinnso_internal.journey_flow_events'))).toBe(ledgerBefore);
+      expect(await readState()).toEqual(baseline);
+      expect((await context.cookies(origin)).find(cookie => cookie.name === analyticsConsentCookie)?.value)
+        .toBe('v2:accepted');
+
+      const withdrawal = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/telemetry/consent' &&
+        response.request().method() === 'POST');
+      const withdraw = page.getByRole('button', { name: copy.en.withdrawPermission, exact: true });
+      await expect(withdraw).toBeVisible();
+      await withdraw.click();
+      const consentResponse = await withdrawal;
+      expect(consentResponse.status()).toBe(200);
+      expect(consentResponse.request().method()).toBe('POST');
+      expect(new URL(consentResponse.url()).pathname).toBe('/api/telemetry/consent');
+      expect(consentResponse.request().postDataJSON()).toEqual({ accepted: false, version: 'v2', flowId });
+      const responseHeaders = await consentResponse.headersArray();
+      const responseHeader = (name: string) => responseHeaders
+        .filter(header => header.name.toLowerCase() === name)
+        .map(header => header.value).join('\n');
+      expect(responseHeader('cache-control')).toContain('private');
+      expect(responseHeader('cache-control')).toContain('no-store');
+      const setCookies = responseHeaders
+        .filter(header => header.name.toLowerCase() === 'set-cookie')
+        .map(header => header.value).join('\n');
+      expect(setCookies).toMatch(new RegExp(analyticsConsentCookie + '=v2(?::|%3A)denied'));
+      expect(setCookies).not.toMatch(new RegExp(analyticsConsentCookie + '=v2(?::|%3A)accepted'));
+      await expect.poll(readState).toEqual({
+        [journeyTrackingKeys[0]]: null,
+        [journeyTrackingKeys[1]]: null,
+        [journeyTrackingKeys[2]]: null,
+        [accountGenerationKey]: null,
+        [analyticsConsentDecisionKey]: 'denied',
+        [analyticsConsentSessionKey]: null,
+        [analyticsConsentVersionKey]: null,
+      });
+      expect(['v2:denied', 'v2%3Adenied']).toContain(
+        (await context.cookies(origin)).find(cookie => cookie.name === analyticsConsentCookie)?.value);
+      expect(Number(sql('select count(*) from kinnso_internal.journey_flow_events'))).toBe(ledgerBefore);
+      expect(observed.filter(request => request.path === '/api/journey-flow')).toEqual([]);
+      expect(observed.filter(request => request.path === '/api/telemetry/consent'))
+        .toEqual([{ method: 'POST', path: '/api/telemetry/consent' }]);
+    } finally {
+      await context.close();
+    }
+  }
+
   async function createContextualTrip(page: Page, locale: Locale, cityKey: CityKey, title: string) {
     const target = city(cityKey);
     const entry = target.places[0];
@@ -870,6 +1011,8 @@ export function travellerPilotFixture(prefix: string) {
     get admin() { return base.admin; },
     get runId() { return runId; },
     get cityIds() { return cityIds; },
+    get partnerCity() { return partnerCity; },
+    get unselectedCity() { return unselectedCity; },
     get notices() { return configuredNotices; },
     account,
     city,
@@ -879,6 +1022,7 @@ export function travellerPilotFixture(prefix: string) {
     openDraftEditor,
     saveDeviceDraft,
     runLanguageJourney,
+    runWarmMeasurementExercise,
     assertMeasurementBoundaries,
     createContextualTrip,
     createOrdinaryTrip,

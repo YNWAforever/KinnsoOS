@@ -56,7 +56,7 @@ export function runtimeFixture(project = pilot, {apiPort = '58421', dbPort = nul
 }
 
 export function rehearsalFixture({
-  project = 'kinnsoos-rehearsal-c8e12a44e638',
+  project = 'kinnsoos-rehearsal-0123456789ab',
   purpose = 'December 15 Journeys traveller pilot local connected tests',
   mutateMarker = marker => marker,
   origin = 'http://127.0.0.1:59421',

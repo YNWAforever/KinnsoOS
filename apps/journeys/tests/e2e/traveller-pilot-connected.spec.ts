@@ -29,20 +29,20 @@ async function denial(
   expect(response.headers()['vary'] ?? '').toContain('Cookie');
 }
 
-test('qualifies each proposed city with a reviewed mapping, visible entry and openable creator guide', async ({ browser }) => {
+test('qualifies the selected configured pair with reviewed mappings, visible entries and openable creator guides', async ({ browser }) => {
   const anonymous = await browser.newContext({ baseURL: origin });
   const member = await pilot.as(browser, 'en');
   try {
     const anonymousPage = await anonymous.newPage();
     const memberPage = await member.newPage();
-    for (const [cityKey, place] of [
-      ['Q8646', pilot.city('Q8646').places[0]],
-      ['Q1867', pilot.city('Q1867').places[0]],
-    ] as const) {
+    for (const cityKey of ['Q8646', pilot.partnerCity] as const) {
       const city = pilot.city(cityKey);
+      const place = city.places[0];
       expect(pilot.cityIds).toContain(cityKey);
       const entryResponse = await anonymousPage.goto(origin + '/en/places/' + place.slug);
       expect(entryResponse?.status()).toBe(200);
+      expect(entryResponse?.headers()['cache-control'] ?? '').toContain('private');
+      expect(entryResponse?.headers()['cache-control'] ?? '').toContain('no-store');
       await expect(anonymousPage.getByRole('heading', { name: place.name, exact: true })).toBeVisible();
       const readerResponse = await anonymousPage.request.get(origin + '/api/guides/' + city.guide.id);
       expect(readerResponse.status()).toBe(200);
@@ -54,6 +54,8 @@ test('qualifies each proposed city with a reviewed mapping, visible entry and op
 
       const memberEntry = await memberPage.goto(origin + '/en/places/' + place.slug);
       expect(memberEntry?.status()).toBe(200);
+      expect(memberEntry?.headers()['cache-control'] ?? '').toContain('private');
+      expect(memberEntry?.headers()['cache-control'] ?? '').toContain('no-store');
       await expect(memberPage.getByRole('link', { name: 'Plan this trip', exact: true })).toBeVisible();
       const devicePath = deviceShelfPath(city.destinationId, cityKey);
       const shelf = await memberPage.request.get(origin + devicePath, { headers: { Origin: origin } });
@@ -64,6 +66,34 @@ test('qualifies each proposed city with a reviewed mapping, visible entry and op
       const body = await shelf.json();
       expect(body.data.status).toBe('ready');
       expect(body.data.items.map((item: { id: string }) => item.id)).toContain(city.guide.id);
+    }
+    if (pilot.partnerCity === 'Q334') {
+      const singapore = pilot.city('Q334');
+      const answerPage = await memberPage.goto(origin + '/en/places/cities/q334');
+      expect(answerPage?.status()).toBe(200);
+      expect(answerPage?.headers()['cache-control'] ?? '').toContain('private');
+      expect(answerPage?.headers()['cache-control'] ?? '').toContain('no-store');
+      const answerCard = memberPage.locator('#answer-gardens-by-the-bay-visit');
+      await expect(answerCard).toBeVisible();
+      await expect(answerCard.getByRole('heading', {
+        name: /Which MRT exit should I use for Gardens by the Bay/,
+      })).toBeVisible();
+      const answerLink = answerCard.getByRole('link', {
+        name: pilot.copy.en.planAnswer, exact: true,
+      });
+      await expect(answerLink).toBeVisible();
+      const href = new URL((await answerLink.getAttribute('href'))!, origin);
+      expect(href.pathname).toBe('/en/workroom/plan');
+      expect(Object.fromEntries(href.searchParams)).toMatchObject({
+        planSource: 'answer', cityId: 'Q334', topic: 'gardens-by-the-bay-visit',
+        destinationId: singapore.destinationId,
+      });
+      await answerLink.focus();
+      await memberPage.keyboard.press('Enter');
+      await memberPage.waitForURL(url => url.pathname === '/en/workroom/plan');
+      await expect(memberPage.getByRole('heading', {
+        name: /Which MRT exit should I use for Gardens by the Bay/,
+      })).toBeVisible();
     }
   } finally {
     await Promise.allSettled([anonymous.close(), member.close()]);
@@ -78,14 +108,18 @@ test('Hong Kong Traditional Chinese traveller carries a real answer through the 
   await pilot.runLanguageJourney(browser, { locale: 'zh-HK', account: 'zhHK', entry: 'answer', mobile: true });
 });
 
+test('warm v2 browser stays unmeasured until withdrawal clears tracking', async ({ browser }) => {
+  await pilot.runWarmMeasurementExercise(browser);
+});
+
 test('a guide withdrawn between reads leaves an honest empty account shelf', async ({ browser }) => {
   const context = await pilot.as(browser, 'en');
   const page = await context.newPage();
-  const target = pilot.city('Q1867');
+  const target = pilot.city(pilot.partnerCity);
   const guide = target.guide;
   const path = '/api/trips/TRIP_ID/matched-guides';
   try {
-    const trip = await pilot.createContextualTrip(page, 'en', 'Q1867', 'Withdrawal shelf ' + randomUUID().slice(0, 8));
+    const trip = await pilot.createContextualTrip(page, 'en', pilot.partnerCity, 'Withdrawal shelf ' + randomUUID().slice(0, 8));
     const firstRead = page.waitForResponse(response =>
       new URL(response.url()).pathname === path.replace('TRIP_ID', trip.id) &&
       response.request().method() === 'GET');
@@ -243,6 +277,8 @@ test('nonpilot destination and forged destination requests stay closed for an ac
   const page = await context.newPage();
   const tokyo = pilot.city('Q1490');
   const hongKong = pilot.city('Q8646');
+  const partner = pilot.city(pilot.partnerCity);
+  const unselected = pilot.city(pilot.unselectedCity);
   try {
     const placeResponse = await page.goto(origin + '/en/places/q615183');
     expect(placeResponse?.status()).toBe(200);
@@ -253,8 +289,11 @@ test('nonpilot destination and forged destination requests stay closed for an ac
     await expect(page.locator('#studio-question')).toBeVisible();
     await expect(page.getByText('Planning around', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Start with this place', exact: true })).toHaveCount(0);
+    const unselectedPlace = await page.goto(origin + '/en/places/' + unselected.places[0].slug);
+    expect(unselectedPlace?.status()).toBe(200);
+    await expect(page.getByRole('link', { name: 'Plan this trip', exact: true })).toHaveCount(0);
     const forgedPlace = await page.goto(origin +
-      '/en/workroom/plan?planSource=place&cityId=Q8646&placeId=Q540668');
+      '/en/workroom/plan?planSource=place&cityId=Q8646&placeId=' + partner.places[0].qid);
     expect(forgedPlace?.status()).toBe(200);
     await expect(page.getByRole('button', { name: 'Start with this place', exact: true })).toHaveCount(0);
 
@@ -265,8 +304,14 @@ test('nonpilot destination and forged destination requests stay closed for an ac
       deviceShelfPath(tokyo.destinationId, 'Q8646'), { headers: { Origin: origin } });
     await pilot.denyOrHide(forgedShelf);
     const forgedReverse = await page.request.get(origin +
-      deviceShelfPath(hongKong.destinationId, 'Q1867'), { headers: { Origin: origin } });
+      deviceShelfPath(hongKong.destinationId, pilot.unselectedCity), { headers: { Origin: origin } });
     await pilot.denyOrHide(forgedReverse);
+    const forgedPartner = await page.request.get(origin +
+      deviceShelfPath(partner.destinationId, 'Q8646'), { headers: { Origin: origin } });
+    await pilot.denyOrHide(forgedPartner);
+    const forgedHongKong = await page.request.get(origin +
+      deviceShelfPath(hongKong.destinationId, pilot.partnerCity), { headers: { Origin: origin } });
+    await pilot.denyOrHide(forgedHongKong);
 
     const trip = await pilot.createContextualTrip(page, 'en', 'Q1490', 'Outside qualified city ' + randomUUID().slice(0, 8));
     const matchedPath = '/api/trips/' + trip.id + '/matched-guides';
