@@ -87,19 +87,20 @@ Only after owner approval, create a new synthetic traveller run for the frozen c
 - Modify: `.github/workflows/journeys.yml`, `apps/journeys/scripts/source-manifest.json`
 
 **Interfaces:**
-- Consumes: `auth.uid()`, `public.is_active_ops()` and the authenticated session.
+- Consumes: the authenticated actor ID verified by the Next.js API, active `kinnso_ops_members` membership for roster reads and the trusted server database role.
 - Produces:
   - `kinnso_internal.pilot_interest(user_id,status,revision,chosen_language,notice_version,notice_digest,created_at,updated_at)`.
-  - `public.get_kinnso_pilot_interest() returns jsonb`.
-  - `public.apply_kinnso_pilot_interest(p_action text, p_expected_revision bigint, p_language text default null, p_notice_version text default null, p_notice_digest text default null) returns jsonb`.
-  - `public.get_kinnso_ops_pilot_interest(p_notice_version text, p_notice_digest text, p_language text default null, p_limit integer default 25, p_offset integer default 0) returns jsonb`.
+  - `public.get_kinnso_pilot_interest(p_actor uuid) returns jsonb`.
+  - `public.apply_kinnso_pilot_interest(p_actor uuid, p_action text, p_expected_revision bigint, p_language text default null, p_notice_version text default null, p_notice_digest text default null) returns jsonb`.
+  - `public.get_kinnso_ops_pilot_interest(p_actor uuid, p_notice_version text, p_notice_digest text, p_language text default null, p_limit integer default 25, p_offset integer default 0) returns jsonb`.
 
 - [ ] **Step 1: Write the failing rollback-only SQL fixtures**
 
 Create `supabase/tests/pilot_interest.sql` using the transaction and assertion pattern of `traveller_run_lifecycle.sql`. Cover:
 
 ```text
-no direct anon/authenticated table access
+no direct anon/authenticated/service table access
+authenticated browser roles cannot execute interest RPCs directly
 own no-row GET returns status none revision 0
 join at expectedRevision 0 stores en or zh-HK and current notice at revision 1
 second join at stale revision 0 fails revision_conflict with no duplicate
@@ -132,7 +133,7 @@ Expected: FAIL because the table and RPCs do not exist. On another local project
 
 Create the internal table with one primary key per `auth.users(id) on delete cascade`, monotonic positive `revision`, status `interested|withdrawn`, language `en|zh-HK`, lowercase 64-hex digest, nonblank trimmed version and updated timestamps. Add a check requiring all three interest fields for `interested` and all three null for `withdrawn`. Enable RLS as defense in depth and revoke all direct table privileges from public, anon and authenticated.
 
-Implement RPCs as `security definer set search_path=''` with explicit grants only to `authenticated`. Derive the user only from `auth.uid()`. Validate all arguments and state transitions atomically with row lock or unique constraint. Map conflicts to stable messages `revision_conflict`, `notice_changed`, `invalid_interest_action`, `invalid_language`, `invalid_notice` and `forbidden`. The Operations roster checks `public.is_active_ops()` at the database boundary, caps `p_limit` at 50 and returns a current total plus `nextOffset`. It returns only the minimal roster fields and current notice matches. No raw IP or contact details are stored in the interest table.
+Implement RPCs as `security definer set search_path=''` with explicit execution grants only to the trusted server role, never to anon or authenticated browser sessions. Each RPC requires the verified actor UUID supplied by the server API and confirms that actor exists in `auth.users`. Validate all arguments and state transitions atomically with row lock or unique constraint. Map conflicts to stable messages `revision_conflict`, `notice_changed`, `invalid_interest_action`, `invalid_language`, `invalid_notice` and `forbidden`. The Operations roster checks active `kinnso_ops_members` membership for the supplied actor at the database boundary, caps `p_limit` at 50 and returns a current total plus `nextOffset`. It returns only the minimal roster fields and current notice matches. No raw IP or contact details are stored in the interest table.
 
 - [ ] **Step 4: Run the fixture and verify GREEN**
 
@@ -215,6 +216,7 @@ Test the pure route/helper boundaries with injected RPC results for:
 
 ```text
 signed-out GET and POST return 401
+authenticated browser sessions cannot call private RPCs directly; API uses the trusted server role to pass the verified actor and server-owned notice
 GET returns own current state while feature disabled, allowing an existing interested user to see withdrawal
 join/updateLanguage return 503 while disabled or notice invalid, without calling the write RPC
 withdraw calls withdrawal RPC even while public capability is disabled or notice invalid
@@ -229,7 +231,7 @@ Add `NOTICE_CHANGED` to the typed error-code union and mapping without changing 
 
 - [ ] **Step 2: Implement the repository and user route**
 
-`repository.ts` wraps the three RPCs with narrow typed input/output and surfaces only stable error codes.
+`repository.ts` wraps the three RPCs with narrow typed input/output and surfaces only stable error codes. It uses a server-only Supabase client with the trusted server database key for RPC calls, after the ordinary API context has verified the browser session and actor. Never accept an actor ID from the request body or return the server key or raw RPC errors to the client.
 
 For `/api/pilot-interest`, authenticate with existing ordinary `auth` context so a signed-in user can read/withdraw when `pilotInterest` is disabled. Use `boundedBody`, exact-key validation, same-origin writes and the existing private reply/failure headers. Derive user identity only from session through the RPC. For `join` and `updateLanguage`, check feature/notice availability then require echoed `noticeVersion` and `noticeDigest` to exactly equal active notice before calling the transactional RPC. `withdraw` never requires notice configuration. Return only projected own state. Do not call telemetry, discovery counter, events or email functions.
 

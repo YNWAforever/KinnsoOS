@@ -186,7 +186,7 @@ Use narrow authenticated server APIs:
 - A notice mismatch returns `409 NOTICE_CHANGED` without writing interest. The UI refreshes the notice and requires an explicit opt-in at the current revision.
 - `GET /api/ops/pilot-interest` is read-only and requires active Operations access at the database boundary. It returns the current interest roster only when rows match the active notice version and digest. It uses bounded pagination, newest first, and shows account identity needed for approved contact, chosen language, notice version and updated time. No export or automated send action is added.
 
-The table is not directly writable by anon or authenticated clients. Database functions or server-side repository operations enforce the actor boundary, validate language and notice fields, and grant only the minimum required access. Existing Operations `is_active_ops()` is required for roster reads. No new general admin role is introduced.
+The table is not directly writable by anon or authenticated clients. Private database functions are executable only by the trusted server role. The Next.js API authenticates the caller, derives the actor from the session and supplies the approved notice values. The functions enforce the actor and active-Operations boundaries again, validate language and notice fields, and are not callable directly with a browser's publishable key. No new general admin role is introduced.
 
 ### 7.4 Feature activation and Operations view
 
