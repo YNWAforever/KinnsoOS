@@ -44,6 +44,8 @@
     "app/[locale]/ops/editorial/editorial.module.css",
     "app/[locale]/ops/editorial/model.ts",
     "app/[locale]/ops/editorial/page.tsx",
+    "app/[locale]/pilot-interest/PilotInterestPanel.tsx",
+    "app/[locale]/pilot-interest/page.tsx",
     "app/[locale]/places/ArticleRoutes.tsx",
     "app/[locale]/places/PlanningNotes.tsx",
     "app/[locale]/places/[slug]/page.tsx",

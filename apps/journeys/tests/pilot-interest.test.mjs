@@ -94,3 +94,64 @@ test('pilot interest projects only safe fields of the verified account state', (
     assert.deepEqual(projectPilotInterestState(empty, notice), { status: 'none', revision: 0, noticeMatches: false, activeNotice });
   }
 });
+
+test('pilot interest view and rendered guest controls honor both locales', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createRequire } = await import('node:module');
+  const { transform } = await import('esbuild');
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { safeReturnPath } = await import('../lib/auth/return-path.ts');
+  const route = new URL('../app/[locale]/pilot-interest/', import.meta.url);
+  const panel = await readFile(new URL('PilotInterestPanel.tsx', route), 'utf8');
+  const page = await readFile(new URL('page.tsx', route), 'utf8');
+  const { code } = await transform(panel, { loader: 'tsx', jsx: 'automatic', format: 'cjs' });
+  const module = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function('module', 'require', code)(module, name =>
+    name === 'next/navigation' ? { useRouter: () => ({}) } : require(name));
+  const { PilotInterestPanel, initialInterestChoice, interestCopy, interestView, interestAcceptance } = module.exports;
+
+  assert.deepEqual(initialInterestChoice, { language: '', consent: false });
+  assert.match(page, /robots: \{ index: false, follow: false \}/);
+  assert.match(page, /if \(!notice\) notFound\(\)/);
+  assert.doesNotMatch(panel + page, /telemetry|analytics|sendBeacon|\/api\/discovery/i);
+  assert.deepEqual([...panel.matchAll(/fetch\('([^']+)'/g)].map(match => match[1]), ['/api/pilot-interest']);
+  assert.deepEqual(Object.keys(interestCopy.en), Object.keys(interestCopy['zh-HK']));
+
+  const current = projectPilotInterestState({ status: 'interested', revision: 7, chosenLanguage: 'en',
+    noticeVersion: notice.version, noticeDigest: notice.digest }, notice);
+  const stale = { ...current, status: 'interested-stale', noticeMatches: false, revision: 8 };
+  const withdrawn = projectPilotInterestState({ status: 'withdrawn', revision: 9 }, notice);
+  const empty = projectPilotInterestState(null, notice);
+  for (const locale of ['en', 'zh-HK']) {
+    const guest = interestView(locale, null, true, false, true, notice);
+    assert.equal(guest.action, null);
+    const markup = renderToStaticMarkup(createElement(PilotInterestPanel, { locale, actorId: null, notice, enabled: true }));
+    for (const link of [guest.signIn, guest.signUp]) {
+      assert.ok(markup.includes(`href="${link}"`));
+      assert.equal(safeReturnPath(new URL(link, 'https://example.invalid').searchParams.get('next'), locale), guest.path);
+    }
+    assert.doesNotMatch(markup, /<form/);
+    assert.equal(interestView(locale, empty, true, false, false, notice).consentRequired, true);
+    const registered = interestView(locale, current, true, false, false, notice);
+    assert.equal(registered.action, 'updateLanguage');
+    assert.equal(registered.interested, true);
+    assert.equal(registered.consentRequired, false);
+    const renewal = interestView(locale, stale, true, false, false, notice);
+    assert.equal(renewal.action, 'join');
+    assert.equal(renewal.consentRequired, true);
+    assert.equal(interestAcceptance(renewal.action, stale.revision, notice, locale, true).expectedRevision, 8);
+    assert.equal(interestView(locale, withdrawn, true, false, false, notice).action, 'join');
+    assert.equal(interestView(locale, current, true, false, false, { ...notice, version: 'other' }).action, null);
+    const disabled = interestView(locale, { ...stale, activeNotice: undefined }, false, true, false);
+    assert.equal(disabled.visible, true);
+    assert.equal(disabled.interested, true);
+    assert.equal(disabled.action, null);
+    assert.equal(interestView(locale, empty, false, true, false).visible, false);
+    assert.equal(interestView(locale, withdrawn, false, true, false).visible, false);
+  }
+  assert.equal(interestAcceptance('join', 0, notice, '', true), null);
+  assert.equal(interestAcceptance('join', 0, notice, 'en', false), null);
+  assert.deepEqual(interestAcceptance('join', 0, notice, 'en', true), join);
+});

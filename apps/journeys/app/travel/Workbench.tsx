@@ -310,7 +310,7 @@ export function Workbench({
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
-  features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
+  features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;pilotInterest?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
 }) {
   const requestNavigation = useDraftNavigation(), router = useRouter(),
     query = useSearchParams(),
@@ -717,7 +717,7 @@ export function Workbench({
     else if(path==='inbox'||path==='studio/inbox')content=<InboxWorkspace actorId={actor?.id??null} enabled={features.notifications===true}/>;
     else if(path==='reports'||path==='ops/reports')content=<ReportWorkspace actorId={actor?.id??null} enabled={path==='reports'?features.notifications===true:features.ops===true} opsMode={path==='ops/reports'}/>;
     else if(path==='support'||path==='ops/support')content=<SupportWorkspace actorId={actor?.id??null} enabled={features.notifications===true} opsMode={path==='ops/support'}/>;
-    else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor}/>;
+    else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor} pilotInterestEnabled={features.pilotInterest===true}/>;
     else if(path==='account/data')content=<DataRights actor={workspaceActor}/>;
     else if(path==='requests')content=<MyBookingRequests key={workspaceActor?.id??'guest'} actorId={workspaceActor?.id??null}/>;
     else if(path==='assistant')content=<AssistantWorkspace actorId={actor?.id??null}/>;
