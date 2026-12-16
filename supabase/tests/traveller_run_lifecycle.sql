@@ -149,7 +149,8 @@ begin
     where routine.pronamespace = 'kinnso_internal'::regnamespace
       and (routine.proname like 'pilot_traveller_%' or routine.proname like 'pilot_non_traveller_%'
         or routine.proname in ('pilot_guard_run_type','set_pilot_slot_type','pilot_rehearsal_matches',
-          'pilot_reference_allowed','pilot_begin_ready','pilot_execution_complete','pilot_snapshot','pilot_self_snapshot'))
+          'pilot_reference_allowed','pilot_begin_ready','pilot_execution_complete','pilot_snapshot','pilot_self_snapshot',
+          'pilot_base_snapshot','pilot_base_self_snapshot'))
       and (has_function_privilege('authenticated', routine.oid, 'execute')
         or has_function_privilege('anon', routine.oid, 'execute')
         or has_function_privilege('service_role', routine.oid, 'execute'))
