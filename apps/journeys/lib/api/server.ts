@@ -1,10 +1,8 @@
 import { serverClient } from '../supabase/server';
 import { capabilities } from '../contracts/capabilities';
-import type { ErrorCode as SharedErrorCode } from '../contracts/capabilities';
+import type { ErrorCode } from '../contracts/capabilities';
 import { sameOrigin, uuid } from './validation';
 import {observeRequest} from '../telemetry/server';
-
-type ErrorCode = SharedErrorCode | 'NOTICE_CHANGED';
 
 export function reply(data: unknown, status = 200) {
   return Response.json(data, {status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});

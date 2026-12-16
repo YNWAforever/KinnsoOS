@@ -1,7 +1,7 @@
 import { pilotInterestNotice } from '../pilot-interest/notice.ts';
 
 export type CapabilityMode = 'demo' | 'connected' | 'unavailable';
-export type ErrorCode = 'AUTH_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'PILOT_REVIEW_REQUIRED' | 'ATTESTATION_REQUIRED' | 'SOURCE_REQUIRED' | 'INVALID' | 'UNAVAILABLE';
+export type ErrorCode = 'AUTH_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'NOTICE_CHANGED' | 'PILOT_REVIEW_REQUIRED' | 'ATTESTATION_REQUIRED' | 'SOURCE_REQUIRED' | 'INVALID' | 'UNAVAILABLE';
 export type ApiResult<T> = { ok: true; data: T } | {
   ok: false; code: ErrorCode; retryable: boolean; requestId: string;
 };
