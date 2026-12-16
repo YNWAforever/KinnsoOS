@@ -98,7 +98,8 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
     pending.current = controller;
     setBusy(true);
     resetChoice();
-    if(!preserveMessage.current) setMessage(undefined);
+    const keepNoticeMessage = preserveMessage.current;
+    if(!keepNoticeMessage) setMessage(undefined);
     preserveMessage.current = false;
     const options = {
       cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: controller.signal,
@@ -112,7 +113,7 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
     }
     try {
       let result = await call(action);
-      let outcome: Message | undefined = action ? 'saved' : undefined;
+      let outcome: Message | undefined = action ? 'saved' : keepNoticeMessage ? 'noticeChanged' : undefined;
       if (action && (result.status === 409 || result.status === 503)) {
         outcome = result.body?.code === 'NOTICE_CHANGED' ? 'noticeChanged'
           : result.status === 409 ? 'conflict' : 'unavailable';
