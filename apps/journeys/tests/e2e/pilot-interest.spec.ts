@@ -121,7 +121,7 @@ test('local public discovery, voluntary consent, withdrawal and active Operation
       return (await response.json()).data;
     };
     const previewExcluded = await readRoster();
-    expect(previewExcluded.rows.map((row: { userId: string }) => row.userId)).not.toContain(id);
+    expect(previewExcluded.items.map((row: { userId: string }) => row.userId)).not.toContain(id);
 
     await language.selectOption('zh-HK');
     await consent.check();
@@ -130,14 +130,14 @@ test('local public discovery, voluntary consent, withdrawal and active Operation
     const current = await readRoster();
     expect(current.total).toBe(previewExcluded.total + 1);
     const filtered = await readRoster('?language=zh-HK');
-    expect(filtered.rows).toEqual(expect.arrayContaining([expect.objectContaining({ userId: id })]));
-    expect(filtered.rows.map((row: { userId: string }) => row.userId)).not.toContain(otherId);
+    expect(filtered.items).toEqual(expect.arrayContaining([expect.objectContaining({ userId: id })]));
+    expect(filtered.items.map((row: { userId: string }) => row.userId)).not.toContain(otherId);
     const first = await readRoster('?limit=1');
     const second = await readRoster('?limit=1&offset=1');
     expect(first.nextOffset).toBe(1);
-    expect(first.rows).toHaveLength(1);
-    expect(second.rows).toHaveLength(1);
-    expect(first.rows[0].userId).not.toBe(second.rows[0].userId);
+    expect(first.items).toHaveLength(1);
+    expect(second.items).toHaveLength(1);
+    expect(first.items[0].userId).not.toBe(second.items[0].userId);
 
     await page.goto(fixture.origin + '/en/me');
     const withdraw = page.getByRole('button', { name: 'Withdraw interest' });
