@@ -1,7 +1,6 @@
 import type { Environment } from '../contracts/capabilities.ts';
 
-const languages = ['en', 'zh-HK'] as const;
-export type PilotInterestLanguage = typeof languages[number];
+export type PilotInterestLanguage = 'en' | 'zh-HK';
 
 export type PilotInterestNotice = Readonly<{
   version: string;
