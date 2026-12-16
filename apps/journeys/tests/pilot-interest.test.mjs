@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { capabilities } from '../lib/contracts/capabilities.ts';
-import { draftPilotInterestNotice, pilotInterestNotice } from '../lib/pilot-interest/notice.ts';
+import { draftPilotInterestNotice, pilotInterestNotice, renewedDraftPilotInterestNotice } from '../lib/pilot-interest/notice.ts';
 import { canonicalPilotInterestNoticeDigest } from '../lib/pilot-interest/notice-digest.ts';
 import { parsePilotInterestAction, parsePilotInterestLanguage, projectPilotInterestState } from '../lib/pilot-interest/contracts.ts';
 
@@ -35,7 +35,12 @@ test('pilot interest notice digest covers both languages', () => {
 
 test('pilot interest resolves only a configured notice and excludes drafts in production', () => {
   assert.equal(pilotInterestNotice(enabled), notice);
-  assert.equal(pilotInterestNotice({ ...enabled, KINNSO_ENVIRONMENT: 'production' }), null);
+  for (const draft of [notice, renewedDraftPilotInterestNotice]) {
+    assert.equal(canonicalPilotInterestNoticeDigest(draft), draft.digest);
+    const configured = { ...enabled, KINNSO_PILOT_INTEREST_NOTICE_VERSION: draft.version };
+    assert.equal(pilotInterestNotice(configured), draft);
+    assert.equal(pilotInterestNotice({ ...configured, KINNSO_ENVIRONMENT: 'production' }), null);
+  }
   assert.equal(pilotInterestNotice({ ...enabled, KINNSO_PILOT_INTEREST_NOTICE_VERSION: 'unknown' }), null);
   assert.equal(pilotInterestNotice({ ...enabled, KINNSO_ENABLED_CAPABILITIES: 'ops, pilotInterest' }), null);
 });

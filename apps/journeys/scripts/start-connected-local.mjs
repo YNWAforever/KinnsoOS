@@ -17,11 +17,13 @@ const artifact=attestedPilot||travellerRehearsal?verifiedConnectedArtifact(app):
 const env={...process.env,KINNSO_LOCAL_BUILD_IDENTITY:artifact?JSON.stringify(artifact):'',KINNSO_ENVIRONMENT:'local',KINNSO_MEDIA_RUNTIME:'unified',KINNSO_SUPABASE_SECRET_KEY:process.env.SUPABASE_SERVICE_ROLE_KEY,KINNSO_SITE_URL:'http://127.0.0.1:3495',KINNSO_AUTH_RECOVERY_SECRET:randomBytes(32).toString('base64url')};
 if(attestedPilot)env.KINNSO_ENABLED_CAPABILITIES=[env.KINNSO_ENABLED_CAPABILITIES,'pilot'].filter(Boolean).join(',');
 const interestServer=process.env.KINNSO_PILOT_INTEREST_E2E==='1';
-const interestEnabled=interestServer&&process.env.KINNSO_CONNECTED_INTEREST_SERVER==='enabled';
-const port=interestEnabled?'3496':'3495';
+const interestProfile=interestServer?process.env.KINNSO_CONNECTED_INTEREST_SERVER:undefined;
+const port=interestProfile==='renewed'?'3497':interestProfile==='enabled'?'3496':'3495';
+const interestEnabled=port!=='3495';
 if(interestServer){
  const capabilities=(env.KINNSO_ENABLED_CAPABILITIES??'').split(',').filter(value=>value&&value!=='pilotInterest');
  if(interestEnabled)capabilities.push('pilotInterest');
+ else env.KINNSO_PILOT_INTEREST_NOTICE_VERSION='invalid-disabled-fixture';
  env.KINNSO_ENABLED_CAPABILITIES=capabilities.join(',');
  env.KINNSO_JOURNEY_FLOW_ENABLED='false';
  env.KINNSO_TRIP_INTENT_LOOP_ENABLED='false';

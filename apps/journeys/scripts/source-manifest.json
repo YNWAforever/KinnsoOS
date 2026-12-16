@@ -1153,6 +1153,7 @@
     "tests/helpers/offline-trip-host.mjs",
     "tests/helpers/owned-child-probe.mjs",
     "tests/helpers/progress-host.mjs",
+    "tests/helpers/public-discovery-sitemap.mjs",
     "tests/helpers/reminder-cleanup.mjs",
     "tests/helpers/share-facts-harness.mjs",
     "tests/helpers/studio-load.mjs",

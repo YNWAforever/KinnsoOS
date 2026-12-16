@@ -27,10 +27,18 @@ export const draftPilotInterestNotice: PilotInterestNotice = Object.freeze({
   digest: 'dea9e2bb583fa6e93b4ad3c3b5115af20919b112495cb5f945430a6fa862c174',
 });
 
+export const renewedDraftPilotInterestNotice: PilotInterestNotice = Object.freeze({
+  version: 'draft-2026-12-17-renewed',
+  digest: '66ee5367bfe7f3d207ab8c80c530a1a45416a5b8d546271ccc42320f5f68bb29',
+  paragraphs: Object.freeze({
+    en: Object.freeze([...draftContent.paragraphs.en, 'You can change your preferred contact language after registering.']),
+    'zh-HK': Object.freeze([...draftContent.paragraphs['zh-HK'], '登記後，你可以更改偏好的聯絡語言。']),
+  }),
+});
+
 export function pilotInterestNotice(env: Environment): PilotInterestNotice | null {
   if (!env.KINNSO_ENABLED_CAPABILITIES?.split(',').includes('pilotInterest')) return null;
-  const notice = draftPilotInterestNotice;
-  if (env.KINNSO_PILOT_INTEREST_NOTICE_VERSION !== notice.version) return null;
-  if (env.KINNSO_ENVIRONMENT === 'production' && notice.version.startsWith('draft-')) return null;
-  return notice;
+  if (env.KINNSO_ENVIRONMENT === 'production') return null;
+  return [draftPilotInterestNotice, renewedDraftPilotInterestNotice]
+    .find(notice => notice.version === env.KINNSO_PILOT_INTEREST_NOTICE_VERSION) ?? null;
 }
