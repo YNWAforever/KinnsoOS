@@ -152,12 +152,14 @@ test('local public discovery, voluntary consent, withdrawal and active Operation
     const withdraw = page.getByRole('button', { name: 'Withdraw interest' });
     await expect(withdraw).toBeEnabled();
     await expect(page.locator('a[href="' + path + '"]')).toHaveCount(0);
-    expect(await state(page, fixture.origin)).toEqual({
+    const disabledState = {
       status: 'interested-stale', revision: 3, chosenLanguage: 'zh-HK', noticeMatches: false,
-    });
+    };
+    expect(await state(page, fixture.origin)).toEqual(disabledState);
     const unavailable = await post(page, id, join(3, 'en', renewedNotice), fixture.origin);
     expect(unavailable.status()).toBe(503);
     expect((await unavailable.json()).code).toBe('UNAVAILABLE');
+    expect(await state(page, fixture.origin)).toEqual(disabledState);
     await withdraw.click();
     await expect.poll(() => state(page, fixture.origin)).toEqual({
       status: 'withdrawn', revision: 4, noticeMatches: false,

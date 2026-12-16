@@ -38,7 +38,8 @@ export const renewedDraftPilotInterestNotice: PilotInterestNotice = Object.freez
 
 export function pilotInterestNotice(env: Environment): PilotInterestNotice | null {
   if (!env.KINNSO_ENABLED_CAPABILITIES?.split(',').includes('pilotInterest')) return null;
-  if (env.KINNSO_ENVIRONMENT === 'production') return null;
-  return [draftPilotInterestNotice, renewedDraftPilotInterestNotice]
-    .find(notice => notice.version === env.KINNSO_PILOT_INTEREST_NOTICE_VERSION) ?? null;
+  const notice = [draftPilotInterestNotice, renewedDraftPilotInterestNotice]
+    .find(notice => notice.version === env.KINNSO_PILOT_INTEREST_NOTICE_VERSION);
+  if (!notice || (env.KINNSO_ENVIRONMENT === 'production' && notice.version.startsWith('draft-'))) return null;
+  return notice;
 }
