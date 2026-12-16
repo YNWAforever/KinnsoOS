@@ -632,6 +632,7 @@
     "lib/payments/webhook.ts",
     "lib/pilot-interest/contracts.ts",
     "lib/pilot-interest/notice.ts",
+    "lib/pilot-interest/notice-digest.ts",
     "lib/pilot-interest/repository.ts",
     "lib/pilot/blockers.ts",
     "lib/pilot/field-evidence.ts",

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { capabilities } from '../lib/contracts/capabilities.ts';
-import { canonicalPilotInterestNoticeDigest, draftPilotInterestNotice, pilotInterestNotice } from '../lib/pilot-interest/notice.ts';
+import { draftPilotInterestNotice, pilotInterestNotice } from '../lib/pilot-interest/notice.ts';
+import { canonicalPilotInterestNoticeDigest } from '../lib/pilot-interest/notice-digest.ts';
 import { parsePilotInterestAction, parsePilotInterestLanguage, projectPilotInterestState } from '../lib/pilot-interest/contracts.ts';
 
 const notice = draftPilotInterestNotice;
