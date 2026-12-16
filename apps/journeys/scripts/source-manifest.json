@@ -1635,6 +1635,8 @@
     "tests/contracts/20261215121000_kinnso_traveller_pilot_access.sql": "supabase/migrations/20261215121000_kinnso_traveller_pilot_access.sql",
     "tests/contracts/20261215122000_kinnso_journey_measurement_privacy.sql": "supabase/migrations/20261215122000_kinnso_journey_measurement_privacy.sql",
     "tests/contracts/20261215180000_kinnso_traveller_run_lifecycle.sql": "supabase/migrations/20261215180000_kinnso_traveller_run_lifecycle.sql",
+    "tests/contracts/20261217090000_kinnso_pilot_interest.sql": "supabase/migrations/20261217090000_kinnso_pilot_interest.sql",
+    "tests/contracts/pilot_interest.sql": "supabase/tests/pilot_interest.sql",
     "tests/contracts/20261215170000_kinnso_traveller_schema_compatibility.sql": "supabase/migrations/20261215170000_kinnso_traveller_schema_compatibility.sql",
     "tests/contracts/20261216090000_kinnso_traveller_pilot_cities.sql": "supabase/migrations/20261216090000_kinnso_traveller_pilot_cities.sql",
     "tests/contracts/20261216100000_kinnso_traveller_snapshot_compatibility.sql": "supabase/migrations/20261216100000_kinnso_traveller_snapshot_compatibility.sql"

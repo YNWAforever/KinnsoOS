@@ -53,6 +53,7 @@ test('PR CI runs traveller pilot presentation and rollback-only SQL contracts', 
   assert.match(fixtures ?? '', /playwright\.pilot-presentation\.config\.ts/);
   const connected = workflow.split('  connected:')[1]?.split('  auth-mailbox:')[0];
   assert.match(connected ?? '', /traveller_run_lifecycle\.sql/);
+  assert.match(connected ?? '', /pilot_interest\.sql/);
   assert.match(connected ?? '', /traveller_pilot_access\.sql/);
 });
 
