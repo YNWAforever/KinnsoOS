@@ -725,7 +725,16 @@ Sequence:
 
 **Stop until the owner explicitly approves real-run creation and configuration, including use of the protected preview for real enrollment.** Record the scope, time and reference separately from invitation and production activation approvals. Rehearsal access alone is insufficient.
 
-Use the exact candidate on `<PROTECTED_PREVIEW_ORIGIN>` as the enrollment surface. Complete these checks before creating the run and repeat them for any replacement enrollment.
+Use the exact candidate on `<PROTECTED_PREVIEW_ORIGIN>` as the enrollment surface. Complete the protected-preview readiness checks below before creating the run and repeat those checks for any replacement enrollment.
+
+**Gate A readiness.** Before calling `createRun`, verify and record all readiness inputs privately under [Section 8.1 of the approved learning-pilot design](../superpowers/specs/2026-12-16-real-traveller-learning-pilot-design.md#81-gate-a-readiness-before-a-real-run-exists). Stop before creation if any input or evidence is missing or unverified. Obtain and record the separate owner approval for real-run creation and configuration.
+
+- Confirm an approved cohort of at least five candidates, preferably six, including one who knowingly agrees to the voluntary pre-session withdrawal check. Ask each traveller their chosen language and confirm representation of English and Hong Kong Traditional Chinese.
+- Verify the current approved participation and privacy notices, their versions and SHA-256 digests, and the coordinator, support, privacy and alert owner references. Confirm the current request-only inbox handler and monitoring arrangement for the window.
+- Confirm the approved protected-preview policy, individually authorized access and enrollment window, private invitation and support channels, assigned reviewers for all seven manual checks, and the planned seven-day observation window and return-check method.
+- Verify a fresh backup under the approved policy and record the restore reference. Confirm closed production, v2 tracking off, eligible reviewed city mappings and guides, the exact candidate and matching completed rehearsal, and that no real or other live run occupies the active registry slot.
+
+Verify the following protected-preview checks as part of enrollment readiness.
 
 - Keep deployment protection enabled on the pages, sign-in, callback and APIs. Restrict access to authorized Operations staff and, only after invitation approval, individually approved travellers for the enrollment window. Confirm an unapproved visitor is blocked. Use individual access and each person's own Journeys session. Never distribute bypass credentials, share sessions or grant travellers Operations privileges.
 - Set preview `KINNSO_SITE_URL` to the exact protected HTTPS origin without a path, query or fragment. Verify that sign-in and any `/callback` return stay on that approved origin. For UI writes, `Origin` must equal the configured origin and `Host` must equal its host. Stop on cross-site forwarding. The run's `environmentOrigin` remains `https://kinnso-os.vercel.app`.
@@ -823,7 +832,14 @@ Record each result, evidence reference and time privately. If any boundary fails
 
 ## 7. Session facilitation and daily control checks
 
-The target window is fourteen days from the first live session. Ask for a return check two to seven days after each first session. Adjust dates privately without changing the product.
+The default observation window is seven days from the first facilitated live traveller session after production activation and the Section 6.4 pre-session gates pass. Ask for a return check two to seven days after each first session, inside the approved window where possible. The owner may approve one extension to no later than day 14 from the first live session when scheduling, support, or return evidence is incomplete. Record actual session and window dates privately, including any revised end in the private readout. If evidence is still missing at the approved end, record an incomplete or inconclusive outcome and the gap.
+
+Treat required pre-session authenticated and recovery checks as preparation exposure. Record that exposure privately and exclude it from first-use observation. See the [learning-pilot design](../superpowers/specs/2026-12-16-real-traveller-learning-pilot-design.md#73-evidence-definitions) for the rationale and evidence definitions.
+
+- **Return visit.** A traveller returns on a later calendar day within the approved window and opens the site through any ordinary route. Reopening a saved trip alone is recorded as a reopened trip and a return visit.
+- **Useful second session.** In addition to returning, the traveller takes a meaningful action with their saved planning content or starts another plan. Examples include reopening a saved trip and inspecting or opening its matching guide, editing or continuing the trip, or planning from another entry. Merely opening the site or an acknowledgement does not qualify. Do not require a booking request.
+- **Material assistance.** A recorded material assistance event occurs when a traveller says they cannot continue, abandons the step because they cannot find the next action, or needs the facilitator to supply more than a minimal hint, such as pointing out or performing the next step. A small hint is recorded as help, and whether the traveller then continues unaided is recorded separately.
+- **Same obstacle.** The facilitator records the journey step and a short non-identifying cause category for each material blocker, such as unclear context, unclear action, save or import error, recovery failure, guide relevance or language, or unclear guide action. The same step with different causes is two single observations, not a repeated obstacle. The first repeated product blocker needs the same step and cause for at least two travellers. The privacy owner reviews the final category descriptions for disclosure risk.
 
 The observed journey is:
 
@@ -879,6 +895,10 @@ Readout rules:
 - Report the overall invited denominator, counts reaching each observed step from overall totals or safe combined categories, assistance needed, recovery without help and the first repeated blocker. Do not claim conversion rates, revenue, search recovery, AI citation impact or causality from a small cohort.
 
 ## 9. Manual evidence and completion
+
+Assign accessibility, device, privacy, support and alert reviews to internal reviewers. Cohort travellers can participate without disclosing device ownership or accessibility needs. Use observed real-path evidence for `traveller_usability`.
+
+Evidence is current when recorded for the designated real run while it is `running`, after production activation, against the same application revision and configuration. A pause preserves current evidence. Replacement preserves applicable reviews of unchanged behavior. Rerun any check affected by a later approved change to its reviewed path or configuration.
 
 The seven manual check codes for a real traveller run are:
 
@@ -967,7 +987,16 @@ No destructive database rollback is part of ordinary shutdown. Removing the pilo
 
 ## 11. Next-phase decision
 
-Use the private overall group totals, or safe combined categories under the Section 8 disclosure rules, to identify the first repeated blocker and recommend one next action:
+Use the private overall group totals, or safe combined categories under the Section 8 disclosure rules, to identify the first repeated blocker and recommend one next action.
+
+Apply these rules in order:
+
+1. Any unresolved safety, privacy, unauthorized-access, unintended-tracking, or data-loss issue receives priority regardless of how many people encountered it. Keep the pilot paused until contained and reviewed.
+2. A **first repeated product blocker** is the earliest journey step where the same recorded obstacle caused a stop or material assistance for at least two travellers. If more than one qualifies, choose the earliest step that blocks progress to later steps. A severe single-person guide or privacy defect still follows rule 1.
+3. If no step meets rule 2, use the overall totals, recovered-without-help observations, and return behavior to choose between continuing the invite-only pilot or preparing a separate measured release.
+4. If missing evidence prevents a reliable choice, report the pilot as inconclusive and do not present a feature as validated.
+
+Use the observed patterns below to guide the next action after applying the rules.
 
 | Observed pattern | Next product work |
 | --- | --- |
