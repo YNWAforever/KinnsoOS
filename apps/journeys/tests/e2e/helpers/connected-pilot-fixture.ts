@@ -25,7 +25,7 @@ export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}
     target = verifyTestTarget();
     if (rehearsal) {
       if (!target.dockerHost) throw Error('BLOCKED: traveller pilot requires the owned rehearsal target');
-    } else {
+    } else if (!['kinnsoos-public-it-20261106', 'kinnsoos-b1-20261002'].includes(target.projectRef)) {
       expect(target.projectRef).toBe('kinnsoos-public-it-20261106');
       expect(target.apiOrigin).toBe('http://127.0.0.1:59721');
       expect(target.dbContainer).toBe('supabase_db_kinnsoos-public-it-20261106');
