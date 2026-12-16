@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import type {Actor} from '../../lib/auth/actor';
 import {actorDisplayName, actorInitials, actorRoles, actorWorkspaces, ROLE_LABELS} from '../../lib/account/identity';
+import {PilotInterestPanel} from '../[locale]/pilot-interest/PilotInterestPanel';
 import {AccountSignOut} from './AccountSignOut';
 import {Icon, useApp} from './ui';
 
@@ -65,8 +66,8 @@ function SmeOwnerSettingsLink({actorId}: {actorId: string}) {
   </Link> : null;
 }
 
-export function AccountCenter({actor}:{actor:Actor|null}) {
-  const {t,href}=useApp();
+export function AccountCenter({actor,pilotInterestEnabled=false}:{actor:Actor|null;pilotInterestEnabled?:boolean}) {
+  const {t,href,locale}=useApp();
   if(!actor) {
     return <section className="k-page k-account-center">
       <div className="k-account-guest">
@@ -116,6 +117,7 @@ export function AccountCenter({actor}:{actor:Actor|null}) {
         </nav>
       </section>
     </div>
+    <PilotInterestPanel key={actor.id} actorId={actor.id} locale={locale} enabled={pilotInterestEnabled} account/>
     <div className="k-account-signout"><AccountSignOut label={t('Sign out','登出')} redirectTo="home"/></div>
   </section>;
 }

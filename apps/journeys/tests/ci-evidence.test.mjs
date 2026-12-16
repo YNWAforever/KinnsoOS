@@ -37,3 +37,15 @@ test('mailbox delivery evidence requires all four actual local flow completions 
  }
  assert.equal(evidence.summarizeCheck('auth-mailbox', 1, output, 'd'.repeat(40)).result, 'FAIL');
 });
+test('pilot-interest browser evidence requires a passing spec and clean output', async ()=>{
+ const {renewedDraftPilotInterestNotice:notice}=await import('../lib/pilot-interest/notice.ts');
+ const pass='  ✓  2 [chromium] › tests/e2e/pilot-interest.spec.ts:27:1 › local acceptance (8.3s)';
+ const summary='  2 passed (21s)';
+ const result=output=>evidence.summarizeCheck('browser',0,output,'e'.repeat(40),{pilotInterest:true}).result;
+ for(const marker of ['✓','ok']) assert.equal(result(pass.replace('✓',marker)+'\n'+summary),'PASS');
+ for(const output of [summary,pass.replace('✓','-')+'\n'+summary,
+  ...['\0',notice.paragraphs.en[2],notice.digest,'interest-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee','member@example.test']
+   .map(leak=>pass+'\n'+summary+'\n'+leak)]){
+  assert.equal(result(output),'INVALID_EVIDENCE');
+ }
+});

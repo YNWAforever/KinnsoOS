@@ -36,6 +36,7 @@ function harness(ports,search='',actorId='actor-A'){
    if(name==='./OpsEmailWorkspace')return{OpsEmailWorkspace:'booking-email'};
   if(name==='./OpsPaymentsWorkspace')return{OpsPaymentsWorkspace:()=>({type:'payments-dashboard',props:{}})};
   if(name==='./pilot/PilotControlRoom')return{PilotControlRoom:'pilot-control-room'};
+  if(name==='./OpsPilotInterest')return{OpsPilotInterest:'pilot-interest-roster'};
   if(name==='./OpsTeamWorkspace')return{OpsTeamWorkspace:()=>({type:'team',props:{}})};
   if(name==='./ui')return{useApp:()=>({locale:'en',t:en=>en}),Modal:'modal'};
   if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation:fn=>{invalidator=fn;return()=>{};}};

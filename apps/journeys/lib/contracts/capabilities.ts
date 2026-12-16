@@ -1,5 +1,7 @@
+import { pilotInterestNotice } from '../pilot-interest/notice.ts';
+
 export type CapabilityMode = 'demo' | 'connected' | 'unavailable';
-export type ErrorCode = 'AUTH_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'PILOT_REVIEW_REQUIRED' | 'ATTESTATION_REQUIRED' | 'SOURCE_REQUIRED' | 'INVALID' | 'UNAVAILABLE';
+export type ErrorCode = 'AUTH_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'NOTICE_CHANGED' | 'PILOT_REVIEW_REQUIRED' | 'ATTESTATION_REQUIRED' | 'SOURCE_REQUIRED' | 'INVALID' | 'UNAVAILABLE';
 export type ApiResult<T> = { ok: true; data: T } | {
   ok: false; code: ErrorCode; retryable: boolean; requestId: string;
 };
@@ -80,10 +82,11 @@ export function capabilities(env: Environment): Record<string, Capability> {
   const configured = backendTarget(env) !== null;
   const ready = new Set((env.KINNSO_ENABLED_CAPABILITIES ?? '').split(','));
   const localOnly = ['tripIntent', 'offerDiscovery', 'merchantOfferPublication', 'smeReadBridge', 'matchedBriefHandoff'];
-  return Object.fromEntries(['auth', 'catalog', 'trips', 'bookmarks', 'media', 'mediaUpload', 'sharing', 'shareRecovery', 'creator', 'merchant', 'ops', 'pilot', 'notifications', 'agent', 'telemetry', 'conversation', 'creatorBriefHandoff', 'booking', 'payment', ...localOnly]
+  return Object.fromEntries(['auth', 'catalog', 'trips', 'bookmarks', 'media', 'mediaUpload', 'sharing', 'shareRecovery', 'creator', 'merchant', 'ops', 'pilot', 'pilotInterest', 'notifications', 'agent', 'telemetry', 'conversation', 'creatorBriefHandoff', 'booking', 'payment', ...localOnly]
     .map((name) => [name, {
       mode: configured && (name === 'auth' || name === 'catalog' ||
         (name === 'shareRecovery' ? ready.has('sharing') && shareRecoveryConfigured(env) : name === 'mediaUpload' ? ready.has('media') && mediaRuntimeConfigured(env) :
+          name === 'pilotInterest' ? pilotInterestNotice(env) !== null :
           ready.has(name) && !['booking', 'payment', ...localOnly].includes(name))) ? 'connected' : 'unavailable',
       dataOwner: 'backend', session: !['catalog', 'sharing'].includes(name),
       visibility: name === 'catalog' ? 'public' : 'private', transactionOwner: 'backend',

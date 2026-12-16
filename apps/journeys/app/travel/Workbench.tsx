@@ -310,7 +310,7 @@ export function Workbench({
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
-  features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
+  features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;pilotInterest?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
 }) {
   const requestNavigation = useDraftNavigation(), router = useRouter(),
     query = useSearchParams(),
@@ -717,7 +717,7 @@ export function Workbench({
     else if(path==='inbox'||path==='studio/inbox')content=<InboxWorkspace actorId={actor?.id??null} enabled={features.notifications===true}/>;
     else if(path==='reports'||path==='ops/reports')content=<ReportWorkspace actorId={actor?.id??null} enabled={path==='reports'?features.notifications===true:features.ops===true} opsMode={path==='ops/reports'}/>;
     else if(path==='support'||path==='ops/support')content=<SupportWorkspace actorId={actor?.id??null} enabled={features.notifications===true} opsMode={path==='ops/support'}/>;
-    else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor}/>;
+    else if(path==='me'||path==='settings')content=<AccountCenter actor={workspaceActor} pilotInterestEnabled={features.pilotInterest===true}/>;
     else if(path==='account/data')content=<DataRights actor={workspaceActor}/>;
     else if(path==='requests')content=<MyBookingRequests key={workspaceActor?.id??'guest'} actorId={workspaceActor?.id??null}/>;
     else if(path==='assistant')content=<AssistantWorkspace actorId={actor?.id??null}/>;
@@ -728,7 +728,7 @@ export function Workbench({
     else if(path==='ops/accept-invite')content=<OpsInviteAcceptance actorId={workspaceActor?.id??null} enabled={features.ops===true}/>;
     else if(path==='ops/reconciliation'||path==='merchant/reconciliation')content=<FinanceWorkspace actorId={workspaceActor?.id??null} enabled={path==='ops/reconciliation'?features.ops===true:features.merchant===true} opsMode={path==='ops/reconciliation'}/>;
     else if(path==='pilot')content=<PilotWorkspace actorId={workspaceActor?.id??null} enabled={features.pilot===true}/>;
-    else if(path==='ops'||path.startsWith('ops/'))content=<ConnectedOpsWorkspace actorId={workspaceActor?.id??null} enabled={features.ops===true} pilotEnabled={path==='ops'&&features.pilot===true} allowPilotView={path==='ops'}/>;
+    else if(path==='ops'||path.startsWith('ops/'))content=<ConnectedOpsWorkspace actorId={workspaceActor?.id??null} enabled={features.ops===true} pilotEnabled={path==='ops'&&features.pilot===true} allowPilotView={path==='ops'} pilotInterestEnabled={path==='ops'&&features.pilotInterest===true}/>;
     else if(path==='merchant/invitation')content=<MerchantInvitationRecipient actorId={workspaceActor?.id??null} enabled={features.merchant===true}/>;
     else if(path==='merchant'||path.startsWith('merchant/')||path.startsWith('merchants/dashboard'))content=<RealMerchantWorkspace key={workspaceActor?.id+':'+(merchantSection??'')} section={merchantSection} walkNotes={features.walkNotes} initialSnapshot={merchantEntry?.actorId===workspaceActor?.id?merchantEntry:null} actorId={workspaceActor?.id??null} enabled={features.merchant===true} onboarding={<MerchantOnboarding actorId={workspaceActor?.id??null} enabled={features.merchant===true}/>} profile={(merchantId,onLockChange)=><MerchantProfile key={merchantId} actorId={workspaceActor?.id??null} merchantId={merchantId} onLockChange={onLockChange}/>}/>;
     else if(path==='me'||path==='settings')content=<div className="k-page"><h1>{t('Your Kinnso account','你的 Kinnso 帳戶')}</h1>{actor?<><p>{t('Signed in · account data is private','已登入 · 帳戶資料屬私人')}</p><AccountSignOut label={t('Sign out','登出')}/></>:<Link className="k-btn primary" href={`/${locale}/sign-in`}>{t('Sign in','登入')}</Link>}{features.demo && <Link className="k-btn" href={`/${locale}/demo/me`}>{t('Local demo export and recovery','本機示範匯出及復原')}</Link>}</div>;

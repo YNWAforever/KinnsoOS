@@ -12,6 +12,7 @@ export function failure(code: ErrorCode, status: number) {
 }
 export function backendFailure(error: {message?:string; code?:string} | null) {
   const message = error?.message ?? '';
+  if (message === 'notice_changed') return failure('NOTICE_CHANGED',409);
   if (message === 'PILOT_REVIEW_REQUIRED') return failure('PILOT_REVIEW_REQUIRED',409);
  if (message === 'attestation_required') return failure('ATTESTATION_REQUIRED',409);
  if (message === 'source_required') return failure('SOURCE_REQUIRED',422);
@@ -23,11 +24,11 @@ export function backendFailure(error: {message?:string; code?:string} | null) {
   if (/invalid_|preset_limit|stale_status|source_unavailable|guide_summary|amount_spent_required|invite_quota_exceeded|merchant_not_public/.test(message) || error?.code?.startsWith('22') || error?.code === '23514') return failure('INVALID',400);
   return failure('UNAVAILABLE',503);
 }
-export async function apiContext(request: Request, capability: string, write = false) {
+export async function apiContext(request: Request, capability: string, write = false, { observe = true } = {}) {
   const started=performance.now();
   const correlation = request.headers.get('X-Kinnso-Local-Correlation');
   const trace = (stage: string, status?: number) => {
-    if ((capability === 'pilot' || capability === 'ops' || capability === 'merchant') && process.env.KINNSO_ENVIRONMENT === 'local' &&
+    if (observe && (capability === 'pilot' || capability === 'ops' || capability === 'merchant') && process.env.KINNSO_ENVIRONMENT === 'local' &&
       process.env.KINNSO_LOCAL_BUILD_IDENTITY && uuid(correlation))
       console.warn('connected-auth', correlation, stage, status ?? 0);
   };
@@ -44,7 +45,7 @@ export async function apiContext(request: Request, capability: string, write = f
   const actor = await client.rpc('kinnso_actor');
   if (actor.error || actor.data?.id !== user.id) { trace('actor-rpc', actor.status); return {response:failure('AUTH_REQUIRED',401)} as const; }
   trace('authorized', actor.status);
-  observeRequest(actor.data,started);
+  if (observe) observeRequest(actor.data,started);
   return {client,actor:actor.data,authenticatedEmail:user.email ?? null} as const;
 }
 export async function boundedBody(request: Request, max = 262144): Promise<unknown> {

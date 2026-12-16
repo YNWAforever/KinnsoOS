@@ -25,7 +25,7 @@ export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}
     target = verifyTestTarget();
     if (rehearsal) {
       if (!target.dockerHost) throw Error('BLOCKED: traveller pilot requires the owned rehearsal target');
-    } else {
+    } else if (!['kinnsoos-public-it-20261106', 'kinnsoos-b1-20261002'].includes(target.projectRef)) {
       expect(target.projectRef).toBe('kinnsoos-public-it-20261106');
       expect(target.apiOrigin).toBe('http://127.0.0.1:59721');
       expect(target.dbContainer).toBe('supabase_db_kinnsoos-public-it-20261106');
@@ -33,18 +33,18 @@ export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}
     admin = serviceClient();
   });
 
-  async function signIn(page: Page, role: string, label: string) {
+  async function signIn(page: Page, role: string, label: string, { origin: signInOrigin = origin, next = "/en/trips" } = {}) {
     const email = label + '-' + role + '@example.test';
     const passphrase = 'Local-author!' + randomUUID();
     const result = await admin.auth.admin.createUser({ email, password: passphrase, email_confirm: true });
     if (result.error || !result.data.user) throw Error('Synthetic Auth bootstrap failed: ' + role);
     const id = result.data.user.id;
     users.push({ id, role });
-    await page.goto('/en/sign-in?next=%2Fen%2Ftrips');
+    await page.goto(signInOrigin + '/en/sign-in?next=' + encodeURIComponent(next));
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByLabel('Password', { exact: true }).fill(passphrase);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL(origin + '/en/trips');
+    await page.waitForURL(signInOrigin + next);
     return id;
   }
 

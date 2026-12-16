@@ -172,6 +172,7 @@ jobs:
       - name: Verify traveller pilot registry and access with rollback-only fixtures
         run: |
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_run_lifecycle.sql
+          docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/pilot_interest.sql
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_pilot_access.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build
@@ -180,7 +181,9 @@ jobs:
         env:
           KINNSO_CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node scripts/ci-browser-mirror.mjs -- npm exec playwright install -- --with-deps chromium
-      - name: New-site creator and connected UAT flows
+      - name: New-site creator, connected UAT and voluntary pilot interest
+        env:
+          KINNSO_PILOT_INTEREST_E2E: '1'
         run: node scripts/ci-evidence.mjs browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
