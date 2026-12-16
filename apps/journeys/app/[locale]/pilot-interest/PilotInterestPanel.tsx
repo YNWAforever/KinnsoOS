@@ -78,6 +78,7 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
   const [message, setMessage] = useState<Message>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const preserveMessage = useRef(false);
 
   useEffect(() => {
     if (actorId) void request();
@@ -97,7 +98,8 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
     pending.current = controller;
     setBusy(true);
     resetChoice();
-    setMessage(undefined);
+    if(!preserveMessage.current) setMessage(undefined);
+    preserveMessage.current = false;
     const options = {
       cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'X-Kinnso-Intent-Actor': actorId },
@@ -125,6 +127,7 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
         const next: PilotInterestState = result.body.data;
         setState(next);
         if (notice && next.activeNotice && (next.activeNotice.digest !== notice.digest || next.activeNotice.version !== notice.version)) {
+          preserveMessage.current = true;
           setMessage('noticeChanged');
           router.refresh();
         } else {

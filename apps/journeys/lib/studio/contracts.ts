@@ -1,3 +1,4 @@
+import type {ErrorCode} from '../contracts/capabilities';
 import type {DraftPayload,GuideDraft} from '../creators/contracts';
 import type {SourceProvenance,ContentUseGrant} from '../discovery/contracts';
 export type TemplateId='T1'|'T2'|'T3'|'T4'|'T5'|'C1'|'C2'|'C3'|'C4'|'C5'|'M1'|'M2'|'M3'|'M4'|'M5'|'O1'|'O2'|'O3'|'O4'|'O5';
@@ -11,7 +12,7 @@ export type StudioThread={id:string;ownerId:string;topic:StudioTopic;templateId:
 export type StudioEnvelope<T>={requestId:string;expectedRevision:number;payload:T};
 export type StudioCommand={targetId:string;kind:'createThread'|'appendMessage'|'archiveThread'|'saveSource'|'restrictSource'|'saveArtifact'|'prepareGuideSave'|'prepareGuidePublish';data:Record<string,unknown>};
 export type StudioReceipt<T>={requestId:string;resourceId:string;revision:number;digest:string;data:T};
-export type StudioFailure={ok:false;code:'AUTH_REQUIRED'|'FORBIDDEN'|'NOT_FOUND'|'CONFLICT'|'INVALID'|'UNAVAILABLE'|'RESTRICTED'|'PILOT_REVIEW_REQUIRED'|'ATTESTATION_REQUIRED'|'SOURCE_REQUIRED';retryable:boolean};
+export type StudioFailure={ok:false;code:ErrorCode|'RESTRICTED';retryable:boolean};
 export type StudioResponse<T>={ok:true;data:T}|StudioFailure;
 export type GuideProjection={payload:DraftPayload;blockIds:string[];sources:SourceRef[]};
 export type GuideHandoff={id:string;artifactId:string;artifactRevision:number;guideId:string;expectedRevision:number;domainRequestId:string;operation:'save'|'publish';payload:DraftPayload;digest:string};
