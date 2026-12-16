@@ -1,6 +1,6 @@
 # Real traveller learning pilot design
 
-**Status:** proposed for owner review
+**Status:** approved by the owner
 **Date:** 2026-12-16
 **Depends on:** [Controlled production traveller pilot design](2026-12-15-controlled-production-pilot-design.md), the [controlled traveller pilot runbook](../../operations/controlled-traveller-pilot-runbook.md), and the completed hosted rehearsal recorded privately for merged revision `596a583753e79a39cf176f27e059910ad4e79a7f`
 

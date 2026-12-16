@@ -1,5 +1,7 @@
 # Real Traveller Learning Pilot Implementation Plan
 
+**Status:** approved by the owner
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Run a seven-day evidence-led pilot with four to six real invited travellers on the deployed Journeys release, identify the first repeated blocker, and choose the next product action without enabling v2 tracking.
