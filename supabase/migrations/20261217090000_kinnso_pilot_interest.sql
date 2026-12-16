@@ -16,14 +16,17 @@ create table kinnso_internal.pilot_interest (
 alter table kinnso_internal.pilot_interest enable row level security;
 revoke all on kinnso_internal.pilot_interest from public, anon, authenticated, service_role;
 
-create function public.get_kinnso_pilot_interest()
+create function public.get_kinnso_pilot_interest(p_actor uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  actor uuid := auth.uid();
   interest kinnso_internal.pilot_interest%rowtype;
 begin
-  if actor is null then raise exception 'forbidden' using errcode = '42501'; end if;
-  select * into interest from kinnso_internal.pilot_interest where user_id = actor;
+  select interest_row.* into interest
+  from auth.users as account
+  left join kinnso_internal.pilot_interest as interest_row on interest_row.user_id = account.id
+  where account.id = p_actor;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
   return jsonb_build_object(
     'status', coalesce(interest.status, 'none'), 'revision', coalesce(interest.revision, 0),
     'chosenLanguage', interest.chosen_language, 'noticeVersion', interest.notice_version,
@@ -33,22 +36,21 @@ end;
 $$;
 
 create function public.apply_kinnso_pilot_interest(
-  p_action text, p_expected_revision bigint, p_language text default null,
+  p_actor uuid, p_action text, p_expected_revision bigint, p_language text default null,
   p_notice_version text default null, p_notice_digest text default null
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  actor uuid := auth.uid();
   interest kinnso_internal.pilot_interest%rowtype;
 begin
   -- Lock the account even before its first opt-in, so revision zero has one winner.
-  perform 1 from auth.users where id = actor for no key update;
+  perform 1 from auth.users where id = p_actor for no key update;
   if not found then raise exception 'forbidden' using errcode = '42501'; end if;
   if p_action is null or p_action not in ('join', 'updateLanguage', 'withdraw') then
     raise exception 'invalid_interest_action';
   end if;
 
-  select * into interest from kinnso_internal.pilot_interest where user_id = actor;
+  select * into interest from kinnso_internal.pilot_interest where user_id = p_actor;
   if p_expected_revision is distinct from coalesce(interest.revision, 0) then
     raise exception 'revision_conflict';
   end if;
@@ -59,7 +61,7 @@ begin
       update kinnso_internal.pilot_interest
       set status = 'withdrawn', revision = revision + 1, chosen_language = null,
           notice_version = null, notice_digest = null, updated_at = clock_timestamp()
-      where user_id = actor;
+      where user_id = p_actor;
     end if;
   else
     if p_language is null or p_language not in ('en', 'zh-HK') then
@@ -81,25 +83,32 @@ begin
 
     insert into kinnso_internal.pilot_interest as interest_row
       (user_id, status, revision, chosen_language, notice_version, notice_digest)
-    values (actor, 'interested', 1, p_language, p_notice_version, p_notice_digest)
+    values (p_actor, 'interested', 1, p_language, p_notice_version, p_notice_digest)
     on conflict (user_id) do update
     set status = excluded.status, revision = interest_row.revision + 1,
         chosen_language = excluded.chosen_language, notice_version = excluded.notice_version,
         notice_digest = excluded.notice_digest, updated_at = clock_timestamp();
   end if;
-  return public.get_kinnso_pilot_interest();
+  return public.get_kinnso_pilot_interest(p_actor);
 end;
 $$;
 
 create function public.get_kinnso_ops_pilot_interest(
-  p_notice_version text, p_notice_digest text, p_language text default null,
+  p_actor uuid, p_notice_version text, p_notice_digest text, p_language text default null,
   p_limit integer default 25, p_offset integer default 0
 )
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   page_size integer := least(p_limit, 50);
 begin
-  if public.is_active_ops() is not true then raise exception 'forbidden' using errcode = '42501'; end if;
+  if not exists (
+    select 1
+    from public.kinnso_ops_members as member
+    join auth.users as account on account.id = member.user_id
+    where member.user_id = p_actor and member.status = 'active'
+  ) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
   if p_notice_version is null or p_notice_version = ''
      or p_notice_version ~ '^[[:space:]]|[[:space:]]$'
      or p_notice_digest is null or p_notice_digest !~ '^[0-9a-f]{64}$' then
@@ -139,9 +148,9 @@ begin
 end;
 $$;
 
-revoke all on function public.get_kinnso_pilot_interest() from public, anon, authenticated, service_role;
-revoke all on function public.apply_kinnso_pilot_interest(text, bigint, text, text, text) from public, anon, authenticated, service_role;
-revoke all on function public.get_kinnso_ops_pilot_interest(text, text, text, integer, integer) from public, anon, authenticated, service_role;
-grant execute on function public.get_kinnso_pilot_interest() to authenticated;
-grant execute on function public.apply_kinnso_pilot_interest(text, bigint, text, text, text) to authenticated;
-grant execute on function public.get_kinnso_ops_pilot_interest(text, text, text, integer, integer) to authenticated;
+revoke all on function public.get_kinnso_pilot_interest(uuid) from public, anon, authenticated, service_role;
+revoke all on function public.apply_kinnso_pilot_interest(uuid, text, bigint, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.get_kinnso_ops_pilot_interest(uuid, text, text, text, integer, integer) from public, anon, authenticated, service_role;
+grant execute on function public.get_kinnso_pilot_interest(uuid) to service_role;
+grant execute on function public.apply_kinnso_pilot_interest(uuid, text, bigint, text, text, text) to service_role;
+grant execute on function public.get_kinnso_ops_pilot_interest(uuid, text, text, text, integer, integer) to service_role;
