@@ -16,6 +16,17 @@ if(attestedPilot&&travellerRehearsal)throw Error('Select one connected pilot pro
 const artifact=attestedPilot||travellerRehearsal?verifiedConnectedArtifact(app):null;
 const env={...process.env,KINNSO_LOCAL_BUILD_IDENTITY:artifact?JSON.stringify(artifact):'',KINNSO_ENVIRONMENT:'local',KINNSO_MEDIA_RUNTIME:'unified',KINNSO_SUPABASE_SECRET_KEY:process.env.SUPABASE_SERVICE_ROLE_KEY,KINNSO_SITE_URL:'http://127.0.0.1:3495',KINNSO_AUTH_RECOVERY_SECRET:randomBytes(32).toString('base64url')};
 if(attestedPilot)env.KINNSO_ENABLED_CAPABILITIES=[env.KINNSO_ENABLED_CAPABILITIES,'pilot'].filter(Boolean).join(',');
-const child=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),'start','--hostname','127.0.0.1','--port','3495'],{cwd:app,env,stdio:'inherit',windowsHide:true});
+const interestServer=process.env.KINNSO_PILOT_INTEREST_E2E==='1';
+const interestEnabled=interestServer&&process.env.KINNSO_CONNECTED_INTEREST_SERVER==='enabled';
+const port=interestEnabled?'3496':'3495';
+if(interestServer){
+ const capabilities=(env.KINNSO_ENABLED_CAPABILITIES??'').split(',').filter(value=>value&&value!=='pilotInterest');
+ if(interestEnabled)capabilities.push('pilotInterest');
+ env.KINNSO_ENABLED_CAPABILITIES=capabilities.join(',');
+ env.KINNSO_JOURNEY_FLOW_ENABLED='false';
+ env.KINNSO_TRIP_INTENT_LOOP_ENABLED='false';
+ env.KINNSO_SITE_URL='http://127.0.0.1:'+port;
+}
+const child=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),'start','--hostname','127.0.0.1','--port',port],{cwd:app,env,stdio:'inherit',windowsHide:true});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>child.kill(signal));
 child.on('exit',code=>process.exitCode=code??1);

@@ -1067,6 +1067,7 @@
     "tests/e2e/studio-trip-draft.spec.ts",
     "tests/e2e/trial-navigation.spec.ts",
     "tests/e2e/trip-editor.spec.ts",
+    "tests/e2e/pilot-interest.spec.ts",
     "tests/e2e/traveller-pilot-connected.spec.ts",
     "tests/e2e/trip-intent-loop.spec.ts",
     "tests/e2e/two-market-walk.connected.spec.ts",
