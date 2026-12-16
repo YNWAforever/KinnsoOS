@@ -68,7 +68,7 @@ test('local public discovery, voluntary consent, withdrawal and active Operation
   const ledger = () => fixture.sql('select count(*) from kinnso_internal.journey_flow_events');
   const eventBaseline = ledger();
   const panel = page.getByRole('region', { name: 'Future pilot interest' });
-  const language = panel.getByLabel('Contact language', { exact: true });
+  const language = panel.locator('select');
   const consent = panel.getByRole('checkbox');
   const register = panel.getByRole('button', { name: 'Register interest' });
   await expect(register).toBeEnabled();
