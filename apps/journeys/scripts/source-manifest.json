@@ -342,6 +342,7 @@
     "app/travel/OpsSystemHealth.tsx",
     "app/travel/OpsTeamWorkspace.tsx",
     "app/travel/OpsWalks.tsx",
+    "app/travel/OpsPilotInterest.tsx",
     "app/travel/OpsWorkspace.tsx",
     "app/travel/PendingAdoptionRecovery.tsx",
     "app/travel/PicksGallery.tsx",

@@ -178,3 +178,15 @@ test('language updates use the active notice and avoid auth diagnostics', async 
   })), 403, 'FORBIDDEN');
   assert.equal(warn.mock.callCount(), 0);
 });
+
+test('Ops supplies empty and terminal pages and accepts each roster language', async () => {
+  roles = ['ops'];
+  result = { data: { rows: [], total: 0, nextOffset: null } };
+  assert.deepEqual(await check(ops.GET(get()), 200), { items: [], total: 0, nextOffset: null });
+  const item = { userId: actor, email: 'fixture@example.test', chosenLanguage: 'en',
+    noticeVersion: notice.version, updatedAt: '2026-12-17T00:00:00Z' };
+  result = { data: { rows: [item], total: 26, nextOffset: null } };
+  assert.deepEqual(await check(ops.GET(get('?language=en&offset=25')), 200),
+    { items: [item], total: 26, nextOffset: null });
+  assert.deepEqual(calls.map(([, args]) => [args.p_language, args.p_offset]), [[null, 0], ['en', 25]]);
+});
