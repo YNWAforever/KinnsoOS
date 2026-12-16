@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { draftPilotInterestNotice } from './lib/pilot-interest/notice';
+import { draftPilotInterestNotice } from './lib/pilot-interest/notice.ts';
 const interestAcceptance = process.env.KINNSO_PILOT_INTEREST_E2E === '1';
 const attestedPilot=process.env.KINNSO_TASK10A_ATTESTED==='1';
 const travellerRehearsal=process.env.KINNSO_TRAVELLER_PILOT_E2E==='1';

@@ -35,6 +35,9 @@ async function loadHome(){
       builder.onResolve({filter:/AccountSignOut$/},()=>({path:'signout',namespace:'signout'}));
       builder.onLoad({filter:/.*/,namespace:'signout'},()=>({resolveDir:app,loader:'js',
         contents:"import {createElement} from 'react'; export function AccountSignOut({label}){return createElement('button',null,label)}"}));
+      builder.onResolve({filter:/^next\/navigation$/},()=>({path:'navigation',namespace:'navigation'}));
+      builder.onLoad({filter:/.*/,namespace:'navigation'},()=>({resolveDir:app,loader:'js',
+        contents:"export const useRouter=()=>({refresh(){}}); export const useSearchParams=()=>new URLSearchParams();"}));
       builder.onResolve({filter:/trips\/repository$/},()=>({path:'trips',namespace:'trips'}));
       builder.onLoad({filter:/.*/,namespace:'trips'},()=>({resolveDir:app,loader:'js',
         contents:"export const trips={list:async()=>({ok:false,code:'UNAVAILABLE'})}"}));
