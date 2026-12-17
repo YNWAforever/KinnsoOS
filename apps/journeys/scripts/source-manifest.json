@@ -1042,6 +1042,7 @@
     "tests/e2e/helpers/connected-pilot-fixture.ts",
     "tests/e2e/helpers/district-day.ts",
     "tests/e2e/helpers/guide-attestation.ts",
+    "tests/e2e/helpers/starter-fixture.ts",
     "tests/e2e/helpers/walk-field-pilot.ts",
     "tests/e2e/helpers/traveller-pilot-catalog.ts",
     "tests/e2e/helpers/traveller-pilot-fixture.ts",

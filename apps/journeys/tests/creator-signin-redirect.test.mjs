@@ -74,6 +74,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   ['en','zh-tw','tokyo-daiso'], ['zh-HK','zh-HK','tokyo-daiso'],
   ['en','zh-tw','ueno-seven'], ['zh-HK','zh-HK','ueno-seven'],
   ['en','en','tokyo-daiso'], ['en','ja','nara-kofukuji-yakushiji-rail'],
+  ['en','ja','kuala-lumpur-klcc-merdeka-route'],
  ])test(`guide starter keeps ${key} in ${lang} through ${locale} account sign-in`,async()=>{
   const query={starter:key,lang};
   const next='/'+locale+'/studio/guides/new?'+new URLSearchParams(query);
