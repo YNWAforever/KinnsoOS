@@ -458,6 +458,7 @@ test('original travel answers appear in the matching eligible city and archive w
     ['th', 'Q52028', 'จากตัวเมืองเชียงใหม่ จะขึ้นไปวัดพระธาตุดอยสุเทพ', ['https://www.tourismthailand.org/Attraction/wat-phra-that-doi-suthep']],
   ];
   for (const [locale, id, question, sources] of examples) {
+    const expectedAnswerCount = (locale === 'ja' && id === 'Q169134') || (locale === 'zh-HK' && id === 'Q8646') ? 2 : 1;
     const cityId = id.toLowerCase();
     const rows = readings(locale).map(row => ({...row, cityIds: [id]}));
     const places = paris.map(p => ({...p, cityId: id}));
@@ -465,7 +466,9 @@ test('original travel answers appear in the matching eligible city and archive w
     for (const page of [city(options), archive(options)]) {
       const markup = await html(page, locale, {}, cityId);
       const section = markup.match(/<section[^>]*data-testid="planning-notes"[^>]*>[\s\S]*?<\/section>/)?.[0];
-      const original = section?.match(/<article id="answer-[a-z0-9_-]+">[\s\S]*?<\/article>/)?.[0];
+      const answers = section?.match(/<article id="answer-[a-z0-9_-]+">[\s\S]*?<\/article>/g) ?? [];
+      assert.equal(answers.length, expectedAnswerCount, locale + '/' + cityId);
+      const [original] = answers;
       assert.ok(original?.includes(question), cityId);
       assert.deepEqual(
         [...section.matchAll(/<a href="([^"]+)" rel="external noreferrer">([^<]+)<\/a>/g)]
