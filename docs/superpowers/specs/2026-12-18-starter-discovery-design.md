@@ -79,6 +79,8 @@ Each card continues to show the localized route title, ordered active Place link
 
 The starter card must not add a section when the source article is held or withdrawn, its locale does not match, the source identity is not the exact original canonical URL, or any required ordered Place is inactive or outside the source's city associations. Reuse `publicStarters` rather than duplicating validation. If one stop is unavailable, the whole recipe disappears.
 
+Every starter route must also resolve all ordered stops to one shared city ID. The current nine recipes already satisfy that rule. Stage A will move the common checks into one validated starter projection used by cards, the Studio shelf and the later catalogue, and will reject a stop set spanning multiple cities. Multi-city itineraries require a separate design.
+
 ### 5.2 Logged-in Studio starter shelf
 
 Add a server-rendered starter shelf to the authenticated Studio overview and Guides list for creators whose account is ready to author guides. The shelf is not rendered during account onboarding or in the editor, and it is never rendered to signed-out visitors.
@@ -122,7 +124,7 @@ Add `starters` as a fourth kind to the existing public catalogue and add a `kinn
 - JSON: `GET /api/agent-catalog?kind=starters&locale=<locale>&q=<query>&limit=<1-10>`
 - MCP: `kinnso_search_starters({q, locale, limit})`
 
-The request defaults stay the same as the existing catalogue: default locale `zh-HK`, default limit `5`, limit `1–10`, query length and unsafe-character validation unchanged. A search matches the normalized query against the localized route title, ordered stop names, city names, source article title and locale code. Empty `q` returns valid starters for the requested locale up to the limit.
+The request defaults stay the same as the existing catalogue: default locale `zh-HK`, default limit `5`, limit `1–10`, query length and unsafe-character validation unchanged. A search matches the normalized query against the localized route title, ordered stop names, city names, both the original Kinnso.ai source headline (`original`) and reviewed display title (`title`) when those differ, and the locale code. Empty `q` returns valid starters for the requested locale up to the limit.
 
 The catalogue returns the existing item shape so no new public transport format is introduced:
 
@@ -179,7 +181,7 @@ The Stage B rollout requires separate approval for that hosted function update. 
 1. **Design approval:** owner approves this document after the builder review is resolved.
 2. **Plan:** write the implementation plan using the repository planning workflow.
 3. **Stage A development:** implement and review Japanese starter cards and the Studio shelf on an isolated branch. Production promotion waits for the discovery-wave 28-day decision.
-4. **Stage A release:** after the wave decision, green tests, isolated staging checks, and release approval, promote only Journeys. Verify all nine recipes, locale isolation, withdrawal/inactive Place suppression, Studio shelf access, 415 sitemap paths, robots/canonical/hreflang equality, and unchanged boundaries.
+4. **Stage A release:** after the recorded wave decision, green tests, isolated staging checks, and separate release approval, promote only Journeys when the decision is `CONTINUE`, `ITERATE` with the named gap assessed as unrelated to starter-card and shelf behavior, or `INCONCLUSIVE`. A `STOP_REVERT` decision or any unresolved indexing, retrieval, safety or withdrawal defect blocks promotion until rollback or remediation and fresh review. Verify all nine recipes, locale isolation, withdrawal/inactive Place suppression, Studio shelf access, 415 sitemap paths, robots/canonical/hreflang equality, and unchanged boundaries.
 5. **Stage B approval and migration:** after Stage A is verified, review the read-only agent contract, skills and additive metrics-surface update. Apply the hosted function update only with explicit approval.
 6. **Stage B release:** ship the new MCP/JSON kind and skills after green tests and staged verification. Verify both transports, locale/attribution, withdrawal/inactive Place exclusions, empty/unavailable behavior, no write tools, and unchanged boundaries.
 7. **Later decision:** review internal staff dogfooding and discovery evidence before considering full Japanese Studio localization or city-page starter sections.
