@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type {StudioGuideIntent} from '../../lib/studio/guide-editor';
 import {CreatorContentStatus} from './CreatorContentStatus';
 import {DraftAttestation} from './DraftAttestation';
@@ -8,7 +9,7 @@ import {GuidePricePanel} from './GuidePricePanel';
 import type {StudioGuideBinding} from '../../lib/studio/contracts';
 import {clearProfileDraft,cleanProfile,profileByteLength,profileWithinLimits,readProfileDraft,writeProfileDraft} from '../../lib/creators/profile-draft';
 import {checkIdentity,identityMessage,normalizeHandle} from '../../lib/creators/identity';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useApp } from './ui';
 import {WorldStopDirectory, WorldStopPicker, WorldStopSummary, suggestedPlace} from './WorldStopPicker';
 import {WalkScouting} from './WalkScouting';
@@ -26,40 +27,54 @@ import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
 import {parseGuideStarter, starterDraft, sameValue, publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved,
  forgetGuide, readGuideRecovery, rememberGuide, sameAuthoredDraft, withoutEditorIds, type GuideRecovery} from '../../lib/creators/editor-operations';
 
-export function CreatorWorkspace({ path, actorId, enabled, starterQuery }: { path: string; actorId: string | null; enabled: boolean; starterQuery?: string }) {
+export function CreatorWorkspace({ path, actorId, enabled, starterQuery, starterShelf }: {
+ path: string; actorId: string | null; enabled: boolean; starterQuery?: string; starterShelf?: ReactNode;
+}) {
  const { t, href, locale } = useApp();
  const [progress, setProgress] = useState<CreatorProgress | null>(null), [error, setError] = useState(''), [validAccount, setValidAccount] = useState(true), [confirmOpen, setConfirmOpen] = useState(false);
  const [readVersion,setReadVersion]=useState(0);
+ const router = useRouter(), activeAccount = useRef<string | null>(null);
+ const shelfRoute = path === 'studio' || path === 'studio/guides';
  const starter = path === 'studio/guides/new' && starterQuery && parseGuideStarter(new URLSearchParams(starterQuery))
    ? starterQuery : undefined;
  const returnPath = href(path) + (starter ? '?' + starter : '');
  function markProfileConfirmed(published: boolean, identity: { displayName: string; handle: string }, savedProfile: Profile) {
+  if (activeAccount.current !== actorId) return;
   setConfirmOpen(false);
   // Completion activates the account; publication is a separate explicit command.
   setProgress(current => current ? { ...current, step: 'done', profileReady: true, profilePublished: published, profile: savedProfile, displayName: identity.displayName, handle: identity.handle } : current);
+  if (shelfRoute && !published && progress && progress.step !== 'done') router.refresh();
  }
  useEffect(() => {
   setProgress(null); setError(''); setValidAccount(true); setConfirmOpen(false);
   if (!actorId || !enabled) return;
   let active = true; let timer: ReturnType<typeof setTimeout>;
-  const unsubscribe = subscribeAccountInvalidation(next => { if (next !== actorId) { active = false; setProgress(null); setValidAccount(false); } });
+  activeAccount.current = actorId;
+  const unsubscribe = subscribeAccountInvalidation(next => {
+   if (next === actorId) return;
+   active = false;
+   activeAccount.current = null;
+   setProgress(null);
+   setValidAccount(false);
+  });
   async function load() {
    const r = await creators.progress(); if (!active) return;
    if (!r.ok) { setError(r.code); return; }
    setProgress(r.data); setError('');
    if (r.data.step === 'progress' || r.data.step === 'wait' || (r.data.step === 'review' && !r.data.profileReady)) timer = setTimeout(load, 2000);
   }
-  void load(); return () => { active = false; clearTimeout(timer); unsubscribe(); };
+  void load(); return () => { active = false; activeAccount.current = null; clearTimeout(timer); unsubscribe(); };
  }, [actorId, enabled, readVersion]);
  if (!enabled) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><p role="status">{t('Creator publishing is not connected yet.', '創作者發布服務尚未接通。')}</p><Link className="k-btn" href={href('explore')}>{t('Explore guides','探索攻略')}</Link></section>;
  if (!actorId || !validAccount) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><p>{t('Sign in to continue your creator account, or create one with your email.','登入以繼續你的創作者帳戶，或以電郵建立新帳戶。')}</p><div className="k-actions"><Link className="k-btn primary" href={`/${locale}/sign-in?next=${encodeURIComponent(returnPath)}`}>{t('Sign in to continue', '登入後繼續')}</Link><Link className="k-btn" href={`/${locale}/sign-up?${new URLSearchParams({next:returnPath})}`}>{t('Create a creator account', '建立創作者帳戶')}</Link></div></section>;
  if (error) return <section className="k-page"><h1>{t('Your creator studio', '你的創作工作室')}</h1><WorkspaceServiceState locale={locale} code={error} retryState="read" returnPath={returnPath} onRetry={()=>setReadVersion(value=>value+1)}/></section>;
- if (!progress) return <p className="k-page" role="status">{t('Loading your studio…', '正在載入工作室…')}</p>;
+ if (!progress) return <><p className="k-page" role="status">{t('Loading your studio…', '正在載入工作室…')}</p>
+  {shelfRoute && readVersion === 0 && starterShelf}</>;
  if (progress.step !== 'done') return <CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed}/>;
  const editor = path === 'studio/guides/new' || path === 'studio/adventures/new' || path.endsWith('/edit');
  const unpublished = progress.profilePublished === false;
  const showConfirm = unpublished && confirmOpen;
-  return editor ? <CreatorEditor key={actorId+':'+path} path={path} starterQuery={starter} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
+  return editor ? <CreatorEditor key={actorId+':'+path} path={path} starterQuery={starter} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/><CreatorGuides hidden={showConfirm} starterShelf={shelfRoute ? starterShelf : undefined} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>{path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
 }
 
 function CreatorOnboarding({ actorId, progress, onDone, open = true }: { actorId: string; progress: CreatorProgress; onDone: (published: boolean, identity: { displayName: string; handle: string }, savedProfile: Profile) => void; open?: boolean }) {
@@ -159,12 +174,14 @@ function CreatorOnboarding({ actorId, progress, onDone, open = true }: { actorId
  </section>;
 }
 
-function CreatorGuides({ hidden = false, profilePublished, avatarUrl, displayName }: { hidden?: boolean; profilePublished: boolean; avatarUrl: string | null; displayName: string }) {
+function CreatorGuides({ hidden = false, profilePublished, avatarUrl, displayName, starterShelf }: {
+ hidden?: boolean; profilePublished: boolean; avatarUrl: string | null; displayName: string; starterShelf?: ReactNode;
+}) {
  const { t, href, locale } = useApp(), [items, setItems] = useState<GuideDraft[]>([]), [cursor, setCursor] = useState<string | null>(null), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false);
  async function load(after?: string) { const r = await creators.list(after); if (r.ok) { setItems(previous => after ? [...previous, ...r.data.items] : r.data.items); setCursor(r.data.nextCursor); setLoaded(true); setMessage(''); } else setMessage(t('Your guides could not be loaded. Retry.', '未能載入你的攻略，請重試。')); }
  useEffect(() => { let active = true; creators.list().then(r => { if (!active) return; if (r.ok) { setItems(r.data.items); setCursor(r.data.nextCursor); setLoaded(true); } else setMessage(t('Your guides could not be loaded. Retry.', '未能載入你的攻略，請重試。')); }); return () => { active = false; }; }, []);
  if (hidden) return null;
- return <section className="k-page"><p className="k-eyebrow">{t('CREATOR ACCOUNT READY', '創作者帳戶已就緒')}</p><div className="k-section-title"><h1>{t('Your authored guides', '你的創作攻略')}</h1><Link className="k-btn primary" href={href('studio/guides/new')}>{t('Create guide', '建立攻略')}</Link></div><p>{profilePublished ? t('Your public creator profile is published. Guide drafts stay private until you publish a version.', '你的公開創作者檔案已發布。攻略草稿在你發布版本前保持私人。') : t('Your account can author guides. No public creator profile is published yet; guide drafts stay private.', '你的帳戶可以創作攻略。公開創作者檔案尚未發布；攻略草稿保持私人。')}</p><CreatorAvatar initialUrl={avatarUrl} displayName={displayName}/>
+ return <><section className="k-page"><p className="k-eyebrow">{t('CREATOR ACCOUNT READY', '創作者帳戶已就緒')}</p><div className="k-section-title"><h1>{t('Your authored guides', '你的創作攻略')}</h1><Link className="k-btn primary" href={href('studio/guides/new')}>{t('Create guide', '建立攻略')}</Link></div><p>{profilePublished ? t('Your public creator profile is published. Guide drafts stay private until you publish a version.', '你的公開創作者檔案已發布。攻略草稿在你發布版本前保持私人。') : t('Your account can author guides. No public creator profile is published yet; guide drafts stay private.', '你的帳戶可以創作攻略。公開創作者檔案尚未發布；攻略草稿保持私人。')}</p><CreatorAvatar initialUrl={avatarUrl} displayName={displayName}/>
   {!loaded && !message && <p role="status">{t('Loading guides…', '正在載入攻略…')}</p>}{loaded && !items.length && <p>{t('Start with your first authored route.', '由你的第一份創作路線開始。')}</p>}
   <div className="k-card-grid">{items.map(d => {
    const state = d.status === 'published'
@@ -175,7 +192,7 @@ function CreatorGuides({ hidden = false, profilePublished, avatarUrl, displayNam
    return <article className="os-guide" key={d.id}><div className="os-guide-body"><h2>{d.payload.title || t('Untitled guide', '未命名攻略')}</h2><p>{d.payload.summary}</p><span>{state}</span>{updated && <span>{t('Last updated', '最後更新')} · {updated}</span>}<Link className="k-btn" href={href('studio/guides/' + d.id + '/edit')}>{t('Edit guide', '編輯攻略')}</Link></div></article>;
   })}</div>
   {cursor && <button className="k-btn" onClick={() => load(cursor)}>{t('Load more', '載入更多')}</button>}{message && <><p role="alert">{message}</p><button className="k-btn" onClick={() => load()}>{t('Retry', '重試')}</button></>}
- </section>;
+ </section>{!message && starterShelf}</>;
 }
 
 function WalkDraftPreview({ draft, stopKeys }: { draft: DraftPayload; stopKeys: string[] }) {
