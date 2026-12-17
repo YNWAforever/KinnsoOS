@@ -93,15 +93,14 @@ test('exact slugs outrank newer partial matches before UI and tool limits, but r
 });
 
 test('approved discovery wave source articles are retrievable in target locales and obey withdrawals', async () => {
-  for (const [locale, id] of [
-    ['zh-HK', 'destinations/hong-kong-travel-guide'],
-    ['ja', 'destinations/nara-things-to-do'],
-    ['ja', 'destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info'],
+  for (const [locale, id, q] of [
+    ['zh-HK', 'destinations/hong-kong-travel-guide', 'hong-kong-travel-guide'],
+    ['ja', 'destinations/nara-things-to-do', 'nara-things-to-do'],
+    ['ja', 'destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info', 'kuala-lumpur-must-go-info'],
   ]) {
-    const slug = id.split('/')[1];
     const language = locale.toLowerCase();
     const expected = 'https://www.kinnso.ai/' + language + '/articles/' + id;
-    const args = {locale, q: slug, limit: 5};
+    const args = {locale, q, limit: 5};
     const result = await searchCatalog('articles', args, withArchive, noNetwork);
     assert.equal(result.items.find(item => item.sourceUrl === expected)?.language, language, expected);
 
