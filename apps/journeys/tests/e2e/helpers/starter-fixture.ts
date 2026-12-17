@@ -198,7 +198,8 @@ export async function installStarterFixture(): Promise<() => Promise<void>> {
       decodeCopy(reading, row.source_id, current, articleBlocks);
     }
 
-    const ownedIds = insertedPlaces;
+    const sharedIds = new Set(recipes.flatMap(recipe => recipe.placeIds).filter((id, index, ids) => ids.indexOf(id) !== index));
+    const ownedIds = insertedPlaces.filter(id => !sharedIds.has(id));
     const ownedStop = [...copies].reverse().flatMap(({recipe}) =>
       recipe.placeIds.map(id => ({key: recipe.key, id})))
       .find(stop => ownedIds.includes(stop.id));

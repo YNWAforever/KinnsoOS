@@ -632,6 +632,8 @@ test('creator shelf opens Japanese preview and rejects a newly inactive stop', a
  try {
   await keepStarterTrafficLocal(page.context());
   const owned = ownedJapaneseStarterStop();
+  const remaining = japaneseStarters.find(item => item.key !== owned.key);
+  if (!remaining) throw Error('Inactivation requires a second unchanged Japanese starter');
   await completeManualOnboarding(page);
   const before = await guideCount();
   const guideMutations = recordGuideMutations(page);
@@ -648,11 +650,9 @@ test('creator shelf opens Japanese preview and rejects a newly inactive stop', a
   }
 
   const previews = [
-   {path: '/en/studio', starter: nara},
-   {path: '/en/studio/guides', starter: kualaLumpur},
+   {path: '/en/studio', starter: remaining},
+   {path: '/en/studio/guides', starter: japaneseStarters.find(item => item.key === owned.key)!},
   ];
-  // Open both routes independently and leave the preview with an owned stop open last.
-  if (owned.key === nara.key) previews.reverse();
   await page.setViewportSize({width: 320, height: 800});
   for (const {path, starter} of previews) {
    await openShelfEntrance(page, path);
