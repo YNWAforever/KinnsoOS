@@ -193,7 +193,7 @@ export function requireWorkerSupabaseTarget(env = process.env, run = execFileSyn
       docker ??= localDocker(env, run, [new URL(env.SUPABASE_URL).port]);
       return docker.run(command, args, options);
     };
-    const target = assertNonProductionTarget(env, pinnedRun);
+    const target = assertNonProductionTarget(env, pinnedRun, {pinnedDocker:true});
     const containers = JSON.parse(execute(pinnedRun, ['inspect', 'supabase_auth_' + target.projectRef, 'supabase_rest_' + target.projectRef]));
     const auth = containers.find(row => row.Id === target.identity.authId);
     const rest = containers.find(row => row.Id === target.identity.restId);

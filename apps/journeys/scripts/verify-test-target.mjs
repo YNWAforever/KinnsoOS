@@ -87,16 +87,23 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
   const commandEnv={...env,...ambientEnv};
   const pinnedEnv=pinnedTestDockerEnvironment(commandEnv);
   const docker=(args,env)=>String(run('docker',args,{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,windowsHide:true,maxBuffer:2*1024*1024}));
-  for(const requested of [env.DOCKER_HOST,ambientEnv.DOCKER_HOST]){
-   if(requested&&!localDockerEndpoint.test(requested))blocked();
+  let dockerEndpoint,execute;
+  if(options.pinnedDocker){
+   // The caller already proved and pinned this runner, such as the worker target verifier.
+   // Do not independently reopen Docker context discovery through that pinned runner.
+   execute=args=>docker(args,pinnedEnv);
+  }else{
+   for(const requested of [env.DOCKER_HOST,ambientEnv.DOCKER_HOST]){
+    if(requested&&!localDockerEndpoint.test(requested))blocked();
+   }
+   const context=ambientEnv.DOCKER_CONTEXT||env.DOCKER_CONTEXT;
+   const host=ambientEnv.DOCKER_HOST||env.DOCKER_HOST;
+   dockerEndpoint=context||!host
+    ? docker(['context','inspect','--format','{{.Endpoints.docker.Host}}',...(context?['--',context]:[])],pinnedEnv).trim()
+    : host;
+   if(!localDockerEndpoint.test(dockerEndpoint))blocked();
+   execute=args=>docker(['--host',dockerEndpoint,...args],pinnedEnv);
   }
-  const context=ambientEnv.DOCKER_CONTEXT||env.DOCKER_CONTEXT;
-  const host=ambientEnv.DOCKER_HOST||env.DOCKER_HOST;
-  const dockerEndpoint=context||!host
-   ? docker(['context','inspect','--format','{{.Endpoints.docker.Host}}',...(context?['--',context]:[])],pinnedEnv).trim()
-   : host;
-  if(!localDockerEndpoint.test(dockerEndpoint))blocked();
-  const execute=args=>docker(['--host',dockerEndpoint,...args],pinnedEnv);
   const containers=JSON.parse(execute(['inspect',...names]));
   if(!Array.isArray(containers)||containers.length!==4)blocked();
   const [db,kong,rest,auth]=names.map(name=>containers.find(value=>value.Name==='/'+name));
@@ -163,7 +170,7 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
    const upstream=new URL(matches[0].urls[0]);
    if(upstream.protocol!=='http:'||upstream.hostname!==host||upstream.port!==servicePort||upstream.pathname!=='/'||upstream.username||upstream.password||upstream.search||upstream.hash)blocked();
   }
-  return {...target,dockerEndpoint,...(rehearsal?{dockerHost:dockerEndpoint}:{}),
+  return {...target,...(dockerEndpoint?{dockerEndpoint}:{}),...(rehearsal&&dockerEndpoint?{dockerHost:dockerEndpoint}:{}),
    identity:{dbId:db.Id,gatewayId:kong.Id,restId:rest.Id,authId:auth.Id,networkId,volume:target.dbContainer}};
  }catch{throw Error('BLOCKED: actual isolated test target identity could not be verified');}
 }
