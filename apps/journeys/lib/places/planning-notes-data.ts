@@ -65,6 +65,26 @@ export const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
         {label: '奈良の鹿との接し方', url: 'https://www.visitnara.jp/venues/S01487/'},
       ],
     },
+    {
+      city: 'Q169134', slug: 'nara-kofukuji-yakushiji',
+      question: '興福寺と薬師寺を同じ日に回るなら、どう移動する？',
+      answer: '興福寺へは、近鉄奈良駅の東改札2番出口から徒歩約5分です。参拝後は近鉄奈良駅に戻り、大和西大寺駅で橿原線に乗り換えて西ノ京駅へ。薬師寺は西ノ京駅から徒歩約1分です。興福寺の五重塔は保存修理工事中で、境内の通路が変わることがあるため、当日は現地の案内に従ってください。',
+      sources: [
+        {label: '奈良市観光協会：興福寺', url: 'https://narashikanko.or.jp/spot/detail_10029.html'},
+        {label: '近鉄：駅・路線図（京都線・橿原線）', url: 'https://www.kintetsu.co.jp/station/index.html?route=o'},
+        {label: '奈良薬師寺 公式サイト：所在地・交通', url: 'https://www.yakushiji.or.jp/access.html'},
+        {label: '興福寺：五重塔修理工事のお知らせ', url: 'https://www.kohfukuji.com/news/2065/'},
+      ],
+    },
+    {
+      city: 'Q1865', slug: 'kuala-lumpur-klcc-merdeka',
+      question: 'KLCCからムルデカ広場へは、どのLRTに乗ってどこで降りる？',
+      answer: 'KLCC駅からLRTクラナ・ジャヤ線に乗り、マスジッド・ジャメック駅で降ります。駅の正面出口からムルデカ広場（ダタラン・ムルデカ）まで徒歩約5分です。周辺のスルタン・アブドゥル・サマド・ビルやマスジッド・ジャメも同じ駅を起点に歩いて回れます。当日は駅の出口表示と現地の案内に従ってください。',
+      sources: [
+        {label: 'ペトロナスツインタワー 公式アクセス案内', url: 'https://www.petronastwintowers.com.my/plan-your-visit/getting-here/'},
+        {label: 'プラサラナ（Rapid KL）：クアラルンプール歴史散策', url: 'https://www.prasarana.com.my/mobiliti/menjejak-sejarah-kuala-lumpur/'},
+      ],
+    },
   ],
   'zh-HK': [
     {
@@ -80,6 +100,15 @@ export const originalNotes: Partial<Record<PublicLanguage, Note[]>> = {
       sources: [
         {label: '澳門旅遊局：中區世遺遊', url: 'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district'},
         {label: '澳門旅遊局：大三巴及舊城步行路線', url: 'https://www.macaotourism.gov.mo/zh-hant/macao-full-of-fun/world-heritage-tour-in-central-district/ruins-of-st-pauls'},
+      ],
+    },
+    {
+      city: 'Q8646', slug: 'west-kowloon-two-museums-planning',
+      question: '想一日參觀西九文化區嘅 M+ 同香港故宮文化博物館，預約前要分開確認咩？',
+      answer: '兩間博物館都喺西九文化區，但門票同開放安排要分開處理。M+ 嘅部分公共空間免費開放；想參觀展廳，先喺官網核對適用嘅門票同入場安排。香港故宮文化博物館就要求持有效門票入場。兩館嘅休館日同特別開放安排唔同，計劃同日行程前，先分別喺官方網站核對當日開放時間、最後入場同門票，再預留喺區內步行往返兩館嘅時間。',
+      sources: [
+        {label: 'M+ 參觀指南', url: 'https://www.mplus.org.hk/en/plan-your-visit/'},
+        {label: '香港故宮文化博物館 參觀指南', url: 'https://www.hkpm.org.hk/en/visit/plan-your-visit'},
       ],
     },
   ],

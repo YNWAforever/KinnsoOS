@@ -22,3 +22,27 @@ The observer requires a production build, the canonical production domain, `KINN
 4. Stop new collection by disabling the `discovery_metrics` runtime flag. Remove the production feature switch and redeploy to turn off the browser prompt and the dashboard. Preserve already-recorded aggregates. Reports are capped at 90 days and old rows are pruned incrementally on writes.
 
 Never paste actual performance data or Google credentials into a public repository. Do not give a public site the authority to read Search Console or Analytics. Those sources stay in the connected private reports.
+
+## Discovery wave reporting
+
+Run one wave at a time across at most three owner-approved clusters. Record 28 complete baseline days before the first content change. Compare each target page with comparable unchanged controls, matching city profile, locale, intent and traffic where possible. Use equal-length windows and matched weekdays. Compare 28 complete post-change days with the 28-day baseline for the final decision. Use finalized Search Console data where available and call out reporting lag, low volume and incomplete windows.
+
+- Use the Journeys Search Console property for target and control clicks, impressions, CTR and average position. Report Web totals and the generative AI scope separately. Web already includes generative features, so never add them together. Keep the legacy Kinnso.ai property separate. Record indexed eligible-page coverage, sitemap processing and canonical selection as available.
+- Use existing private Operations discovery counters for declared crawler document requests, MCP initialization, tool listing and search activity, JSON catalogue activity, empty or partial searches by locale and kind, and returned references. Collect no prompts, search terms or new counters.
+- Verify the fixed queries for each target locale through both MCP and the JSON catalogue. Record result locale, URLs and source attribution, withdrawal exclusion and empty, partial or unavailable behavior. Exclude verification traffic from production totals using the existing `X-Kinnso-QA: 1` header.
+- Report each cluster’s answer, source, reviewed starter, eligible published-guide and destination/trip-match status separately from aggregate traffic. Record any published-guide supply gap. The first wave uses the approved starter-only fallback and records missing published-guide supply without publishing a seed guide or inventing an editorial identity.
+- Record the discovery boundary at each readout, including the 415 sitemap paths, matching robots allowlist and blocking behavior, canonical and hreflang output, closed preview hosts, dormant signup, closed pilot, v2 tracking off and unchanged legacy sites. Flag regressions in source, locale, indexing, guide matching or agent results.
+- Record conversion, retention and cross-session attribution as `NOT_MEASURED_V2_OFF`. Mark missing metrics `UNAVAILABLE` and never substitute zero. Request counts cannot establish rankings, citations, traveller use or causal effects.
+
+Use the existing Monday 09:00 Hong Kong-time report for weekly readouts. Record cluster status, changes against controls, verification results, regressions and the next action, with a 14-day checkpoint and a decision after 28 complete comparison days. Keep private briefs, raw Search Console exports, weekly readouts and decisions in ignored private storage outside Git, source archives and public chat payloads.
+
+The owner records one wave decision after reviewing the 28-day readout. Wait for that decision before starting another wave.
+
+| Decision | Conditions and action |
+| --- | --- |
+| `CONTINUE` | All clusters preserve correctness and privacy boundaries and have a useful reviewed answer plus a guide outcome or explicit supply gap. At least two clusters show directional improvement relative to controls in search, agent retrieval or both. The owner may separately authorize another wave after a fresh brief. |
+| `ITERATE` | Content is complete, with weak indexing, incomplete guide matching, missing agent results or mixed signals in one or more clusters. Fix the named gap and observe another measured window. |
+| `STOP_REVERT` | A wrong locale or source attribution, a canonical or robots regression, a withdrawal leak, broken guide matching, an unsupported claim or a broken agent result appears. Stop the affected cluster, restore the previous reviewed content and keep the boundary closed. |
+| `INCONCLUSIVE` | Low volume, reporting lag or missing evidence prevents reliable comparison. Defer expansion and repeat a measured window after resolving the named data gap. |
+
+See the [approved discovery-to-guide loop design](../superpowers/specs/2026-12-17-discovery-guide-loop-design.md).
