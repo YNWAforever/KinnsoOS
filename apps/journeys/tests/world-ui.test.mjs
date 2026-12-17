@@ -465,14 +465,14 @@ test('original travel answers appear in the matching eligible city and archive w
     for (const page of [city(options), archive(options)]) {
       const markup = await html(page, locale, {}, cityId);
       const section = markup.match(/<section[^>]*data-testid="planning-notes"[^>]*>[\s\S]*?<\/section>/)?.[0];
-      assert.ok(section?.includes(question), cityId);
-      assert.equal((section.match(/<article id="answer-[a-z0-9_-]+">/g) ?? []).length, 1);
+      const original = section?.match(/<article id="answer-[a-z0-9_-]+">[\s\S]*?<\/article>/)?.[0];
+      assert.ok(original?.includes(question), cityId);
       assert.deepEqual(
         [...section.matchAll(/<a href="([^"]+)" rel="external noreferrer">([^<]+)<\/a>/g)]
           .map(([, url, name]) => ({'@type': 'WebPage', name, url})),
         schema(markup).citation,
       );
-      assert.deepEqual(schema(markup).citation.map(source => source.url), sources);
+      assert.deepEqual([...original.matchAll(/<a href="([^"]+)" rel="external noreferrer">/g)].map(([, url]) => url), sources);
       assert.equal(schema(markup).relatedLink, undefined);
       const filtered = await html(page, locale, {extra: '1'}, cityId);
       assert.doesNotMatch(filtered, /planning-notes/);
@@ -485,6 +485,83 @@ test('original travel answers appear in the matching eligible city and archive w
     const shortArchive = {...options, readings: rows.slice(0, 1)};
     assert.doesNotMatch(await html(archive(shortArchive), locale), /planning-notes/);
     assert.doesNotMatch(await html(city({...options, readings: []}), locale, {}, cityId), /planning-notes/);
+  }
+});
+
+test('approved discovery wave answers render with approved locale, eligibility and citations', async () => {
+  const city = await load('cities/[city]/page.tsx');
+  const archive = await load('../readings/page.tsx');
+  const wave = [
+    {
+      key: 'west-kowloon-two-museums', locale: 'zh-HK', cityId: 'Q8646',
+      targetRoute: '/zh-HK/places/cities/q8646',
+      slug: 'west-kowloon-two-museums-planning',
+      question: '想一日參觀西九文化區嘅 M+ 同香港故宮文化博物館，預約前要分開確認咩？',
+      answer: '兩間博物館都喺西九文化區，但門票同開放安排要分開處理。M+ 嘅部分公共空間免費開放；想參觀展廳，先喺官網核對適用嘅門票同入場安排。香港故宮文化博物館就要求持有效門票入場。兩館嘅休館日同特別開放安排唔同，計劃同日行程前，先分別喺官方網站核對當日開放時間、最後入場同門票，再預留喺區內步行往返兩館嘅時間。',
+      sources: [
+        {label: 'M+ 參觀指南', url: 'https://www.mplus.org.hk/en/plan-your-visit/'},
+        {label: '香港故宮文化博物館 參觀指南', url: 'https://www.hkpm.org.hk/en/visit/plan-your-visit'},
+      ],
+      placeIds: ['9de4a093-653a-5cf6-be54-fa1740af4453', 'b66f17ec-0b4b-5c43-abeb-56820f8ba766'],
+    },
+    {
+      key: 'nara-kofukuji-yakushiji', locale: 'ja', cityId: 'Q169134',
+      targetRoute: '/ja/places/cities/q169134',
+      slug: 'nara-kofukuji-yakushiji',
+      question: '興福寺と薬師寺を同じ日に回るなら、どう移動する？',
+      answer: '興福寺へは、近鉄奈良駅の東改札2番出口から徒歩約5分です。参拝後は近鉄奈良駅に戻り、大和西大寺駅で橿原線に乗り換えて西ノ京駅へ。薬師寺は西ノ京駅から徒歩約1分です。興福寺の五重塔は保存修理工事中で、境内の通路が変わることがあるため、当日は現地の案内に従ってください。',
+      sources: [
+        {label: '奈良市観光協会：興福寺', url: 'https://narashikanko.or.jp/spot/detail_10029.html'},
+        {label: '近鉄：駅・路線図（京都線・橿原線）', url: 'https://www.kintetsu.co.jp/station/index.html?route=o'},
+        {label: '奈良薬師寺 公式サイト：所在地・交通', url: 'https://www.yakushiji.or.jp/access.html'},
+        {label: '興福寺：五重塔修理工事のお知らせ', url: 'https://www.kohfukuji.com/news/2065/'},
+      ],
+      placeIds: ['7e24b7e1-9c92-5fb2-a6f5-1b4f13073d19', 'bfcdc1aa-cc47-57db-84e4-c09672300509'],
+    },
+    {
+      key: 'kuala-lumpur-klcc-merdeka', locale: 'ja', cityId: 'Q1865',
+      targetRoute: '/ja/places/cities/q1865',
+      slug: 'kuala-lumpur-klcc-merdeka',
+      question: 'KLCCからムルデカ広場へは、どのLRTに乗ってどこで降りる？',
+      answer: 'KLCC駅からLRTクラナ・ジャヤ線に乗り、マスジッド・ジャメック駅で降ります。駅の正面出口からムルデカ広場（ダタラン・ムルデカ）まで徒歩約5分です。周辺のスルタン・アブドゥル・サマド・ビルやマスジッド・ジャメも同じ駅を起点に歩いて回れます。当日は駅の出口表示と現地の案内に従ってください。',
+      sources: [
+        {label: 'ペトロナスツインタワー 公式アクセス案内', url: 'https://www.petronastwintowers.com.my/plan-your-visit/getting-here/'},
+        {label: 'プラサラナ（Rapid KL）：クアラルンプール歴史散策', url: 'https://www.prasarana.com.my/mobiliti/menjejak-sejarah-kuala-lumpur/'},
+      ],
+      placeIds: ['c83642ad-fd72-5094-9957-3bebd2bbf911', '8ed4b8e5-fad8-5734-8d0b-24de9cbb5ffd', '809277e4-bbbf-5f40-8e37-51f7722c2786'],
+    },
+  ];
+  for (const {key, locale, cityId, targetRoute, slug, question, answer, sources, placeIds} of wave) {
+    const citySlug = cityId.toLowerCase();
+    const localeRows = readings(locale).map(row => ({...row, cityIds: [cityId]}));
+    const koreanRows = readings('ko').map(row => ({...row, cityIds: [cityId]}));
+    const places = paris.map((p, i) => ({...p, id: placeIds[i] ?? p.id, cityId}));
+    const options = {activeWorldDirectory: async () => places, readings: [...localeRows, ...koreanRows]};
+    const ineligible = {...options, activeWorldDirectory: async () => places.slice(0, 4)};
+    assert.equal(targetRoute, '/' + locale + '/places/cities/' + citySlug, key);
+
+    for (const [makePage, route] of [[city, targetRoute], [archive, '/' + locale + '/readings']]) {
+      const page = makePage(options);
+      const markup = await html(page, locale, {}, citySlug);
+      const section = markup.match(/<section[^>]*data-testid="planning-notes"[^>]*>[\s\S]*?<\/section>/)?.[0];
+      assert.ok(section?.includes('<h3>' + question + '</h3>'), key + ' missing approved question on ' + route);
+      const article = section.split('<article id="answer-' + slug + '">')[1]?.split('</article>')[0];
+      assert.ok(article?.includes('<h3>' + question + '</h3>') && article.includes('<p>' + answer + '</p>'), key);
+      const anchors = htmlFragment => [...htmlFragment.matchAll(/<a href="([^"]+)" rel="external noreferrer">([^<]+)<\/a>/g)]
+        .map(([, url, name]) => ({'@type': 'WebPage', name, url}));
+      assert.deepEqual(anchors(section), schema(markup).citation);
+      assert.deepEqual(anchors(article), sources.map(({label, url}) => ({'@type': 'WebPage', name: label, url})));
+      assert.equal(schema(markup).relatedLink, undefined);
+
+      for (const hidden of [
+        await html(page, locale, {extra: '1'}, citySlug),
+        await html(page, 'ko', {}, citySlug),
+        await html(makePage(ineligible), locale, {}, citySlug),
+      ]) {
+        assert.doesNotMatch(hidden, /planning-notes/);
+        assert.equal(schema(hidden).citation, undefined);
+      }
+    }
   }
 });
 
