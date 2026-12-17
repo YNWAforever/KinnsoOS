@@ -1,6 +1,6 @@
 # Compounding discovery-to-guide loop design
 
-**Status:** proposed for owner review
+**Status:** approved for implementation planning
 **Date:** 2026-12-17
 **Baseline:** merged production revision `60850d401e0fdf9ab3bfa4f8719b87f8e8b47574`
 
@@ -227,6 +227,8 @@ The measurement owner uses the existing connected Search Console and discovery r
 ### First-wave publisher decision
 
 Seed guides need an existing named human editorial publisher. If the owner names one before the guide step, that person reviews and confirms the seed guide through the existing guide workflow. If no publisher is named, the wave ships the reviewed answers and guide starter recipes, helps expose any existing eligible guides through the agent catalogue, and records the missing published-guide supply as a gap. The implementation does not invent a creator account, public profile, or editorial identity.
+
+**Owner decision, 2026-12-17:** Use the fallback for the first wave. No human publisher is named, so the wave ships reviewed guide starter recipes and records any missing published-guide supply as a gap. Do not publish a seed guide or invent a creator/editorial identity. The other parts of the loop proceed: reviewed source-backed answers, Place and Studio connections, starter recipes, existing-guide discovery where eligible, agent retrieval verification, and measurement.
 
 ## 11. Stop conditions
 
