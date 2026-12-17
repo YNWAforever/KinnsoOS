@@ -92,6 +92,27 @@ test('exact slugs outrank newer partial matches before UI and tool limits, but r
   }
 });
 
+test('approved discovery wave source articles are retrievable in target locales and obey withdrawals', async () => {
+  for (const [locale, id] of [
+    ['zh-HK', 'destinations/hong-kong-travel-guide'],
+    ['ja', 'destinations/nara-things-to-do'],
+    ['ja', 'destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info'],
+  ]) {
+    const slug = id.split('/')[1];
+    const language = locale.toLowerCase();
+    const expected = 'https://www.kinnso.ai/' + language + '/articles/' + id;
+    const args = {locale, q: slug, limit: 5};
+    const result = await searchCatalog('articles', args, withArchive, noNetwork);
+    assert.equal(result.items.find(item => item.sourceUrl === expected)?.language, language, expected);
+
+    const hidden = await searchCatalog('articles', args, {
+      ...withArchive,
+      KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([id + ':' + language]),
+    }, noNetwork);
+    assert.equal(hidden.items.some(item => item.sourceUrl === expected), false, expected);
+  }
+});
+
 test('emergency holds apply to listings, city results and the public agent, with stable language scopes', async()=>{
   const known=new Set(referencesFor('en').articles.map(r=>r.slug));
   const item=readingsForCity(city,'en',{}).find(r=>!known.has(r.id.split('/')[1]));
