@@ -1,10 +1,51 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import sourceArchive from '../lib/editorial/archive-data.json' with {type:'json'};
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {archiveHolds, isReferenceHeld} from '../lib/agent-connect/references.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
 import {publicStarters, resolveGuideStarter} from '../lib/editorial/starters.ts';
+
+const waveRecipes = [
+  {
+    "key": "west-kowloon-two-museums",
+    "locale": "zh-HK",
+    "id": "destinations/hong-kong-travel-guide",
+    "original": "【香港旅遊攻略2026】經典地標到西九藝文秘境，最新必訪景點與打卡拍攝全指南",
+    "title": "西九兩館散步：M+ 與香港故宮文化博物館",
+    "route": "西九文化區：M+ → 香港故宮文化博物館",
+    "placeIds": [
+      "9de4a093-653a-5cf6-be54-fa1740af4453",
+      "b66f17ec-0b4b-5c43-abeb-56820f8ba766"
+    ]
+  },
+  {
+    "key": "nara-kofukuji-yakushiji-rail",
+    "locale": "ja",
+    "id": "destinations/nara-things-to-do",
+    "original": "【2026年日本奈良】ただ鹿を餌付けするだけじゃない！奈良の深い観光スポット完全ガイド、世界遺産、レトロな街並み、美しい宿泊施設のおすすめ",
+    "title": "興福寺と薬師寺をめぐる奈良の寺院散策",
+    "route": "興福寺 → 近鉄奈良駅 → 大和西大寺駅 → 西ノ京駅 → 薬師寺",
+    "placeIds": [
+      "7e24b7e1-9c92-5fb2-a6f5-1b4f13073d19",
+      "bfcdc1aa-cc47-57db-84e4-c09672300509"
+    ]
+  },
+  {
+    "key": "kuala-lumpur-klcc-merdeka-route",
+    "locale": "ja",
+    "id": "destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info",
+    "original": "クアラルンプールを発見:あなたの無料旅行の冒険のための7つの見逃せないアトラクション!便利な交通機関のヒント付き",
+    "title": "KLCCからムルデカ広場・国立モスクへ",
+    "route": "KLCC・ペトロナスタワー → ムルデカ・スクエア → マスジッド・ネガラ",
+    "placeIds": [
+      "c83642ad-fd72-5094-9957-3bebd2bbf911",
+      "8ed4b8e5-fad8-5734-8d0b-24de9cbb5ffd",
+      "809277e4-bbbf-5f40-8e37-51f7722c2786"
+    ]
+  }
+];
 
 const origin = 'https://test.supabase.co';
 const env = {KINNSO_SUPABASE_URL:origin, KINNSO_LEGACY_AUTH_ORIGIN:origin,
@@ -16,10 +57,19 @@ const active = async url => {
     .map(p => ({id:p.id, status:'active', provider_place_id:'wikidata:'+p.qid})).reverse());
 };
 
-test('six curated editions use original canonicals, approved language, ordered stops and current source titles', async () => {
-  assert.equal(new Set(recipes.map(r => r.key + r.locale)).size, 6);
+test('curated editions use original canonicals, approved language, ordered stops and current source titles', async () => {
+  for (const approved of waveRecipes) {
+    const row = recipes.find(({key, locale}) => key === approved.key && locale === approved.locale);
+    assert.deepEqual(row, approved, 'Approved starter missing or changed: '+approved.key+'/'+approved.locale);
+  }
+  const expectedTotal = 6 + 3;
+  assert.equal(recipes.length, expectedTotal);
+  assert.equal(new Set(recipes.map(r => r.key + '/' + r.locale)).size, expectedTotal);
   for (const row of recipes) {
     const {key, locale, id, placeIds} = row;
+    // The archive search projects the localized display title over the source title.
+    const source = sourceArchive.languages[locale].find(([category, slug]) => category+'/'+slug === id);
+    assert.equal(source?.[2], row.original);
     const archive = await readArchive(locale, env);
     const slug = id.split('/')[1];
     const hits = archive.search(slug);
@@ -33,7 +83,8 @@ test('six curated editions use original canonicals, approved language, ordered s
     for (const stop of plan.stops) assert.equal(stop.url, '/'+locale+'/places/'+stop.slug);
     assert.deepEqual((await resolveGuideStarter(key, locale, env)).article, hits[0]);
     assert.equal(await resolveGuideStarter(key, locale, {...env, KINNSO_ARCHIVE_WITHDRAWALS:JSON.stringify([id])}), null);
-    assert.equal(await resolveGuideStarter(key, 'ja', env), null);
+    const wrongLocale = locale === 'ja' ? 'en' : 'ja';
+    assert.equal(await resolveGuideStarter(key, wrongLocale, env), null);
   }
 });
 

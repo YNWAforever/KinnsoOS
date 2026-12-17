@@ -70,5 +70,42 @@
       "1c7ae165-ed5e-5b7b-9cda-c7e55bd0d5ae",
       "33e11022-8ea7-5aaf-90dd-c97def4f89cf"
     ]
+  },
+  {
+    "key": "west-kowloon-two-museums",
+    "locale": "zh-HK",
+    "id": "destinations/hong-kong-travel-guide",
+    "original": "【香港旅遊攻略2026】經典地標到西九藝文秘境，最新必訪景點與打卡拍攝全指南",
+    "title": "西九兩館散步：M+ 與香港故宮文化博物館",
+    "route": "西九文化區：M+ → 香港故宮文化博物館",
+    "placeIds": [
+      "9de4a093-653a-5cf6-be54-fa1740af4453",
+      "b66f17ec-0b4b-5c43-abeb-56820f8ba766"
+    ]
+  },
+  {
+    "key": "nara-kofukuji-yakushiji-rail",
+    "locale": "ja",
+    "id": "destinations/nara-things-to-do",
+    "original": "【2026年日本奈良】ただ鹿を餌付けするだけじゃない！奈良の深い観光スポット完全ガイド、世界遺産、レトロな街並み、美しい宿泊施設のおすすめ",
+    "title": "興福寺と薬師寺をめぐる奈良の寺院散策",
+    "route": "興福寺 → 近鉄奈良駅 → 大和西大寺駅 → 西ノ京駅 → 薬師寺",
+    "placeIds": [
+      "7e24b7e1-9c92-5fb2-a6f5-1b4f13073d19",
+      "bfcdc1aa-cc47-57db-84e4-c09672300509"
+    ]
+  },
+  {
+    "key": "kuala-lumpur-klcc-merdeka-route",
+    "locale": "ja",
+    "id": "destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info",
+    "original": "クアラルンプールを発見:あなたの無料旅行の冒険のための7つの見逃せないアトラクション!便利な交通機関のヒント付き",
+    "title": "KLCCからムルデカ広場・国立モスクへ",
+    "route": "KLCC・ペトロナスタワー → ムルデカ・スクエア → マスジッド・ネガラ",
+    "placeIds": [
+      "c83642ad-fd72-5094-9957-3bebd2bbf911",
+      "8ed4b8e5-fad8-5734-8d0b-24de9cbb5ffd",
+      "809277e4-bbbf-5f40-8e37-51f7722c2786"
+    ]
   }
 ]
