@@ -9,7 +9,9 @@ test('actual local identity is attested without returning credentials',()=>{
  assert.equal(result.identity.gatewayId,f.containers[1].Id);
  assert.equal(result.identity.networkId,'a'.repeat(64));
  assert.equal(JSON.stringify(result).includes('secret'),false);
- assert.ok(f.calls.every(call=>['inspect','exec','ps'].includes(call[1])));
+ assert.deepEqual(f.calls[0],['docker','context','inspect','--format','{{.Endpoints.docker.Host}}']);
+ assert.ok(f.calls.slice(1).every(call=>call[1]==='--host' && call[2]===result.dockerEndpoint &&
+   ['inspect','exec','ps'].includes(call[3])));
 });
 test('a forged b1 configuration cannot authorize the pilot serving the same port',()=>{
  const f=runtimeFixture();
@@ -82,4 +84,33 @@ test('a named rehearsal still requires actual gateway and database port bindings
    assert.throws(()=>verifyTestTarget(rehearsal.env,unsafe.run,{worktreeRoot:rehearsal.root,ambientEnv:{}}),/BLOCKED/);
   }
  }finally{rehearsal.cleanup()}
+});
+
+test('the ordinary CI project rejects remote Docker before inspecting containers or starting fixtures',()=>{
+ const project='kinnsoos-b1-20261002';
+ const env=targetEnv(project);
+ const ambientEnv={DOCKER_CONFIG:'/runner/temp/kinnso-ghcr'};
+ for(const dockerHost of ['ssh://remote.example','tcp://127.0.0.1:2375','unix:///tmp/docker-proxy.sock']){
+  const remote=runtimeFixture(project,{dockerHost});
+  assert.throws(()=>verifyTestTarget(env,remote.run,{ambientEnv}),/BLOCKED/);
+  assert.deepEqual(remote.calls,[['docker','context','inspect','--format','{{.Endpoints.docker.Host}}']]);
+ }
+ const override=runtimeFixture(project);
+ assert.throws(()=>verifyTestTarget(env,override.run,{ambientEnv:{...ambientEnv,DOCKER_HOST:'tcp://remote.example:2376'}}),/BLOCKED/);
+ assert.deepEqual(override.calls,[]);
+});
+
+test('the ordinary CI project preserves its registry configuration and pins commands to the approved Docker socket',()=>{
+ const project='kinnsoos-b1-20261002', f=runtimeFixture(project);
+ const ambientEnv={DOCKER_CONFIG:'/runner/temp/kinnso-ghcr',DOCKER_CONTEXT:'local-ci'};
+ const calls=[];
+ const run=(command,args,options)=>{calls.push({args,env:options.env});return f.run(command,args);};
+ const target=verifyTestTarget(targetEnv(project),run,{ambientEnv});
+ assert.equal(target.dockerEndpoint,'unix:///var/run/docker.sock');
+ assert.equal(calls[0].args.at(-1),'local-ci');
+ for(const {args,env} of calls.slice(1)){
+  assert.deepEqual(args.slice(0,2),['--host',target.dockerEndpoint]);
+  assert.equal(env.DOCKER_CONFIG,ambientEnv.DOCKER_CONFIG);
+  assert.equal(env.DOCKER_CONTEXT,undefined);
+ }
 });

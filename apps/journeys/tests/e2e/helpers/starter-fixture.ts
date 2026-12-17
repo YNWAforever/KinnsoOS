@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { verifyTestTarget } from '../../../scripts/verify-test-target.mjs';
+import { pinnedTestDockerEnvironment, verifyTestTarget } from '../../../scripts/verify-test-target.mjs';
 import { readSourceArchive } from '../../../lib/editorial/archive.ts';
 import { copyId } from '../../../lib/editorial/copies.ts';
 import { decodeCopy } from '../../../lib/editorial/copy.server.ts';
@@ -27,14 +27,14 @@ function sqlJson(value: unknown): string {
   return "convert_from(decode('" + Buffer.from(JSON.stringify(value)).toString('hex') + "','hex'),'UTF8')::jsonb";
 }
 
-function localSql(target: ReturnType<typeof verifyTestTarget>, statement: string): string {
+export function runStarterFixtureSql(statement: string, target = verifyTestTarget()): string {
   assert.deepEqual(verifyTestTarget(), target, 'Isolated target changed during starter fixture use');
-  const dockerOptions = target.dockerHost ? ['--host', target.dockerHost] : [];
+  const dockerOptions = ['--host', target.dockerEndpoint];
   try {
     return execFileSync('docker', [...dockerOptions, 'exec', '-i', target.identity.dbId, 'psql',
       '-X', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atq'], {
       input: "set lock_timeout = '5s'; set statement_timeout = '15s'; set bytea_output = 'hex';\n" + statement,
-      encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 30_000,
+      env: pinnedTestDockerEnvironment(), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 30_000,
     }).trim();
   } catch {
     throw Error('Starter fixture SQL failed on the verified local database');
@@ -42,7 +42,7 @@ function localSql(target: ReturnType<typeof verifyTestTarget>, statement: string
 }
 
 // Lock the Place first, then check dependencies before allowing updates or deletes.
-const placeDependencies = [
+export const starterPlaceDependencies = [
   ['kinnso_world_place_cities', 'place_id'],
   ['kinnso_trip_destination_approvals', 'place_id'],
   ['kinnso_place_facts', 'place_id'],
@@ -51,21 +51,74 @@ const placeDependencies = [
   ['kinnso_place_aliases', 'alias_id'],
   ['kinnso_place_aliases', 'canonical_id'],
 ];
-const unreferenced = placeDependencies
+const unreferenced = starterPlaceDependencies
   .map(([table, column]) => 'not exists (select from public.' + table + ' where ' + column + ' = p.id)').join(' and ');
+
+type PlaceSeed = {id: string; name: string; provider_place_id: string; timezone: string};
+type HiddenPlace = {id: string; updatedAt?: string};
+
+const timestamp = (value: string) => '(' + sqlJson(value) + " #>> '{}')::timestamptz";
+const idsIn = (ids: string[], column: string) => '(' + sqlJson(ids) + ' ? ' + column + ')';
+
+export function starterPlaceStatements(places: PlaceSeed[], createdAt: string, hiddenOffsetMs: number) {
+  const stamp = timestamp(createdAt);
+  const hiddenOffset = '(' + sqlJson(hiddenOffsetMs) + " #>> '{}')::bigint * interval '1 millisecond'";
+  const expected = 'jsonb_populate_recordset(null::public.places, ' + sqlJson(places.map(place => ({
+    ...place, provider: 'manual', status: 'active', created_at: createdAt, updated_at: createdAt,
+  }))) + ') as f';
+  const matches = "p.id = f.id and p.provider = f.provider and p.provider_place_id = f.provider_place_id" +
+    " and p.name = f.name and p.timezone = f.timezone and p.status = 'active'";
+  const pristine = 'to_jsonb(p) = to_jsonb(f)';
+
+  function owned(ids: string[] | undefined) {
+    // A missing install response can be recovered from the insert timestamp.
+    return ids ? idsIn(ids, 'p.id::text') : 'p.created_at = ' + stamp;
+  }
+  return {
+    insert: 'with inserted as (insert into public.places (id, name, provider, provider_place_id, timezone, status, created_at, updated_at)' +
+      ' select f.id, f.name, f.provider, f.provider_place_id, f.timezone, f.status, f.created_at, f.updated_at from ' + expected +
+      " on conflict do nothing returning id) select coalesce(jsonb_agg(id), '[]'::jsonb) from inserted;",
+    matches: 'select count(*) from public.places p join ' + expected + ' on ' + matches + ';',
+    lock: 'do $$ begin perform p.id from public.places p join ' + expected + ' on p.id = f.id for update of p; end $$;',
+    hide(id: string, ids: string[]) {
+      return "with hidden as (update public.places p set status = 'hidden', created_at = transaction_timestamp() - " + hiddenOffset +
+        ' from ' + expected + ' where p.id = f.id and ' + idsIn([id], 'p.id::text') + ' and ' + owned(ids) +
+        ' and ' + pristine + ' and ' + unreferenced +
+        " returning p.updated_at) select coalesce(jsonb_agg(updated_at::text), '[]'::jsonb) from hidden;";
+    },
+    remove(ids: string[] | undefined, hidden?: HiddenPlace) {
+      // The update trigger stamps updated_at with transaction_timestamp().
+      // The run-specific offset detects any later touch, even after a lost UPDATE response.
+      const sameHidden = hidden && idsIn([hidden.id], 'p.id::text') +
+        ' and p.created_at = p.updated_at - ' + hiddenOffset +
+        " and (to_jsonb(p) - 'updated_at' - 'created_at') =" +
+        " ((to_jsonb(f) - 'updated_at' - 'created_at') || jsonb_build_object('status', 'hidden'))" +
+        (hidden.updatedAt ? ' and p.updated_at = ' + timestamp(hidden.updatedAt) : '');
+      return 'delete from public.places p using ' + expected + ' where p.id = f.id and ' + owned(ids) +
+        ' and (' + pristine + (sameHidden ? ' or (' + sameHidden + ')' : '') + ') and ' + unreferenced + ';';
+    },
+    remaining(ids: string[] | undefined) {
+      return 'select count(*) from public.places p join ' + expected + ' on p.id = f.id and ' + owned(ids) + ';';
+    },
+  };
+}
 
 export async function installStarterFixture(): Promise<() => Promise<void>> {
   assert(!activeFixture, 'A starter fixture is already installed in this worker');
   const target = verifyTestTarget();
-  const tables = [...new Set(['places', 'editorial_copies', ...placeDependencies.map(([table]) => table)])];
-  const missingTables = localSql(target, "select name from jsonb_array_elements_text(" + sqlJson(tables) +
-    ") as tables(name) where to_regclass('public.' || name) is null;");
+  const tables = [...new Set(['places', 'editorial_copies', ...starterPlaceDependencies.map(([table]) => table)])];
+  const missingTables = runStarterFixtureSql("select name from jsonb_array_elements_text(" + sqlJson(tables) +
+    ") as tables(name) where to_regclass('public.' || name) is null;", target);
   if (missingTables) throw Error('BLOCKED: starter fixture requires current local migrations for ' + missingTables.split(/\r?\n/).join(', '));
   const archive = await readSourceArchive('ja', {});
   assert.equal(archive.source, 'bundled');
   const runId = randomUUID();
-  // Tag rows through existing insert-only fields so even a failed SQL response can be cleaned up.
-  const createdAt = new Date().toISOString().replace('Z', String(randomInt(1000)).padStart(3, '0') + 'Z');
+  // Recovery markers are only used on disposable rows inserted by this fixture.
+  const markerTime = Date.now() * 1000 - randomInt(1_000_000_000);
+  const marker = (value: number) => new Date(Math.floor(value / 1000)).toISOString()
+    .replace('Z', String(value % 1000).padStart(3, '0') + 'Z');
+  const createdAt = marker(markerTime);
+  const hiddenOffsetMs = randomInt(1_000_000, 1_000_000_000);
   const placeIds = [...new Set(recipes.flatMap(recipe => recipe.placeIds))];
   const places = placeIds.map(id => {
     const place = world.places.find(item => item.id === id);
@@ -91,87 +144,75 @@ export async function installStarterFixture(): Promise<() => Promise<void>> {
     return {recipe, reading, row: {edition: 'ja', slug, category, source_id: sourceId, digest, payload: '\\x' + bytes.toString('hex'), active: true}};
   });
 
-  const placeRows = 'jsonb_to_recordset(' + sqlJson(places) +
-    ') as f(id uuid, name text, provider_place_id text, timezone text)';
+  const placeSql = starterPlaceStatements(places, createdAt, hiddenOffsetMs);
   const copyRows = 'jsonb_to_recordset(' + sqlJson(copies.map(copy => copy.row)) +
     ') as f(edition text, slug text, category text, source_id bigint, digest text, payload text, active boolean)';
-  const stamp = "'" + createdAt + "'::timestamptz";
-  const ownedPlace = 'p.id = f.id and p.created_at = ' + stamp;
-  const samePlace = "p.provider = 'manual' and p.provider_place_id = f.provider_place_id";
-  const ownedCopy = 'c.edition = f.edition and c.slug = f.slug and c.digest = f.digest';
+  const sameCopyKey = 'c.edition = f.edition and c.slug = f.slug';
+  const ownedCopyMarker = 'c.digest = f.digest';
   const locks = 'lock table public.places, public.editorial_copies in share row exclusive mode;';
-  const lockOwnedPlaces = 'do $$ begin perform p.id from public.places p join ' + placeRows +
-    ' on ' + ownedPlace + ' for update of p; end $$;';
 
   let cleaned = false;
-  let insertedPlaces: string[] = [];
-  let insertedCopies: string[] = [];
+  let insertedPlaces: string[] | undefined;
+  let insertedCopies: string[] | undefined;
+  let hiddenPlace: HiddenPlace | undefined;
   async function cleanup() {
     if (cleaned) return;
-    const remaining = localSql(target, [
-      'begin;', locks, lockOwnedPlaces,
-      'delete from public.editorial_copies c using ' + copyRows + ' where ' + ownedCopy +
+    const ownedCopies = insertedCopies ? idsIn(insertedCopies, 'c.slug') : ownedCopyMarker;
+    const remaining = runStarterFixtureSql([
+      'begin;', locks, placeSql.lock,
+      'delete from public.editorial_copies c using ' + copyRows + ' where ' + sameCopyKey + ' and ' +
+        ownedCopies + ' and ' + ownedCopyMarker +
         ' and c.category = f.category and c.source_id = f.source_id and c.payload = f.payload::bytea and c.active;',
-      'delete from public.places p using ' + placeRows + ' where ' + ownedPlace + ' and ' + samePlace +
-        " and p.name = f.name and p.timezone = f.timezone and p.destination_id is null and p.created_by_user_id is null" +
-        " and p.status in ('active', 'hidden') and " + unreferenced + ';',
-      'select (select count(*) from public.places p join ' + placeRows + ' on ' + ownedPlace +
-        ' or (p.id = f.id and ' + sqlJson(insertedPlaces) + ' ? f.id::text)) + ' +
-        '(select count(*) from public.editorial_copies c join ' + copyRows + ' on ' + ownedCopy +
-        ' or (c.edition = f.edition and c.slug = f.slug and ' + sqlJson(insertedCopies) + ' ? f.slug));',
+      placeSql.remove(insertedPlaces, hiddenPlace),
+      placeSql.remaining(insertedPlaces),
+      'select count(*) from public.editorial_copies c join ' + copyRows + ' on ' + sameCopyKey + ' and ' + ownedCopies + ';',
       'commit;',
-    ].join('\n'));
-    assert.equal(remaining, '0', 'Starter fixture cleanup found changed or referenced rows');
+    ].join('\n'), target);
+    const [placesRemaining, copiesRemaining] = remaining.split(/\r?\n/);
+    assert.deepEqual(
+      {placesRemaining, copiesRemaining}, {placesRemaining: '0', copiesRemaining: '0'},
+      'Starter fixture cleanup preserved changed or referenced rows',
+    );
     cleaned = true;
     activeFixture = undefined;
   }
 
   try {
-    // Both tables are filled atomically. Conflicts leave existing rows untouched.
-    const data = JSON.parse(localSql(target, [
-      'begin;', locks,
-      'insert into public.places (id, name, timezone, provider, provider_place_id, status, created_at)' +
-        " select f.id, f.name, f.timezone, 'manual', f.provider_place_id, 'active', " + stamp +
-        ' from ' + placeRows + ' on conflict do nothing;',
-      'insert into public.editorial_copies (edition, slug, category, source_id, digest, payload, active)' +
+    const [returnedPlaceIds, returnedCopySlugs, matchedPlaces, existingCopies] = runStarterFixtureSql([
+      'begin;', locks, placeSql.insert,
+      'with inserted as (insert into public.editorial_copies (edition, slug, category, source_id, digest, payload, active)' +
         ' select f.edition, f.slug, f.category, f.source_id, f.digest, f.payload::bytea, f.active from ' +
-        copyRows + ' on conflict (edition, slug) do nothing;',
-      "select jsonb_build_object('places', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'owned', p.created_at = " +
-        stamp + ")), '[]'::jsonb) from public.places p join " + placeRows + ' on p.id = f.id and ' + samePlace +
-        " and p.timezone = f.timezone and p.status = 'active'), 'copies', (select coalesce(jsonb_agg(to_jsonb(c)), '[]'::jsonb)" +
-        ' from public.editorial_copies c join ' + copyRows + ' on c.edition = f.edition and c.slug = f.slug' +
-        ' and c.category = f.category and c.source_id = f.source_id and c.active));',
+        copyRows + " on conflict (edition, slug) do nothing returning slug) select coalesce(jsonb_agg(slug), '[]'::jsonb) from inserted;",
+      placeSql.matches,
+      "select coalesce(jsonb_agg(to_jsonb(c)), '[]'::jsonb) from public.editorial_copies c join " + copyRows +
+        ' on ' + sameCopyKey + ' and c.category = f.category and c.source_id = f.source_id and c.active;',
       'commit;',
-    ].join('\n'))) as {
-      places: Array<{id: string; owned: boolean}>;
-      copies: Array<{slug: string; source_id: number; payload: string; digest: string}>;
-    };
-    insertedPlaces = data.places.filter(place => place.owned).map(place => place.id);
-    insertedCopies = data.copies.filter(copy =>
-      copies.some(({row}) => row.slug === copy.slug && row.digest === copy.digest)).map(copy => copy.slug);
-    assert.equal(data.places.length, places.length, 'Reviewed starter Place identity or active state conflicts with local rows');
+    ].join('\n'), target).split(/\r?\n/);
+    insertedPlaces = JSON.parse(returnedPlaceIds) as string[];
+    insertedCopies = JSON.parse(returnedCopySlugs) as string[];
+    const installedCopies = JSON.parse(existingCopies) as Array<{slug: string; source_id: number; payload: string; digest: string}>;
+    assert.equal(Number(matchedPlaces), places.length, 'Reviewed starter Place name, identity or active state conflicts with local rows');
     for (const {reading, row} of copies) {
-      const current = data.copies.find(copy => copy.slug === row.slug);
+      const current = installedCopies.find(copy => copy.slug === row.slug);
       assert(current, 'Reviewed Japanese copy identity or active state conflicts with local rows');
       decodeCopy(reading, row.source_id, current, articleBlocks);
     }
 
-    // Prefer Kuala Lumpur for withdrawal so Nara can independently prove explicit acceptance.
+    const ownedIds = insertedPlaces;
     const ownedStop = [...copies].reverse().flatMap(({recipe}) =>
       recipe.placeIds.map(id => ({key: recipe.key, id})))
-      .find(stop => data.places.some(place => place.id === stop.id && place.owned));
+      .find(stop => ownedIds.includes(stop.id));
     activeFixture = {
       ownedStop,
       inactivate(id) {
-        assert(id === ownedStop?.id && uuid.test(id), 'Inactivation requires the owned Japanese Place');
-        const changed = localSql(target, [
-          'begin;', locks, lockOwnedPlaces,
-          "update public.places p set status = 'hidden' from " + placeRows +
-            ' where ' + ownedPlace + ' and ' + samePlace + " and p.id = '" + id +
-            "'::uuid and p.status = 'active' and " + unreferenced + ' returning p.id;',
-          'commit;',
-        ].join('\n'));
-        assert.equal(changed, id, 'Owned Japanese Place could not be inactivated');
+        assert(id === ownedStop?.id && uuid.test(id) && !hiddenPlace, 'Inactivation requires the owned Japanese Place');
+        // Keep the attempted row so teardown can recover an acknowledged or lost UPDATE response.
+        hiddenPlace = {id};
+        const changed = JSON.parse(runStarterFixtureSql([
+          'begin;', locks, placeSql.lock, placeSql.hide(id, ownedIds), 'commit;',
+        ].join('\n'), target)) as string[];
+        assert.equal(changed.length, 1, 'Owned Japanese Place changed or gained references before inactivation');
+        hiddenPlace.updatedAt = changed[0];
       },
     };
     return cleanup;

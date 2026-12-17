@@ -2,22 +2,39 @@ import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
+import recipes from '../../lib/editorial/starters.json' with {type: 'json'};
 import { createClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
-import {installStarterFixture, ownedJapaneseStarterStop, inactivateOwnedStarterStop} from './helpers/starter-fixture';
+import {
+ installStarterFixture, ownedJapaneseStarterStop, inactivateOwnedStarterStop,
+ runStarterFixtureSql, starterPlaceDependencies, starterPlaceStatements,
+} from './helpers/starter-fixture';
 
 const makeAdmin = (origin: string) => createClient(origin, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
  auth: {persistSession: false, autoRefreshToken: false},
 });
 let admin: ReturnType<typeof makeAdmin>;
+let connectedTarget: ReturnType<typeof verifyTestTarget>;
 test.beforeAll(() => {
  loadEnvFile('.env.test');
- const target = verifyTestTarget();
- admin = makeAdmin(target.apiOrigin);
+ connectedTarget = verifyTestTarget();
+ admin = makeAdmin(connectedTarget.apiOrigin);
 });
 let userId: string, email: string, password: string;
-test.beforeEach(async () => { userId = ''; email = `synthetic-new-studio-${randomUUID()}@example.test`; password = `Author!${randomUUID()}`; const result = await admin.auth.admin.createUser({ email, password, email_confirm: true }); expect(result.error).toBeNull(); userId = result.data.user!.id; });
-test.afterEach(async () => { if (userId) expect((await admin.auth.admin.deleteUser(userId)).error).toBeNull(); });
+test.beforeEach(async () => {
+ userId = '';
+ expect(verifyTestTarget()).toEqual(connectedTarget);
+ email = `synthetic-new-studio-${randomUUID()}@example.test`;
+ password = `Author!${randomUUID()}`;
+ const result = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+ expect(result.error).toBeNull();
+ userId = result.data.user!.id;
+});
+test.afterEach(async () => {
+ if (!userId) return;
+ expect(verifyTestTarget()).toEqual(connectedTarget);
+ expect((await admin.auth.admin.deleteUser(userId)).error).toBeNull();
+});
 
 async function signIn(page: Page) {
  await page.getByLabel('Email', { exact: true }).fill(email);
@@ -499,6 +516,12 @@ function confirmationRead(page: Page, starter: JapaneseStarter) {
  });
 }
 
+async function openShelfEntrance(page: Page, path: string) {
+ const response = await page.goto(path);
+ expect(response?.status()).toBe(200);
+ expect(page.url()).toBe('http://127.0.0.1:3495' + path);
+}
+
 async function checkShelf(page: Page) {
  const section = shelf(page);
  await expect(section).toBeVisible();
@@ -528,13 +551,13 @@ test('Japanese starter discovery survives sign-in and waits for confirmation', a
  try {
   await keepStarterTrafficLocal(page.context());
   await completeManualOnboarding(page);
-  const before = await guideCount();
-  const signedOut = await browser.newContext({baseURL});
-  try {
-   await keepStarterTrafficLocal(signedOut);
-   const visitor = await signedOut.newPage();
-   const guideMutations = recordGuideMutations(visitor);
-   for (const starter of japaneseStarters) {
+  for (const starter of japaneseStarters) {
+   const before = await guideCount();
+   const signedOut = await browser.newContext({baseURL});
+   try {
+    await keepStarterTrafficLocal(signedOut);
+    const visitor = await signedOut.newPage();
+    const guideMutations = recordGuideMutations(visitor);
     expect((await visitor.goto(starter.article))?.status()).toBe(200);
     await expect(visitor.getByRole('heading', {level: 1, name: starter.title, exact: true})).toBeVisible();
     const {stops} = await checkPublicStarter(visitor, starter);
@@ -556,45 +579,47 @@ test('Japanese starter discovery survives sign-in and waits for confirmation', a
     await visitor.getByTestId('readings').locator('a[href="' + starter.article + '"]')
      .filter({hasText: starter.title}).click();
     await expect(visitor).toHaveURL(starter.article);
+
+    const {action} = await checkPublicStarter(visitor, starter);
+    await action.click();
+    await expect(visitor).toHaveURL('/en/sign-in?next=' + encodeURIComponent(starterPath(starter)));
+    expect(new URL(visitor.url()).searchParams.get('next')).toBe(starterPath(starter));
+    await signIn(visitor);
+    await checkJapanesePreview(visitor, starter);
+    // Give any unintended work the same 900 ms debounce as the editor uses for autosave.
+    await visitor.waitForTimeout(1100);
+    expect(guideMutations).toEqual([]);
+    expect(await guideCount()).toBe(before);
+
+    const recheck = confirmationRead(visitor, starter);
+    await startDraft(visitor).click();
+    expect((await recheck).status()).toBe(200);
+    await expect(visitor.getByLabel('Guide title', {exact: true})).toHaveValue(starter.route);
+    const stopFields = visitor.getByLabel('Stop title', {exact: true});
+    await expect(stopFields).toHaveCount(starter.stops.length);
+    for (const [index, stop] of starter.stops.entries()) await expect(stopFields.nth(index)).toHaveValue(stop);
+    await expect(visitor).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
+    const guideId = new URL(visitor.url()).pathname.split('/').at(-2)!;
+    await expect.poll(guideCount).toBe(before + 1);
+    expect(guideMutations).toEqual([{method: 'PUT', path: '/api/creator/guides/' + guideId}]);
+    const saved = await visitor.request.get('/api/creator/guides/' + guideId);
+    expect(saved.ok()).toBe(true);
+    const {data} = await saved.json();
+    expect(data.payload.title).toBe(starter.route);
+    expect(data.payload.content.days).toHaveLength(1);
+    const recipe = recipes.find(item => item.key === starter.key && item.locale === 'ja');
+    if (!recipe) throw Error('Missing reviewed Japanese starter recipe');
+    expect(data.payload.content.days[0].stops.map(({title, placeId}: {title: string; placeId: string | null}) => ({title, placeId})))
+     .toEqual(starter.stops.map((title, index) => ({title, placeId: recipe.placeIds[index]})));
+    const guide = await admin.from('guides').select('status,published_at').eq('creator_id', userId).eq('id', guideId).single();
+    expect(guide.error).toBeNull();
+    expect(guide.data).toEqual({status: 'draft', published_at: null});
+    const versions = await admin.from('guide_versions').select('version', {count: 'exact', head: true}).eq('guide_id', guideId);
+    expect(versions.error).toBeNull();
+    expect(versions.count).toBe(0);
+   } finally {
+    await signedOut.close();
    }
-
-   await visitor.goto(nara.article);
-   const {action} = await checkPublicStarter(visitor, nara);
-   await action.click();
-   await expect(visitor).toHaveURL('/en/sign-in?next=' + encodeURIComponent(starterPath(nara)));
-   expect(new URL(visitor.url()).searchParams.get('next')).toBe(starterPath(nara));
-   await signIn(visitor);
-   await checkJapanesePreview(visitor, nara);
-   // Give any unintended work the same 900 ms debounce as the editor uses for autosave.
-   await visitor.waitForTimeout(1100);
-   expect(guideMutations).toEqual([]);
-   expect(await guideCount()).toBe(before);
-
-   const recheck = confirmationRead(visitor, nara);
-   await startDraft(visitor).click();
-   expect((await recheck).status()).toBe(200);
-   await expect(visitor.getByLabel('Guide title', {exact: true})).toHaveValue(nara.route);
-   const stopFields = visitor.getByLabel('Stop title', {exact: true});
-   await expect(stopFields).toHaveCount(nara.stops.length);
-   for (const [index, stop] of nara.stops.entries()) await expect(stopFields.nth(index)).toHaveValue(stop);
-   await expect(visitor).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
-   const guideId = new URL(visitor.url()).pathname.split('/').at(-2)!;
-   await expect.poll(guideCount).toBe(before + 1);
-   expect(guideMutations).toEqual([{method: 'PUT', path: '/api/creator/guides/' + guideId}]);
-   const saved = await visitor.request.get('/api/creator/guides/' + guideId);
-   expect(saved.ok()).toBe(true);
-   const {data} = await saved.json();
-   expect(data.payload.title).toBe(nara.route);
-   expect(data.payload.content.days).toHaveLength(1);
-   expect(data.payload.content.days[0].stops.map((stop: {title: string}) => stop.title)).toEqual(nara.stops);
-   const guide = await admin.from('guides').select('status,published_at').eq('creator_id', userId).eq('id', guideId).single();
-   expect(guide.error).toBeNull();
-   expect(guide.data).toEqual({status: 'draft', published_at: null});
-   const versions = await admin.from('guide_versions').select('version', {count: 'exact', head: true}).eq('guide_id', guideId);
-   expect(versions.error).toBeNull();
-   expect(versions.count).toBe(0);
-  } finally {
-   await signedOut.close();
   }
  } finally {
   await teardown();
@@ -615,7 +640,7 @@ test('creator shelf opens Japanese preview and rejects a newly inactive stop', a
    await keepStarterTrafficLocal(serverOnly);
    const initial = await serverOnly.newPage();
    for (const path of ['/en/studio', '/en/studio/guides']) {
-    await initial.goto(path);
+    await openShelfEntrance(initial, path);
     await checkShelf(initial);
    }
   } finally {
@@ -630,7 +655,11 @@ test('creator shelf opens Japanese preview and rejects a newly inactive stop', a
   if (owned.key === nara.key) previews.reverse();
   await page.setViewportSize({width: 320, height: 800});
   for (const {path, starter} of previews) {
-   await page.goto(path);
+   await openShelfEntrance(page, path);
+   await expect(page.getByRole('heading', {name: 'Your authored guides', exact: true})).toBeVisible();
+   await expect(page.getByText('CREATOR ACCOUNT READY', {exact: true})).toBeVisible();
+   await expect(page.getByText('Start with your first authored route.', {exact: true})).toBeVisible();
+   await expect(page).toHaveURL(path);
    await checkShelf(page);
    const cards = shelf(page).getByRole('article');
    const first = await cards.nth(0).boundingBox();
@@ -669,4 +698,71 @@ test('creator shelf opens Japanese preview and rejects a newly inactive stop', a
  } finally {
   await teardown();
  }
+});
+
+test('starter fixture ownership rejects conflicts and preserves changed Places during recovery', () => {
+ const target = verifyTestTarget();
+ const places = ['First', 'Second', 'Third'].map((name, index) => ({
+  id: randomUUID(), name, provider_place_id: 'wikidata:Q' + (index + 1), timezone: 'Asia/Tokyo',
+ }));
+ const [first, second, third] = places;
+ const ids = places.map(place => place.id);
+ const sql = starterPlaceStatements(places, '2026-01-02T00:00:00.000001Z', 1520000);
+ const temporary = [
+  'create temporary table places (like public.places including all);',
+  'create trigger starter_updated_at before update on pg_temp.places for each row execute function public.set_updated_at();',
+  ...[...new Set(starterPlaceDependencies.map(([table]) => table))].map(table =>
+   'create temporary table ' + table + ' (place_id uuid, alias_id uuid, canonical_id uuid);'),
+ ];
+ const run = (...statements: string[]) => runStarterFixtureSql([
+  ...temporary, ...statements.map(statement => statement.replaceAll('public.', 'pg_temp.')),
+ ].join('\n'), target).split(/\r?\n/);
+ const readPlaces = "select jsonb_agg(jsonb_build_object('name', name, 'status', status, 'address', formatted_address) order by name) from public.places;";
+ const insertBorrowed = (place: typeof first, name: string) =>
+  "insert into public.places (id, name, timezone, provider_place_id) values ('" +
+   place.id + "', '" + name + "', '" + place.timezone + "', '" + place.provider_place_id + "');";
+
+ const [inserted, matched, remaining, borrowed] = run(
+  insertBorrowed(first, first.name), insertBorrowed(second, 'Conflicting name'),
+  'begin;', sql.insert, sql.matches, 'commit;',
+  // A name conflict after a partial install, with the RETURNING response unavailable to teardown.
+  'begin;', sql.lock, sql.remove(undefined), sql.remaining(undefined), 'commit;',
+  readPlaces,
+ );
+ expect(JSON.parse(inserted)).toEqual([third.id]);
+ expect(matched).toBe('2');
+ expect(remaining).toBe('0');
+ expect(JSON.parse(borrowed)).toEqual([
+  {name: 'Conflicting name', status: 'active', address: null},
+  {name: 'First', status: 'active', address: null},
+ ]);
+
+ const readChanged = "select to_jsonb(p) from public.places p where id = '" + first.id + "';";
+ const [owned, changedBefore, refused, hidden, changedCount, preserved, changedAfter] = run(
+  sql.insert,
+  "update public.places set formatted_address = 'Repurposed address', lat = 35, lng = 139 where id = '" + first.id + "';",
+  readChanged,
+  'begin;', sql.lock, sql.hide(first.id, ids), sql.hide(second.id, ids), 'commit;',
+  // Recover a successful inactivation if the timestamp returned by UPDATE was lost.
+  'begin;', sql.lock, sql.remove(ids, {id: second.id}), sql.remaining(ids), 'commit;',
+  readPlaces, readChanged,
+ );
+ expect(JSON.parse(owned).sort()).toEqual([...ids].sort());
+ expect(JSON.parse(refused)).toEqual([]);
+ expect(JSON.parse(hidden)).toHaveLength(1);
+ expect(changedCount).toBe('1');
+ expect(JSON.parse(changedAfter)).toEqual(JSON.parse(changedBefore));
+ expect(JSON.parse(preserved)).toEqual([{name: 'First', status: 'active', address: 'Repurposed address'}]);
+
+ const [, , , touched, touchedCount, afterCleanup] = run(
+  sql.insert,
+  'begin;', sql.lock, sql.hide(first.id, ids), 'commit;',
+  'select pg_sleep(0.01);',
+  "update public.places set name = name where id = '" + first.id + "';",
+  readChanged,
+  'begin;', sql.lock, sql.remove(ids, {id: first.id}), sql.remaining(ids), 'commit;',
+  readChanged,
+ );
+ expect(touchedCount).toBe('1');
+ expect(JSON.parse(afterCleanup)).toEqual(JSON.parse(touched));
 });
