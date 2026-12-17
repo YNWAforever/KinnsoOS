@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { analyticsConsentCookie } from '../../lib/journey-flow/consent';
 import { draftPilotInterestNotice as notice, renewedDraftPilotInterestNotice as renewedNotice } from '../../lib/pilot-interest/notice';
 import { connectedPilotFixture } from './helpers/connected-pilot-fixture';
@@ -68,6 +68,27 @@ test('local public discovery, voluntary consent, withdrawal and active Operation
   expect(await publicDiscoveryPaths(true)).toEqual(baseline);
 
   const id = await fixture.signIn(page, 'member', label, { origin: enabled, next: path });
+  const unavailableRead = (route: Route) => route.request().method() === 'GET'
+    ? route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: false,
+          code: 'UNAVAILABLE',
+          retryable: true,
+          requestId: '00000000-0000-4000-8000-000000000000',
+        }),
+      })
+    : route.continue();
+  await page.route(fixture.origin + api, unavailableRead);
+  const disabledRead = page.waitForResponse(response =>
+    response.url() === fixture.origin + api && response.request().method() === 'GET');
+  await page.goto(fixture.origin + '/en/me');
+  expect((await disabledRead).status()).toBe(503);
+  await expect(page.locator('.k-account-center')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Future pilot interest' })).toHaveCount(0);
+  await page.unroute(fixture.origin + api, unavailableRead);
+  await page.goto(enabled + path);
   const ledger = () => fixture.sql('select count(*) from kinnso_internal.journey_flow_events');
   const eventBaseline = ledger();
   const panel = page.getByRole('region', { name: 'Future pilot interest' });

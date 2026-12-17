@@ -161,3 +161,118 @@ test('pilot interest view and rendered guest controls honor both locales', async
   assert.equal(interestAcceptance('join', 0, notice, 'en', false), null);
   assert.deepEqual(interestAcceptance('join', 0, notice, 'en', true), join);
 });
+
+async function renderAccountPilotInterest({ status, body, enabled = false }) {
+  const { readFile } = await import('node:fs/promises');
+  const { createRequire } = await import('node:module');
+  const { transform } = await import('esbuild');
+  const source = await readFile(
+    new URL('../app/[locale]/pilot-interest/PilotInterestPanel.tsx', import.meta.url),
+    'utf8',
+  );
+  const { code } = await transform(source, { loader: 'tsx', jsx: 'automatic', format: 'cjs' });
+  const require = createRequire(import.meta.url);
+  const states = [];
+  const refs = [];
+  const effects = [];
+  let cursor = 0;
+  let changed = false;
+
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], value => {
+        states[index] = typeof value === 'function' ? value(states[index]) : value;
+        changed = true;
+      }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      return refs[index] ?? (refs[index] = { current: initial });
+    },
+    useEffect(work, dependencies) {
+      const index = cursor++;
+      const previous = effects[index];
+      if (!previous || dependencies.some((value, position) => !Object.is(value, previous.dependencies[position]))) {
+        effects[index] = { dependencies, work, pending: true, cleanup: previous?.cleanup };
+      }
+    },
+  };
+  const jsx = (type, props) => typeof type === 'function' ? type(props) : { type, props };
+  const module = { exports: {} };
+  let fetchCount = 0;
+  const fakeFetch = async () => {
+    fetchCount++;
+    return { status, json: async () => body };
+  };
+  new Function('module', 'require', 'fetch', code)(
+    module,
+    name => {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
+      if (name === 'next/navigation') return { useRouter: () => ({ refresh() {} }) };
+      return require(name);
+    },
+    fakeFetch,
+  );
+  const props = { locale: 'en', actorId: 'actor', enabled, account: true };
+  function render() {
+    for (let pass = 0; pass < 15; pass++) {
+      cursor = 0;
+      changed = false;
+      const tree = module.exports.PilotInterestPanel(props);
+      for (const effect of effects) {
+        if (!effect?.pending) continue;
+        effect.pending = false;
+        effect.cleanup?.();
+        effect.cleanup = effect.work();
+      }
+      if (!changed) return tree;
+    }
+    return module.exports.PilotInterestPanel(props);
+  }
+  let tree = render();
+  for (let pass = 0; pass < 5; pass++) {
+    await new Promise(resolve => setImmediate(resolve));
+    tree = render();
+  }
+  return { tree, fetchCount };
+}
+
+function elementNodes(node) {
+  if (!node || typeof node !== 'object') return [];
+  return [node, ...[node.props?.children].flat(Infinity).flatMap(elementNodes)];
+}
+
+test('disabled account center hides an unavailable pilot-interest card and keeps withdrawal when loaded', async () => {
+  const unavailable = { ok: false, code: 'UNAVAILABLE', retryable: true };
+  const disabledError = await renderAccountPilotInterest({ status: 503, body: unavailable });
+  assert.equal(disabledError.fetchCount, 1);
+  assert.equal(disabledError.tree, null);
+
+  const enabledError = await renderAccountPilotInterest({ status: 503, body: unavailable, enabled: true });
+  const enabledSection = elementNodes(enabledError.tree).find(node =>
+    node.type === 'section' && node.props?.['aria-label'] === 'Future pilot interest');
+  assert.ok(enabledSection);
+  assert.match(elementNodes(enabledSection).map(node => node.props?.children).flat(Infinity).join(' '),
+    /Pilot interest is temporarily unavailable/);
+
+  const disabledWithdrawal = await renderAccountPilotInterest({
+    status: 200,
+    body: {
+      ok: true,
+      data: {
+        status: 'interested-stale',
+        revision: 5,
+        chosenLanguage: 'zh-HK',
+        noticeMatches: false,
+      },
+    },
+  });
+  const withdrawalSection = elementNodes(disabledWithdrawal.tree).find(node =>
+    node.type === 'section' && node.props?.['aria-label'] === 'Future pilot interest');
+  assert.ok(withdrawalSection);
+  assert.ok(elementNodes(withdrawalSection).some(node =>
+    node.type === 'button' && [node.props?.children].flat(Infinity).includes('Withdraw interest')));
+});

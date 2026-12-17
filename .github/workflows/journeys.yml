@@ -97,6 +97,8 @@ jobs:
         run: python -m unittest discover -s ../../scripts -p verify_journeys_production_test.py -v
       - name: Traveller pilot production boundary contracts (owned HTTP fixture)
         run: python -m unittest discover -s ../../scripts -p verify_traveller_pilot_production_test.py -v
+      - name: Dormant voluntary pilot interest boundary contracts (owned HTTP fixture)
+        run: python -m unittest discover -s ../../scripts -p verify_pilot_interest_production_test.py -v
       - name: Owned CI concurrency and cancellation contracts
         run: node --test ../../scripts/journeys-workflow-test.mjs ../../scripts/supabase-registry-workflow-test.mjs
       - name: Deployment scope native contracts (metadata only)

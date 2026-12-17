@@ -153,7 +153,7 @@ export function PilotInterestPanel({ locale, actorId, notice, enabled, account =
 
   const discoveryEnabled = enabled || (account && Boolean(state?.activeNotice));
   const view = interestView(locale, state, discoveryEnabled, account, signedOut, notice);
-  if (!view.visible && !message) return null;
+  if (!view.visible) return null;
 
   function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -90,6 +90,14 @@ test('PR CI runs the traveller pilot production boundary contracts in verify', (
   assert.notDeepEqual(travellerPilotVerifyStep(commentedDecoy), expected);
 });
 
+test('PR CI runs the dormant voluntary pilot interest boundary contracts in verify', () => {
+  const verify = workflow.split('  verify:')[1]?.split('  connected:')[0] ?? '';
+  assert.match(
+    verify,
+    /      - name: Dormant voluntary pilot interest boundary contracts \(owned HTTP fixture\)\r?\n        run: python -m unittest discover -s \.\.\/\.\.\/scripts -p verify_pilot_interest_production_test\.py -v\r?\n/,
+  );
+});
+
 test('operations release assessment is required after collection and retains evidence on rejection',()=>{
  const job=workflow.split('  operations-performance:')[1];
  const gate=job?.split('- name: Enforce the source-bound operations assessment')[1]?.split('- uses:')[0];
