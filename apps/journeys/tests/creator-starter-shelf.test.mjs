@@ -300,3 +300,179 @@ test('Studio client bundles exclude the editorial resolver and datasets', async 
   assert.doesNotMatch(Object.keys(client.metafile.inputs).join(' '),
     /archive-data\.json|world-data\.json|editorial\/starters\.|StarterShelf/);
 });
+
+// Mount the real shell with the server-rendered section and its compiled CSS.
+// Stub Next and HTTP boundaries. Keep the same root across server updates.
+async function mountedWorkbench() {
+  const next = {
+    '../[locale]/sign-in/actions': 'export function signOut(){throw Error("Unexpected sign out")} export const authenticatePassword = signOut',
+    'next/link': 'export default "a"',
+    'next/image': 'export default "img"; export const getImageProps = props => ({ props })',
+    'next/web-vitals': 'export function useReportWebVitals() {}',
+    'next/navigation': `
+      window.refreshes = 0;
+      const router = { refresh() { window.refreshes++; } };
+      export const useRouter = () => router, usePathname = () => location.pathname,
+        useSearchParams = () => new URLSearchParams(location.search);`,
+    'next/dynamic': 'import {lazy} from "react"; export default load => lazy(async () => ({default: await load()}))',
+  };
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {Workbench} from './app/travel/Workbench';
+      import {UnsavedDraftNavigationProvider} from './app/travel/UnsavedDraftGuard';
+      const root = createRoot(document.getElementById('root'));
+      window.authorize = ({actor, path, features, shelf}) => {
+        const section = <section {...shelf.props} dangerouslySetInnerHTML={{__html:shelf.html}}/>;
+        root.render(<UnsavedDraftNavigationProvider>
+          <Workbench locale="en" path={path} mode="connected" features={features} actor={actor} starterShelf={section}/>
+        </UnsavedDraftNavigationProvider>);
+      };
+    ` },
+    bundle: true, write: false, platform: 'browser', loader: { '.css': 'empty', '.module.css': 'empty' }, minify: true,
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'next', setup(b) {
+      b.onResolve({ filter: /^(next\/|.*sign-in\/actions$)/ }, ({ path }) => path in next ? { path, namespace: 'next' } : null);
+      b.onLoad({ filter: /.*/, namespace: 'next' }, ({ path }) => ({ contents: next[path], resolveDir: process.cwd() }));
+    } }],
+  });
+  return bundle.outputFiles[0].text;
+}
+
+test('mounted Studio checks the session and keeps keyboard focus through profile loading', {
+  skip: !process.env.KINNSO_STARTER_SHELF_BROWSER && 'Set KINNSO_STARTER_SHELF_BROWSER to a Chromium channel',
+}, async t => {
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch({ channel: process.env.KINNSO_STARTER_SHELF_BROWSER });
+  t.after(() => browser.close());
+  const script = await mountedWorkbench();
+  const replacement = { ...actor, id: '22222222-2222-4222-8222-222222222222', displayName: 'Second Author' };
+  const traveller = { ...actor, roles: ['traveller'] };
+
+  for (const path of ['studio', 'studio/guides']) {
+    const fixture = await server();
+    const { features, starterShelf } = await fixture.open('en', path);
+    const { children, ...props } = starterShelf.props;
+    const shelf = { props, html: renderToStaticMarkup(createElement(Fragment, null, children)) };
+
+    async function mount(test, { profile, missions, session = ok(actor) } = {}) {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      test.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+      page.setDefaultTimeout(5000);
+      await page.route('**/*', async route => {
+        const request = route.request(), url = new URL(request.url());
+        if (request.method() !== 'GET') errors.push(request.method() + ' ' + url.pathname);
+        if (url.pathname === '/en/' + path) return route.fulfill({
+          contentType: 'text/html', body: '<!doctype html><style>' + fixture.css + '</style><div id="root"></div>',
+        });
+        if (url.pathname === '/api/session') {
+          const json = await (typeof session === 'function' ? session() : session);
+          return route.fulfill({ status: json.ok ? 200 : 503, json });
+        }
+        if (url.pathname === '/api/creator/profile') await profile;
+        if (url.pathname === '/api/creator/missions') await missions;
+        const data = {
+          '/api/creator/profile': ready, '/api/creator/guides': { items: [], nextCursor: null },
+          '/api/creator/missions': { items: [], nextCursor: null }, '/api/creator/walks': { walks: [] },
+        }[url.pathname];
+        return data ? route.fulfill({ json: ok(data) }) : route.fulfill({ status: 503, json: unavailable });
+      });
+      await page.goto('https://studio.test/en/' + path);
+      await page.addScriptTag({ content: script });
+      assert.deepEqual(errors, []);
+      const authorize = actor => page.evaluate(input => window.authorize(input), { actor, path, features, shelf });
+      await authorize(actor);
+      const actions = page.locator('a[href*="?starter="]');
+      const loaded = async () => {
+        await page.getByText('Start with your first authored route.').waitFor();
+        await actions.first().waitFor();
+        assert.equal(await actions.count(), 9);
+      };
+      const check = async () => {
+        const response = page.waitForResponse('**/api/session');
+        await page.getByTestId('account-trigger').click();
+        await response;
+        await page.getByText('Checking session…').waitFor({ state: 'hidden' });
+      };
+      return { page, authorize, actions, loaded, check };
+    }
+
+    await t.test(path + ' keeps the focused edition when the held profile succeeds', async test => {
+      const profile = Promise.withResolvers(), missions = Promise.withResolvers();
+      const { page, actions, loaded } = await mount(test, { profile: profile.promise, missions: missions.promise });
+      await page.getByText('Loading your studio…').waitFor();
+      const first = await actions.first().elementHandle();
+      await first.focus();
+      profile.resolve();
+      await page.getByText('Start with your first authored route.').waitFor();
+      if (path === 'studio') await page.getByText('Loading your next actions…').waitFor();
+      missions.resolve();
+      await loaded();
+      assert.ok(await first.evaluate(link => link === document.activeElement), 'the focused route stays mounted');
+    });
+
+    for (const [label, session] of [
+      ['signed out', ok(null)], ['lost creator role', ok(traveller)],
+      ['different traveller', ok({ ...traveller, id: replacement.id })], ['different creator', ok(replacement)],
+    ]) await t.test(path + ' drops the old shelf on confirmed ' + label, async test => {
+      const { page, authorize, actions, loaded, check } = await mount(test, { session });
+      await loaded();
+      await check();
+      assert.equal(await actions.count(), 0);
+      assert.equal(await page.evaluate(() => window.refreshes), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await actions.count(), 0);
+      await authorize(session.data?.id === replacement.id ? replacement : actor);
+      await loaded();
+    });
+
+    for (const [label, session] of [['same creator', ok(actor)], ['outage', unavailable]]) {
+      await t.test(path + ' retains authorization on ' + label + ' until explicit invalidation', async test => {
+        const { page, actions, loaded, check } = await mount(test, { session });
+        await loaded();
+        await check();
+        await page.getByTestId('account-workspace').waitFor();
+        assert.equal(await actions.count(), 9);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('kinnso:account-invalidated', { detail: { ownerId: null } })));
+        await page.getByRole('link', { name: 'Sign in to continue' }).waitFor();
+        assert.equal(await actions.count(), 0);
+      });
+    }
+
+    await t.test(path + ' still invalidates after the menu closes during a check', async test => {
+      const session = Promise.withResolvers();
+      const { page, actions, loaded } = await mount(test, { session: session.promise });
+      await loaded();
+      await page.getByTestId('account-trigger').click();
+      await page.getByText('Checking session…').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByTestId('account-menu').waitFor({ state: 'hidden' });
+      session.resolve(ok(null));
+      await page.getByRole('link', { name: 'Sign in to continue' }).waitFor();
+      assert.equal(await actions.count(), 0);
+    });
+
+    await t.test(path + ' ignores a late anonymous reply for the previous creator', async test => {
+      const session = Promise.withResolvers();
+      let current = session.promise;
+      const { page, authorize, actions, loaded, check } = await mount(test, { session: () => current });
+      await loaded();
+      const request = page.waitForRequest('**/api/session');
+      await page.getByTestId('account-trigger').click();
+      await page.getByText('Checking session…').waitFor();
+      await request;
+      await authorize(replacement);
+      await page.getByTestId('account-trigger').filter({ hasText: 'Second Author' }).waitFor();
+      await loaded();
+      current = ok(replacement);
+      session.resolve(ok(null));
+      await check();
+      await page.getByTestId('account-workspace').waitFor();
+      assert.equal(await page.evaluate(() => window.refreshes), 0);
+      assert.equal(await actions.count(), 9);
+    });
+  }
+});

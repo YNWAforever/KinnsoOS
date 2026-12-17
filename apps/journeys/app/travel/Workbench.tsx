@@ -330,6 +330,12 @@ export function Workbench({
   // Retain invalidation before a deferred private workspace mounts. Only a new
   // server-verified actor prop can restore that workspace's account scope.
   const workspaceActor = invalidatedActor === actor ? null : actor;
+  const shelfRoute = path === 'studio' || path === 'studio/guides';
+  function checkCreatorSession(session: Actor | null) {
+    if (!workspaceActor || (session?.id === workspaceActor.id && session.roles.includes('creator'))) return;
+    setInvalidatedActor(workspaceActor);
+    router.refresh();
+  }
   const scopedStudioTripIntent = studioTripIntentActorId === null
     ? studioTripIntent
     : workspaceActor?.id === studioTripIntentActorId ? studioTripIntent : null;
@@ -708,8 +714,8 @@ export function Workbench({
     else if(path==='spaces'||path.startsWith('spaces/'))content=<SpacesApp key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} enabled={features.conversation===true}/>;
     else if(path==='trips'||path.startsWith('trips/')||path==='record'||path==='trip-planner')content=<TripWorkspace id={path.startsWith('trips/')?path.split('/')[1]:undefined} actorId={actor?.id??null} initialHeading={tripHeading} mediaEnabled={features.media} sharingEnabled={features.sharing} shareRecoveryEnabled={features.shareRecovery}/>;
     else if(path==='studio'||path==='studio/guides'||path==='studio/adventures'||path==='studio/guides/new'||path==='studio/adventures/new'||/^studio\/(guides|adventures)\/[0-9a-f-]{36}\/edit$/.test(path))content=<CreatorWorkspace path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}
-      key={path==='studio'||path==='studio/guides' ? workspaceActor?.id ?? 'guest' : undefined}
-      starterShelf={workspaceActor?.roles.includes('creator') && workspaceActor.id === actor?.id ? starterShelf : undefined}
+      key={shelfRoute ? workspaceActor?.id ?? 'guest' : undefined}
+      starterShelf={shelfRoute && workspaceActor?.roles.includes('creator') ? starterShelf : undefined}
       starterQuery={path==='studio/guides/new' && query.has('starter') ? query.toString() : undefined}/>;
     else if(path==='studio/missions'||path.startsWith('studio/missions/')||path==='studio/opportunities'||path==='studio/outcomes')content=<CreatorMissionsWorkspace key={`${workspaceActor?.id}:${path}`} initialSnapshot={creatorMissionEntry?.actorId===workspaceActor?.id?creatorMissionEntry:null} path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
     else if(path==='studio/earnings')content=<CreatorEarningsWorkspace key={workspaceActor?.id} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
@@ -820,7 +826,8 @@ export function Workbench({
               <button className="k-btn compact" onClick={() => auth()}>
                 {t("Sign in", "登入")}
               </button>
-            )) : <AccountMenu actor={workspaceActor}/>}
+            )) : <AccountMenu actor={workspaceActor}
+              onSessionChecked={shelfRoute && workspaceActor?.roles.includes('creator') ? checkCreatorSession : undefined}/>}
           </div>
         </header>
         {mode === 'demo' && <><div className="k-mode">

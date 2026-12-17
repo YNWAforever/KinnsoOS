@@ -3,8 +3,10 @@
   overflow-wrap: anywhere;
 }
 
-/* The overview panel replaces its error with a loading status during retry. */
-:global(#creator-next-actions):has(> :is([role="alert"], [role="status"])) ~ .shelf {
+/* Preserve focus during the first overview read. An error always hides
+   the shelf, including through the subsequent loading state on retry. */
+:global(#creator-next-actions):has(> [role="alert"]) ~ .shelf,
+:global(#creator-next-actions):has(> [role="status"]) ~ .shelf:not(:focus-within) {
   display: none;
 }
 
