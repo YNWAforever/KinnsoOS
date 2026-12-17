@@ -154,7 +154,7 @@ test('the detail branch shares one read with metadata, bypasses listings and kee
   }
 });
 
-test('all six curated editions resolve only their two verified stops and one private starter', async () => {
+test('curated editions render private starter cards in supported locales and use the directory fallback in Japanese', async () => {
   const origin = 'https://example.supabase.co';
   const env = {KINNSO_SUPABASE_URL: origin, KINNSO_APPROVED_SUPABASE_ORIGIN: origin,
     KINNSO_LEGACY_AUTH_ORIGIN: origin, KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test'};
@@ -163,17 +163,48 @@ test('all six curated editions resolve only their two verified stops and one pri
     const rows = (await readArchive(locale, {})).search('');
     const row = rows.find(item => item.id === id);
     let reads = 0;
+    let starterCalls = 0;
+    let directoryCalls = 0;
     const active = async url => {
       reads++;
       const ids = url.searchParams.get('id');
       return Response.json(inventory.places.filter(place => ids.includes(place.id))
         .map(p => ({id: p.id, status: 'active', provider_place_id: 'wikidata:' + p.qid})));
     };
-    const {NativeArticle} = reader({archiveRows: async () => rows}, {
-      publicStarters: (lang, items) => publicStarters(lang, items, undefined, env, active),
+    const fallbackPlace = {
+      id: 'directory-stop', category: 'museum', title: '近くの博物館', city: '近隣の街', language: 'ja',
+    };
+    const {NativeArticle} = reader({
+      archiveRows: async () => rows,
+      directory: async (lang, city) => {
+        directoryCalls++;
+        assert.deepEqual([lang, city], ['ja', row.cityIds[0]]);
+        return [fallbackPlace];
+      },
+      cityPath: city => '/places/cities/'+city.toLowerCase(),
+      detailPath: () => '/ja/places/q3',
+    }, {
+      publicStarters: (lang, items) => {
+        starterCalls++;
+        return publicStarters(lang, items, undefined, env, active);
+      },
     });
     const article = {...fixture(locale), category: row.category, slug: id.split('/')[1], title: row.title, originalUrl: row.url};
     const html = await markup(NativeArticle({article, locale}));
+    if (locale === 'ja') {
+      assert.equal(starterCalls, 0);
+      assert.equal(reads, 0);
+      assert.equal(directoryCalls, 1);
+      assert.doesNotMatch(html, /[?&]starter=|id="route-heading"/);
+      assert.ok(html.includes(fallbackPlace.title));
+      assert.ok(html.includes('href="/ja/places/q3"'));
+      assert.ok(html.includes('href="/en/studio/guides/new?place=directory-stop"'));
+      assert.doesNotMatch(html, /<form|<button/);
+      continue;
+    }
+    assert.ok(['en', 'zh-HK', 'zh-tw'].includes(locale));
+    assert.equal(starterCalls, 1);
+    assert.equal(directoryCalls, 0);
     assert.equal(reads, 1);
     assert.ok(html.includes(recipe.route));
     assert.equal(html.match(/studio\/guides\/new/g)?.length, 1);
