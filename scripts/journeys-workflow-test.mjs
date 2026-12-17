@@ -94,7 +94,7 @@ test('PR CI runs the dormant voluntary pilot interest boundary contracts in veri
   const verify = workflow.split('  verify:')[1]?.split('  connected:')[0] ?? '';
   assert.match(
     verify,
-    /      - name: Dormant voluntary pilot interest boundary contracts \(owned HTTP fixture\)\r?\n        run: python -m unittest discover -s \.\.\/\.\.\/scripts -p verify_pilot_interest_production_test\.py -v\r?\n/,
+    /^ {6}- name: Dormant voluntary pilot interest boundary contracts \(owned HTTP fixture\)\r?\n {8}run: python -m unittest discover -s \.\.\/\.\.\/scripts -p verify_pilot_interest_production_test\.py -v\r?\n/m,
   );
 });
 
