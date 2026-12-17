@@ -109,6 +109,7 @@ test('approved discovery wave source articles are retrievable in target locales 
       ...withArchive,
       KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([id + ':' + language]),
     }, noNetwork);
+    assert.equal(hidden.status, 'ready', expected);
     assert.equal(hidden.items.some(item => item.sourceUrl === expected), false, expected);
   }
 });
