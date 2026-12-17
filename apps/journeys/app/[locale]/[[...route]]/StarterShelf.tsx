@@ -54,7 +54,7 @@ export async function renderStarterShelf(locale: 'en' | 'zh-HK'): Promise<ReactN
             <article className={styles.card} lang={contentLanguage(language)}>
               <p id={id + '-language'} className={styles.language}>{label}</p>
               <h3 id={id + '-title'}>{route}</h3>
-              <ol>{stops.map(stop => <li key={stop.id}>{stop.title}</li>)}</ol>
+              <ol>{stops.map((stop, position) => <li key={position}>{stop.title}</li>)}</ol>
               <a className={styles.source} href={article.url}>{article.title}</a>
               <a className={`k-btn ${styles.action}`} href={href} lang={contentLanguage(locale)}
                 aria-labelledby={`${id}-action ${id}-title ${id}-language`}>

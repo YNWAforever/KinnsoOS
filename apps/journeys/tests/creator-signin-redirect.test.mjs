@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 const require=createRequire(import.meta.url);
 const bundles=new Map();
-export async function load(entry, actor=null, signInError=null, {env={}, readStarterInventory, shelf, userId=actor?.id}={}){
+export async function load(entry, actor=null, signInError=null, {env={}, readStarterInventory, shelf, userId=actor?.id, onCss}={}){
  if(!bundles.has(entry))bundles.set(entry,build({entryPoints:[entry],bundle:true,write:false,platform:'node',format:'cjs',packages:'external',outdir:'memory',supported:{'dynamic-import':false},plugins:[{name:'session-boundary',setup(b){
   b.onResolve({filter:/\/supabase\/server$/},()=>({path:'session',namespace:'fixture'}));
   b.onLoad({filter:/^session$/,namespace:'fixture'},()=>({contents:'export async function serverClient(){return globalThis.client}'}));
@@ -17,6 +17,7 @@ export async function load(entry, actor=null, signInError=null, {env={}, readSta
   b.onLoad({filter:/workbench/,namespace:'fixture'},()=>({contents:'export const Workbench=()=>null;'}));
  }}]}));
  const compiled=await bundles.get(entry);
+ if(onCss)onCss(compiled.outputFiles.find(file=>file.path.endsWith('.css')).text);
  const module={exports:{}};
  runInNewContext(compiled.outputFiles.find(file=>file.path.endsWith('.js')).text,{module,exports:module.exports,URL,URLSearchParams,AbortSignal,structuredClone,crypto,process:{env},readStarterInventory,client:{auth:{
   getUser:async()=>({data:{user:userId?{id:userId}:null},error:null}),

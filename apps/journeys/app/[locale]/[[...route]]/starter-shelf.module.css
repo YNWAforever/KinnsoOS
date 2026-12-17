@@ -3,6 +3,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The overview panel replaces its error with a loading status during retry. */
+:global(#creator-next-actions):has(> :is([role="alert"], [role="status"])) ~ .shelf {
+  display: none;
+}
+
 .group {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));

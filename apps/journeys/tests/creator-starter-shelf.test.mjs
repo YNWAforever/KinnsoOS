@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { cloneElement, createElement, Fragment, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import recipes from '../lib/editorial/starters.json' with { type: 'json' };
 import world from '../lib/places/world-data.json' with { type: 'json' };
@@ -22,6 +23,8 @@ const languages = { ja: 'ja', en: 'en', 'zh-tw': 'zh-Hant-TW', 'zh-HK': 'zh-Hant
 const englishHeading = 'Reviewed starter routes';
 const chineseHeading = '已核對的起步路線';
 
+const sentinelPlaceId = '11111111-eeee-4eee-8eee-eeeeeeeeeeee';
+
 function starterFixture(recipe) {
   const { key, locale, id, title, placeIds } = recipe;
   return {
@@ -32,13 +35,15 @@ function starterFixture(recipe) {
   };
 }
 
-async function server({ session = actor, settings = env, unavailable, omitted = [], userId } = {}) {
+async function server({ session = actor, settings = env, unavailable, omitted = [], userId, sentinelPlaceId } = {}) {
   const calls = [], pending = [];
-  let holdInventories = false;
+  let holdInventories = false, css;
   const shelf = await load('./app/[locale]/[[...route]]/StarterShelf.tsx', null, null, {
+    onCss: stylesheet => { css = stylesheet; },
     readStarterInventory(locale) {
       calls.push(locale);
       const items = recipes.filter(recipe => recipe.locale === locale && !omitted.includes(recipe.key)).map(starterFixture);
+      if (sentinelPlaceId && locale === 'ja' && items.length) items[0].stops[0].id = sentinelPlaceId;
       const result = locale === unavailable ? { status: 'unavailable', items: [] } : { status: 'ready', items };
       if (!holdInventories) return Promise.resolve(result);
       return new Promise(resolve => pending.push(() => resolve(result)));
@@ -54,7 +59,7 @@ async function server({ session = actor, settings = env, unavailable, omitted = 
     pending.forEach(resolve => resolve());
     return (await response).props.children.props;
   }
-  return { calls, request, open };
+  return { calls, request, open, css };
 }
 
 test('ready creators see nine distinct editions in language order', async () => {
@@ -79,7 +84,8 @@ test('ready creators see nine distinct editions in language order', async () => 
     ]);
     assert.deepEqual(hrefs.map(href => new URL(href, origin).searchParams.get('lang')),
       ['ja', 'ja', 'en', 'zh-tw', 'zh-tw', 'zh-HK', 'zh-HK', 'zh-HK', 'zh-HK']);
-    const expected = editions.flatMap(language => recipes.filter(recipe => recipe.locale === language)).map(starterFixture);
+    const expected = [['ja'], ['en'], ['zh-tw', 'zh-HK']].flatMap(group =>
+      recipes.filter(recipe => group.includes(recipe.locale))).map(starterFixture);
     assert.deepEqual(hrefs, expected.map(recipe => recipe.href));
     const actionNames = [];
     cards.forEach((card, index) => {
@@ -99,6 +105,16 @@ test('ready creators see nine distinct editions in language order', async () => 
         recipe.stops.map(stop => stop.title));
     });
     assert.equal(new Set(actionNames).size, expected.length);
+  }
+});
+
+test('the serialized starter slot keeps Place UUIDs out of element props and keys', async () => {
+  const { starterShelf } = await (await server({ sentinelPlaceId })).open('en', 'studio/guides');
+  const serialized = JSON.stringify(starterShelf);
+  assert.ok(serialized.includes('nara-kofukuji-yakushiji-rail'));
+  assert.ok(!serialized.includes(sentinelPlaceId), 'a display-only stop must not expose its Place UUID');
+  for (const { placeIds } of recipes) {
+    for (const id of placeIds) assert.ok(!serialized.includes(id), 'the slot carries only rendered content');
   }
 });
 
@@ -143,14 +159,14 @@ const ready = {
 };
 const ok = data => ({ ok: true, data });
 const unavailable = { ok: false, code: 'UNAVAILABLE', retryable: true };
-function workspace(starterShelf, { profile = async () => ok(ready), guides = ok({ items: [], nextCursor: null }), ...props } = {}) {
+function workspace(starterShelf, { profile = async () => ok(ready), guides = ok({ items: [], nextCursor: null }), collaboration = async () => ok({ items: [] }), ...props } = {}) {
   return workspaceHarness('CreatorWorkspace', {
     request: async url => {
       if (url === '/api/creator/profile') return profile();
       if (url === '/api/creator/guides') return guides;
       return ok({ items: [], nextCursor: null });
     },
-    creatorMissions: { list: async () => ok({ items: [], nextCursor: null }) },
+    creatorMissions: { list: collaboration },
   }, { path: 'studio/guides', actorId: actor.id, starterShelf, ...props });
 }
 
@@ -206,6 +222,74 @@ test('the client workspace suppresses the slot for a guest, onboarding, a failed
     const h = await workspace(starterShelf, props);
     assert.equal(h.text().includes(englishHeading), false);
   }
+});
+
+// The unit harness runs the real read, retry and invalidation handlers. Chromium
+// checks their rendered visibility with the shelf's compiled CSS.
+function asMarkup(node, key) {
+  if (isValidElement(node)) return key === undefined ? node : cloneElement(node, { key });
+  if (Array.isArray(node)) return node.map((child, index) => asMarkup(child, index));
+  if (node === null || typeof node !== 'object') return node;
+  const { children, ...props } = node.props;
+  return createElement(node.type ?? Fragment, { ...props, key }, asMarkup(children));
+}
+
+test('Studio hides the shelf on collaboration failure until a successful retry', {
+  skip: !process.env.KINNSO_STARTER_SHELF_BROWSER && 'Set KINNSO_STARTER_SHELF_BROWSER to a Chromium channel',
+}, async t => {
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch({ channel: process.env.KINNSO_STARTER_SHELF_BROWSER });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const fixture = await server();
+  const { starterShelf } = await fixture.open('en', 'studio');
+  const reads = [];
+  let reply;
+  const collaboration = scope => {
+    reads.push(scope);
+    return new Promise(resolve => { reply = resolve; });
+  };
+  const overview = await workspace(starterShelf, { path: 'studio', collaboration });
+  const shelf = page.getByRole('region', { name: englishHeading });
+  const update = async workspace => {
+    await tick();
+    const body = renderToStaticMarkup(asMarkup(workspace.render()));
+    await page.setContent('<!doctype html><style>' + fixture.css + '</style>' + body);
+  };
+
+  reply(unavailable);
+  await update(overview);
+  assert.match(await page.getByRole('alert').textContent(), /This service is temporarily unavailable/);
+  assert.equal(await shelf.isVisible(), false, 'a failed overview read hides the shelf');
+  assert.ok(await page.getByRole('link', { name: 'Create guide' }).isVisible());
+  const retry = overview.find('button', 'Retry loading');
+  assert.ok(retry);
+  retry.props.onClick();
+  await update(overview);
+  assert.equal(await shelf.isVisible(), false, 'the shelf stays hidden while retry is pending');
+  reply(ok({ items: [] }));
+  await update(overview);
+  assert.ok(await shelf.isVisible(), 'a successful retry restores the shelf for the same actor');
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  overview.invalidate();
+  await update(overview);
+  assert.equal(await shelf.count(), 0);
+  assert.ok(await page.getByRole('link', { name: 'Sign in to continue' }).isVisible());
+
+  const guides = await workspace(starterShelf, { collaboration });
+  await update(guides);
+  assert.ok(await shelf.isVisible(), 'Guides remains independent of the overview collaboration read');
+  assert.deepEqual(reads, ['mine', 'mine']);
+
+  const invalidatedOverview = await workspace(starterShelf, { path: 'studio', collaboration });
+  reply(unavailable);
+  await update(invalidatedOverview);
+  invalidatedOverview.find('button', 'Retry loading').props.onClick();
+  invalidatedOverview.invalidate();
+  reply(ok({ items: [] }));
+  await update(invalidatedOverview);
+  assert.equal(await shelf.count(), 0, 'a late successful retry cannot restore the invalidated shelf');
 });
 
 test('Studio client bundles exclude the editorial resolver and datasets', async () => {
