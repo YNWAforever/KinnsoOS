@@ -6,6 +6,24 @@ Keep `pilotInterest` absent from production capabilities. When dormant, the publ
 
 When approved for use, `KINNSO_PILOT_INTEREST_NOTICE_VERSION` must match a reviewed bilingual notice in the notice module with a valid digest. Versions prefixed with `draft-` can resolve only in non-production test environments and never resolve in production.
 
+## Dormant release order
+
+The application may be deployed before the additive interest schema exists. While `pilotInterest` is absent, a signed-in account center may still probe the private status endpoint so an existing interested user can withdraw. If that optional read fails or the status function has not been provisioned yet, the account center hides the pilot-interest card and keeps the ordinary account features available. The honest unavailable or retry state is shown only on the public interest page or when the capability is enabled, so an unprovisioned optional feature cannot turn an ordinary account page into an error screen.
+
+Before an authorized dormant deployment, record the current closed state from the repository root:
+
+```powershell
+python scripts/verify-pilot-interest-production.py --state preprovisioned
+```
+
+Apply the additive database migration only with the separate owner approval required for hosted schema changes. After any authorized dormant deployment, verify the public pages still return 404, signed-out interest API requests are denied with `401 AUTH_REQUIRED` and no cookie, homepages do not link to the interest route, and the sitemap excludes it:
+
+```powershell
+python scripts/verify-pilot-interest-production.py --state disabled
+```
+
+Keep the production pilot and v2 tracking checks closed. Signup remains disabled until the separate launch approval in Launch gates.
+
 ## Preview QA
 
 Use a protected preview, a preview-only `<PREVIEW_NOTICE_VERSION>`, and dedicated internal accounts. Verify explicit opt-in, notice renewal, and authenticated withdrawal with the capability disabled and with invalid notice configuration. Check that disabling also hides discovery and refuses joins and updates.
