@@ -4,7 +4,7 @@
 
 **Goal:** Return explicit traveller planning and creator Studio links for every reviewed starter, and have the portable skills offer the right human next step.
 
-**Architecture:** Extend the existing read-only Stage B starter result with optional `planUrl` and `studioUrl` strings built from the validated inventory. Keep the old `url` value unchanged. Declare both URI fields in the shared output schema and update the tool description and two skill documents to route traveller and creator intent correctly.
+**Architecture:** Extend the existing read-only Stage B starter result with optional `planUrl` and `studioUrl` strings built from the validated inventory. Keep the old `url` value unchanged. Declare both URI fields in a starter-specific extension of the original output schema and update the tool description and two skill documents to route traveller and creator intent correctly.
 
 **Tech Stack:** Next.js route handlers, MCP JSON-RPC wrapper, TypeScript catalogue projection, Node test runner, Markdown skill metadata.
 
@@ -27,7 +27,7 @@
 - Existing v1.2.0 clients rely on `url` being the creator Studio link. Expected: `url` remains identical and equals `studioUrl`, with `planUrl` added only to starter items.
 - Locale mixing could send a Japanese or Taiwan Chinese recipe to a Chinese planner. Expected: `lang` keeps the recipe locale while the account path prefix is `/zh-HK` only for Hong Kong Chinese recipes and `/en` for en, ja and zh-tw.
 - A withdrawn article, held source or inactive Place could leave a stale handoff URL. Expected: the entire starter item disappears, so neither new link is returned.
-- Non-starter catalogue results could accidentally gain starter-only properties. Expected: guides, articles and places omit `planUrl` and `studioUrl`, and the shared output schema permits them only as optional item properties.
+- Non-starter catalogue results could accidentally gain starter-only properties. Expected: guides, articles and places omit `planUrl` and `studioUrl`, and only the starter tool's advertised output schema permits them as optional item properties. The other three tools retain the original schema.
 - A skill or stale agent could still send travellers to creator Studio. Expected: both skills name `planUrl` for personal planning and `studioUrl` for guide creation, say opening either saves nothing, and preserve read-only aggregate-only metrics.
 
 ---
@@ -37,12 +37,14 @@
 **Files:**
 - Modify: `apps/journeys/lib/agent-connect/catalog.ts`
 - Modify: `apps/journeys/lib/agent-connect/public-catalog.ts`
+- Modify: `apps/journeys/app/mcp/route.ts`
 - Modify: `apps/journeys/tests/agent-starters.test.mjs`
 - Modify: `apps/journeys/tests/agent-mcp.test.mjs`
+- Modify: `apps/journeys/tests/agent-catalog.test.mjs`
 
 **Interfaces:**
 - Consumes: `starterTripHref(key, locale)` from `apps/journeys/lib/studio/starter-trip.ts`, supplied by Stage C.
-- Produces: `CatalogItem.planUrl?: string`, `CatalogItem.studioUrl?: string`, and starter catalogue items with both fields populated. `catalogOutputSchema.properties.items.items.properties` accepts optional URI strings `planUrl` and `studioUrl`.
+- Produces: `CatalogItem.planUrl?: string`, `CatalogItem.studioUrl?: string`, and starter catalogue items with both fields populated. `starterCatalogOutputSchema.properties.items.items.properties` accepts optional URI strings `planUrl` and `studioUrl` and is advertised only by `kinnso_search_starters`. The other three tools retain `catalogOutputSchema`.
 
 - [ ] **Step 1: Write the failing contract tests**
 
@@ -62,21 +64,21 @@ assert.equal(new URL(item.studioUrl).origin, site);
 assert.deepEqual([...new URL(item.planUrl).searchParams.keys()], ['starter', 'lang']);
 ```
 
-In `agent-mcp.test.mjs`, assert the advertised output schema has optional `planUrl` and `studioUrl` properties with `type:'string'` and `format:'uri'`, while `required` stays `['id','title','city','url','sourceUrl','language','summary','attribution']`. In an existing guide/article/place result assertion, confirm none of those items has own `planUrl` or `studioUrl`.
+In `agent-mcp.test.mjs`, assert that only the starter tool advertises optional `planUrl` and `studioUrl` properties with `type:'string'` and `format:'uri'`. Assert all four item schemas retain `additionalProperties: false` and `required` stays `['id','title','city','url','sourceUrl','language','summary','attribution']`. Assert the other three tools omit both properties. In `agent-catalog.test.mjs`, confirm that actual `searchCatalog` results for guides, articles and places have no own `planUrl` or `studioUrl` properties on any returned item.
 
 In `agent-starters.test.mjs`, strengthen an existing withdrawal or inactive-Place case so the remaining eligible item has its own two valid links and the removed item's id appears nowhere in the serialized MCP or JSON result.
 
 - [ ] **Step 2: Run the focused tests to verify they fail**
 
-Run: `node --experimental-strip-types --test tests/agent-starters.test.mjs tests/agent-mcp.test.mjs`
+Run: `node --experimental-strip-types --test tests/agent-starters.test.mjs tests/agent-mcp.test.mjs tests/agent-catalog.test.mjs`
 
-Expected: FAIL because starter items have no `planUrl` or `studioUrl`, and the output schema does not declare them.
+Expected: FAIL because starter items have no `planUrl` or `studioUrl`, and the starter tool's output schema does not declare them.
 
 - [ ] **Step 3: Implement the additive item fields**
 
 In `catalog.ts`, extend `CatalogItem` with optional `planUrl` and `studioUrl`. Import the shared `starterTripHref` helper from `../studio/starter-trip.ts`. In `searchStarters`, compute the absolute creator URL once from the validated `plan.href`. Compute the planning URL with `new URL(starterTripHref(plan.key, plan.locale), CONSOLIDATED_ORIGIN).href`. Return `url: studioUrl`, `planUrl`, `studioUrl` and all existing starter fields. Do not change `matches`, filtering, limits or order.
 
-In `public-catalog.ts`, add optional `planUrl` and `studioUrl` string-URI properties to the shared item output schema. Leave `required`, `additionalProperties`, input schema, tool names and `readOnlyHint` unchanged.
+In `public-catalog.ts`, keep `catalogOutputSchema` intact and derive `starterCatalogOutputSchema` from it with optional `planUrl` and `studioUrl` string-URI item properties. In `app/mcp/route.ts`, advertise the extended schema only for `kinnso_search_starters` and the original schema for guides, articles and places. Leave `required`, `additionalProperties`, input schema, tool names and `readOnlyHint` unchanged.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -85,8 +87,8 @@ Run the Task 1 command. Expected: PASS for MCP and JSON parity, exact Japanese N
 - [ ] **Step 5: Commit**
 
 ```bash
-git add -- apps/journeys/lib/agent-connect/catalog.ts apps/journeys/lib/agent-connect/public-catalog.ts apps/journeys/tests/agent-starters.test.mjs apps/journeys/tests/agent-mcp.test.mjs
-git commit -m "Add explicit planning and creator starter handoffs" -- apps/journeys/lib/agent-connect/catalog.ts apps/journeys/lib/agent-connect/public-catalog.ts apps/journeys/tests/agent-starters.test.mjs apps/journeys/tests/agent-mcp.test.mjs
+git add -- apps/journeys/lib/agent-connect/catalog.ts apps/journeys/lib/agent-connect/public-catalog.ts apps/journeys/app/mcp/route.ts apps/journeys/tests/agent-starters.test.mjs apps/journeys/tests/agent-mcp.test.mjs apps/journeys/tests/agent-catalog.test.mjs
+git commit -m "Add explicit planning and creator starter handoffs" -- apps/journeys/lib/agent-connect/catalog.ts apps/journeys/lib/agent-connect/public-catalog.ts apps/journeys/app/mcp/route.ts apps/journeys/tests/agent-starters.test.mjs apps/journeys/tests/agent-mcp.test.mjs apps/journeys/tests/agent-catalog.test.mjs
 ```
 
 ### Task 2: Agent guidance and skills v1.3.0

@@ -1,6 +1,7 @@
 import { createMcpHandler, mcpReadNotAllowed, textToolResult, type McpTool } from '../../lib/agent-connect/protocol';
 import {
   catalogInputSchema, catalogKinds, catalogOutputSchema, catalogSiteUrl, parseCatalogArgs, publicCatalogSearch,
+  starterCatalogOutputSchema,
 } from '../../lib/agent-connect/public-catalog';
 import { observeTool } from '../../lib/discovery-metrics/tools';
 
@@ -17,7 +18,7 @@ const catalogTools = catalogKinds.map(kind => ({
     name: 'kinnso_search_' + kind,
     description: descriptions[kind],
     inputSchema: catalogInputSchema,
-    outputSchema: catalogOutputSchema,
+    outputSchema: kind === 'starters' ? starterCatalogOutputSchema : catalogOutputSchema,
     annotations: { readOnlyHint: true },
   },
 }));

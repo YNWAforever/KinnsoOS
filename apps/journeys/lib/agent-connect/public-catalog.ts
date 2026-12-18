@@ -47,8 +47,6 @@ export const catalogOutputSchema = {
           id: stringField, title: stringField, city: stringField, language: stringField,
           summary: stringField, attribution: stringField,
           url: { type: 'string', format: 'uri' },
-          planUrl: { type: 'string', format: 'uri' },
-          studioUrl: { type: 'string', format: 'uri' },
           sourceUrl: { type: 'string', format: 'uri' },
         },
       },
@@ -58,6 +56,24 @@ export const catalogOutputSchema = {
       additionalProperties: false,
       required: ['code', 'message'],
       properties: { code: { const: 'source_unavailable' }, message: stringField },
+    },
+  },
+} as const;
+
+export const starterCatalogOutputSchema = {
+  ...catalogOutputSchema,
+  properties: {
+    ...catalogOutputSchema.properties,
+    items: {
+      ...catalogOutputSchema.properties.items,
+      items: {
+        ...catalogOutputSchema.properties.items.items,
+        properties: {
+          ...catalogOutputSchema.properties.items.items.properties,
+          planUrl: { type: 'string', format: 'uri' },
+          studioUrl: { type: 'string', format: 'uri' },
+        },
+      },
     },
   },
 } as const;

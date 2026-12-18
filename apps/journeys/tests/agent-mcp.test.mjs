@@ -107,10 +107,20 @@ test('stateless MCP round-trips negotiate supported versions and expose only fou
         assert.match(tool.description, /Opening either link .*saves nothing/);
       }
       assert.equal(tool.outputSchema.type, 'object');
+      assert.equal(tool.outputSchema.additionalProperties, false);
+      assert.deepEqual(tool.outputSchema.required, ['kind', 'locale', 'items', 'status', 'siteUrl']);
       const itemSchema = tool.outputSchema.properties.items.items;
-      assert.deepEqual(itemSchema.properties.planUrl, { type: 'string', format: 'uri' });
-      assert.deepEqual(itemSchema.properties.studioUrl, { type: 'string', format: 'uri' });
+      assert.equal(itemSchema.additionalProperties, false);
       assert.deepEqual(itemSchema.required, ['id', 'title', 'city', 'url', 'sourceUrl', 'language', 'summary', 'attribution']);
+      if (tool.name === 'kinnso_search_starters') {
+        assert.deepEqual(itemSchema.properties.planUrl, { type: 'string', format: 'uri' });
+        assert.deepEqual(itemSchema.properties.studioUrl, { type: 'string', format: 'uri' });
+        assert.deepEqual(Object.keys(itemSchema.properties).sort(), [...itemSchema.required, 'planUrl', 'studioUrl'].sort());
+      } else {
+        assert.equal(Object.hasOwn(itemSchema.properties, 'planUrl'), false, tool.name);
+        assert.equal(Object.hasOwn(itemSchema.properties, 'studioUrl'), false, tool.name);
+        assert.deepEqual(Object.keys(itemSchema.properties).sort(), [...itemSchema.required].sort());
+      }
     }
 
     for (const kind of ['guides', 'articles', 'places']) {

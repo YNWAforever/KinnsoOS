@@ -59,7 +59,7 @@ It uses the same account-language prefix as the creator link: `en` for English, 
 
 Both portable skills are version `1.2.0` and currently tell the agent to offer the starter result's `url` as a Studio link. That instruction is correct for creators and misleading for personal trip planning.
 
-The catalogue output schema already uses `additionalProperties: false`, so any added item field must be declared there and returned identically by both transports.
+The catalogue output schema already uses `additionalProperties: false`, so starter-only fields must be declared in a starter-specific extension of that schema. Both transports must return identical starter items.
 
 ## 5. Approaches considered
 
@@ -83,7 +83,7 @@ Approach 1 is selected. The fields are additive, self-describing and derived fro
 
 ## 6. Starter catalogue contract
 
-A starter item keeps every existing field with the same type and meaning and adds two optional URI properties to the catalogue item schema:
+A starter item keeps every existing field with the same type and meaning and adds two optional URI properties to the starter tool's catalogue item schema:
 
 ```json
 {
@@ -104,7 +104,7 @@ A starter item keeps every existing field with the same type and meaning and add
 - `studioUrl` is the absolute form of the existing creator link and always equals `url` for starter items.
 - Both use the existing consolidated public origin and existing account-language rule. The browser supplies no destination, path or locale to construct either URL.
 - Both values are returned only after the existing starter inventory validates the exact active source, locale, shared city and every ordered stop. A withdrawn source or inactive Place removes the item and both links.
-- The output schema adds optional `planUrl` and `studioUrl` URI properties. Guide, article and Place items omit both properties and keep their current contract unchanged.
+- Only `kinnso_search_starters` advertises the extended `starterCatalogOutputSchema`, with optional `planUrl` and `studioUrl` URI properties. Guide, article and Place items omit both properties, and their tools retain the original `catalogOutputSchema`, including its required fields and `additionalProperties: false`.
 - Tool names remain `kinnso_search_guides`, `kinnso_search_articles`, `kinnso_search_places` and `kinnso_search_starters`. Input properties and read-only annotations do not change.
 - JSON `GET /api/agent-catalog?kind=starters` and MCP `kinnso_search_starters` return the same object, including the two new fields.
 
@@ -138,7 +138,7 @@ The MCP starter tool description states that items include `planUrl` for travell
 - Hong Kong Chinese recipes use `/zh-HK/workroom/plan` and `/zh-HK/studio/guides/new`. English, Japanese and Taiwan Chinese recipes use `/en/...` while `lang` retains the recipe locale.
 - Both new URLs use the consolidated public origin and HTTPS. Changing a key, locale or source state never leaves a stale eligible link because the output comes from the same validated inventory item.
 - Withdrawn, held, inactive-Place and unavailable inventories return no starter items or URLs exactly as before.
-- Guide, article and Place search responses do not gain the new fields. Tool list, names, input schema, read-only hints and status handling remain unchanged.
+- Guide, article and Place search responses omit both new fields, and their advertised item schemas omit both properties. Only the starter tool advertises the two optional URI properties. The required fields, `additionalProperties: false`, tool list, names, input schema, read-only hints and status handling remain unchanged.
 - Both skills declare version `1.3.0` and direct traveller intent to `planUrl`, creator intent to `studioUrl`, attribution and source to the original article, and all writes to separate human actions.
 - Existing draft contract examples remain valid. Existing v1.2.0 compatibility expectations for `url` stay unchanged.
 - Discovery metric tests prove starter searches still record only the aggregate search event and no result rows. The 415-path sitemap, robots, canonical and hreflang behavior remain unchanged.

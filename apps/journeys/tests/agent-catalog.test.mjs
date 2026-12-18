@@ -75,6 +75,10 @@ test('guide search reuses public creator visibility and excludes draft, future a
   });
   assert.equal(result.status, 'ready');
   assert.equal(result.items.length, 1);
+  for (const item of result.items) {
+    assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+    assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
+  }
   assert.deepEqual(result.items[0], {
     id: guideRow.id, title: guideRow.title, city: '香港', language: 'und',
     url: 'https://kinnso-os.vercel.app/ja/g/' + guideRow.id,
@@ -154,6 +158,8 @@ test('all seven localized sources preserve source identity and replace no conten
     assert.deepEqual(articles.items.map(item => item.id), ['article:1429', 'article:2585', 'article:584', 'article:1571']);
     assert.equal(places.items.length, 9);
     for (const item of [...articles.items, ...places.items]) {
+      assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+      assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
       assert.equal(item.language, language);
       assert.ok(item.url.startsWith('https://www.kinnso.ai/' + language + '/articles/destinations/'));
       assert.equal(item.sourceUrl, item.url);
@@ -185,6 +191,10 @@ test('withdrawn and mismatched mirror sources cannot fall back to the editorial 
   for (const kind of ['articles', 'places']) {
     const visible = await searchCatalog(kind, query('zh-HK', '西九'), configured, transport);
     assert.ok(visible.items.length >= 1);
+    for (const item of visible.items) {
+      assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+      assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
+    }
     assert.ok(visible.items.every(item => item.sourceUrl === westKowloon));
   }
 
