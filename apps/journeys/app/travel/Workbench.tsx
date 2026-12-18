@@ -73,6 +73,7 @@ const CreatorWorkspace = dynamic(
   {loading: RoleWorkspaceLoading},
 );
 const StudioPlanner = dynamic(() => import('../workroom/ConversationHome').then(mod => mod.ConversationHome), {loading: RoleWorkspaceLoading});
+const StudioTaskStarter = dynamic(() => import('../workroom/TaskStarter').then(mod => mod.TaskStarter), {loading: RoleWorkspaceLoading});
 const WorkroomShell = dynamic(() => import('../workroom/WorkroomShell').then(mod => mod.WorkroomShell), {loading: RoleWorkspaceLoading});
 const SpacesApp = dynamic(() => import('../workroom/SpacesApp').then(mod => mod.SpacesApp), {loading: RoleWorkspaceLoading});
 const CreatorMissionsWorkspace = dynamic(() => import('./CreatorMissionsWorkspace').then(mod => mod.CreatorMissionsWorkspace), {loading: RoleWorkspaceLoading});
@@ -286,6 +287,7 @@ export function Workbench({
   publicEntryLanguages,
   studioTripIntent = null,
   studioTripIntentActorId = null,
+  starterTrip,
   journeyFlowEnabled = false,
   tripGuideMatchingEnabled = false,
   tripHeading = null,
@@ -306,6 +308,7 @@ export function Workbench({
   publicEntryLanguages?:ReactNode;
   studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
   studioTripIntentActorId?:string|null;
+  starterTrip?:import('../../lib/studio/starter-trip').StarterTripResult;
   journeyFlowEnabled?:boolean;
   tripGuideMatchingEnabled?:boolean;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
@@ -704,7 +707,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip}/>}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;

@@ -243,7 +243,16 @@ test('Japanese routes respect exact Place membership and filtered first-page res
   const nara = await html(page, ja, {q: '奈良'});
   const kualaLumpur = await html(page, ja, {city: klRow.cityIds[0].toLowerCase()});
   assert.match(nara, /記事から旅のルートを組み立てる/);
-  assert.ok(nara.includes('/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&amp;lang=ja'));
+  const naraPlanHref = '/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&amp;lang=ja';
+  const naraGuideHref = '/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&amp;lang=ja';
+  assert.ok(nara.includes(naraPlanHref), 'Nara guest plan URL');
+  assert.ok(nara.includes(naraGuideHref));
+  const naraCard = nara.match(/<article[^>]*id="nara-kofukuji-yakushiji-rail"[^>]*>[\s\S]*?<\/article>/)[0];
+  const cardLinks = [...naraCard.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  assert.equal(cardLinks.find(([, href]) => href === naraPlanHref)[2].replace(/<[^>]+>/g, ''), '旅のプランを作る');
+  assert.equal(cardLinks.find(([, href]) => href === naraGuideHref)[2].replace(/<[^>]+>/g, ''), '非公開ガイドを作成');
+  const stopLinks = naraCard.match(/<ol>[\s\S]*?<\/ol>/)[0];
+  assert.doesNotMatch(stopLinks, /近鉄奈良駅|大和西大寺駅|西ノ京駅/);
   assert.ok(kualaLumpur.includes('starter=kuala-lumpur-klcc-merdeka-route&amp;lang=ja'));
   assert.equal((nara.match(/id="route-heading"/g) ?? []).length, 1);
   assert.doesNotMatch(nara, /starter=kuala-lumpur-klcc-merdeka-route/);
@@ -274,6 +283,12 @@ test('Japanese routes respect exact Place membership and filtered first-page res
   const heldArchive = await readArchive(ja, {KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([naraRow.id, klRow.id])});
   const withdrawn = {...data, readings: heldArchive.search('')};
   const naraStop = projected.items.find(p => p.id === naraRecipe.placeIds[0]);
+  const withdrawnArchive = await html(archive(withdrawn), ja, {q: '奈良', city: naraCity});
+  const withdrawnDetail = await html(detail(withdrawn), ja, {}, naraStop.slug);
+  for (const markup of [withdrawnArchive, withdrawnDetail]) {
+    assert.ok(!markup.includes(naraPlanHref));
+    assert.ok(!markup.includes(naraGuideHref));
+  }
   const cityHtml = await html(city(data), ja, {}, naraCity);
   assert.ok(cityHtml.includes(naraRow.url));
   const homeHtml = renderToStaticMarkup(await publicHome({env, fetch}).LocalizedDiscovery({
@@ -286,8 +301,7 @@ test('Japanese routes respect exact Place membership and filtered first-page res
     await html(page, ja, {q: '無関係'}),
     await html(page, ja, {q: '奈良', city: klRow.cityIds[0].toLowerCase()}),
     first, second, sameCityPlace, cityHtml, homeHtml,
-    await html(archive(withdrawn), ja, {q: '奈良', city: naraCity}),
-    await html(detail(withdrawn), ja, {}, naraStop.slug),
+    withdrawnArchive, withdrawnDetail,
     ...await Promise.all(['ko', 'th', 'zh-cn'].map(locale => html(page, locale, {q: '奈良'}))),
   ];
   for (const html of excludedPages) assert.doesNotMatch(html, /id="route-heading"|[?&]starter=/);

@@ -20,6 +20,19 @@ test('page alias preserves query and refreshed secure session cookies without ca
  const cookie=response.cookies.get('session');assert.equal(cookie.value,'refreshed');assert.equal(cookie.httpOnly,true);assert.equal(cookie.secure,true);assert.equal(cookie.sameSite,'lax');
  for(const method of ['POST','PUT','PATCH','DELETE']){const response=await mod.exports.proxy(new NextRequest('https://kinnso-os.vercel.app/zh-hk/creator',{method}));assert.equal(response.headers.get('location'),null);}
 });
+test('public starter rechecks pass through the proxy without session refresh cookies',async t=>{
+ const values={KINNSO_SUPABASE_URL:'https://approved.supabase.co',KINNSO_APPROVED_SUPABASE_ORIGIN:'https://approved.supabase.co',KINNSO_LEGACY_AUTH_ORIGIN:'https://approved.supabase.co',KINNSO_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'};
+ for(const[k,v]of Object.entries(values)){const previous=process.env[k];process.env[k]=v;t.after(()=>{if(previous===undefined)delete process.env[k];else process.env[k]=previous;});}
+ for(const path of ['/api/starter-trip','/api/starter-trip/']){
+  const response=await mod.exports.proxy(new NextRequest('https://kinnso-os.vercel.app'+path,{method:'POST',headers:{cookie:'session=expired'}}));
+  assert.equal(response.headers.get('x-middleware-next'),'1');
+  assert.equal(response.headers.get('set-cookie'),null);
+  assert.deepEqual(response.cookies.getAll(),[]);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+ }
+ const page=await mod.exports.proxy(new NextRequest('https://kinnso-os.vercel.app/en/workroom/plan'));
+ assert.equal(page.cookies.get('session').value,'refreshed');
+});
 test('workspace aliases add canonical view and record parameters without dropping existing filters',async()=>{
  const id='11111111-1111-4111-8111-111111111111';
  const response=await mod.exports.proxy(new NextRequest('https://kinnso-os.vercel.app/en/admin/creators/'+id+'?status=active&view=ignored'));
