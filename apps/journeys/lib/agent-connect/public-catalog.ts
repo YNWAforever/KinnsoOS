@@ -6,7 +6,7 @@ import { hasOnlyKeys, InvalidToolArguments } from './protocol.ts';
 type Environment = Record<string, string | undefined>;
 
 export const catalogSiteUrl = CONSOLIDATED_ORIGIN;
-export const catalogKinds = ['guides', 'articles', 'places'] as const;
+export const catalogKinds = ['guides', 'articles', 'places', 'starters'] as const;
 const defaultLocale = 'zh-HK';
 const defaultLimit = 5;
 const maxLimit = 10;

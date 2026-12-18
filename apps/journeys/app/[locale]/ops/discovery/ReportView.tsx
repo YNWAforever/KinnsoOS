@@ -141,7 +141,8 @@ export function ReportView({report, locale}: {report: DiscoveryReport; locale: L
   const outcomes = (name: string, counts: Summary['mcp']): TableRow => [
     name, counts.total, counts.ok, counts.empty, counts.partial, counts.unavailable, counts.invalid,
   ];
-  const toolNames = {articles: t('Articles', '文章'), places: t('Places', '景點'), guides: t('Guides', '攻略')};
+  const toolNames = {articles: t('Articles', '文章'), places: t('Places', '景點'), guides: t('Guides', '攻略'),
+    starters: t('Starter routes', '起步路線')};
   const noSearches = t('No catalog searches recorded.', '未錄得目錄搜尋。');
   const {actions, mcp, api} = data;
   return <>
