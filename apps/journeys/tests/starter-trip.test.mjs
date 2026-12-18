@@ -4,6 +4,8 @@ import {test} from 'node:test';
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import world from '../lib/places/world-data.json' with {type:'json'};
 import {readStarterTrip, starterTripHref} from '../lib/studio/starter-trip.ts';
+import {resolveGuideStarter} from '../lib/editorial/starters.ts';
+import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
 
 const origin = 'https://test.supabase.co';
 const env = {KINNSO_SUPABASE_URL:origin, KINNSO_LEGACY_AUTH_ORIGIN:origin,
@@ -56,6 +58,39 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
     ]), 'utf8').digest('hex'));
     if (recipe === nara) {
       assert.deepEqual(preview.stops.map(stop => stop.title), ['興福寺', '薬師寺']);
+    }
+  }
+});
+
+test('all nine starters retain their creator URL and save restorable manual stops only', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  assert.equal(recipes.length, 9);
+  for (const {key, locale} of recipes) {
+    const result = await readStarterTrip(key, locale, env, active);
+    assert.equal(result.status, 'ready', key);
+    const {preview} = result;
+    const creator = await resolveGuideStarter(key, locale, env, active);
+    assert.ok(creator, key);
+    assert.equal(creator.href, '/'+(locale === 'zh-HK' ? 'zh-HK' : 'en')+
+      '/studio/guides/new?starter='+key+'&lang='+locale);
+
+    const attractions = preview.stops.map(stop => stop.title);
+    const selections = [attractions, ...preview.directions.map(direction => [...attractions, direction])];
+    for (const stops of selections) {
+      const saved = await reviewStarterTripSave(preview, {
+        title:preview.title, dayTitle:preview.dayTitle, stops, note:'', timezone:'UTC',
+        startDate:'', identity:{id:key, ownerId:'guest-starter-owner'}
+      }, async () => Response.json({ok:true}));
+      assert.equal(saved.ok, true, key);
+      const {draft} = saved;
+      const savedStops = draft.days.flatMap(day => day.stops.map(stop => stop.title));
+      assert.deepEqual(savedStops, stops, key);
+      for (const direction of preview.directions) {
+        assert.equal(savedStops.includes(direction), stops.includes(direction), key+' '+direction);
+      }
+      assert.equal(draft.origin, 'manual');
+      assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos','purpose','startDate','timezone','title']);
+      assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft], key);
     }
   }
 });
