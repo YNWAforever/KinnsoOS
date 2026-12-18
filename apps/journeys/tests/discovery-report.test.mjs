@@ -166,17 +166,62 @@ test('only verified public names reach the dashboard, with no inventory in the b
   assert.doesNotMatch(Object.keys(client.metafile.inputs).join(' '), /world-data|enrich\.server/);
 });
 
-test('both dashboard languages show crawls, retrievals and returned links in the original locales', async () => {
+async function loadReportView() {
   const source = await readFile(new URL('../app/[locale]/ops/discovery/ReportView.tsx', import.meta.url), 'utf8');
   const {code} = await transform(source, {loader: 'tsx', format: 'cjs', jsx: 'automatic'});
   const module = {exports: {}};
   const reportModule = await import('../lib/discovery-metrics/report.ts');
   new Function('module', 'exports', 'require', code)(module, module.exports,
     id => id.endsWith('/report') ? reportModule : id.endsWith('.css') ? {} : require(id));
+  return module.exports.ReportView;
+}
+
+test('starter counts are search-only across writer and report', async () => {
+  const search = {event:'api_search', source:'unknown', surface:'starters', locale:'ja', outcome:'ok', content:''};
+  const {content, event, ...dimensions} = search;
+  const rows = [
+    row(event, 1, dimensions), row('mcp_search', 1, {...dimensions, outcome: 'empty'}),
+    row('mcp_search', 3, {surface: 'places', outcome: 'partial'}), row('api_result', 2),
+    row('landing', 4, {surface: 'home', source: 'google'}),
+  ];
+  const mixed = {...frame, rows, top: [result]};
+  const ReportView = await loadReportView();
+  for (const origin of ['rpc', 'api']) {
+    const parsed = parseReport(mixed, 7, origin);
+    assert.deepEqual(parsed, mixed);
+    const summary = summarize(parsed);
+    assert.equal(summarize(parsed).tools.get('starters').total, 2);
+    assert.equal(summary.tools.get('starters').ok, 1);
+    assert.equal(summary.tools.get('starters').empty, 1);
+    assert.equal(summary.tools.get('places').partial, 3);
+    assert.equal(summary.api.total, 1);
+    assert.equal(summary.mcp.total, 4);
+    assert.equal(summary.totals.landings, 4);
+    assert.deepEqual(parseReport({...mixed, rows: [{...rows[0], content}, ...rows.slice(1)]}, 7, origin), mixed);
+    for (const change of [
+      {locale: 'none'}, {content: 'starter:nara-kofukuji-yakushiji-rail:ja'},
+      ...['landing','open_article','start_guide','plan_studio','booking_entry','ai_crawl',
+        'ai_retrieval','search_crawl','mcp_init','mcp_list','api_result','mcp_result'].map(event => ({event})),
+    ]) assert.equal(parseReport({...frame, rows: [{...rows[0], ...change}]}, 7, origin), null);
+    for (const event of ['api_result', 'mcp_result']) {
+      const bad = {...result, event, surface: 'starters', content: 'q123'};
+      assert.equal(parseReport({...frame, top: [bad]}, 7, origin), null);
+    }
+    for (const [locale, label] of [['en', 'Starter routes'], ['zh-HK', '起步路線']]) {
+      const html = renderToStaticMarkup(createElement(ReportView, {locale, report: parsed}));
+      assert.ok(html.includes(label));
+      assert.ok(html.includes('href="' + resultPath(result) + '"'));
+    }
+  }
+  assert.equal(resultPath({...search, event:'mcp_result', content:'q123'}), null);
+});
+
+test('both dashboard languages show crawls, retrievals and returned links in the original locales', async () => {
+  const ReportView = await loadReportView();
   const {enrichReport} = await loadEnrichment();
   const report = await enrichReport({...frame, rows: [row('api_result', 2)], top});
   for (const locale of ['en', 'zh-HK']) {
-    const html = renderToStaticMarkup(createElement(module.exports.ReportView, {locale, report}));
+    const html = renderToStaticMarkup(createElement(ReportView, {locale, report}));
     for (const item of top) assert.ok(html.includes('href="' + resultPath(item) + '"'));
     assert.match(html, /東京/);
     assert.match(html, /Eiffel Tower/);

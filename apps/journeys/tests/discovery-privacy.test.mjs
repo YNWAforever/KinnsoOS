@@ -73,3 +73,22 @@ test('write boundary accepts only fixed, aggregate-safe, server-selected fields'
   assert.equal(sent.length,1);
   await sendCounters([base],env,async()=>{throw Error('network error')});
 });
+
+test('starter counts are search-only across writer and report',()=>{
+  const search = {event:'api_search', source:'unknown', surface:'starters', locale:'ja', outcome:'ok', content:''};
+  for(const event of ['api_search','mcp_search']){
+    const row={...search,event};
+    assert.deepEqual(safeEvents([row]),[row]);
+    assert.equal(safeEvents([{...row,content:'starter:nara-kofukuji-yakushiji-rail:ja'}]),null);
+    assert.equal(safeEvents([{...row,locale:'none'}]),null);
+    assert.equal(safeEvents([{...row,query:'private'}]),null);
+  }
+  assert.deepEqual(safeEvents([search]), [search]);
+  assert.equal(safeEvents([{...search, content:'starter:nara-kofukuji-yakushiji-rail:ja'}]), null);
+  assert.equal(safeEvents([{...search, event:'api_result'}]), null);
+  for(const event of ['landing','open_article','start_guide','plan_studio','booking_entry',
+    'ai_crawl','ai_retrieval','search_crawl','mcp_init','mcp_list','mcp_result','api_result']){
+    assert.equal(safeEvents([{...search,event}]),null,event);
+  }
+  assert.equal(safeEvents([search,{...search,event:'api_result',content:'q123'}]),null);
+});

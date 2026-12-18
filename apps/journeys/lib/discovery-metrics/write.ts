@@ -9,6 +9,7 @@ export function safeEvents(events:DiscoveryEvent[]):DiscoveryEvent[]|null {
       !surfaces.includes(e.surface)||!locales.includes(e.locale)||!outcomes.includes(e.outcome)||
       typeof e.content!=='string')return null;
     const {event,source,locale,surface,content,outcome}=e;
+    if(surface==='starters'&&((event!=='mcp_search'&&event!=='api_search')||locale==='none'||content!==''))return null;
     if(content && !(
       (['city','place','places'].includes(surface)&&/^q[1-9]\d{0,10}$/.test(content))||
       (surface==='articles'&&/^(destinations|dining|shopping)\/[A-Za-z0-9][A-Za-z0-9_-]{0,115}$/.test(content))

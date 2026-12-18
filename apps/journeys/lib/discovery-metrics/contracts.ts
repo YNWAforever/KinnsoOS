@@ -10,7 +10,7 @@ export const sources = [
 ] as const;
 export const surfaces = [
   'home','places','city','place','readings','guide','explore','connect',
-  'robots','sitemap','guides','articles','catalog',
+  'robots','sitemap','guides','articles','catalog','starters',
 ] as const;
 export const locales = ['en','zh-HK','zh-tw','zh-cn','ja','ko','th','none'] as const;
 export const outcomes = ['ok','empty','partial','unavailable','invalid'] as const;
