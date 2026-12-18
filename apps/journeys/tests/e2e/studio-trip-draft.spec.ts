@@ -498,8 +498,109 @@ test('invalid input stays editable without a device write',async({page})=>{
  expect(await stored(page)).toEqual([]);
 });
 
-test('a Japanese reviewed Place opens separately from a dirty starter itinerary',async({page,context})=>{
- await page.goto('/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja');
+const naraTimeZone='Asia/Tokyo';
+const naraTest=test.extend({timezoneId:naraTimeZone});
+const naraGuideContext={cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'};
+const naraGuide={
+ id:'33333333-3333-4333-8333-333333333333',title:'Nara temple walk',city:'Nara',
+ summary:'A day visiting the temples of Nara.',coverUrl:null,creatorHandle:'nara-creator',savesCount:0,
+};
+const matchedGuidesPath='**/api/public-guides/matched?**';
+
+async function openNaraStarter(page:Page,locale:string){
+ await page.goto(`/${locale}/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja`);
+ await expect(page.getByRole('textbox',{name:locale==='en'?'Time zone':'時區',exact:true})).toHaveValue(naraTimeZone);
+}
+
+async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown}){
+ const en=locale==='en';
+ const heading=page.getByRole('heading',{name:en?'Guides for this device trip':'此裝置行程的攻略',exact:true});
+ const journeyPosts:string[]=[];
+ const lookups:Record<string,string>[]=[];
+ await page.addInitScript(({decision,version})=>{
+  localStorage.setItem(decision,'accepted');
+  localStorage.setItem(version,'v2:'+(Date.now()+600_000));
+ },{decision:analyticsConsentDecisionKey,version:analyticsConsentVersionKey});
+ await page.route(url=>url.pathname==='/api/journey-flow',async route=>{
+  if(route.request().method()==='POST')journeyPosts.push(route.request().url());
+  await route.fulfill({json:{ok:true}});
+ });
+ await page.route('**/api/starter-trip',async route=>{
+  expect(route.request().method()).toBe('POST');
+  expect(route.request().postDataJSON()).toEqual({
+   starter:'nara-kofukuji-yakushiji-rail',lang:'ja',digest:expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  await route.fulfill({json:{ok:true,guideContext:naraGuideContext}});
+ });
+ await page.route(matchedGuidesPath,async route=>{
+  const {searchParams}=new URL(route.request().url());
+  expect(searchParams.size).toBe(2);
+  lookups.push(Object.fromEntries(searchParams));
+  await route.fulfill(matched);
+ });
+ await openNaraStarter(page,locale);
+ await expect(page.getByRole('region',{name:en?'Reviewed route':'已核對路線',exact:true})).toBeVisible();
+ await expect(heading).toHaveCount(0);
+ expect(await stored(page)).toEqual([]);
+ await page.getByRole('checkbox',{name:en?'I want to save this itinerary and its notes on this device.':'我確認將此行程及筆記保存於這部裝置。',exact:true}).check();
+ expect(lookups).toEqual([]);
+ const [response]=await Promise.all([
+  page.waitForResponse(matchedGuidesPath,{timeout:5000}),
+  page.getByRole('button',{name:en?'Save itinerary on this device':'保存行程至此裝置',exact:true}).click(),
+ ]);
+ expect(response.status()).toBe(matched.status);
+ expect(lookups).toContainEqual(naraGuideContext);
+ await expect(page.getByRole('status',{name:en?'Device draft status':'裝置草稿狀態',exact:true})).toContainText(en?'Device draft saved':'裝置草稿已保存');
+ return {heading,lookups,journeyPosts};
+}
+
+for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its device guide shelf after save and reopen without journey writes in ${locale}`,async({page})=>{
+ const en=locale==='en';
+ const {heading,lookups,journeyPosts}=await saveNaraStarter(page,locale,{status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}});
+ async function expectNaraShelf(){
+  await expect(heading).toBeVisible();
+  const link=page.getByRole('link',{name:en?'Open matching guide':'開啟相符攻略',exact:true});
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('href',`/${locale}/g/${naraGuide.id}`);
+  await expect(page.getByText(en?'By @nara-creator':'作者 @nara-creator',{exact:true})).toBeVisible();
+ }
+ await expectNaraShelf();
+ const drafts=await stored(page);
+ expect(drafts).toHaveLength(1);
+ const [draft]=drafts;
+ expect(draft.guideContext).toEqual(naraGuideContext);
+ expect(draft).not.toHaveProperty('tripIntent');
+ expect(draft).not.toHaveProperty('destinationId');
+
+ await page.goto(`/${locale}/trips`);
+ await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
+ await page.getByRole('button',{name:draft.title,exact:true}).click();
+ const beforeEdit=lookups.length;
+ await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await expectNaraShelf();
+ expect(lookups.slice(beforeEdit)).toContainEqual(naraGuideContext);
+ expect(journeyPosts).toEqual([]);
+});
+
+for(const {name,status,json} of [
+ {name:'a confirmed Nara starter shows the empty guide shelf message',status:200,json:{ok:true,data:{status:'empty',items:[]}}},
+ {name:'a confirmed Nara starter hides the guide shelf on a 403 response',status:403,json:{ok:false,code:'FORBIDDEN',retryable:false,requestId:'44444444-4444-4444-8444-444444444444'}},
+])naraTest(name,async({page})=>{
+ const {heading,journeyPosts}=await saveNaraStarter(page,'en',{status,json});
+ const empty=page.getByText('No published guides match this destination yet.',{exact:true});
+ if(status===200){
+  await expect(heading).toBeVisible();
+  await expect(empty).toBeVisible();
+ }else{
+  await expect(heading).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+ }
+ await expect(page.locator('a[href^="/en/g/"]')).toHaveCount(0);
+ expect(journeyPosts).toEqual([]);
+});
+
+naraTest('a Japanese reviewed Place opens separately from a dirty starter itinerary',async({page,context})=>{
+ await openNaraStarter(page,'en');
  const title=page.getByRole('textbox',{name:'Trip title',exact:true});
  await title.fill('My edited Nara trip');
  const place=page.getByRole('region',{name:'Reviewed route',exact:true}).getByRole('link',{name:'興福寺',exact:true});
