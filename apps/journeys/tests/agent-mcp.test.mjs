@@ -36,7 +36,7 @@ async function load(path, stubs = {}) {
 }
 
 const site = 'https://kinnso-os.vercel.app';
-const toolNames = ['kinnso_search_guides', 'kinnso_search_articles', 'kinnso_search_places'];
+const toolNames = ['kinnso_search_guides', 'kinnso_search_articles', 'kinnso_search_places', 'kinnso_search_starters'];
 
 function rpc(method, params, id = 1) {
   return { jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) };
@@ -70,7 +70,7 @@ function environment(t, siteUrl) {
   });
 }
 
-test('stateless MCP round-trips negotiate supported versions and expose only three strict public tools', async () => {
+test('stateless MCP round-trips negotiate supported versions and expose only four strict public tools', async () => {
   const route = await load('app/mcp/route.ts');
   for (const [requested, negotiated] of [
     ['2025-11-25', '2025-11-25'], ['2025-06-18', '2025-06-18'], ['1999-01-01', '2025-11-25'],
@@ -101,16 +101,41 @@ test('stateless MCP round-trips negotiate supported versions and expose only thr
       assert.equal(tool.inputSchema.properties.q.maxLength, 120);
       assert.equal(tool.inputSchema.properties.limit.maximum, 10);
       assert.equal(tool.annotations.readOnlyHint, true);
+      if (tool.name === 'kinnso_search_starters') {
+        assert.match(tool.description, /\bplanUrl\b/);
+        assert.match(tool.description, /\bstudioUrl\b/);
+        assert.match(tool.description, /Opening either link .*saves nothing/);
+      }
       assert.equal(tool.outputSchema.type, 'object');
+      assert.equal(tool.outputSchema.additionalProperties, false);
+      assert.deepEqual(tool.outputSchema.required, ['kind', 'locale', 'items', 'status', 'siteUrl']);
+      const itemSchema = tool.outputSchema.properties.items.items;
+      assert.equal(itemSchema.additionalProperties, false);
+      assert.deepEqual(itemSchema.required, ['id', 'title', 'city', 'url', 'sourceUrl', 'language', 'summary', 'attribution']);
+      if (tool.name === 'kinnso_search_starters') {
+        assert.deepEqual(itemSchema.properties.planUrl, { type: 'string', format: 'uri' });
+        assert.deepEqual(itemSchema.properties.studioUrl, { type: 'string', format: 'uri' });
+        assert.deepEqual(Object.keys(itemSchema.properties).sort(), [...itemSchema.required, 'planUrl', 'studioUrl'].sort());
+      } else {
+        assert.equal(Object.hasOwn(itemSchema.properties, 'planUrl'), false, tool.name);
+        assert.equal(Object.hasOwn(itemSchema.properties, 'studioUrl'), false, tool.name);
+        assert.deepEqual(Object.keys(itemSchema.properties).sort(), [...itemSchema.required].sort());
+      }
     }
 
-    const response = await route.POST(post(call({ q: ' Kyoto ', locale: 'en', limit: 2 }), { headers }));
-    const { result: found } = await response.json();
-    assert.deepEqual(JSON.parse(found.content[0].text), found.structuredContent);
-    assert.equal(found.structuredContent.kind, 'places');
-    assert.equal(found.structuredContent.items[0].title, 'Kyoto');
-    assert.equal(found.structuredContent.siteUrl, site);
-    assert.equal(found.structuredContent.items[0].sourceUrl, 'https://www.kinnso.ai/en/articles/destinations/cheap-things-to-do-taipei');
+    for (const kind of ['guides', 'articles', 'places']) {
+      const request = call({ q: ' Kyoto ', locale: 'en', limit: 2 }, 'kinnso_search_' + kind);
+      const { result: found } = await (await route.POST(post(request, { headers }))).json();
+      assert.deepEqual(JSON.parse(found.content[0].text), found.structuredContent);
+      assert.equal(found.structuredContent.kind, kind);
+      assert.equal(found.structuredContent.items[0].title, 'Kyoto');
+      assert.equal(found.structuredContent.siteUrl, site);
+      assert.equal(found.structuredContent.items[0].sourceUrl, 'https://www.kinnso.ai/en/articles/destinations/cheap-things-to-do-taipei');
+      for (const item of found.structuredContent.items) {
+        assert.equal(Object.hasOwn(item, 'planUrl'), false);
+        assert.equal(Object.hasOwn(item, 'studioUrl'), false);
+      }
+    }
   }
   const get = await route.GET(new Request(site + '/mcp', { headers: { accept: 'text/event-stream' } }));
   assert.equal(get.status, 405);
@@ -301,6 +326,17 @@ test('portable skill examples validate against the shared draft contract', async
     assert.deepEqual(parseAgentDraft(example), example);
     assert.equal(example.kind, kind);
     assert.match(text, /[?&]q=Taipei&/);
+    assert.ok(text.includes('kinnso_search_starters'));
+    assert.ok(text.includes('/api/agent-catalog?kind=starters&locale=ja&q=KLCC&limit=5'));
+    assert.ok(text.includes('sourceUrl') && text.includes('Kinnso') && text.includes('Studio'));
+    const guidance = text.replaceAll('`', '');
+    assert.doesNotMatch(guidance, /Offer the returned url as a link to Studio/);
+    assert.match(guidance, /Offer planUrl as Plan my trip when the person wants to consider or customize the route personally/);
+    assert.match(guidance, /Offer studioUrl as Create a private guide when the (?:creator|person) wants to write a (?:creator )?guide/);
+    const firstOffer = guidance.match(/Offer (planUrl|studioUrl)\b/)[1];
+    assert.equal(firstOffer, kind === 'trip' ? 'planUrl' : 'studioUrl', kind);
+    assert.match(guidance, /studioUrl equals the legacy url/);
+    assert.match(guidance, /Opening either link .*saves nothing/);
     assert.ok(example.stops.every(stop => sourceUrls.includes(stop.sourceUrl)));
   }
   assert.doesNotThrow(() => assertAgentDraftPreviewLength('a'.repeat(8000)));
@@ -394,6 +430,8 @@ test('a catalogue article URL can be copied directly into a draft', async t => {
   const [article] = result.items;
   assert.equal(article.url, 'https://kinnso-os.vercel.app/ja/articles/destinations/%E4%BA%AC%E9%83%BD');
   assert.equal(article.sourceUrl, sourceUrl);
+  assert.equal(Object.hasOwn(article, 'planUrl'), false);
+  assert.equal(Object.hasOwn(article, 'studioUrl'), false);
   const sourceSchema = draftSchema.properties.stops.items.properties.sourceUrl;
   const pattern = new RegExp(sourceSchema.pattern, 'u');
   for (const copiedUrl of [article.url, article.sourceUrl]) {
@@ -445,6 +483,7 @@ test('portable skills declare an instruction version as a metadata string', asyn
   for (const kind of ['trip', 'guide']) {
     const text = await readFile(new URL('public/skills/kinnso-' + kind + '/SKILL.md', root), 'utf8');
     const frontmatter = text.match(/^---\n([\s\S]+?)\n---/)[1];
+    assert.match(frontmatter, /^  version: "1\.3\.0"$/m);
     assert.match(frontmatter, /^metadata:\n {2}version: ["']\d+\.\d+\.\d+["']$/m, kind);
   }
 });

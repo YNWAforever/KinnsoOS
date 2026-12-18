@@ -928,6 +928,7 @@
     "tests/agent-catalog.test.mjs",
     "tests/agent-inbox.test.mjs",
     "tests/agent-mcp.test.mjs",
+    "tests/agent-starters.test.mjs",
     "tests/agent.evaluation.test.mjs",
     "tests/agent.transport.test.mjs",
     "tests/agent.workspace.test.mjs",

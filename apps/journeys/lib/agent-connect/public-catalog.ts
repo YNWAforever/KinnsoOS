@@ -6,7 +6,7 @@ import { hasOnlyKeys, InvalidToolArguments } from './protocol.ts';
 type Environment = Record<string, string | undefined>;
 
 export const catalogSiteUrl = CONSOLIDATED_ORIGIN;
-export const catalogKinds = ['guides', 'articles', 'places'] as const;
+export const catalogKinds = ['guides', 'articles', 'places', 'starters'] as const;
 const defaultLocale = 'zh-HK';
 const defaultLimit = 5;
 const maxLimit = 10;
@@ -56,6 +56,24 @@ export const catalogOutputSchema = {
       additionalProperties: false,
       required: ['code', 'message'],
       properties: { code: { const: 'source_unavailable' }, message: stringField },
+    },
+  },
+} as const;
+
+export const starterCatalogOutputSchema = {
+  ...catalogOutputSchema,
+  properties: {
+    ...catalogOutputSchema.properties,
+    items: {
+      ...catalogOutputSchema.properties.items,
+      items: {
+        ...catalogOutputSchema.properties.items.items,
+        properties: {
+          ...catalogOutputSchema.properties.items.items.properties,
+          planUrl: { type: 'string', format: 'uri' },
+          studioUrl: { type: 'string', format: 'uri' },
+        },
+      },
     },
   },
 } as const;

@@ -12,11 +12,12 @@ import { authoredLanguage, type PublicLanguage } from '../seo/public-language.ts
 import { draftSchema } from './draft.ts';
 import { archiveHolds, heldArticle, isReferenceHeld, referencesFor, reviewExpiresAt, withdrawalHolds } from './references.ts';
 
-export type CatalogKind = 'guides' | 'articles' | 'places';
+export type CatalogKind = 'guides' | 'articles' | 'places' | 'starters';
 export type CatalogQuery = { q: string; locale: PublicLanguage; limit: number };
 export type CatalogItem = {
   id: string; title: string; city: string; url: string; sourceUrl: string;
   language: string; summary: string; attribution: string;
+  planUrl?: string; studioUrl?: string;
 };
 export type CatalogResult = {
   kind: CatalogKind; locale: PublicLanguage; items: CatalogItem[];
@@ -267,14 +268,57 @@ async function combinedPlaces(query:CatalogQuery, env:Record<string,string|undef
     status:editorial.status==='ready'?'ready':'partial'};
 }
 
+async function searchStarters(query: CatalogQuery, env: Environment, transport: typeof fetch): Promise<CatalogResult> {
+  const { locale } = query;
+  const language = authoredLanguage(locale);
+  const unavailable: CatalogResult = { kind: 'starters', locale, items: [], status: 'unavailable' };
+  if (!language) return unavailable;
+  try {
+    // The archive suppresses malformed holds as an empty index. Distinguish that
+    // configuration failure from an eligible inventory with no matches.
+    withdrawalHolds(env.KINNSO_AGENT_WITHDRAWALS);
+    archiveHolds(env.KINNSO_ARCHIVE_WITHDRAWALS);
+  } catch {
+    return unavailable;
+  }
+
+  const { readStarterInventory } = await import('../editorial/starters.ts');
+  const inventory = await readStarterInventory(locale, {}, env, transport);
+  if (inventory.status === 'unavailable') return unavailable;
+
+  const { starterTripHref } = await import('../studio/starter-trip.ts');
+  const needle = normal(query.q);
+  const items = inventory.items.filter(plan => matches(needle, [
+    plan.route, ...plan.stops.map(stop => stop.title), plan.stops[0].city,
+    plan.original, plan.title, locale,
+  ])).slice(0, query.limit).map(plan => {
+    const studioUrl = new URL(plan.href, CONSOLIDATED_ORIGIN).href;
+    const planUrl = new URL(starterTripHref(plan.key, plan.locale as PublicLanguage), CONSOLIDATED_ORIGIN).href;
+    return {
+      id: 'starter:' + plan.key + ':' + locale,
+      title: plan.route,
+      city: plan.stops[0].city,
+      url: studioUrl,
+      planUrl,
+      studioUrl,
+      sourceUrl: plan.article.url,
+      language,
+      summary: plan.stops.map(stop => stop.title).join(' → '),
+      attribution: 'Kinnso',
+    };
+  });
+  return { kind: 'starters', locale, items, status: 'ready' };
+}
+
 /** Public catalogue projection for JSON and MCP transports. */
 export async function searchCatalog(kind:CatalogKind, query:CatalogQuery, env:Record<string,string|undefined>, transport:typeof fetch=fetch):Promise<CatalogResult> {
+  if (kind==='starters') return searchStarters(query,env,transport);
   if (kind==='places' && env.KINNSO_WORLD_PLACES_ENABLED==='true') return combinedPlaces(query,env,transport);
   return searchEditorial(kind,query,env,transport);
 }
 
 async function searchEditorial(
-  kind: CatalogKind, query: CatalogQuery, env: Record<string, string | undefined>, transport: typeof fetch = fetch,
+  kind: Exclude<CatalogKind, 'starters'>, query: CatalogQuery, env: Record<string, string | undefined>, transport: typeof fetch = fetch,
 ): Promise<CatalogResult> {
   const { locale } = query;
   const language = authoredLanguage(locale);

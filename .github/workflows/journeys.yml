@@ -175,6 +175,7 @@ jobs:
         run: |
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_run_lifecycle.sql
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/pilot_interest.sql
+          docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/discovery_metrics.sql
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_pilot_access.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build

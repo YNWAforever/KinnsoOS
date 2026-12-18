@@ -75,6 +75,10 @@ test('guide search reuses public creator visibility and excludes draft, future a
   });
   assert.equal(result.status, 'ready');
   assert.equal(result.items.length, 1);
+  for (const item of result.items) {
+    assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+    assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
+  }
   assert.deepEqual(result.items[0], {
     id: guideRow.id, title: guideRow.title, city: '香港', language: 'und',
     url: 'https://kinnso-os.vercel.app/ja/g/' + guideRow.id,
@@ -154,6 +158,8 @@ test('all seven localized sources preserve source identity and replace no conten
     assert.deepEqual(articles.items.map(item => item.id), ['article:1429', 'article:2585', 'article:584', 'article:1571']);
     assert.equal(places.items.length, 9);
     for (const item of [...articles.items, ...places.items]) {
+      assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+      assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
       assert.equal(item.language, language);
       assert.ok(item.url.startsWith('https://www.kinnso.ai/' + language + '/articles/destinations/'));
       assert.equal(item.sourceUrl, item.url);
@@ -185,6 +191,10 @@ test('withdrawn and mismatched mirror sources cannot fall back to the editorial 
   for (const kind of ['articles', 'places']) {
     const visible = await searchCatalog(kind, query('zh-HK', '西九'), configured, transport);
     assert.ok(visible.items.length >= 1);
+    for (const item of visible.items) {
+      assert.equal(Object.hasOwn(item, 'planUrl'), false, item.id);
+      assert.equal(Object.hasOwn(item, 'studioUrl'), false, item.id);
+    }
     assert.ok(visible.items.every(item => item.sourceUrl === westKowloon));
   }
 
@@ -402,4 +412,16 @@ test('a later failed mirror batch keeps the matching article already verified', 
   assert.deepEqual(result.items.map(item => item.id), ['article:911']);
   assert.equal(result.status, 'partial');
   assert.ok(requested.includes(rows.at(-1).legacy_post_id));
+});
+
+test('starter search keeps public parsing defaults and distinguishes missing locale inventory from unavailable Places', async () => {
+  const { parseCatalogArgs, parseCatalogUrl } = await import('../lib/agent-connect/public-catalog.ts');
+  const defaults = { q: '', locale: 'zh-HK', limit: 5 };
+  assert.deepEqual(parseCatalogArgs({}), defaults);
+  assert.deepEqual(parseCatalogUrl(new URL('https://kinnso-os.vercel.app/api/agent-catalog?kind=starters')),
+    { kind: 'starters', query: defaults });
+  assert.deepEqual(await searchCatalog('starters', query('ko'), env, noNetwork),
+    { kind: 'starters', locale: 'ko', items: [], status: 'ready' });
+  assert.deepEqual(await searchCatalog('starters', query('ja'), {}, noNetwork),
+    { kind: 'starters', locale: 'ja', items: [], status: 'unavailable' });
 });

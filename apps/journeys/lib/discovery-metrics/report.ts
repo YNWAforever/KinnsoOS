@@ -1,5 +1,5 @@
 import {
-  eventNames, locales, outcomes, sources, surfaces,
+  eventNames, locales, outcomes, sources, surfaces, starterSearchOutcomes,
   type DiscoveryReport, type Locale, type Source, type Surface,
 } from './contracts.ts';
 import {PUBLIC_ORIGIN} from '../seo/migration-policy.ts';
@@ -68,7 +68,9 @@ export function parseReport(value: unknown, days: Days, origin: 'rpc' | 'api' = 
         !member(eventNames, event) || !member(sources, source) || !member(surfaces, surface) ||
         !member(locales, locale) || !member(outcomes, outcome) || !positive(count)) return null;
     const search = event === 'api_search' || event === 'mcp_search';
-    if (search ? !['places', 'articles', 'guides'].includes(surface) || locale === 'none' : outcome !== 'ok') return null;
+    if (search ? !['places', 'articles', 'guides', 'starters'].includes(surface) || locale === 'none' : outcome !== 'ok') return null;
+    if (surface === 'starters' && (!search || !starterSearchOutcomes.includes(outcome) ||
+        ('content' in item && item.content !== ''))) return null;
     if ((event === 'mcp_init' || event === 'mcp_list') && (surface !== 'catalog' || locale !== 'none')) return null;
     if ((event === 'api_result' || event === 'mcp_result') && surface !== 'articles' && surface !== 'places') return null;
     total += count;

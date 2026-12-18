@@ -16,6 +16,8 @@ declare
   landing jsonb := '{"event":"landing","source":"google","surface":"city","locale":"zh-HK","outcome":"ok","content":"q1490"}';
   search_event jsonb := '{"event":"mcp_search","source":"unknown","surface":"articles","locale":"en","outcome":"partial","content":""}';
   exposure jsonb := search_event || '{"event":"mcp_result","outcome":"ok","content":"dining/A-1_b"}';
+  starter_search jsonb := '{"event":"api_search","source":"unknown","surface":"starters","locale":"ja","outcome":"ok","content":""}';
+  starter_mcp jsonb := starter_search || '{"event":"mcp_search","outcome":"empty"}';
   batch jsonb; bad jsonb; report jsonb; pending jsonb; n int;
 begin
   if exists(select from kinnso_internal.discovery_daily)
@@ -107,7 +109,18 @@ begin
     jsonb_build_array(search_event||'{"surface":"guides"}',exposure||'{"surface":"guides"}'),
     jsonb_build_array(search_event||'{"surface":"city"}'),
     jsonb_build_array(search_event||'{"locale":"none"}'),
-    jsonb_build_array(search_event||'{"event":"mcp_init"}')] loop
+    jsonb_build_array(search_event||'{"event":"mcp_init"}'),
+    jsonb_build_array(starter_search||'{"content":"starter:nara-kofukuji-yakushiji-rail:ja"}'),
+    jsonb_build_array(starter_mcp||'{"content":"q123"}'),
+    jsonb_build_array(starter_search||'{"locale":"none"}'),
+    jsonb_build_array(starter_mcp||'{"locale":"none"}'),
+    jsonb_build_array(starter_search||'{"event":"api_result"}'),
+    jsonb_build_array(starter_mcp||'{"event":"mcp_result","content":"q123"}'),
+    jsonb_build_array(starter_search,starter_search||'{"event":"api_result","content":"q123"}'),
+    jsonb_build_array(starter_mcp||'{"outcome":"ok"}',starter_mcp||'{"event":"mcp_result","outcome":"ok","content":"q123"}'),
+    jsonb_build_array(starter_search||'{"event":"landing","source":"google"}'),
+    jsonb_build_array(starter_search||'{"event":"ai_crawl","source":"openai"}'),
+    jsonb_build_array(starter_search||'{"event":"mcp_init"}')] loop
     begin perform public.record_discovery_metrics(bad); raise exception 'invalid batch accepted %',bad;
     exception when invalid_parameter_value then null; end;
   end loop;
@@ -209,6 +222,29 @@ begin
         'locale','zh-HK','count',case n when 7 then 3 when 28 then 5 else 7 end)))
       or not (report->'rows' @> '[{"event":"mcp_result","count":40},{"event":"mcp_search","count":4}]')
       then raise exception 'incorrect % day report %',n,report; end if;
+  end loop;
+  reset role;
+
+  -- Starter searches are aggregate-only. Check them after the historical assertions.
+  set local role service_role;
+  if public.record_discovery_metrics(jsonb_build_array(starter_search)) is distinct from 1
+    or public.record_discovery_metrics(jsonb_build_array(starter_mcp)) is distinct from 1
+    then raise exception 'starter searches rejected'; end if;
+  reset role;
+  if (select count(*) from kinnso_internal.discovery_daily where surface='starters') <> 2
+    or exists(select from kinnso_internal.discovery_daily where surface='starters' and content<>'')
+    then raise exception 'unexpected stored starter dimensions'; end if;
+  set local role authenticated;
+  foreach n in array array[7,28,90] loop
+    report := public.get_discovery_metrics(n);
+    if (select count(*) from jsonb_array_elements(report->'rows') x where x->>'surface'='starters') <> 2
+      or not (report->'rows' @> jsonb_build_array(
+        (starter_search-'content')||jsonb_build_object('day',today,'count',1),
+        (starter_mcp-'content')||jsonb_build_object('day',today,'count',1)))
+      or exists(select from jsonb_array_elements(report->'rows') x where x ? 'content')
+      or exists(select from jsonb_array_elements(report->'top') x where x->>'surface'='starters')
+      or jsonb_array_length(report->'top') <> 34
+      then raise exception 'incorrect % day starter report %',n,report; end if;
   end loop;
   reset role;
 end $test$;

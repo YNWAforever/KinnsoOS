@@ -1,6 +1,7 @@
 import { createMcpHandler, mcpReadNotAllowed, textToolResult, type McpTool } from '../../lib/agent-connect/protocol';
 import {
   catalogInputSchema, catalogKinds, catalogOutputSchema, catalogSiteUrl, parseCatalogArgs, publicCatalogSearch,
+  starterCatalogOutputSchema,
 } from '../../lib/agent-connect/public-catalog';
 import { observeTool } from '../../lib/discovery-metrics/tools';
 
@@ -8,6 +9,7 @@ const descriptions = {
   guides: 'Search published Kinnso Picks guides.',
   articles: 'Search public Kinnso travel articles. Cite the original sourceUrl and attribution. Archive results include title and publication metadata only.',
   places: 'Find public tourist places by name, city or country. For a Kinnso draft, use the item url. Cite its sourceUrl and attribution separately.',
+  starters: 'Find reviewed Kinnso route starters by route, stop, city or source headline. Each item includes planUrl for the guest Plan my trip review and studioUrl for the creator guide editor; url is the legacy alias of studioUrl. Opening either link is navigation only and saves nothing. Cite the original sourceUrl and attribution.',
 };
 
 const catalogTools = catalogKinds.map(kind => ({
@@ -16,7 +18,7 @@ const catalogTools = catalogKinds.map(kind => ({
     name: 'kinnso_search_' + kind,
     description: descriptions[kind],
     inputSchema: catalogInputSchema,
-    outputSchema: catalogOutputSchema,
+    outputSchema: kind === 'starters' ? starterCatalogOutputSchema : catalogOutputSchema,
     annotations: { readOnlyHint: true },
   },
 }));
