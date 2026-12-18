@@ -1,15 +1,19 @@
 import {tripScheduleIssue} from './input-validation.ts';
-import {tripIntentDraftFields} from './guest-drafts.ts';
+import {guideContextFields,tripIntentDraftFields} from './guest-drafts.ts';
 import type {TripIntentContext} from '../journey-flow/contracts.ts';
 type RecordValue=Record<string,unknown>;
-const record=(value:unknown):RecordValue=>{if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('INVALID');return value as RecordValue};
+const isRecord=(value:unknown):value is RecordValue=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const record=(value:unknown):RecordValue=>{if(!isRecord(value))throw new Error('INVALID');return value};
 const text=(value:unknown,max:number,required=false)=>{if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new Error('INVALID');return value};
 const localized=(value:unknown)=>typeof value==='string'?value:record(value).en;
 export type ImportPayload={tripIntent?:TripIntentContext;title:string;timezone:string;startDate:string|null;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null}[]}[];pendingPhotos:{name:string;mime:string|null;size:number|null}[]};
 export type ImportPreview={ok:true;localOwnerId:string;sourceId:string;payload:ImportPayload;unverifiedSources:number}|{ok:false;reason:string};
 export function previewLocalImport(input:unknown,selectedLocalOwner:string):ImportPreview {
  try{
-  if(new TextEncoder().encode(JSON.stringify(input)).length>262144)throw new Error('too_large');
+  const importRecord=isRecord(input)&&input.origin==='manual'&&guideContextFields(input.guideContext).guideContext
+   ? {...input,guideContext:undefined}
+   : input;
+  if(new TextEncoder().encode(JSON.stringify(importRecord)).length>262144)throw new Error('too_large');
   const r=record(input),owner=r.ownerId??r.owner;
   if(owner!==selectedLocalOwner||!selectedLocalOwner||r.purpose&&r.purpose!=='personal')throw new Error('owner_scope');
   if(!Array.isArray(r.days)||r.days.length<1||r.days.length>30)throw new Error('days');

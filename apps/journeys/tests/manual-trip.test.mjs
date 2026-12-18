@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareManualTripDraft} from '../lib/studio/manual-trip.ts';
 import {guideDraft, restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
+import {previewLocalImport} from '../lib/trips/import.ts';
 
 const tripIntent = {planSource:'place', cityId:'Q1490', placeId:'Q615183', locale:'en',
   destinationId:'11111111-1111-4111-8111-111111111111'};
@@ -77,6 +78,47 @@ test('malformed guide context is omitted while the manual trip still restores', 
     assert.deepEqual(restored, draft);
     assert.equal(Object.hasOwn(restored, 'guideContext'), false);
   }
+});
+
+const cyclicContext = {...guideContext};
+cyclicContext.destinationId = cyclicContext;
+for (const [kind, value] of [['cyclic', cyclicContext], ['BigInt', 123n]]) {
+  test(`device recovery discards ${kind} guide context and restores the full itinerary`, () => {
+    const draft = prepareManualTripDraft({...input, note:'Keep this note'}, identity);
+    const stored = structuredClone({...draft, guideContext:value});
+    assert.deepEqual(restorableDeviceDrafts([stored]), [draft]);
+  });
+}
+
+test('discarding malformed guide context still enforces device size and itinerary limits', () => {
+  const draft = prepareManualTripDraft(input, identity);
+  const stored = {...draft, guideContext:cyclicContext};
+  assert.deepEqual(restorableDeviceDrafts([{...stored, extra:'x'.repeat(4 * 1024 * 1024)}]), []);
+  assert.deepEqual(restorableDeviceDrafts([{...stored, days:[]}]), []);
+});
+
+test('only valid device guide context is excluded from the 262144-byte import limit', () => {
+  const days = Array.from({length:4}, () => ({title:'Day', stops:Array(17).fill('興福寺')}));
+  const draft = prepareManualTripDraft({...input, days}, identity);
+  let remaining = 262144 - Buffer.byteLength(JSON.stringify(draft));
+  for (const stop of draft.days.flatMap(day => day.stops)) {
+    const length = Math.min(remaining, 4000);
+    stop.travellerNote = 'x'.repeat(length);
+    remaining -= length;
+  }
+  assert.equal(Buffer.byteLength(JSON.stringify(draft)), 262144);
+  const preview = previewLocalImport(draft, draft.ownerId);
+  assert.equal(preview.ok, true);
+  const [restored] = restorableDeviceDrafts([{...draft, guideContext}]);
+  assert.deepEqual(restored.guideContext, guideContext);
+  const withContext = previewLocalImport(restored, draft.ownerId);
+  assert.equal(withContext.ok, true);
+  assert.deepEqual(withContext, preview);
+  assert.equal(Object.hasOwn(withContext.payload, 'guideContext'), false);
+
+  const tooLarge = {ok:false, reason:'too_large'};
+  assert.deepEqual(previewLocalImport({...restored, title:draft.title+'!'}, draft.ownerId), tooLarge);
+  assert.deepEqual(previewLocalImport({...restored, guideContext:{...guideContext, extra:true}}, draft.ownerId), tooLarge);
 });
 
 test('non-manual device drafts cannot retain a forged guide context', () => {

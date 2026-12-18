@@ -32,9 +32,11 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
   try{
    if(!value||typeof value!=='object')return[];
    const row=value as GuestTrip;
+   const guideFields=guideContextFields(row.guideContext);
+   const deviceRecord=row.guideContext===undefined?row:{...row,guideContext:guideFields.guideContext};
    // Up to 200 notes of 4,000 characters (including Unicode) may exceed the
    // account import limit. Bound device records separately, including extras.
-   if(new TextEncoder().encode(JSON.stringify(row)).length>4*1024*1024)return[];
+   if(new TextEncoder().encode(JSON.stringify(deviceRecord)).length>4*1024*1024)return[];
    if(typeof row.id!=='string'||! /^[\w-]{1,100}$/.test(row.id)||typeof row.ownerId!=='string'||! /^guest-[\w-]{1,94}$/.test(row.ownerId)||row.purpose!=='personal'||!Array.isArray(row.pendingPhotos)||row.pendingPhotos.length)return[];
    const manual=row.origin==='manual';
    if(row.origin!==undefined&&!manual||!manual&&row.startDate!==null)return[];
@@ -59,7 +61,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideContextFields(row.guideContext)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }

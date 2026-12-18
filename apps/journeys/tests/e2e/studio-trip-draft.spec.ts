@@ -517,10 +517,17 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  const heading=page.getByRole('heading',{name:en?'Guides for this device trip':'此裝置行程的攻略',exact:true});
  const journeyPosts:string[]=[];
  const lookups:Record<string,string>[]=[];
- await page.addInitScript(({decision,version})=>{
+ const flow={
+  id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',context:{planSource:'city',...naraGuideContext,locale},
+  source:'unknown',plannerOpened:true,createdAt:new Date().toISOString(),expiresAt:Date.now()+600_000,
+ };
+ let bindings:string;
+ await page.addInitScript(({decision,version,active,flow})=>{
+  if(localStorage.getItem(version))return;
   localStorage.setItem(decision,'accepted');
-  localStorage.setItem(version,'v2:'+(Date.now()+600_000));
- },{decision:analyticsConsentDecisionKey,version:analyticsConsentVersionKey});
+  localStorage.setItem(version,'v2:'+flow.expiresAt);
+  localStorage.setItem(active,JSON.stringify(flow));
+ },{decision:analyticsConsentDecisionKey,version:analyticsConsentVersionKey,active:journeyTrackingKeys[0],flow});
  await page.route(url=>url.pathname==='/api/journey-flow',async route=>{
   if(route.request().method()==='POST')journeyPosts.push(route.request().url());
   await route.fulfill({json:{ok:true}});
@@ -535,6 +542,13 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  await page.route(matchedGuidesPath,async route=>{
   const {searchParams}=new URL(route.request().url());
   expect(searchParams.size).toBe(2);
+  if(!lookups.length){
+   const [draft]=await stored(page);
+   bindings=JSON.stringify({
+    expiresAt:flow.expiresAt,trips:{[draft.id]:flow},openedGuides:{},guideSelections:{},guideRequests:{},
+   });
+   await page.evaluate(({key,bindings})=>localStorage.setItem(key,bindings),{key:journeyTrackingKeys[1],bindings});
+  }
   lookups.push(Object.fromEntries(searchParams));
   await route.fulfill(matched);
  });
@@ -551,43 +565,52 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  expect(response.status()).toBe(matched.status);
  expect(lookups).toContainEqual(naraGuideContext);
  await expect(page.getByRole('status',{name:en?'Device draft status':'裝置草稿狀態',exact:true})).toContainText(en?'Device draft saved':'裝置草稿已保存');
- return {heading,lookups,journeyPosts};
+ async function expectNoJourneyWrites(){
+  expect(await page.evaluate(key=>localStorage.getItem(key),journeyTrackingKeys[1])).toBe(bindings);
+  expect(journeyPosts).toEqual([]);
+ }
+ return {heading,lookups,expectNoJourneyWrites};
 }
 
 for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its device guide shelf after save and reopen without journey writes in ${locale}`,async({page})=>{
  const en=locale==='en';
- const {heading,lookups,journeyPosts}=await saveNaraStarter(page,locale,{status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}});
- async function expectNaraShelf(){
+ const {heading,lookups,expectNoJourneyWrites}=await saveNaraStarter(page,locale,{status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}});
+ const guidePath=`/${locale}/g/${naraGuide.id}`;
+ await page.route(url=>url.pathname===guidePath,route=>route.fulfill({contentType:'text/html',body:`<h1>${naraGuide.title}</h1>`}));
+ async function openNaraGuide(){
   await expect(heading).toBeVisible();
   const link=page.getByRole('link',{name:en?'Open matching guide':'開啟相符攻略',exact:true});
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute('href',`/${locale}/g/${naraGuide.id}`);
+  await expect(link).toHaveAttribute('href',guidePath);
   await expect(page.getByText(en?'By @nara-creator':'作者 @nara-creator',{exact:true})).toBeVisible();
+  await link.click();
+  await page.waitForURL(url=>url.pathname===guidePath);
+  expect(new URL(page.url()).hash).toBe('');
+  await expectNoJourneyWrites();
  }
- await expectNaraShelf();
  const drafts=await stored(page);
  expect(drafts).toHaveLength(1);
  const [draft]=drafts;
  expect(draft.guideContext).toEqual(naraGuideContext);
  expect(draft).not.toHaveProperty('tripIntent');
  expect(draft).not.toHaveProperty('destinationId');
+ await openNaraGuide();
 
  await page.goto(`/${locale}/trips`);
  await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
  await page.getByRole('button',{name:draft.title,exact:true}).click();
  const beforeEdit=lookups.length;
  await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
- await expectNaraShelf();
+ await openNaraGuide();
  expect(lookups.slice(beforeEdit)).toContainEqual(naraGuideContext);
- expect(journeyPosts).toEqual([]);
 });
 
-for(const {name,status,json} of [
+for(const locale of ['en','zh-HK'])for(const {name,status,json} of [
  {name:'a confirmed Nara starter shows the empty guide shelf message',status:200,json:{ok:true,data:{status:'empty',items:[]}}},
  {name:'a confirmed Nara starter hides the guide shelf on a 403 response',status:403,json:{ok:false,code:'FORBIDDEN',retryable:false,requestId:'44444444-4444-4444-8444-444444444444'}},
-])naraTest(name,async({page})=>{
- const {heading,journeyPosts}=await saveNaraStarter(page,'en',{status,json});
- const empty=page.getByText('No published guides match this destination yet.',{exact:true});
+])naraTest(`${name} in ${locale}`,async({page})=>{
+ const {heading,expectNoJourneyWrites}=await saveNaraStarter(page,locale,{status,json});
+ const empty=page.getByText(locale==='en'?'No published guides match this destination yet.':'暫時沒有已發布的攻略符合此目的地。',{exact:true});
  if(status===200){
   await expect(heading).toBeVisible();
   await expect(empty).toBeVisible();
@@ -595,8 +618,8 @@ for(const {name,status,json} of [
   await expect(heading).toHaveCount(0);
   await expect(empty).toHaveCount(0);
  }
- await expect(page.locator('a[href^="/en/g/"]')).toHaveCount(0);
- expect(journeyPosts).toEqual([]);
+ await expect(page.locator('a[href*="/g/"]')).toHaveCount(0);
+ await expectNoJourneyWrites();
 });
 
 naraTest('a Japanese reviewed Place opens separately from a dirty starter itinerary',async({page,context})=>{
