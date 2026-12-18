@@ -94,6 +94,20 @@ test('invalid directions omit the recipe, including a list split from its route 
   }
 });
 
+test('a whitespace-padded direction matching a whitespace-padded attraction omits the recipe', async () => {
+  const place = world.places.find(place => place.id === nara.placeIds[0]);
+  const title = place.names.ja;
+  const directions = nara.directions;
+  try {
+    place.names.ja = ' 興福寺 ';
+    nara.directions = [' 興福寺 '];
+    assert.deepEqual(await readStarterTrip(nara.key, nara.locale, env, active), {status:'absent'});
+  } finally {
+    place.names.ja = title;
+    nara.directions = directions;
+  }
+});
+
 test('unknown, withdrawn and unavailable starters preserve inventory status', async () => {
   assert.deepEqual(await readStarterTrip('unknown', 'ja', env, active), {status:'absent'});
   assert.deepEqual(await readStarterTrip(nara.key, 'en', env, active), {status:'absent'});

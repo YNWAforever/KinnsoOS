@@ -68,7 +68,7 @@ export async function readStarterInventory(locale: PublicLanguage,
       if (!Array.isArray(directions) || (plan.directions !== undefined && !directions.length) ||
           directions.length > 8 || directions.some(direction => typeof direction !== 'string' ||
             !direction.trim() || direction.length > 200 ||
-            stops.some(stop => stop.title === direction.trim())) ||
+            stops.some(stop => stop.title.trim() === direction.trim())) ||
           new Set(directions.map(direction => direction.trim())).size !== directions.length) return [];
       return [{...plan, stops, directions, href: starterLink(plan)}];
     });
