@@ -331,12 +331,43 @@ test('starter trip local save keeps reviewed attractions, credit and private edi
   assert.equal(draft.days[0].stops[1].travellerNote, '');
 });
 
+test('starter trip local save restores the confirmed guide context on the manual draft', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput('My private note');
+  const requests = [];
+  const result = await reviewStarterTripSave(preview, input, async (url, options) => {
+    requests.push({url, method:options.method, body:JSON.parse(options.body)});
+    return Response.json({ok:true, guideContext});
+  });
+  assert.deepEqual(requests, [{url:'/api/starter-trip', method:'POST',
+    body:{starter:nara.key, lang:'ja', digest:preview.digest}}]);
+  assert.equal(result.ok, true);
+  const {draft} = result;
+  assert.equal(draft.origin, 'manual');
+  assert.deepEqual(draft.guideContext, guideContext);
+  assert.equal(Object.hasOwn(draft, 'tripIntent'), false);
+  assert.equal(Object.hasOwn(draft, 'destinationId'), false);
+  assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft]);
+});
+
+test('starter trip local save keeps the itinerary when guide context is null or malformed', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput();
+  for (const context of [null, {...guideContext, destinationId:'invalid'}]) {
+    const result = await reviewStarterTripSave(preview, input, async () => Response.json({ok:true, guideContext:context}));
+    assert.equal(result.ok, true);
+    assert.equal(Object.hasOwn(result.draft, 'guideContext'), false);
+    assert.deepEqual(result.draft.days[0].stops.map(stop => stop.title), ['興福寺', '薬師寺']);
+  }
+});
+
 test('starter trip local save preserves edited itinerary text on a successful recheck', async () => {
   const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
   const {preview, input} = await naraSaveInput();
   const result = await reviewStarterTripSave(preview, {...input, title:'My trip', dayTitle:'My day',
     stops:['薬師寺', '近鉄奈良駅'], startDate:'2026-12-20'}, async () => Response.json({ok:true}));
   assert.equal(result.ok, true);
+  assert.equal(Object.hasOwn(result.draft, 'guideContext'), false);
   assert.equal(result.draft.title, 'My trip');
   assert.equal(result.draft.days[0].title, 'My day');
   assert.equal(result.draft.startDate, '2026-12-20');
