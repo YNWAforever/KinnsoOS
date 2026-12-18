@@ -301,6 +301,9 @@ test('portable skill examples validate against the shared draft contract', async
     assert.deepEqual(parseAgentDraft(example), example);
     assert.equal(example.kind, kind);
     assert.match(text, /[?&]q=Taipei&/);
+    assert.ok(text.includes('kinnso_search_starters'));
+    assert.ok(text.includes('/api/agent-catalog?kind=starters&locale=ja&q=KLCC&limit=5'));
+    assert.ok(text.includes('sourceUrl') && text.includes('Kinnso') && text.includes('Studio'));
     assert.ok(example.stops.every(stop => sourceUrls.includes(stop.sourceUrl)));
   }
   assert.doesNotThrow(() => assertAgentDraftPreviewLength('a'.repeat(8000)));
@@ -445,6 +448,7 @@ test('portable skills declare an instruction version as a metadata string', asyn
   for (const kind of ['trip', 'guide']) {
     const text = await readFile(new URL('public/skills/kinnso-' + kind + '/SKILL.md', root), 'utf8');
     const frontmatter = text.match(/^---\n([\s\S]+?)\n---/)[1];
+    assert.match(frontmatter, /^  version: "1\.2\.0"$/m);
     assert.match(frontmatter, /^metadata:\n {2}version: ["']\d+\.\d+\.\d+["']$/m, kind);
   }
 });
