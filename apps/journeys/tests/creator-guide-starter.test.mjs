@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
+import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import world from '../lib/places/world-data.json' with {type:'json'};
 import {workspaceHarness} from './helpers/workspace-harness.mjs';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
 const query = 'starter=tokyo-daiso&lang=zh-tw';
 const path = 'studio/guides/new';
-const places = world.places.filter(p => p.cityId === 'Q1490').slice(0, 2);
-const starter = {
-  article: {locale:'zh-tw', title:'東京購物指南', url:'https://www.kinnso.ai/zh-tw/articles/shopping/tokyo', cityIds:['Q1490']},
-  route:'東京散步', placeIds:places.map(p => p.id),
+const recipe = recipes.find(row => row.key === 'tokyo-daiso' && row.locale === 'zh-tw');
+const places = recipe.placeIds.map(id => world.places.find(p => p.id === id));
+const article = {
+  id:recipe.id, locale:recipe.locale, title:recipe.original, category:'shopping', date:'2026-01-01',
+  url:'https://www.kinnso.ai/zh-tw/articles/'+recipe.id, cityIds:['Q1490'],
 };
 
 // Run the actual session checks, endpoint and exact world lookup with local
@@ -19,16 +21,21 @@ const starter = {
 const compiled = await build({
   entryPoints:['app/api/creator/guide-starter/route.ts'], bundle:true, write:false, platform:'node', format:'cjs', packages:'external',
   plugins:[{name:'starter-ports', setup(b) {
-    b.onResolve({filter:/\/(supabase\/server|editorial\/starters)$/}, () => ({path:'ports', namespace:'fixture'}));
+    b.onResolve({filter:/(\/supabase\/server|\/archive\.ts|\/world-data\.json)$/},
+      args => ({path:args.path, namespace:'fixture'}));
     b.onLoad({filter:/.*/, namespace:'fixture'}, () => ({contents:`
       export const serverClient = async () => ports.client;
-      export const resolveGuideStarter = (...args) => ports.resolve(...args);
+      export const readArchive = (...args) => ports.archive(...args);
+      export default ports.world;
     `}));
   }}],
 });
 const load = new Function('require','module','exports','ports','process','fetch',compiled.outputFiles[0].text);
-function fixture({roles=['creator'], selection=starter, active=places}={}) {
-  const calls = [], module = {exports:{}};
+function fixture({roles=['creator'], articles=[article], active=places, secondCity,
+  source='bundled', archiveThrows=false, placesOffline=false}={}) {
+  const calls = [], reads = [], module = {exports:{}};
+  const directory = secondCity ? {...world, places:world.places.map(p =>
+    p.id === places[1].id ? {...p, cityId:secondCity} : p)} : world;
   const origin = 'https://test.supabase.co';
   const env = {KINNSO_SUPABASE_URL:origin, KINNSO_LEGACY_AUTH_ORIGIN:origin, KINNSO_APPROVED_SUPABASE_ORIGIN:origin,
     KINNSO_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test', KINNSO_ENABLED_CAPABILITIES:'creator'};
@@ -37,28 +44,35 @@ function fixture({roles=['creator'], selection=starter, active=places}={}) {
     rpc:async name=>{assert.equal(name,'kinnso_actor');return {data:{id:actorId,roles}};},
   };
   load(createRequire(import.meta.url),module,module.exports,{
-    client, resolve:async (...args)=>{calls.push(args);return selection;},
+    client, world:directory, archive:async (locale,settings)=>{
+      assert.equal(settings,env);
+      calls.push(locale);
+      if (archiveThrows) throw Error('offline');
+      return {source, search:()=>articles};
+    },
   },{env},async (url,init)=>{
     assert.equal(url.pathname,'/rest/v1/places');
     assert.equal(init.method,'GET');
-    assert.equal(url.searchParams.get('id'),'in.('+starter.placeIds.join(',')+')');
-    return Response.json(active.toReversed().map(p=>({id:p.id,status:'active',provider_place_id:'wikidata:'+p.qid})));
+    reads.push(url.searchParams.get('id'));
+    if (placesOffline) return new Response(null,{status:503});
+    return Response.json(active.toReversed().map(p=>({id:p.id,status:p.status??'active',provider_place_id:'wikidata:'+p.qid})));
   });
-  return {calls, get:(search=query,actor=actorId)=>module.exports.GET(new Request('https://journeys.example/api/creator/guide-starter?'+search,
+  return {calls, reads, get:(search=query,actor=actorId)=>module.exports.GET(new Request('https://journeys.example/api/creator/guide-starter?'+search,
     {headers:{'X-Kinnso-Intent-Actor':actor}}))};
 }
 
 test('the preview exposes only the curated route, source and ordered active places in the reading language', async()=>{
-  const {calls,get}=fixture();
+  const {calls,reads,get}=fixture();
   const response=await get();
   assert.equal(response.status,200);
   assert.equal(response.headers.get('cache-control'),'private, no-store');
-  assert.deepEqual(calls,[['tokyo-daiso','zh-tw']]);
-  const {title,url}=starter.article;
+  assert.deepEqual(calls,['zh-tw']);
+  assert.deepEqual(reads,['in.('+recipe.placeIds.join(',')+')']);
+  const {url}=article;
   assert.equal(places.length,2);
-  assert.deepEqual(await response.json(),{ok:true,data:{route:starter.route,article:{title,url},stops:places.map(p=>{
+  assert.deepEqual(await response.json(),{ok:true,data:{route:recipe.route,article:{title:recipe.title,url},stops:places.map(p=>{
     const city=world.cities[p.cityId].names;
-    return {placeId:p.id,title:p.names['zh-tw']??p.names.en,city:city['zh-tw']??city.en};
+    return {placeId:p.id,title:p.names['zh-tw'],city:city['zh-tw']};
   })}});
 });
 
@@ -75,11 +89,28 @@ test('changed accounts, non-creators and ambiguous or injected queries cannot re
 });
 
 test('withdrawn or wrong-language articles and incomplete or unrelated place sets cannot seed a draft', async()=>{
-  for (const options of [{selection:null},{selection:{...starter,article:{...starter.article,locale:'en'}}},
-    {selection:{...starter,article:{...starter.article,cityIds:[]}}},{active:places.slice(1)}]) {
+  for (const options of [{articles:[]},{articles:[{...article,locale:'en'}]},
+    {articles:[{...article,cityIds:[]}]},{active:places.slice(1)},
+    {active:[places[0],{...places[1],status:'inactive'}]}]) {
     const response=await fixture(options).get();
     assert.equal(response.status,404);
     assert.equal((await response.json()).data,undefined);
+  }
+});
+
+test('two associated cities still reject a mixed route in the private preview', async()=>{
+  const secondCity = 'Q35765';
+  const mixedPreview = await fixture({secondCity, articles:[{...article,cityIds:['Q1490',secondCity]}]}).get();
+  assert.equal(mixedPreview.status, 404)
+  assert.equal(mixedPreview.headers.get('cache-control'),'private, no-store');
+});
+
+test('private preview reports unavailable Places or upstream archive reads', async()=>{
+  for (const options of [{placesOffline:true},{archiveThrows:true},{source:'unavailable',articles:[]},
+    {source:'workspace',articles:[{...article,newsroom:'original'}]}]) {
+    const offlinePreview = await fixture(options).get();
+    assert.equal(offlinePreview.status, 503)
+    assert.equal(offlinePreview.headers.get('cache-control'),'private, no-store');
   }
 });
 

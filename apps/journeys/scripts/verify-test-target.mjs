@@ -8,7 +8,8 @@ const defaultWorktreeRoot = resolve(fileURLToPath(new URL('../../../', import.me
 const rehearsalProjectPattern = /^kinnsoos-rehearsal-[a-f0-9]{12}$/;
 const rehearsalOwnerKeys = ['project','purpose','repository','workdir'];
 const rehearsalPurpose = 'December 15 Journeys traveller pilot local connected tests';
-const dockerOverrides = ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','DOCKER_CONFIG'];
+const dockerRouting = ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH'];
+const dockerOverrides = [...dockerRouting,'DOCKER_CONFIG'];
 const localDockerEndpoint = /^(?:npipe:\/\/\/\/\.\/pipe\/(?:docker_engine|dockerDesktopLinuxEngine)|unix:\/\/\/var\/run\/docker\.sock)$/;
 
 function samePath(left, right) {
@@ -64,6 +65,15 @@ export function testTargetConfiguration(env = process.env, {
   return { environment: 'local', projectRef: String(env.KINNSO_TEST_PROJECT),
     apiOrigin: String(env.KINNSO_TEST_API_ORIGIN), dbContainer: String(env.KINNSO_TEST_DB_CONTAINER) };
 }
+/** Keep the CLI config, including registry auth, while using an explicit verified host. */
+export function pinnedTestDockerEnvironment(env=process.env) {
+ const pinned={...env};
+ for(const key of Object.keys(pinned)){
+  if(dockerRouting.includes(key.toUpperCase()))delete pinned[key];
+ }
+ return pinned;
+}
+
 /** Attest the actual connection path before constructing any client. Never expose Docker env/stderr.
  * @param {Record<string,string|undefined>} [env]
  */
@@ -73,13 +83,27 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
  const names=['db','kong','rest','auth'].map(kind=>'supabase_'+kind+'_'+project);
  const blocked=()=>{throw Error('BLOCKED: actual isolated test target identity could not be verified')};
  try {
-  const docker=args=>String(run('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,windowsHide:true,maxBuffer:2*1024*1024}));
-  let dockerHost;
-  if(rehearsal){
-   dockerHost=docker(['context','inspect','--format','{{.Endpoints.docker.Host}}']).trim();
-   if(!localDockerEndpoint.test(dockerHost))blocked();
+  const ambientEnv=options.ambientEnv??process.env;
+  const commandEnv={...env,...ambientEnv};
+  const pinnedEnv=pinnedTestDockerEnvironment(commandEnv);
+  const docker=(args,env)=>String(run('docker',args,{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,windowsHide:true,maxBuffer:2*1024*1024}));
+  let dockerEndpoint,execute;
+  if(options.pinnedDocker){
+   // The caller already proved and pinned this runner, such as the worker target verifier.
+   // Do not independently reopen Docker context discovery through that pinned runner.
+   execute=args=>docker(args,pinnedEnv);
+  }else{
+   for(const requested of [env.DOCKER_HOST,ambientEnv.DOCKER_HOST]){
+    if(requested&&!localDockerEndpoint.test(requested))blocked();
+   }
+   const context=ambientEnv.DOCKER_CONTEXT||env.DOCKER_CONTEXT;
+   const host=ambientEnv.DOCKER_HOST||env.DOCKER_HOST;
+   dockerEndpoint=context||!host
+    ? docker(['context','inspect','--format','{{.Endpoints.docker.Host}}',...(context?['--',context]:[])],pinnedEnv).trim()
+    : host;
+   if(!localDockerEndpoint.test(dockerEndpoint))blocked();
+   execute=args=>docker(['--host',dockerEndpoint,...args],pinnedEnv);
   }
-  const execute=args=>docker(dockerHost?['--host',dockerHost,...args]:args);
   const containers=JSON.parse(execute(['inspect',...names]));
   if(!Array.isArray(containers)||containers.length!==4)blocked();
   const [db,kong,rest,auth]=names.map(name=>containers.find(value=>value.Name==='/'+name));
@@ -146,7 +170,7 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
    const upstream=new URL(matches[0].urls[0]);
    if(upstream.protocol!=='http:'||upstream.hostname!==host||upstream.port!==servicePort||upstream.pathname!=='/'||upstream.username||upstream.password||upstream.search||upstream.hash)blocked();
   }
-  return {...target,...(dockerHost?{dockerHost}:{}),
+  return {...target,...(dockerEndpoint?{dockerEndpoint}:{}),...(rehearsal&&dockerEndpoint?{dockerHost:dockerEndpoint}:{}),
    identity:{dbId:db.Id,gatewayId:kong.Id,restId:rest.Id,authId:auth.Id,networkId,volume:target.dbContainer}};
  }catch{throw Error('BLOCKED: actual isolated test target identity could not be verified');}
 }

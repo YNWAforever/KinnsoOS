@@ -14,7 +14,7 @@ const sharedTests=['**/content-first-wave.spec.ts','**/demo-language-navigation.
 export default defineConfig({testDir:'./tests/e2e',testMatch:travellerRehearsal?['**/traveller-pilot-connected.spec.ts']:[...sharedTests,...(interestAcceptance?['**/pilot-interest.spec.ts']:[])],fullyParallel:false,workers:1,retries:0,timeout:30000,
  outputDir:travellerRehearsal?'./evidence/traveller-pilot-connected':'./evidence/connected-browser',reporter:[['list']],use:{baseURL:'http://127.0.0.1:3495',trace:'off'},
  projects:[{name:'chromium',use:{...devices['Desktop Chrome']}}],
- webServer:[{command:'node scripts/start-connected-local.mjs',url:'http://127.0.0.1:3495/en',...(interestAcceptance?{stdout:'pipe' as const,env:{KINNSO_CONNECTED_INTEREST_SERVER:'disabled'}}:{}),...(travellerServerEnv?{env:travellerServerEnv}:{}),reuseExistingServer:!interestAcceptance&&!attestedPilot&&!travellerRehearsal&&process.env.KINNSO_REUSE_CONNECTED_SERVER==='1',timeout:120000}, ...(interestAcceptance ? [
+ webServer:[{command:'node scripts/start-connected-local.mjs',url:'http://127.0.0.1:3495/en',...(interestAcceptance?{stdout:'pipe' as const}:{}),env:{...travellerServerEnv,...(interestAcceptance?{KINNSO_CONNECTED_INTEREST_SERVER:'disabled'}:{}),KINNSO_NATIVE_ARTICLES_ENABLED:'true',KINNSO_EDITORIAL_SYNC_ENABLED:'false',KINNSO_EDITORIAL_RELEASES_ENABLED:'false'},reuseExistingServer:false,timeout:120000}, ...(interestAcceptance ? [
    { profile: 'enabled', port: 3496, version: draftPilotInterestNotice.version },
    { profile: 'renewed', port: 3497, version: renewedDraftPilotInterestNotice.version },
  ].map(({ profile, port, version }) => ({

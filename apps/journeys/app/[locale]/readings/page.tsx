@@ -120,7 +120,8 @@ export default async function ReadingsPage({params, searchParams}: Props) {
         {items.length > 0 && <Pagination locale={locale} page={page} hasMore={page < lastPage}
           href={next => base + archivePath(q, city, next)}/>}
       </section>
-      {query && page === 1 && await renderArticleRoutes({locale, articles: q || city ? items : rows})}
+      {query && page === 1 && (locale !== 'ja' || Boolean(q || city)) &&
+        await renderArticleRoutes({locale, articles: q || city ? items : rows})}
       <CityList cities={cities} locale={locale}/>
       <CollectionData directoryPath={clean ? '/readings' : undefined} notes={notes} locale={locale} title={title} description={copy.intro}
         items={items.map(row => ({name: row.title, url: readingLink(row)}))}/>

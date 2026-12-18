@@ -1,20 +1,50 @@
 import {attestOriginalFixtureDraft} from './helpers/guide-attestation';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
+import recipes from '../../lib/editorial/starters.json' with {type: 'json'};
 import { createClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
-loadEnvFile('.env.test'); verifyTestTarget();
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-let userId: string, email: string, password: string;
-test.beforeEach(async () => { userId = ''; email = `synthetic-new-studio-${randomUUID()}@example.test`; password = `Author!${randomUUID()}`; const result = await admin.auth.admin.createUser({ email, password, email_confirm: true }); expect(result.error).toBeNull(); userId = result.data.user!.id; });
-test.afterEach(async () => { if (userId) expect((await admin.auth.admin.deleteUser(userId)).error).toBeNull(); });
+import {
+ installStarterFixture, ownedJapaneseStarterStop, inactivateOwnedStarterStop,
+ runStarterFixtureSql, starterPlaceDependencies, starterPlaceStatements,
+} from './helpers/starter-fixture';
 
-async function completeManualOnboarding(page: Page, { publishProfile = false } = {}) {
- await page.goto('/en/sign-in?next=' + encodeURIComponent('/en/studio'));
+const makeAdmin = (origin: string) => createClient(origin, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+ auth: {persistSession: false, autoRefreshToken: false},
+});
+let admin: ReturnType<typeof makeAdmin>;
+let connectedTarget: ReturnType<typeof verifyTestTarget>;
+test.beforeAll(() => {
+ loadEnvFile('.env.test');
+ connectedTarget = verifyTestTarget();
+ admin = makeAdmin(connectedTarget.apiOrigin);
+});
+let userId: string, email: string, password: string;
+test.beforeEach(async () => {
+ userId = '';
+ expect(verifyTestTarget()).toEqual(connectedTarget);
+ email = `synthetic-new-studio-${randomUUID()}@example.test`;
+ password = `Author!${randomUUID()}`;
+ const result = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+ expect(result.error).toBeNull();
+ userId = result.data.user!.id;
+});
+test.afterEach(async () => {
+ if (!userId) return;
+ expect(verifyTestTarget()).toEqual(connectedTarget);
+ expect((await admin.auth.admin.deleteUser(userId)).error).toBeNull();
+});
+
+async function signIn(page: Page) {
  await page.getByLabel('Email', { exact: true }).fill(email);
  await page.getByLabel('Password', { exact: true }).fill(password);
  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+async function completeManualOnboarding(page: Page, { publishProfile = false } = {}) {
+ await page.goto('/en/sign-in?next=' + encodeURIComponent('/en/studio'));
+ await signIn(page);
  await page.waitForURL('**/en/studio');
  await expect(page.getByRole('heading', { name: 'Set up your creator profile.', exact: true })).toBeVisible();
  await page.getByLabel('Display name', { exact: true }).fill('Synthetic Creator');
@@ -395,4 +425,344 @@ test('publication checklist guides an author to the missing field without submit
  await page.getByLabel('Guide title',{exact:true}).fill('Synthetic checklist route');await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');await page.getByLabel('Summary',{exact:true}).fill('Original synthetic isolated authoring test');await page.getByLabel('Stop title',{exact:true}).fill('Original authored stop');
  await expect(checklist.getByRole('link')).toHaveCount(0);
  await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');await expect(page.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
+});
+
+const nara = {
+ key: 'nara-kofukuji-yakushiji-rail',
+ article: '/ja/articles/destinations/nara-things-to-do',
+ title: '興福寺と薬師寺をめぐる奈良の寺院散策',
+ route: '興福寺 → 近鉄奈良駅 → 大和西大寺駅 → 西ノ京駅 → 薬師寺',
+ city: '奈良市',
+ cityQuery: 'q169134',
+ stops: ['興福寺', '薬師寺'],
+ placePaths: ['/ja/places/q1070863', '/ja/places/q945913'],
+};
+const kualaLumpur = {
+ key: 'kuala-lumpur-klcc-merdeka-route',
+ article: '/ja/articles/destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info',
+ title: 'KLCCからムルデカ広場・国立モスクへ',
+ route: 'KLCC・ペトロナスタワー → ムルデカ・スクエア → マスジッド・ネガラ',
+ city: 'クアラルンプール',
+ cityQuery: 'q1865',
+ stops: ['ペトロナスツインタワー', 'ムルデカ・スクエア', 'マスジッド・ネガラ'],
+ placePaths: ['/ja/places/q83063', '/ja/places/q3043065', '/ja/places/q1356818'],
+};
+type JapaneseStarter = typeof nara;
+const japaneseStarters = [nara, kualaLumpur];
+const publicRouteHeading = '記事から旅のルートを組み立てる';
+const englishEditorNote = 'Kinnso アカウントが必要です。編集画面は英語で開きます。スポット名とルートは日本語のまま引き継がれます。';
+const starterQuery = (starter: JapaneseStarter) => '?starter=' + starter.key + '&lang=ja';
+const starterPath = (starter: JapaneseStarter) => '/en/studio/guides/new' + starterQuery(starter);
+const shelf = (page: Page) => page.getByRole('region', {name: 'Reviewed starter routes', exact: true});
+const startDraft = (page: Page) => page.getByRole('button', {name: 'Start private draft', exact: true});
+
+async function guideCount(): Promise<number> {
+ const {count, error} = await admin.from('guides').select('id', {count: 'exact', head: true}).eq('creator_id', userId);
+ expect(error).toBeNull();
+ if (count === null) throw Error('Missing guide count for the disposable creator');
+ return count;
+}
+
+async function keepStarterTrafficLocal(context: BrowserContext) {
+ const {apiOrigin} = verifyTestTarget();
+ await context.route(url => !['http://127.0.0.1:3495', apiOrigin].includes(url.origin), route => route.abort());
+}
+
+function recordGuideMutations(page: Page) {
+ const requests: Array<{method: string; path: string}> = [];
+ page.on('request', request => {
+  const {origin, pathname} = new URL(request.url());
+  if (origin === 'http://127.0.0.1:3495' && /^\/api\/creator\/guides(?:\/|$)/.test(pathname) &&
+      ['PUT', 'POST', 'PATCH', 'DELETE'].includes(request.method())) {
+   requests.push({method: request.method(), path: pathname});
+  }
+ });
+ return requests;
+}
+
+async function checkPublicStarter(page: Page, starter: JapaneseStarter) {
+ const routes = page.getByRole('region', {name: publicRouteHeading, exact: true});
+ await expect(routes.getByText(englishEditorNote, {exact: true})).toBeVisible();
+ const card = routes.getByRole('article').filter({has: page.getByRole('heading', {name: starter.route, exact: true})});
+ await expect(card.getByRole('heading', {name: starter.route, exact: true})).toBeVisible();
+ await expect(card.getByRole('link', {name: starter.title, exact: true})).toHaveAttribute('href', 'https://www.kinnso.ai' + starter.article);
+ const stops = card.locator('ol').getByRole('link');
+ await expect(stops).toHaveText(starter.stops);
+ for (const [index, path] of starter.placePaths.entries()) {
+  await expect(stops.nth(index)).toHaveAttribute('href', path);
+ }
+ const action = card.getByRole('link', {name: '非公開ガイドを作成 · ' + starter.route, exact: true});
+ await expect(action).toHaveAttribute('href', starterPath(starter));
+ await expect(action).toHaveAccessibleDescription(englishEditorNote);
+ return {action, stops};
+}
+
+async function checkJapanesePreview(page: Page, starter: JapaneseStarter) {
+ await expect(page).toHaveURL(starterPath(starter));
+ await expect(page.getByRole('heading', {name: 'Author your route', exact: true})).toBeVisible();
+ await expect(page.getByRole('heading', {name: starter.route, exact: true})).toBeVisible();
+ const preview = page.getByRole('region', {name: starter.route, exact: true});
+ await expect(preview.getByRole('link', {name: starter.title, exact: true})).toHaveAttribute('href', 'https://www.kinnso.ai' + starter.article);
+ await expect(preview.getByRole('listitem')).toHaveText(starter.stops.map(stop => stop + ' · ' + starter.city));
+ await expect(startDraft(page)).toBeVisible();
+ await expect(page.getByLabel('Guide title', {exact: true})).toHaveValue('');
+}
+
+function confirmationRead(page: Page, starter: JapaneseStarter) {
+ return page.waitForResponse(response => {
+  const url = new URL(response.url());
+  return url.origin === 'http://127.0.0.1:3495' && url.pathname === '/api/creator/guide-starter' &&
+    url.search === starterQuery(starter) && response.request().method() === 'GET';
+ });
+}
+
+async function openShelfEntrance(page: Page, path: string) {
+ const response = await page.goto(path);
+ expect(response?.status()).toBe(200);
+ expect(page.url()).toBe('http://127.0.0.1:3495' + path);
+}
+
+async function checkShelf(page: Page) {
+ const section = shelf(page);
+ await expect(section).toBeVisible();
+ await expect(section.getByRole('article')).toHaveCount(9);
+ await expect(section.getByRole('heading', {level: 3})).toHaveText([
+  nara.route, kualaLumpur.route, 'A Siam art walk and a Bangkok beauty stop',
+  '東京銀座散步與大創採買', '東京上野半日遊與便利商店點心',
+  '大阪中之島雙館漫遊與全家小食', '東京上野散步與便利店小食',
+  '東京銀座散步與大創購物', '西九文化區：M+ → 香港故宮文化博物館',
+ ]);
+ for (const starter of japaneseStarters) {
+  const card = section.getByRole('article').filter({has: page.getByRole('heading', {name: starter.route, exact: true})});
+  await expect(card).toHaveAttribute('lang', 'ja');
+  await expect(card.getByRole('listitem')).toHaveText(starter.stops);
+  await expect(card.getByRole('link', {name: starter.title, exact: true})).toHaveAttribute('href', 'https://www.kinnso.ai' + starter.article);
+  await expect(shelfAction(page, starter)).toHaveAttribute('href', starterPath(starter));
+ }
+}
+
+function shelfAction(page: Page, starter: JapaneseStarter) {
+ return shelf(page).getByRole('link', {name: 'Use this route ' + starter.route + ' 日本語', exact: true});
+}
+
+test('Japanese starter discovery survives sign-in and waits for confirmation', async ({page, browser, baseURL}) => {
+ test.setTimeout(120_000);
+ const teardown = await installStarterFixture();
+ try {
+  await keepStarterTrafficLocal(page.context());
+  await completeManualOnboarding(page);
+  for (const starter of japaneseStarters) {
+   const before = await guideCount();
+   const signedOut = await browser.newContext({baseURL});
+   try {
+    await keepStarterTrafficLocal(signedOut);
+    const visitor = await signedOut.newPage();
+    const guideMutations = recordGuideMutations(visitor);
+    expect((await visitor.goto(starter.article))?.status()).toBe(200);
+    await expect(visitor.getByRole('heading', {level: 1, name: starter.title, exact: true})).toBeVisible();
+    const {stops} = await checkPublicStarter(visitor, starter);
+    await stops.first().click();
+    await expect(visitor).toHaveURL(starter.placePaths[0]);
+    await expect(visitor.getByRole('heading', {level: 1, name: starter.stops[0], exact: true})).toBeVisible();
+    await checkPublicStarter(visitor, starter);
+
+    const readingsPath = '/ja/readings?city=' + starter.cityQuery;
+    await visitor.locator('a[href="' + readingsPath + '"]').click();
+    await expect(visitor).toHaveURL(readingsPath);
+    const search = visitor.getByRole('search');
+    const slug = starter.article.split('/').at(-1)!;
+    await search.getByRole('searchbox').fill(slug);
+    await search.getByRole('button').click();
+    await expect(visitor).toHaveURL('/ja/readings?' + new URLSearchParams({q: slug, city: starter.cityQuery}));
+    await checkPublicStarter(visitor, starter);
+    await expect(visitor.getByRole('heading', {name: japaneseStarters.find(other => other !== starter)!.route, exact: true})).toHaveCount(0);
+    await visitor.getByTestId('readings').locator('a[href="' + starter.article + '"]')
+     .filter({hasText: starter.title}).click();
+    await expect(visitor).toHaveURL(starter.article);
+
+    const {action} = await checkPublicStarter(visitor, starter);
+    await action.click();
+    await expect(visitor).toHaveURL('/en/sign-in?next=' + encodeURIComponent(starterPath(starter)));
+    expect(new URL(visitor.url()).searchParams.get('next')).toBe(starterPath(starter));
+    await signIn(visitor);
+    await checkJapanesePreview(visitor, starter);
+    // Give any unintended work the same 900 ms debounce as the editor uses for autosave.
+    await visitor.waitForTimeout(1100);
+    expect(guideMutations).toEqual([]);
+    expect(await guideCount()).toBe(before);
+
+    const recheck = confirmationRead(visitor, starter);
+    await startDraft(visitor).click();
+    expect((await recheck).status()).toBe(200);
+    await expect(visitor.getByLabel('Guide title', {exact: true})).toHaveValue(starter.route);
+    const stopFields = visitor.getByLabel('Stop title', {exact: true});
+    await expect(stopFields).toHaveCount(starter.stops.length);
+    for (const [index, stop] of starter.stops.entries()) await expect(stopFields.nth(index)).toHaveValue(stop);
+    await expect(visitor).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
+    const guideId = new URL(visitor.url()).pathname.split('/').at(-2)!;
+    await expect.poll(guideCount).toBe(before + 1);
+    expect(guideMutations).toEqual([{method: 'PUT', path: '/api/creator/guides/' + guideId}]);
+    const saved = await visitor.request.get('/api/creator/guides/' + guideId);
+    expect(saved.ok()).toBe(true);
+    const {data} = await saved.json();
+    expect(data.payload.title).toBe(starter.route);
+    expect(data.payload.content.days).toHaveLength(1);
+    const recipe = recipes.find(item => item.key === starter.key && item.locale === 'ja');
+    if (!recipe) throw Error('Missing reviewed Japanese starter recipe');
+    expect(data.payload.content.days[0].stops.map(({title, placeId}: {title: string; placeId: string | null}) => ({title, placeId})))
+     .toEqual(starter.stops.map((title, index) => ({title, placeId: recipe.placeIds[index]})));
+    const guide = await admin.from('guides').select('status,published_at').eq('creator_id', userId).eq('id', guideId).single();
+    expect(guide.error).toBeNull();
+    expect(guide.data).toEqual({status: 'draft', published_at: null});
+    const versions = await admin.from('guide_versions').select('version', {count: 'exact', head: true}).eq('guide_id', guideId);
+    expect(versions.error).toBeNull();
+    expect(versions.count).toBe(0);
+   } finally {
+    await signedOut.close();
+   }
+  }
+ } finally {
+  await teardown();
+ }
+});
+
+test('creator shelf opens Japanese preview and rejects a newly inactive stop', async ({page, browser, baseURL}) => {
+ test.setTimeout(120_000);
+ const teardown = await installStarterFixture();
+ try {
+  await keepStarterTrafficLocal(page.context());
+  const owned = ownedJapaneseStarterStop();
+  const remaining = japaneseStarters.find(item => item.key !== owned.key);
+  if (!remaining) throw Error('Inactivation requires a second unchanged Japanese starter');
+  await completeManualOnboarding(page);
+  const before = await guideCount();
+  const guideMutations = recordGuideMutations(page);
+  const serverOnly = await browser.newContext({baseURL, javaScriptEnabled: false, storageState: await page.context().storageState()});
+  try {
+   await keepStarterTrafficLocal(serverOnly);
+   const initial = await serverOnly.newPage();
+   for (const path of ['/en/studio', '/en/studio/guides']) {
+    await openShelfEntrance(initial, path);
+    await checkShelf(initial);
+   }
+  } finally {
+   await serverOnly.close();
+  }
+
+  const previews = [
+   {path: '/en/studio', starter: remaining},
+   {path: '/en/studio/guides', starter: japaneseStarters.find(item => item.key === owned.key)!},
+  ];
+  await page.setViewportSize({width: 320, height: 800});
+  for (const {path, starter} of previews) {
+   await openShelfEntrance(page, path);
+   await expect(page.getByRole('heading', {name: 'Your authored guides', exact: true})).toBeVisible();
+   await expect(page.getByText('CREATOR ACCOUNT READY', {exact: true})).toBeVisible();
+   await expect(page.getByText('Start with your first authored route.', {exact: true})).toBeVisible();
+   await expect(page).toHaveURL(path);
+   await checkShelf(page);
+   const cards = shelf(page).getByRole('article');
+   const first = await cards.nth(0).boundingBox();
+   const second = await cards.nth(1).boundingBox();
+   if (!first || !second) throw Error('Japanese starter cards have no layout');
+   expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+   expect(first.x).toBeGreaterThanOrEqual(0);
+   expect(first.x + first.width).toBeLessThanOrEqual(320);
+   expect(second.x + second.width).toBeLessThanOrEqual(320);
+   const action = shelfAction(page, starter);
+   await shelf(page).getByRole('link', {name: starter.title, exact: true}).focus();
+   await page.keyboard.press('Tab');
+   await expect(action).toBeFocused();
+   expect(await action.evaluate(link => link.matches(':focus-visible'))).toBe(true);
+   await page.keyboard.press('Enter');
+   await checkJapanesePreview(page, starter);
+   expect(guideMutations).toEqual([]);
+   expect(await guideCount()).toBe(before);
+  }
+
+  const starter = japaneseStarters.find(item => item.key === owned.key)!;
+  await inactivateOwnedStarterStop(owned.id);
+  const recheck = confirmationRead(page, starter);
+  await startDraft(page).click();
+  const result = await recheck;
+  expect(result.status()).toBe(404);
+  expect(await result.json()).toMatchObject({ok: false, code: 'NOT_FOUND'});
+  const rejection = page.getByRole('alert', {name: 'Workspace service status'});
+  await expect(rejection.getByText('This work is unavailable or your account cannot access it.', {exact: true})).toBeVisible();
+  await expect(startDraft(page)).toHaveCount(0);
+  await expect(page.getByLabel('Guide title', {exact: true})).toHaveValue('');
+  await expect(page).toHaveURL(starterPath(starter));
+  await page.waitForTimeout(1100);
+  expect(guideMutations).toEqual([]);
+  expect(await guideCount()).toBe(before);
+ } finally {
+  await teardown();
+ }
+});
+
+test('starter fixture ownership rejects conflicts and preserves changed Places during recovery', () => {
+ const target = verifyTestTarget();
+ const places = ['First', 'Second', 'Third'].map((name, index) => ({
+  id: randomUUID(), name, provider_place_id: 'wikidata:Q' + (index + 1), timezone: 'Asia/Tokyo',
+ }));
+ const [first, second, third] = places;
+ const ids = places.map(place => place.id);
+ const sql = starterPlaceStatements(places, '2026-01-02T00:00:00.000001Z', 1520000);
+ const temporary = [
+  'create temporary table places (like public.places including all);',
+  'create trigger starter_updated_at before update on pg_temp.places for each row execute function public.set_updated_at();',
+  ...[...new Set(starterPlaceDependencies.map(([table]) => table))].map(table =>
+   'create temporary table ' + table + ' (place_id uuid, alias_id uuid, canonical_id uuid);'),
+ ];
+ const run = (...statements: string[]) => runStarterFixtureSql([
+  ...temporary, ...statements.map(statement => statement.replaceAll('public.', 'pg_temp.')),
+ ].join('\n'), target).split(/\r?\n/);
+ const readPlaces = "select jsonb_agg(jsonb_build_object('name', name, 'status', status, 'address', formatted_address) order by name) from public.places;";
+ const insertBorrowed = (place: typeof first, name: string) =>
+  "insert into public.places (id, name, timezone, provider_place_id) values ('" +
+   place.id + "', '" + name + "', '" + place.timezone + "', '" + place.provider_place_id + "');";
+
+ const [inserted, matched, remaining, borrowed] = run(
+  insertBorrowed(first, first.name), insertBorrowed(second, 'Conflicting name'),
+  'begin;', sql.insert, sql.matches, 'commit;',
+  // A name conflict after a partial install, with the RETURNING response unavailable to teardown.
+  'begin;', sql.lock, sql.remove(undefined), sql.remaining(undefined), 'commit;',
+  readPlaces,
+ );
+ expect(JSON.parse(inserted)).toEqual([third.id]);
+ expect(matched).toBe('2');
+ expect(remaining).toBe('0');
+ expect(JSON.parse(borrowed)).toEqual([
+  {name: 'Conflicting name', status: 'active', address: null},
+  {name: 'First', status: 'active', address: null},
+ ]);
+
+ const readChanged = "select to_jsonb(p) from public.places p where id = '" + first.id + "';";
+ const [owned, changedBefore, refused, hidden, changedCount, preserved, changedAfter] = run(
+  sql.insert,
+  "update public.places set formatted_address = 'Repurposed address', lat = 35, lng = 139 where id = '" + first.id + "';",
+  readChanged,
+  'begin;', sql.lock, sql.hide(first.id, ids), sql.hide(second.id, ids), 'commit;',
+  // Recover a successful inactivation if the timestamp returned by UPDATE was lost.
+  'begin;', sql.lock, sql.remove(ids, {id: second.id}), sql.remaining(ids), 'commit;',
+  readPlaces, readChanged,
+ );
+ expect(JSON.parse(owned).sort()).toEqual([...ids].sort());
+ expect(JSON.parse(refused)).toEqual([]);
+ expect(JSON.parse(hidden)).toHaveLength(1);
+ expect(changedCount).toBe('1');
+ expect(JSON.parse(changedAfter)).toEqual(JSON.parse(changedBefore));
+ expect(JSON.parse(preserved)).toEqual([{name: 'First', status: 'active', address: 'Repurposed address'}]);
+
+ const [, , , touched, touchedCount, afterCleanup] = run(
+  sql.insert,
+  'begin;', sql.lock, sql.hide(first.id, ids), 'commit;',
+  'select pg_sleep(0.01);',
+  "update public.places set name = name where id = '" + first.id + "';",
+  readChanged,
+  'begin;', sql.lock, sql.remove(ids, {id: first.id}), sql.remaining(ids), 'commit;',
+  readChanged,
+ );
+ expect(touchedCount).toBe('1');
+ expect(JSON.parse(afterCleanup)).toEqual(JSON.parse(touched));
 });

@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process'
 import {verifyTestTarget,testTargetConfiguration} from '../apps/journeys/scripts/verify-test-target.mjs'
-export function assertNonProductionTarget(env: Record<string, string | undefined>,run:typeof execFileSync=execFileSync) {
+export function assertNonProductionTarget(env: Record<string, string | undefined>,run:typeof execFileSync=execFileSync,options: Record<string, unknown>={}) {
   const name='supabase_db_'+env.KINNSO_TEST_PROJECT,reference=env.SUPABASE_DB_CONTAINER??env.KINNSO_TEST_DB_CONTAINER
   const normalized={...env,KINNSO_TEST_API_ORIGIN:env.KINNSO_TEST_API_ORIGIN??env.SUPABASE_URL,
     KINNSO_TEST_DB_CONTAINER:env.KINNSO_TEST_DB_CONTAINER??name,SUPABASE_DB_CONTAINER:name}
@@ -14,7 +14,7 @@ export function assertNonProductionTarget(env: Record<string, string | undefined
       suppliedId=rows[0].Id
     }catch{throw Error('BLOCKED: supplied database ID does not identify the isolated project')}
   }
-  const result=verifyTestTarget(normalized,run,{allowCanonicalCi:true})
+  const result=verifyTestTarget(normalized,run,{...options,allowCanonicalCi:true})
   if(suppliedId&&result.identity.dbId!==suppliedId)throw Error('BLOCKED: database identity changed during verification')
   return result
 }

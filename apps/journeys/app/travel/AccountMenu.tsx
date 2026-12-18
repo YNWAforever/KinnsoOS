@@ -13,7 +13,11 @@ import {Icon, useApp} from './ui';
  * source of truth; opening the menu re-checks the live session so an expired
  * or switched account cannot keep showing private links.
  */
-export function AccountMenu({actor}:{actor:Actor|null}) {
+export function AccountMenu({actor,onSessionChecked}:{
+  actor:Actor|null;
+  onSessionChecked?:(session:Actor|null)=>void;
+}) {
+  const pending=useRef<AbortController|null>(null);
   const {t,href}=useApp(),pathname=usePathname(),
     [open,setOpen]=useState(false),[expired,setExpired]=useState(false),
     [checking,setChecking]=useState(false),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
@@ -25,7 +29,9 @@ export function AccountMenu({actor}:{actor:Actor|null}) {
   useEffect(()=>{
     setExpired(false);
     setOpen(false);
-  },[actor?.id]);
+    setChecking(false);
+    return ()=>{pending.current?.abort();pending.current=null;};
+  },[actor]);
 
   useEffect(()=>{
     if(!open)return;
@@ -44,13 +50,26 @@ export function AccountMenu({actor}:{actor:Actor|null}) {
   const toggle=()=>{
     const opening=!open;
     setOpen(opening);
-    if(!opening)return;
+    // Dismissing the menu must not discard a pending check for this actor.
+    if(!opening||pending.current)return;
+    const check=new AbortController();
+    pending.current=check;
     setChecking(true);
-    void fetch('/api/session',{cache:'no-store'})
+    void fetch('/api/session',{cache:'no-store',signal:check.signal})
       .then(response=>response.ok?response.json():null)
-      .then(payload=>{if(payload&&payload.ok===true&&payload.data===null)setExpired(true);})
+      .then(payload=>{
+        if(check.signal.aborted||payload?.ok!==true)return;
+        const session=payload.data;
+        if(session===null)setExpired(true);
+        else if(typeof session?.id!=='string'||!Array.isArray(session.roles))return;
+        onSessionChecked?.(session);
+      })
       .catch(()=>{})
-      .finally(()=>setChecking(false));
+      .finally(()=>{
+        if(pending.current!==check)return;
+        pending.current=null;
+        setChecking(false);
+      });
   };
 
   if(!actor) {

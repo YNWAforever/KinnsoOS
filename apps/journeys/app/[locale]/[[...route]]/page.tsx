@@ -281,6 +281,11 @@ export default async function Page({ params,searchParams }: Props) {
     const next = `/${locale}/${path}${publicQuery.size?'?'+publicQuery:''}`;
     redirect(authPath(parseAuthIntent(new URLSearchParams({next}),locale),'sign-in'));
   }
+  const starterShelf = !demo && (path === 'studio' || path === 'studio/guides') &&
+    (locale === 'en' || locale === 'zh-HK') &&
+    actor?.roles.includes('creator') && capabilities(process.env).creator.mode === 'connected'
+    ? await import('./'.concat('StarterShelf')).then(({ renderStarterShelf }: typeof import('./StarterShelf')) => renderStarterShelf(locale))
+    : undefined;
   const requestedCompany=typeof entryQuery?.company==='string'?entryQuery.company:null;
   const merchantEntry=!demo&&actor&&path==='merchant'&&capabilities(process.env).merchant.mode==='connected'
     ?await readPrivateMerchantEntry(await serverClient(),actor.id,requestedCompany):null;
@@ -292,6 +297,7 @@ export default async function Page({ params,searchParams }: Props) {
     <Suspense fallback={<main className="k-page">
       {locale==='en'?'Loading Kinnso…':'正在載入 Kinnso…'}
       {path==='workspace'&&<noscript><p><a href={`/${locale}/studio`}>{locale==='en'?'Creator workspace':'創作者工作區'}</a></p></noscript>}
+      {starterShelf&&<noscript>{starterShelf}</noscript>}
     </main>}>
       <Workbench
         key={locale + path}
@@ -312,6 +318,7 @@ export default async function Page({ params,searchParams }: Props) {
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}
+        starterShelf={starterShelf}
         features={{demo:demoModeEnabled(process.env),walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',pilotInterest:capabilities(process.env).pilotInterest.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
       />
     </Suspense>

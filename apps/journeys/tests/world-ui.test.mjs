@@ -5,6 +5,10 @@ import {fileURLToPath} from 'node:url';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 import {publicLanguages} from '../lib/seo/public-language.ts';
+import {readArchive} from '../lib/editorial/archive.ts';
+import recipes from '../lib/editorial/starters.json' with {type:'json'};
+import inventory from '../lib/places/world-data.json' with {type:'json'};
+import {searchWorldPlaces} from '../lib/places/world.ts';
 
 const require = createRequire(import.meta.url);
 const place = {
@@ -201,6 +205,100 @@ test('clean places directory exposes eligible cities anywhere in active inventor
   const outage = directory({activeWorldDirectory: async () => {throw Error('offline');}});
   assert.equal((await outage.generateMetadata(props())).eligible, false);
   assert.doesNotMatch(await html(outage), /offline|places\/cities|application\/ld/);
+});
+
+test('Japanese routes respect exact Place membership and filtered first-page results', async () => {
+  const archive = await load('../readings/page.tsx');
+  const city = await load('cities/[city]/page.tsx');
+  const publicHome = await load('../../../lib/seo/LocalizedDiscovery.tsx');
+  const ja = 'ja';
+  const [naraRecipe, klRecipe] = recipes.filter(row => row.locale === ja);
+  const source = (await readArchive(ja, {})).search('');
+  const naraRow = source.find(row => row.id === naraRecipe.id);
+  const klRow = source.find(row => row.id === klRecipe.id);
+  const recipeIds = [...naraRecipe.placeIds, ...klRecipe.placeIds];
+  const nonMember = inventory.places.find(p => p.cityId === naraRow.cityIds[0] &&
+    p.names.ja && !recipeIds.includes(p.id));
+  const origin = 'https://example.supabase.co';
+  const env = {KINNSO_SUPABASE_URL: origin, KINNSO_APPROVED_SUPABASE_ORIGIN: origin,
+    KINNSO_LEGACY_AUTH_ORIGIN: origin, KINNSO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test'};
+  const fetch = async url => {
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, '/rest/v1/places');
+    const ids = url.searchParams.get('id');
+    return Response.json(inventory.places.filter(p => ids.includes(p.id))
+      .map(p => ({id: p.id, status: 'active', provider_place_id: 'wikidata:' + p.qid})));
+  };
+  const projected = await searchWorldPlaces({locale: ja, ids: [...recipeIds, nonMember.id]}, env, fetch);
+  assert.equal(projected.status, 'ready');
+  const data = {
+    env, fetch, searchWorldPlaces,
+    readings: [naraRow, klRow],
+    activeWorldDirectory: async (_locale, _env, _fetch, cityId) => projected.items.filter(p => !cityId || p.cityId === cityId),
+    readWorldPlace: async slug => projected.items.find(p => p.slug === slug),
+  };
+  const page = archive(data);
+  const placePage = detail(data);
+  const naraCity = nonMember.cityId.toLowerCase();
+  const nara = await html(page, ja, {q: '奈良'});
+  const kualaLumpur = await html(page, ja, {city: klRow.cityIds[0].toLowerCase()});
+  assert.match(nara, /記事から旅のルートを組み立てる/);
+  assert.ok(nara.includes('/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&amp;lang=ja'));
+  assert.ok(kualaLumpur.includes('starter=kuala-lumpur-klcc-merdeka-route&amp;lang=ja'));
+  assert.equal((nara.match(/id="route-heading"/g) ?? []).length, 1);
+  assert.doesNotMatch(nara, /starter=kuala-lumpur-klcc-merdeka-route/);
+  assert.doesNotMatch(kualaLumpur, /starter=nara-kofukuji-yakushiji-rail/);
+  assert.ok((await html(page, ja, {q: '奈良', city: naraCity})).includes('starter=' + naraRecipe.key + '&amp;lang=ja'));
+
+  for (const [recipe, other] of [[naraRecipe, klRecipe], [klRecipe, naraRecipe]]) {
+    for (const id of recipe.placeIds) {
+      const {slug} = projected.items.find(p => p.id === id);
+      const detailHtml = await html(placePage, ja, {}, slug);
+      assert.ok(detailHtml.includes('/en/studio/guides/new?starter=' + recipe.key + '&amp;lang=ja'), slug);
+      assert.ok(!detailHtml.includes('starter=' + other.key), slug);
+    }
+  }
+
+  const sameCityPlace = await html(placePage, ja, {}, nonMember.qid.toLowerCase());
+  assert.ok(sameCityPlace.includes(naraRow.url));
+  const filler = Array.from({length: 12}, (_, i) => ({
+    ...naraRow, id: 'destinations/filler-' + i, title: '奈良の旅 ' + i, newsroom: undefined,
+    url: 'https://www.kinnso.ai/ja/articles/destinations/filler-' + i,
+  }));
+  const paged = archive({...data, readings: [...filler, naraRow]});
+  const first = await html(paged, ja, {q: '奈良'});
+  const second = await html(paged, ja, {q: '奈良', page: '2'});
+  assert.ok(!first.includes(naraRow.url));
+  assert.ok(second.includes(naraRow.url));
+
+  const heldArchive = await readArchive(ja, {KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([naraRow.id, klRow.id])});
+  const withdrawn = {...data, readings: heldArchive.search('')};
+  const naraStop = projected.items.find(p => p.id === naraRecipe.placeIds[0]);
+  const cityHtml = await html(city(data), ja, {}, naraCity);
+  assert.ok(cityHtml.includes(naraRow.url));
+  const homeHtml = renderToStaticMarkup(await publicHome({env, fetch}).LocalizedDiscovery({
+    locale: ja, path: '', searchParams: {},
+  }));
+  assert.match(homeHtml, /picks-home/);
+  const excludedPages = [
+    await html(page, ja), await html(page, ja, {page: '1'}),
+    await html(page, ja, {q: '奈良', city: 'invalid'}),
+    await html(page, ja, {q: '無関係'}),
+    await html(page, ja, {q: '奈良', city: klRow.cityIds[0].toLowerCase()}),
+    first, second, sameCityPlace, cityHtml, homeHtml,
+    await html(archive(withdrawn), ja, {q: '奈良', city: naraCity}),
+    await html(detail(withdrawn), ja, {}, naraStop.slug),
+    ...await Promise.all(['ko', 'th', 'zh-cn'].map(locale => html(page, locale, {q: '奈良'}))),
+  ];
+  for (const html of excludedPages) assert.doesNotMatch(html, /id="route-heading"|[?&]starter=/);
+
+  for (const locale of ['en', 'zh-HK', 'zh-tw']) {
+    const localeRows = (await readArchive(locale, {})).search('');
+    const localRecipes = recipes.filter(row => row.locale === locale);
+    const legacy = archive({...data, readings: localeRows.filter(row => localRecipes.some(recipe => recipe.id === row.id))});
+    const legacyHtml = await html(legacy, locale);
+    for (const {key} of localRecipes) assert.ok(legacyHtml.includes('starter=' + key + '&amp;lang=' + locale));
+  }
 });
 
 test('city collections and detail links use active city, language, source, distinct summary and straight-line distances', async () => {

@@ -5,7 +5,7 @@ import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {archiveHolds, isReferenceHeld} from '../lib/agent-connect/references.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
-import {publicStarters, resolveGuideStarter} from '../lib/editorial/starters.ts';
+import {publicStarters, readStarterInventory, resolveGuideStarter} from '../lib/editorial/starters.ts';
 
 const waveRecipes = [
   {
@@ -65,23 +65,31 @@ test('curated editions use original canonicals, approved language, ordered stops
   const expectedTotal = 6 + 3;
   assert.equal(recipes.length, expectedTotal);
   assert.equal(new Set(recipes.map(r => r.key + '/' + r.locale)).size, expectedTotal);
-  for (const row of recipes) {
-    const {key, locale, id, placeIds} = row;
+  for (const recipe of recipes) {
+    const {key, locale, id, placeIds} = recipe;
     // The archive search projects the localized display title over the source title.
     const source = sourceArchive.languages[locale].find(([category, slug]) => category+'/'+slug === id);
-    assert.equal(source?.[2], row.original);
+    assert.equal(source?.[2], recipe.original);
     const archive = await readArchive(locale, env);
     const slug = id.split('/')[1];
     const hits = archive.search(slug);
     assert.equal(hits[0].id, id);
-    assert.equal(hits[0].title, row.title);
-    assert.ok(archive.search(row.route).some(item => item.id === id));
+    assert.equal(hits[0].title, recipe.title);
+    assert.ok(archive.search(recipe.route).some(item => item.id === id));
     assert.equal(hits[0].url, 'https://www.kinnso.ai/'+locale.toLowerCase()+'/articles/'+id);
+    const valid = await readStarterInventory(locale, {articles:hits, placeId:placeIds[1], key}, env, active);
+    assert.equal(valid.status, 'ready');
+    assert.deepEqual(valid.items[0].stops.map(p => p.id), recipe.placeIds)
     const [plan] = await publicStarters(locale, hits, placeIds[1], env, active);
-    assert.deepEqual(plan.stops.map(s => s.id), placeIds);
+    assert.deepEqual(plan, valid.items[0]);
     assert.equal(plan.href, '/'+(locale === 'zh-HK' ? locale : 'en')+'/studio/guides/new?starter='+key+'&lang='+locale);
-    for (const stop of plan.stops) assert.equal(stop.url, '/'+locale+'/places/'+stop.slug);
-    assert.deepEqual((await resolveGuideStarter(key, locale, env)).article, hits[0]);
+    for (const stop of plan.stops) {
+      assert.equal(stop.url, '/'+locale+'/places/'+stop.slug);
+      assert.equal(stop.language, locale);
+      assert.ok(inventory.cities[stop.cityId].names[locale]);
+      assert.equal(stop.city, inventory.cities[stop.cityId].names[locale]);
+    }
+    assert.deepEqual(await resolveGuideStarter(key, locale, env, active), plan);
     assert.equal(await resolveGuideStarter(key, locale, {...env, KINNSO_ARCHIVE_WITHDRAWALS:JSON.stringify([id])}), null);
     const wrongLocale = locale === 'ja' ? 'en' : 'ja';
     assert.equal(await resolveGuideStarter(key, wrongLocale, env), null);
@@ -99,19 +107,72 @@ test('the alternate listing and canonical both withdraw the scoped article', asy
     }
     const settings = {...env, KINNSO_ARCHIVE_WITHDRAWALS:value};
     assert.equal(await resolveGuideStarter('ueno-seven', 'zh-tw', settings), null);
-    assert.ok(await resolveGuideStarter('ueno-seven', 'zh-HK', settings));
+    assert.ok(await resolveGuideStarter('ueno-seven', 'zh-HK', settings, active));
   }
 });
 
 test('a changed, missing, hidden or mismatched source or place removes the route', async () => {
   const {key, locale} = recipes[0];
-  const {article} = await resolveGuideStarter(key, locale, env);
+  const {article} = await resolveGuideStarter(key, locale, env, active);
   for (const rows of [[], [{...article, url:'https://example.org/'}], [{...article, title:'Replaced'}],
-    [{...article, cityIds:[]}], [{...article, locale:'en'}]]) {
+    [{...article, cityIds:[]}], [{...article, locale:'en'}], [{...article, newsroom:'original'}]]) {
     assert.deepEqual(await publicStarters(locale, rows, undefined, env, active), []);
   }
   const partial = async url => Response.json((await (await active(url)).json()).slice(0,1));
   assert.deepEqual(await publicStarters(locale, [article], undefined, env, partial), []);
   assert.deepEqual(await publicStarters(locale, [article], undefined, env, async()=>{throw Error();}), []);
   assert.equal(await resolveGuideStarter('__proto__', locale, env), null);
+});
+
+test('two associated cities still reject a mixed route', async () => {
+  const {key, locale, placeIds} = waveRecipes.find(row => row.locale === 'ja');
+  const {article} = await resolveGuideStarter(key, locale, env, active);
+  const second = inventory.places.find(p => p.id === placeIds[1]);
+  const originalCity = second.cityId;
+  const secondCity = 'Q1490';
+  assert.ok(inventory.cities[secondCity].names[locale]);
+  const articles = [{...article, cityIds:[...article.cityIds, secondCity]}];
+  second.cityId = secondCity;
+  try {
+    const mixed = await readStarterInventory(locale, {articles, key}, env, active);
+    assert.deepEqual(mixed, {status: 'ready', items: []})
+  } finally {
+    second.cityId = originalCity;
+  }
+});
+
+test('inventory distinguishes a Places outage from an explicitly empty article scope', async () => {
+  const failRead = async () => { throw Error('offline'); };
+  const offline = await readStarterInventory('ja', {}, env, failRead);
+  assert.deepEqual(offline, {status: 'unavailable', items: []})
+  assert.deepEqual(await readStarterInventory('ja', {articles:[]}, env, failRead), {status:'ready', items:[]});
+  assert.deepEqual(await publicStarters('ja', [], undefined, env, active), [])
+});
+
+test('Japanese city and stop labels must exist in the exact locale', async () => {
+  const {key, locale, placeIds} = waveRecipes.find(row => row.locale === 'ja');
+  const place = inventory.places.find(p => p.id === placeIds[0]);
+  const city = inventory.cities[place.cityId];
+  for (const {names} of [city, place]) {
+    const label = names[locale];
+    delete names[locale];
+    try {
+      assert.equal(await resolveGuideStarter(key, locale, env, active), null);
+    } finally {
+      names[locale] = label;
+    }
+  }
+});
+
+test('one inventory read batches exact IDs and retains reviewed recipe order', async () => {
+  const expected = recipes.filter(recipe => recipe.locale === 'zh-HK');
+  const ids = [...new Set(expected.flatMap(recipe => recipe.placeIds))];
+  const reads = [];
+  const result = await readStarterInventory('zh-HK', {}, env, async url => {
+    reads.push(url.searchParams.get('id'));
+    return active(url);
+  });
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(({key}) => key), expected.map(({key}) => key));
+  assert.deepEqual(reads, ['in.('+ids.join(',')+')']);
 });
