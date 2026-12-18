@@ -142,6 +142,24 @@ test('only connected creators on the two exact Studio routes read the inventory'
   assert.equal(unauthorizedInventoryReads, 0);
 });
 
+test('the initial suspense fallback exposes the shelf without JavaScript only to eligible creators', async () => {
+ for (const [locale, path, heading] of [['en', 'studio', englishHeading], ['zh-HK', 'studio/guides', chineseHeading]]) {
+  const rendered = await (await server()).request(locale, path);
+  const fallback = renderToStaticMarkup(rendered.props.fallback);
+  assert.ok(fallback.startsWith('<main class="k-page">'), 'the existing no-JavaScript search fallback remains visible');
+  assert.ok(fallback.includes('<noscript><section'), 'the shelf is present in the initial visible shell');
+  assert.ok(fallback.includes(heading));
+  assert.ok(fallback.includes('starter=nara-kofukuji-yakushiji-rail&amp;lang=ja'));
+ }
+ const anonymous = await server({ session: null });
+ await assert.rejects(anonymous.request('en', 'studio'), error => error.destination?.startsWith('/en/sign-in?'));
+ const traveller = await server({ session: { ...actor, roles: ['traveller'] } });
+ const noRole = renderToStaticMarkup((await traveller.request('en', 'studio')).props.fallback);
+ assert.doesNotMatch(noRole, /<noscript><section|Reviewed starter routes|starter=nara/);
+ const unavailable = await server({ unavailable: 'ja' });
+ const noInventory = renderToStaticMarkup((await unavailable.request('en', 'studio')).props.fallback);
+ assert.doesNotMatch(noInventory, /<noscript><section|Reviewed starter routes|starter=nara/);
+});
 test('one unavailable inventory hides the shelf and successful empty inventories omit their groups', async () => {
   const unavailable = await server({ unavailable: 'zh-tw' });
   assert.equal((await unavailable.open('en', 'studio')).starterShelf, undefined);

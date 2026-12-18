@@ -331,10 +331,6 @@ export function Workbench({
   // server-verified actor prop can restore that workspace's account scope.
   const workspaceActor = invalidatedActor === actor ? null : actor;
   const shelfRoute = path === 'studio' || path === 'studio/guides';
-  // The workspace is a lazy client chunk. Preserve the server-rendered shelf
-  // when JavaScript is unavailable, while hydrated clients keep its live gate.
-  const noScriptStarterShelf = shelfRoute && workspaceActor?.roles.includes('creator') && starterShelf
-    ? <noscript>{starterShelf}</noscript> : undefined;
   function checkCreatorSession(session: Actor | null) {
     if (!workspaceActor || (session?.id === workspaceActor.id && session.roles.includes('creator'))) return;
     setInvalidatedActor(workspaceActor);
@@ -717,10 +713,10 @@ export function Workbench({
     else if(['saved','bookmarks'].includes(path))content=<BookmarkWorkspace key={workspaceActor?.id??'guest'} actorId={workspaceActor?.id??null}/>;
     else if(path==='spaces'||path.startsWith('spaces/'))content=<SpacesApp key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} enabled={features.conversation===true}/>;
     else if(path==='trips'||path.startsWith('trips/')||path==='record'||path==='trip-planner')content=<TripWorkspace id={path.startsWith('trips/')?path.split('/')[1]:undefined} actorId={actor?.id??null} initialHeading={tripHeading} mediaEnabled={features.media} sharingEnabled={features.sharing} shareRecoveryEnabled={features.shareRecovery}/>;
-    else if(path==='studio'||path==='studio/guides'||path==='studio/adventures'||path==='studio/guides/new'||path==='studio/adventures/new'||/^studio\/(guides|adventures)\/[0-9a-f-]{36}\/edit$/.test(path))content=<><CreatorWorkspace path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}
+    else if(path==='studio'||path==='studio/guides'||path==='studio/adventures'||path==='studio/guides/new'||path==='studio/adventures/new'||/^studio\/(guides|adventures)\/[0-9a-f-]{36}\/edit$/.test(path))content=<CreatorWorkspace path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}
       key={shelfRoute ? workspaceActor?.id ?? 'guest' : undefined}
       starterShelf={shelfRoute && workspaceActor?.roles.includes('creator') ? starterShelf : undefined}
-      starterQuery={path==='studio/guides/new' && query.has('starter') ? query.toString() : undefined}/>{noScriptStarterShelf}</>;
+      starterQuery={path==='studio/guides/new' && query.has('starter') ? query.toString() : undefined}/>;
     else if(path==='studio/missions'||path.startsWith('studio/missions/')||path==='studio/opportunities'||path==='studio/outcomes')content=<CreatorMissionsWorkspace key={`${workspaceActor?.id}:${path}`} initialSnapshot={creatorMissionEntry?.actorId===workspaceActor?.id?creatorMissionEntry:null} path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
     else if(path==='studio/earnings')content=<CreatorEarningsWorkspace key={workspaceActor?.id} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
     else if(path==='studio/sessions'||path==='studio/sessions/new'||/^studio\/sessions\/[0-9a-f-]{36}\/edit$/.test(path))content=<CreatorSessionsWorkspace key={workspaceActor?.id+':'+path} path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
