@@ -11,6 +11,7 @@ import * as presentation from '../lib/seo/article-presentation.ts';
 import * as categories from '../lib/seo/article-labels.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
 import {publicStarters} from '../lib/editorial/starters.ts';
+import {starterTripHref} from '../lib/studio/starter-trip.ts';
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {discoveryCopy} from '../app/[locale]/places/discovery-copy.ts';
@@ -34,7 +35,8 @@ function load(path, mocks = {}) {
 
 const icons = load('places/presentation');
 function reader(discovery, starters = {publicStarters: () => []}) {
-  const routes = load('places/ArticleRoutes', {'./presentation': icons, '../../../lib/editorial/starters': starters});
+  const routes = load('places/ArticleRoutes', {'./presentation': icons, '../../../lib/editorial/starters': starters,
+    '../../../lib/studio/starter-trip': {starterTripHref}});
   const suggestions = load('[[...route]]/ArticleSuggestions', {
     '../places/ArticleRoutes': routes, '../places/discovery': discovery, '../places/presentation': icons,
   });
