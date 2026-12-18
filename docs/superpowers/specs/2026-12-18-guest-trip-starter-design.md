@@ -1,8 +1,8 @@
 # Guest trip starter design
 
-**Status:** approved with review decisions  
-**Date:** 2026-12-18  
-**Baseline:** published main 2877adfa40023cf366ec72f7328baf3499c09873  
+**Status:** approved with review decisions
+**Date:** 2026-12-18
+**Baseline:** published main 2877adfa40023cf366ec72f7328baf3499c09873
 **Selected approach:** Approach 1, guest-first private trip planning
 
 ## 1. Intent
