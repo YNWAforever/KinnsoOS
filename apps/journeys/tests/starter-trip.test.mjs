@@ -116,3 +116,59 @@ test('unknown, withdrawn and unavailable starters preserve inventory status', as
   assert.deepEqual(await readStarterTrip(nara.key, 'ja', env, async () => { throw Error('offline'); }),
     {status:'unavailable'});
 });
+
+test('starter trip recheck accepts only three review fields and never writes storage', async t => {
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const calls = [];
+  let unavailable = false;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({path: new URL(url).pathname, method: options?.method ?? 'GET'});
+    if (unavailable) throw Error('offline');
+    return active(new URL(url));
+  });
+  const {POST} = await import('../app/api/starter-trip/route.ts');
+  const result = await readStarterTrip(nara.key, nara.locale, env, active);
+  assert.equal(result.status, 'ready');
+  const body = {starter:nara.key, lang:nara.locale, digest:result.preview.digest};
+  const json = JSON.stringify(body);
+
+  async function check(raw, status, expected, reads) {
+    calls.length = 0;
+    const response = await POST(new Request('https://journeys.example/api/starter-trip', {
+      method:'POST', headers:{'content-type':'application/json'}, body:raw
+    }));
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), expected);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.deepEqual(calls, Array.from({length:reads}, () => ({path:'/rest/v1/places', method:'GET'})));
+  }
+
+  await check(json, 200, {ok:true}, 1);
+  const invalid = {ok:false, code:'invalid'};
+  for (const raw of [
+    JSON.stringify({...body, note:'personal note'}),
+    JSON.stringify({...body, itinerary:'edited itinerary'}),
+    json.slice(0, -1)+',"digest":"'+body.digest+'"}',
+    json.slice(0, -1)+',"dig\\u0065st":"'+body.digest+'"}',
+    JSON.stringify({starter:body.starter, lang:body.lang}),
+    JSON.stringify({...body, digest:42}),
+    JSON.stringify({...body, lang:'unsupported'}),
+    'null', '[]', '{'
+  ]) await check(raw, 400, invalid, 0);
+
+  const review = {ok:false, code:'route_needs_review'};
+  await check(JSON.stringify({...body, digest:'0'.repeat(64)}), 409, review, 1);
+  await check(JSON.stringify({...body, starter:'unknown'}), 409, review, 0);
+  unavailable = true;
+  await check(json, 503, {ok:false, code:'unavailable'}, 1);
+});

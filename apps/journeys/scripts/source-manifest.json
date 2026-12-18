@@ -228,6 +228,7 @@
     "app/api/spaces/route.ts",
     "app/api/spaces/search/route.ts",
     "app/api/spaces/usage/route.ts",
+    "app/api/starter-trip/route.ts",
     "app/api/studio/commands/route.ts",
     "app/api/studio/guides/[id]/route.ts",
     "app/api/studio/requests/[id]/route.ts",
