@@ -101,6 +101,11 @@ test('stateless MCP round-trips negotiate supported versions and expose only fou
       assert.equal(tool.inputSchema.properties.q.maxLength, 120);
       assert.equal(tool.inputSchema.properties.limit.maximum, 10);
       assert.equal(tool.annotations.readOnlyHint, true);
+      if (tool.name === 'kinnso_search_starters') {
+        assert.match(tool.description, /\bplanUrl\b/);
+        assert.match(tool.description, /\bstudioUrl\b/);
+        assert.match(tool.description, /Opening either link .*saves nothing/);
+      }
       assert.equal(tool.outputSchema.type, 'object');
       const itemSchema = tool.outputSchema.properties.items.items;
       assert.deepEqual(itemSchema.properties.planUrl, { type: 'string', format: 'uri' });
@@ -314,6 +319,14 @@ test('portable skill examples validate against the shared draft contract', async
     assert.ok(text.includes('kinnso_search_starters'));
     assert.ok(text.includes('/api/agent-catalog?kind=starters&locale=ja&q=KLCC&limit=5'));
     assert.ok(text.includes('sourceUrl') && text.includes('Kinnso') && text.includes('Studio'));
+    const guidance = text.replaceAll('`', '');
+    assert.doesNotMatch(guidance, /Offer the returned url as a link to Studio/);
+    assert.match(guidance, /Offer planUrl as Plan my trip when the person wants to consider or customize the route personally/);
+    assert.match(guidance, /Offer studioUrl as Create a private guide when the (?:creator|person) wants to write a (?:creator )?guide/);
+    const firstOffer = guidance.match(/Offer (planUrl|studioUrl)\b/)[1];
+    assert.equal(firstOffer, kind === 'trip' ? 'planUrl' : 'studioUrl', kind);
+    assert.match(guidance, /studioUrl equals the legacy url/);
+    assert.match(guidance, /Opening either link .*saves nothing/);
     assert.ok(example.stops.every(stop => sourceUrls.includes(stop.sourceUrl)));
   }
   assert.doesNotThrow(() => assertAgentDraftPreviewLength('a'.repeat(8000)));
@@ -460,7 +473,7 @@ test('portable skills declare an instruction version as a metadata string', asyn
   for (const kind of ['trip', 'guide']) {
     const text = await readFile(new URL('public/skills/kinnso-' + kind + '/SKILL.md', root), 'utf8');
     const frontmatter = text.match(/^---\n([\s\S]+?)\n---/)[1];
-    assert.match(frontmatter, /^  version: "1\.2\.0"$/m);
+    assert.match(frontmatter, /^  version: "1\.3\.0"$/m);
     assert.match(frontmatter, /^metadata:\n {2}version: ["']\d+\.\d+\.\d+["']$/m, kind);
   }
 });

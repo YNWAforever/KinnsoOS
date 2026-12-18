@@ -8,7 +8,7 @@ const descriptions = {
   guides: 'Search published Kinnso Picks guides.',
   articles: 'Search public Kinnso travel articles. Cite the original sourceUrl and attribution. Archive results include title and publication metadata only.',
   places: 'Find public tourist places by name, city or country. For a Kinnso draft, use the item url. Cite its sourceUrl and attribution separately.',
-  starters: 'Find reviewed Kinnso route starters by route, stop, city or source headline. Offer the item url to open Studio and cite its original sourceUrl and attribution. Opening the link is read-only.',
+  starters: 'Find reviewed Kinnso route starters by route, stop, city or source headline. Each item includes planUrl for the guest Plan my trip review and studioUrl for the creator guide editor; url is the legacy alias of studioUrl. Opening either link is navigation only and saves nothing. Cite the original sourceUrl and attribution.',
 };
 
 const catalogTools = catalogKinds.map(kind => ({
