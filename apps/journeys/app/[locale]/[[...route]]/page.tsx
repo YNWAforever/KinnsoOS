@@ -18,6 +18,7 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage} from '../../../lib/seo/public-language';
+import {readStarterTrip, type StarterTripResult} from '../../../lib/studio/starter-trip';
 import {withGuideReadings, withPublishedReadings} from '../../../lib/seo/catalogue-readings/boundary';
 import {localizedMetadataFields} from '../../../lib/seo/catalogue-readings/server';
 import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
@@ -257,6 +258,14 @@ export default async function Page({ params,searchParams }: Props) {
   if (!demoModeEnabled(process.env) && (path === "demo-lab" || path === "offers/demo-offer-hk")) notFound();
   const catalogTarget = connectedCatalogRedirect(locale, path, demo, entryQuery);
   if (catalogTarget) redirect(catalogTarget);
+  const starterRequest = path === 'workroom/plan' && publicQuery.has('starter') &&
+    [...publicQuery.keys()].every(key => key === 'starter' || key === 'lang');
+  const starterLanguage = starterRequest && typeof entryQuery.lang === 'string' ? publicLanguage(entryQuery.lang) : null;
+  const starterTrip: StarterTripResult | undefined = starterRequest
+    ? publicQuery.size === 2 && typeof entryQuery.starter === 'string' && starterLanguage
+      ? await readStarterTrip(entryQuery.starter, starterLanguage, process.env)
+      : {status:'absent'}
+    : undefined;
   // Render the first public listing with the document. Filtered searches and
   // pagination stay client-driven so an in-progress search remains responsive.
   const [actor, initialCatalog, studioTripIntent] = await Promise.all([
@@ -264,7 +273,7 @@ export default async function Page({ params,searchParams }: Props) {
     !demo && path === 'explore' && !publicQuery.size
       ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
       : undefined,
-    path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
+    !starterRequest && path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
       ? import('../../../lib/pilot/traveller-request').then(({readTravellerPilotStudioIntent}) =>
         readTravellerPilotStudioIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
       : null,
@@ -313,6 +322,7 @@ export default async function Page({ params,searchParams }: Props) {
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
         studioTripIntent={visibleStudioTripIntent}
         studioTripIntentActorId={pilotStudioIntent ? actor?.id ?? null : null}
+        starterTrip={starterTrip}
         journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
         tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
         tripHeading={tripHeading}

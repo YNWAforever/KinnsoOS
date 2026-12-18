@@ -8,9 +8,18 @@ import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {peekGuestTripIntent} from '../../lib/studio/guest-draft';
 import {useStudioQuestion} from './useStudioQuestion';
 import {TripDraftHandoff} from './TripDraftHandoff';
+import type {StarterTripResult} from '../../lib/studio/starter-trip';
 
 /** Manual intake only. Persisted actions still happen in the original workflow. */
-export function TaskStarter({templateId,actorId}:{templateId:TemplateId;actorId:string|null}){
+export function TaskStarter({templateId,actorId,starterTrip}:{templateId:TemplateId;actorId:string|null;starterTrip?:StarterTripResult}){
+ if(templateId==='T1'&&starterTrip){
+  const preview=starterTrip.status==='ready'?starterTrip.preview:undefined;
+  return <TripDraftHandoff key={preview?preview.digest:'unavailable'} actorId={actorId} initialNote="" starterPreview={preview} starterUnavailable={!preview}/>;
+ }
+ return <ManualTaskStarter templateId={templateId} actorId={actorId}/>;
+}
+
+function ManualTaskStarter({templateId,actorId}:{templateId:TemplateId;actorId:string|null}){
  const {t,href}=useApp(),task=templateById(templateId);
  const [tripIntent,setTripIntent]=useState(()=>peekGuestTripIntent(actorId,templateId));
  const [question,setQuestion]=useStudioQuestion(actorId,templateId);

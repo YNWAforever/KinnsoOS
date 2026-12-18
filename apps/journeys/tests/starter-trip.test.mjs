@@ -172,3 +172,85 @@ test('starter trip recheck accepts only three review fields and never writes sto
   unavailable = true;
   await check(json, 503, {ok:false, code:'unavailable'}, 1);
 });
+
+async function naraSaveInput(note = '') {
+  const result = await readStarterTrip(nara.key, nara.locale, env, active);
+  assert.equal(result.status, 'ready');
+  const {preview} = result;
+  return {preview, input: {
+    title:preview.title, dayTitle:preview.dayTitle, stops:preview.stops.map(stop => stop.title),
+    note, timezone:'Asia/Tokyo', startDate:'', identity:{id:'nara-copy', ownerId:'guest-nara-owner'}
+  }};
+}
+
+test('starter trip local save keeps reviewed attractions, credit and private edits in a manual draft', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput('My private note');
+  const requests = [];
+  const result = await reviewStarterTripSave(preview, input, async (url, options) => {
+    requests.push({url, method:options.method, body:JSON.parse(options.body)});
+    return Response.json({ok:true});
+  });
+  assert.deepEqual(requests, [{url:'/api/starter-trip', method:'POST',
+    body:{starter:nara.key, lang:'ja', digest:preview.digest}}]);
+  assert.equal(result.ok, true);
+  const {draft} = result;
+  assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos','purpose','startDate','timezone','title']);
+  assert.equal(draft.origin, 'manual');
+  assert.equal(draft.id, 'nara-copy');
+  assert.equal(draft.ownerId, 'guest-nara-owner');
+  assert.equal(draft.title, preview.title);
+  assert.equal(draft.startDate, null);
+  assert.equal(draft.timezone, 'Asia/Tokyo');
+  assert.equal(draft.days.length, 1);
+  assert.equal(draft.days[0].title, '1日目');
+  assert.deepEqual(draft.days[0].stops.map(stop => stop.title), ['興福寺', '薬師寺']);
+  assert.equal(draft.days[0].stops[0].travellerNote, preview.note+'\n\nMy private note');
+  assert.equal(draft.days[0].stops[1].travellerNote, '');
+});
+
+test('starter trip local save preserves edited itinerary text on a successful recheck', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput();
+  const result = await reviewStarterTripSave(preview, {...input, title:'My trip', dayTitle:'My day',
+    stops:['薬師寺', '近鉄奈良駅'], startDate:'2026-12-20'}, async () => Response.json({ok:true}));
+  assert.equal(result.ok, true);
+  assert.equal(result.draft.title, 'My trip');
+  assert.equal(result.draft.days[0].title, 'My day');
+  assert.equal(result.draft.startDate, '2026-12-20');
+  assert.deepEqual(result.draft.days[0].stops.map(stop => stop.title), ['薬師寺', '近鉄奈良駅']);
+  assert.equal(result.draft.days[0].stops[0].travellerNote, preview.note);
+});
+
+for (const [status, code] of [[409, 'route_needs_review'], [503, 'unavailable']]) {
+  test('starter trip local save skips manual preparation on '+status, async () => {
+    const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+    const {preview, input} = await naraSaveInput();
+    let prepared = 0;
+    Object.defineProperty(input, 'identity', {get() { prepared++; throw Error('Unexpected manual preparation'); }});
+    const result = await reviewStarterTripSave(preview, input, async () => Response.json({ok:false, code}, {status}));
+    assert.deepEqual(result, {ok:false, code});
+    assert.equal(prepared, 0);
+  });
+}
+
+test('starter trip local save treats a failed request as unavailable', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput();
+  assert.deepEqual(await reviewStarterTripSave(preview, input, async () => { throw Error('offline'); }),
+    {ok:false, code:'unavailable'});
+});
+
+test('starter trip local save rejects overlong notes after rechecking', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput('x'.repeat(4001));
+  for (const note of [input.note, 'x'.repeat(4000-preview.note.length-1)]) {
+    let rechecks = 0;
+    const result = await reviewStarterTripSave(preview, {...input, note}, async () => {
+      rechecks++;
+      return Response.json({ok:true});
+    });
+    assert.equal(rechecks, 1);
+    assert.deepEqual(result, {ok:false, code:'invalid'});
+  }
+});

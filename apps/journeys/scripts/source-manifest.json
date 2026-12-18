@@ -736,6 +736,7 @@
     "lib/studio/recovery.ts",
     "lib/studio/repository.ts",
     "lib/studio/server.ts",
+    "lib/studio/starter-trip-save.ts",
     "lib/studio/starter-trip.ts",
     "lib/studio/templates.ts",
     "lib/studio/traveller-execution.ts",
