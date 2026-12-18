@@ -36,7 +36,7 @@ async function load(path, stubs = {}) {
 }
 
 const site = 'https://kinnso-os.vercel.app';
-const toolNames = ['kinnso_search_guides', 'kinnso_search_articles', 'kinnso_search_places'];
+const toolNames = ['kinnso_search_guides', 'kinnso_search_articles', 'kinnso_search_places', 'kinnso_search_starters'];
 
 function rpc(method, params, id = 1) {
   return { jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) };
@@ -70,7 +70,7 @@ function environment(t, siteUrl) {
   });
 }
 
-test('stateless MCP round-trips negotiate supported versions and expose only three strict public tools', async () => {
+test('stateless MCP round-trips negotiate supported versions and expose only four strict public tools', async () => {
   const route = await load('app/mcp/route.ts');
   for (const [requested, negotiated] of [
     ['2025-11-25', '2025-11-25'], ['2025-06-18', '2025-06-18'], ['1999-01-01', '2025-11-25'],
