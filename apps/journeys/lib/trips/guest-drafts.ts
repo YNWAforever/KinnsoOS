@@ -1,9 +1,20 @@
 import type {GuideSnapshot} from '../contracts/trips';
 import {tripScheduleIssue} from './input-validation.ts';
 import {readTripIntentContext, type TripIntentContext} from '../journey-flow/contracts.ts';
+import {uuid} from '../api/validation.ts';
 type DraftSource={guideId:string;version:number};
-export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
+export type GuideContext={cityId:string;destinationId:string};
+export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
 export function guideDraft(guide:GuideSnapshot,id:string,ownerId:string,timezone:string):GuestTrip{return{id,ownerId,purpose:'personal',title:guide.title,timezone,startDate:null,source:{guideId:guide.id,version:guide.version},pendingPhotos:[],days:guide.days.map(day=>({offset:day.offset,title:day.title,stops:day.stops.map(stop=>({title:stop.title,travellerNote:'',startMinuteOfDay:stop.startMinuteOfDay,durationMinutes:stop.durationMinutes,source:{guideId:guide.id,version:guide.version}}))}))}}
+
+export function guideContextFields(value:unknown):Pick<GuestTrip,'guideContext'>{
+ if(!value||typeof value!=='object'||Array.isArray(value))return{};
+ const keys=Object.keys(value);
+ if(keys.length!==2||!keys.includes('cityId')||!keys.includes('destinationId'))return{};
+ const {cityId,destinationId}=value as Record<string,unknown>;
+ if(typeof cityId!=='string'||!/^Q[1-9][0-9]{0,10}$/.test(cityId)||!uuid(destinationId))return{};
+ return{guideContext:{cityId,destinationId:destinationId.toLowerCase()}};
+}
 
 /** The destination link and the selected context must agree. */
 export function tripIntentDraftFields(value:unknown, destinationId:unknown):Pick<GuestTrip,'tripIntent'|'destinationId'> {
@@ -48,7 +59,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideContextFields(row.guideContext)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }

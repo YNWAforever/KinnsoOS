@@ -7,6 +7,9 @@ import {readStarterTrip, starterTripHref} from '../lib/studio/starter-trip.ts';
 import {resolveGuideStarter} from '../lib/editorial/starters.ts';
 import {bundledIndex} from '../lib/editorial/archive.ts';
 import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
+import {beginGuestTripEdit, changeManualTripStructure, guestTripEditSnapshot} from '../lib/trips/device-trip-editor.ts';
+import {previewLocalImport} from '../lib/trips/import.ts';
+import {prepareManualTripDraft} from '../lib/studio/manual-trip.ts';
 
 const origin = 'https://test.supabase.co';
 const env = {KINNSO_SUPABASE_URL:origin, KINNSO_LEGACY_AUTH_ORIGIN:origin,
@@ -25,6 +28,7 @@ const labels = {
   'zh-tw': ['第 1 天', '資料來源'],
   ja: ['1日目', '出典']
 };
+const guideContext = {cityId:'Q169134', destinationId:'22222222-2222-4222-8222-222222222222'};
 
 test('all nine reviewed recipes produce localized previews with ordered attraction links', async () => {
   assert.equal(recipes.length, 9);
@@ -94,6 +98,32 @@ test('all nine starters retain their creator URL and save restorable manual stop
       assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft], key);
     }
   }
+});
+
+test('starter-like manual drafts keep guide context through editing but never import it', () => {
+  const saved = prepareManualTripDraft({
+    title:'Nara rail route', timezone:'Asia/Tokyo', startDate:'', note:'',
+    days:[{title:'1日目', stops:['興福寺', '薬師寺']}], guideContext
+  }, {id:'nara-copy', ownerId:'guest-nara-owner'});
+  const [restored] = restorableDeviceDrafts([structuredClone(saved)]);
+  assert.ok(restored);
+  let sequence = 0;
+  const key = () => `edit-${++sequence}`;
+  const editing = beginGuestTripEdit(restored, key);
+  const day = editing.days[0];
+  const moved = changeManualTripStructure(editing, {
+    type:'moveStop', dayKey:day.editorKey, stopKey:day.stops[1].editorKey, direction:-1
+  }, key);
+  const snapshot = guestTripEditSnapshot(moved);
+  assert.deepEqual(snapshot.days[0].stops.map(stop => stop.title), ['薬師寺', '興福寺']);
+  assert.deepEqual(snapshot.guideContext, guideContext);
+  assert.deepEqual(restorableDeviceDrafts([structuredClone(snapshot)]), [snapshot]);
+  const preview = previewLocalImport(snapshot, snapshot.ownerId);
+  assert.equal(preview.ok, true);
+  assert.equal(Object.hasOwn(preview, 'guideContext'), false);
+  assert.equal(Object.hasOwn(preview, 'tripIntent'), false);
+  assert.equal(Object.hasOwn(preview.payload, 'guideContext'), false);
+  assert.equal(Object.hasOwn(preview.payload, 'tripIntent'), false);
 });
 
 test('changing a resolved attraction title changes the digest', async () => {
