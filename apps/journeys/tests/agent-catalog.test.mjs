@@ -403,3 +403,15 @@ test('a later failed mirror batch keeps the matching article already verified', 
   assert.equal(result.status, 'partial');
   assert.ok(requested.includes(rows.at(-1).legacy_post_id));
 });
+
+test('starter search keeps public parsing defaults and distinguishes missing locale inventory from unavailable Places', async () => {
+  const { parseCatalogArgs, parseCatalogUrl } = await import('../lib/agent-connect/public-catalog.ts');
+  const defaults = { q: '', locale: 'zh-HK', limit: 5 };
+  assert.deepEqual(parseCatalogArgs({}), defaults);
+  assert.deepEqual(parseCatalogUrl(new URL('https://kinnso-os.vercel.app/api/agent-catalog?kind=starters')),
+    { kind: 'starters', query: defaults });
+  assert.deepEqual(await searchCatalog('starters', query('ko'), env, noNetwork),
+    { kind: 'starters', locale: 'ko', items: [], status: 'ready' });
+  assert.deepEqual(await searchCatalog('starters', query('ja'), {}, noNetwork),
+    { kind: 'starters', locale: 'ja', items: [], status: 'unavailable' });
+});

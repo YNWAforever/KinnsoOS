@@ -172,3 +172,19 @@ test('disabled routes never load persistence and observer failures or pending wo
   assert.equal(disabled.fixture.loaded, 0);
   assert.deepEqual(disabled.batches, []);
 });
+
+test('starter search emits a single aggregate event even when a result has an original article URL', async () => {
+  for (const [options, outcome] of [
+    [{ urls: [article + 'destinations/nara-things-to-do'] }, 'ok'],
+    [{}, 'empty'], [{ status: 'unavailable' }, 'unavailable'], [{ fail: true }, 'unavailable'],
+  ]) {
+    const { GET, POST, batches } = routes(options);
+    const response = await GET(api('starters'));
+    const { result } = await (await POST(call('starters'))).json();
+    assert.equal(response.status, outcome === 'unavailable' ? 503 : 200);
+    assert.deepEqual(result.structuredContent, await response.json());
+    assert.deepEqual(batches, ['api_search', 'mcp_search'].map(event => [
+      { event, source: 'claude', surface: 'starters', locale: 'zh-HK', outcome, content: '' },
+    ]));
+  }
+});
