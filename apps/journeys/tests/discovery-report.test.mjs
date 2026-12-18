@@ -187,6 +187,19 @@ test('starter counts are search-only across writer and report', async () => {
   const mixed = {...frame, rows, top: [result]};
   const ReportView = await loadReportView();
   for (const origin of ['rpc', 'api']) {
+    for (const event of ['api_search', 'mcp_search']) {
+      for (const outcome of ['partial', 'invalid']) {
+        const rejected = row(event, 1, {...dimensions, outcome});
+        assert.equal(parseReport({...frame, rows: [rejected]}, 7, origin), null, origin+' '+event+' '+outcome);
+      }
+      for (const outcome of ['ok', 'empty', 'unavailable']) {
+        const accepted = row(event, 1, {...dimensions, outcome});
+        const input = {...frame, rows: [accepted]};
+        const parsed = parseReport(input, 7, origin);
+        assert.deepEqual(parsed, input, origin+' '+event+' '+outcome);
+        assert.equal(summarize(parsed).tools.get('starters')[outcome], 1);
+      }
+    }
     const parsed = parseReport(mixed, 7, origin);
     assert.deepEqual(parsed, mixed);
     const summary = summarize(parsed);

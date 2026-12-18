@@ -78,7 +78,13 @@ test('starter counts are search-only across writer and report',()=>{
   const search = {event:'api_search', source:'unknown', surface:'starters', locale:'ja', outcome:'ok', content:''};
   for(const event of ['api_search','mcp_search']){
     const row={...search,event};
-    assert.deepEqual(safeEvents([row]),[row]);
+    for(const outcome of ['partial','invalid']){
+      assert.equal(safeEvents([{...row,outcome}]),null,event+' '+outcome);
+    }
+    for(const outcome of ['ok','empty','unavailable']){
+      const accepted={...row,outcome};
+      assert.deepEqual(safeEvents([accepted]),[accepted],event+' '+outcome);
+    }
     assert.equal(safeEvents([{...row,content:'starter:nara-kofukuji-yakushiji-rail:ja'}]),null);
     assert.equal(safeEvents([{...row,locale:'none'}]),null);
     assert.equal(safeEvents([{...row,query:'private'}]),null);

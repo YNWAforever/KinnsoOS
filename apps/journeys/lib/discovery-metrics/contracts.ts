@@ -19,6 +19,7 @@ export type Source = typeof sources[number];
 export type Surface = typeof surfaces[number];
 export type Locale = typeof locales[number];
 export type Outcome = typeof outcomes[number];
+export const starterSearchOutcomes: readonly Outcome[] = ['ok','empty','unavailable'];
 export type DiscoveryEvent = {
   event: EventName; source: Source; surface: Surface; locale: Locale;
   outcome: Outcome; content: string;
