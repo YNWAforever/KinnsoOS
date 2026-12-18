@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {transform} from 'esbuild';
-import {guideDraft,restorableGuideDrafts} from '../lib/trips/guest-drafts.ts';
+import {guideContextFields,guideDraft,restorableGuideDrafts} from '../lib/trips/guest-drafts.ts';
 import * as manual from '../lib/studio/manual-trip.ts';
 import {sameValue} from '../lib/studio/contracts.ts';
 import * as editor from '../lib/trips/device-trip-editor.ts';
@@ -14,7 +14,7 @@ const source=await readFile(new URL('../app/travel/GuestPlanner.tsx',import.meta
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const guide={id:'guide-one',version:2,title:'Kyoto walk',days:[{offset:0,title:'Morning',stops:[{title:'Temple',startMinuteOfDay:540,durationMinutes:60}]}]};
 const TripIntentGuides=()=>null;
-function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false){
+function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true){
  const states=[],refs=[],effects=[],writes=[],reads=[],deletes=[],listeners=new Map();let cursor=0,tree,guard;
  const react={
   useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
@@ -29,14 +29,14 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='react')return react;
    if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
    if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path,locale,tripGuideMatchingEnabled})};
+   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path,locale,tripGuideMatchingEnabled,journeyFlowEnabled})};
    if(name==='./TripIntentGuides')return{TripIntentGuides};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:value=>{guard=value;}};
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation:()=>()=>{}};
    if(name==='../../lib/studio/manual-trip')return manual;
    if(name==='../../lib/studio/contracts')return{sameValue};
    if(name==='../../lib/trips/device-trip-editor')return editor;
-   if(name==='../../lib/trips/guest-drafts')return{guideDraft,restorableGuideDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
+   if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     throw Error('Unexpected dependency '+name);
   }}));
@@ -54,16 +54,31 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
 }
 
 const manualCopy=()=>({id:'manual-details',ownerId:'guest-manual',origin:'manual',purpose:'personal',title:'Original trip',timezone:'UTC',startDate:'2026-11-07',pendingPhotos:[],days:[{offset:0,title:'First day',stops:[{title:'Harbour',travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]});
-test('a confirmed device draft supplies its city for server revalidation without sending the itinerary',()=>{
+const shelf=view=>view.elements().find(node=>node.type===TripIntentGuides)?.props;
+test('a confirmed device draft supplies its city to the guide shelf without sending the itinerary',()=>{
  const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
   destinationId:'22222222-2222-4222-8222-222222222222'};
  copy.tripIntent={cityId:'Q1490',planSource:'city',locale:'zh-HK',destinationId:copy.destinationId};
- const shelf=p=>p.elements().find(node=>node.type===TripIntentGuides)?.props;
- assert.deepEqual({...shelf(planner(null,copy,()=>{},'zh-HK',undefined,true))},{
-  tripId:copy.id,cityId:'Q1490',destinationId:copy.destinationId,locale:'zh-HK',deviceOnly:true,
- });
+ const expected={tripId:copy.id,cityId:'Q1490',destinationId:copy.destinationId,locale:'zh-HK',measurementEnabled:true,deviceOnly:true};
+ assert.deepEqual({...shelf(planner(null,copy,()=>{},'zh-HK',undefined,true))},expected);
  assert.equal(shelf(planner(null,copy,()=>{})),undefined);
- assert.equal(shelf(planner(null,manualCopy(),()=>{},'en',undefined,true)),undefined);
+ const both={...copy,guideContext:{cityId:'Q169134',destinationId:'33333333-3333-4333-8333-333333333333'}};
+ assert.deepEqual({...shelf(planner(null,both,()=>{},'zh-HK',undefined,true,false))},{...expected,measurementEnabled:false});
+});
+
+test('a saved starter shows the device guide shelf with measurement disabled even when journey flow is enabled',()=>{
+ const tripId='11111111-1111-4111-8111-111111111111';
+ const locale='en';
+ const guideContext={cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'};
+ const copy={...manualCopy(),id:tripId,guideContext};
+ const expected={tripId,cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222',locale,measurementEnabled:false,deviceOnly:true};
+ assert.deepEqual({...shelf(planner(null,copy,()=>{},locale,undefined,true))},expected);
+ const actorId='33333333-3333-4333-8333-333333333333';
+ assert.deepEqual({...shelf(planner(actorId,copy,()=>{},locale,undefined,true))},{...expected,actorId});
+ assert.equal(shelf(planner(null,copy,()=>{},locale,undefined,false)),undefined);
+ assert.equal(shelf(planner(null,{...manualCopy(),id:tripId},()=>{},locale,undefined,true)),undefined);
+ const malformed={...copy,guideContext:{...guideContext,extra:true}};
+ assert.equal(shelf(planner(null,malformed,()=>{},locale,undefined,true)),undefined);
 });
 
 const crossDayCopy=()=>({...manualCopy(),days:[...manualCopy().days,{offset:3,title:'Later',stops:[]}]});

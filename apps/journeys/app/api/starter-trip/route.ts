@@ -1,10 +1,13 @@
+import {resolveDestinationIdForCityResult} from '../../../lib/seo/public-destinations.ts';
 import {publicLanguage} from '../../../lib/seo/public-language.ts';
 import {readStarterTrip} from '../../../lib/studio/starter-trip.ts';
+import type {GuideContext} from '../../../lib/trips/guest-drafts.ts';
 
 type FailureCode = 'invalid' | 'route_needs_review' | 'unavailable';
 
-function reply(status: number, code?: FailureCode) {
-  return Response.json(code ? {ok:false, code} : {ok:true}, {
+function reply(status: number, result: FailureCode | GuideContext | null) {
+  const body = typeof result === 'string' ? {ok:false, code:result} : {ok:true, guideContext:result};
+  return Response.json(body, {
     status,
     headers: {'cache-control':'no-store', 'x-robots-tag':'noindex, nofollow'}
   });
@@ -35,5 +38,15 @@ export async function POST(request: Request) {
   const result = await readStarterTrip(starter, locale, process.env, fetch);
   if (result.status === 'unavailable') return reply(503, 'unavailable');
   if (result.status === 'absent' || result.preview.digest !== digest) return reply(409, 'route_needs_review');
-  return reply(200);
+
+  let guideContext: GuideContext | null;
+  try {
+    const mapping = await resolveDestinationIdForCityResult(result.preview.cityId, process.env, fetch);
+    guideContext = mapping.status === 'mapped'
+      ? {cityId:result.preview.cityId, destinationId:mapping.destinationId.toLowerCase()}
+      : null;
+  } catch {
+    guideContext = null;
+  }
+  return reply(200, guideContext);
 }

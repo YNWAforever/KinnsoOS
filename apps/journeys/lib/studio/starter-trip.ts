@@ -4,7 +4,7 @@ import {readStarterInventory} from '../editorial/starters.ts';
 import {publicAccountLanguage, type PublicLanguage} from '../seo/public-language.ts';
 
 export type StarterTripPreview = {
-  key: string; locale: PublicLanguage; title: string; dayTitle: string; city: string;
+  key: string; locale: PublicLanguage; title: string; dayTitle: string; city: string; cityId: string;
   stops: {title: string; url: string}[]; directions: string[];
   articleTitle: string; articleUrl: string; note: string; digest: string; href: string;
 };
@@ -24,7 +24,8 @@ export async function readStarterTrip(key: string, locale: PublicLanguage,
   const inventory = await readStarterInventory(locale, {key}, env, transport);
   if (inventory.status === 'unavailable') return {status: 'unavailable'};
   const starter = inventory.items[0];
-  if (!starter) return {status: 'absent'};
+  const firstStop = starter?.stops[0];
+  if (!firstStop?.cityId) return {status: 'absent'};
 
   const chinese = locale === 'zh-HK' || locale === 'zh-tw';
   const dayTitle = locale === 'ja' ? '1日目' : chinese ? '第 1 天' : 'Day 1';
@@ -37,7 +38,7 @@ export async function readStarterTrip(key: string, locale: PublicLanguage,
   ]), 'utf8').digest('hex');
 
   return {status: 'ready', preview: {
-    key, locale, title: starter.route, dayTitle, city: starter.stops[0].city,
+    key, locale, title: starter.route, dayTitle, city: firstStop.city, cityId: firstStop.cityId,
     stops, directions, articleTitle, articleUrl,
     note: source+': '+articleTitle+'\n'+articleUrl, digest, href: starterTripHref(key, locale)
   }};

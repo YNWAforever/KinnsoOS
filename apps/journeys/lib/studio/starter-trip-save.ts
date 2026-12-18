@@ -1,11 +1,12 @@
 import type {StarterTripPreview} from './starter-trip.ts';
 import {prepareManualTripDraft, type DeviceTripIdentity} from './manual-trip.ts';
-import type {GuestTrip} from '../trips/guest-drafts.ts';
+import {guideContextFields, type GuestTrip} from '../trips/guest-drafts.ts';
 
 export async function reviewStarterTripSave(preview: StarterTripPreview, input: {
   title: string; dayTitle: string; stops: string[]; note: string;
   timezone: string; startDate: string; identity: DeviceTripIdentity;
 }, transport: typeof fetch = fetch): Promise<{ok: true; draft: GuestTrip} | {ok: false; code: "route_needs_review" | "unavailable" | "invalid"}> {
+  let guideContext: unknown;
   try {
     const response = await transport('/api/starter-trip', {
       method: 'POST',
@@ -14,13 +15,16 @@ export async function reviewStarterTripSave(preview: StarterTripPreview, input: 
     });
     if (response.status === 409) return {ok: false, code: 'route_needs_review'};
     if (response.status === 400) return {ok: false, code: 'invalid'};
-    if (response.status !== 200 || (await response.json())?.ok !== true) return {ok: false, code: 'unavailable'};
+    const confirmation = response.status === 200 ? await response.json() : null;
+    if (confirmation?.ok !== true) return {ok: false, code: 'unavailable'};
+    guideContext = confirmation.guideContext;
   } catch {
     return {ok: false, code: 'unavailable'};
   }
 
   try {
     const draft = prepareManualTripDraft({
+      ...guideContextFields(guideContext),
       title: input.title, timezone: input.timezone, startDate: input.startDate,
       days: [{title: input.dayTitle, stops: input.stops}],
       note: input.note ? preview.note+'\n\n'+input.note : preview.note

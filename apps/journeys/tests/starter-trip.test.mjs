@@ -7,6 +7,9 @@ import {readStarterTrip, starterTripHref} from '../lib/studio/starter-trip.ts';
 import {resolveGuideStarter} from '../lib/editorial/starters.ts';
 import {bundledIndex} from '../lib/editorial/archive.ts';
 import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
+import {beginGuestTripEdit, changeManualTripStructure, guestTripEditSnapshot} from '../lib/trips/device-trip-editor.ts';
+import {previewLocalImport} from '../lib/trips/import.ts';
+import {prepareManualTripDraft} from '../lib/studio/manual-trip.ts';
 
 const origin = 'https://test.supabase.co';
 const env = {KINNSO_SUPABASE_URL:origin, KINNSO_LEGACY_AUTH_ORIGIN:origin,
@@ -25,6 +28,7 @@ const labels = {
   'zh-tw': ['第 1 天', '資料來源'],
   ja: ['1日目', '出典']
 };
+const guideContext = {cityId:'Q169134', destinationId:'22222222-2222-4222-8222-222222222222'};
 
 test('all nine reviewed recipes produce localized previews with ordered attraction links', async () => {
   assert.equal(recipes.length, 9);
@@ -42,6 +46,7 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
     assert.equal(preview.title, recipe.route);
     assert.equal(preview.dayTitle, dayTitle);
     assert.equal(preview.city, world.cities[places[0].cityId].names[locale]);
+    for (const place of places) assert.equal(preview.cityId, place.cityId, key);
     assert.deepEqual(preview.stops.map(stop => stop.title), places.map(place => place.names[locale]));
     assert.equal(preview.stops.length, recipe.placeIds.length);
     for (const stop of preview.stops) {
@@ -58,6 +63,7 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
       key, locale, preview.stops.map(stop => stop.title), preview.directions, articleUrl, recipe.title
     ]), 'utf8').digest('hex'));
     if (recipe === nara) {
+      assert.equal(preview.cityId, 'Q169134');
       assert.deepEqual(preview.stops.map(stop => stop.title), ['興福寺', '薬師寺']);
     }
   }
@@ -94,6 +100,32 @@ test('all nine starters retain their creator URL and save restorable manual stop
       assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft], key);
     }
   }
+});
+
+test('starter-like manual drafts keep guide context through editing but never import it', () => {
+  const saved = prepareManualTripDraft({
+    title:'Nara rail route', timezone:'Asia/Tokyo', startDate:'', note:'',
+    days:[{title:'1日目', stops:['興福寺', '薬師寺']}], guideContext
+  }, {id:'nara-copy', ownerId:'guest-nara-owner'});
+  const [restored] = restorableDeviceDrafts([structuredClone(saved)]);
+  assert.ok(restored);
+  let sequence = 0;
+  const key = () => `edit-${++sequence}`;
+  const editing = beginGuestTripEdit(restored, key);
+  const day = editing.days[0];
+  const moved = changeManualTripStructure(editing, {
+    type:'moveStop', dayKey:day.editorKey, stopKey:day.stops[1].editorKey, direction:-1
+  }, key);
+  const snapshot = guestTripEditSnapshot(moved);
+  assert.deepEqual(snapshot.days[0].stops.map(stop => stop.title), ['薬師寺', '興福寺']);
+  assert.deepEqual(snapshot.guideContext, guideContext);
+  assert.deepEqual(restorableDeviceDrafts([structuredClone(snapshot)]), [snapshot]);
+  const preview = previewLocalImport(snapshot, snapshot.ownerId);
+  assert.equal(preview.ok, true);
+  assert.equal(Object.hasOwn(preview, 'guideContext'), false);
+  assert.equal(Object.hasOwn(preview, 'tripIntent'), false);
+  assert.equal(Object.hasOwn(preview.payload, 'guideContext'), false);
+  assert.equal(Object.hasOwn(preview.payload, 'tripIntent'), false);
 });
 
 test('changing a resolved attraction title changes the digest', async () => {
@@ -164,17 +196,29 @@ test('starter trip recheck accepts only three review fields and never writes sto
   });
 
   const calls = [];
+  const placesRead = {path:'/rest/v1/places', method:'GET', city:null};
+  const approvalsPath = '/rest/v1/kinnso_trip_destination_approvals';
+  const confirmedReads = [placesRead, {path:approvalsPath, method:'GET', city:'eq.Q169134'}];
+  let readApprovals = () => Response.json([{destination_id:guideContext.destinationId}]);
   let unavailable = false;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    calls.push({path: new URL(url).pathname, method: options?.method ?? 'GET'});
+    const target = new URL(url);
+    calls.push({path:target.pathname, method:options?.method ?? 'GET', city:target.searchParams.get('city_qid')});
+    if (target.pathname === approvalsPath) return readApprovals();
     if (unavailable) throw Error('offline');
-    return active(new URL(url));
+    return active(target);
   });
   const {POST} = await import('../app/api/starter-trip/route.ts');
-  const result = await readStarterTrip(nara.key, nara.locale, env, active);
-  assert.equal(result.status, 'ready');
-  const body = {starter:nara.key, lang:nara.locale, digest:result.preview.digest};
-  const json = JSON.stringify(body);
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput('private note');
+  const body = {starter:nara.key, lang:nara.locale, digest:preview.digest};
+  let json;
+  const saved = await reviewStarterTripSave(preview, input, async (url, options) => {
+    json = options.body;
+    return Response.json({ok:true, guideContext});
+  });
+  assert.equal(saved.ok, true);
+  assert.deepEqual(JSON.parse(json), body);
 
   async function check(raw, status, expected, reads) {
     calls.length = 0;
@@ -186,28 +230,31 @@ test('starter trip recheck accepts only three review fields and never writes sto
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(response.headers.get('set-cookie'), null);
-    assert.deepEqual(calls, Array.from({length:reads}, () => ({path:'/rest/v1/places', method:'GET'})));
+    assert.deepEqual(calls, reads);
   }
 
-  await check(json, 200, {ok:true}, 1);
+  await check(json, 200, {ok:true, guideContext}, confirmedReads);
   const invalid = {ok:false, code:'invalid'};
   for (const raw of [
     JSON.stringify({...body, note:'personal note'}),
     JSON.stringify({...body, itinerary:'edited itinerary'}),
+    JSON.stringify({...body, cityId:guideContext.cityId}),
+    JSON.stringify({...body, destinationId:guideContext.destinationId}),
+    JSON.stringify({...body, guideContext}),
     json.slice(0, -1)+',"digest":"'+body.digest+'"}',
     json.slice(0, -1)+',"dig\\u0065st":"'+body.digest+'"}',
     JSON.stringify({starter:body.starter, lang:body.lang}),
     JSON.stringify({...body, digest:42}),
     JSON.stringify({...body, lang:'unsupported'}),
     'null', '[]', '{'
-  ]) await check(raw, 400, invalid, 0);
+  ]) await check(raw, 400, invalid, []);
 
   const review = {ok:false, code:'route_needs_review'};
   const legacyDigest = createHash('sha256').update(JSON.stringify([
-    nara.key, nara.locale, result.preview.stops.map(stop => stop.title), result.preview.directions,
-    result.preview.articleUrl
+    nara.key, nara.locale, preview.stops.map(stop => stop.title), preview.directions,
+    preview.articleUrl
   ]), 'utf8').digest('hex');
-  await check(JSON.stringify({...body, digest:legacyDigest}), 409, review, 1);
+  await check(JSON.stringify({...body, digest:legacyDigest}), 409, review, [placesRead]);
   const article = bundledIndex(nara.locale).find(({reading}) => reading.id === nara.id).reading;
   const recipeTitle = nara.title;
   const articleTitle = article.title;
@@ -217,21 +264,35 @@ test('starter trip recheck accepts only three review fields and never writes sto
     const changed = await readStarterTrip(nara.key, nara.locale, env, active);
     assert.equal(changed.status, 'ready');
     assert.equal(changed.preview.articleTitle, article.title);
-    assert.equal(changed.preview.note, '出典: '+article.title+'\n'+result.preview.articleUrl);
-    assert.deepEqual(changed.preview.stops, result.preview.stops);
-    assert.deepEqual(changed.preview.directions, result.preview.directions);
-    assert.equal(changed.preview.articleUrl, result.preview.articleUrl);
+    assert.equal(changed.preview.note, '出典: '+article.title+'\n'+preview.articleUrl);
+    assert.deepEqual(changed.preview.stops, preview.stops);
+    assert.deepEqual(changed.preview.directions, preview.directions);
+    assert.equal(changed.preview.articleUrl, preview.articleUrl);
     assert.notEqual(changed.preview.digest, body.digest);
-    await check(json, 409, review, 1);
-    await check(JSON.stringify({...body, digest:changed.preview.digest}), 200, {ok:true}, 1);
+    await check(json, 409, review, [placesRead]);
+    await check(JSON.stringify({...body, digest:changed.preview.digest}), 200, {ok:true, guideContext}, confirmedReads);
   } finally {
     nara.title = recipeTitle;
     article.title = articleTitle;
   }
-  await check(JSON.stringify({...body, digest:'0'.repeat(64)}), 409, review, 1);
-  await check(JSON.stringify({...body, starter:'unknown'}), 409, review, 0);
+  await check(JSON.stringify({...body, digest:'0'.repeat(64)}), 409, review, [placesRead]);
+  await check(JSON.stringify({...body, starter:'unknown'}), 409, review, []);
+
+  readApprovals = () => Response.json([{destination_id:'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA'}]);
+  await check(json, 200, {ok:true, guideContext:{
+    cityId:'Q169134', destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  }}, confirmedReads);
+  readApprovals = () => Response.json([]);
+  await check(json, 200, {ok:true, guideContext:null}, confirmedReads);
+  readApprovals = () => Response.json([
+    {destination_id:guideContext.destinationId}, {destination_id:'33333333-3333-4333-8333-333333333333'}
+  ]);
+  await check(json, 200, {ok:true, guideContext:null}, confirmedReads);
+  readApprovals = () => { throw Error('offline'); };
+  await check(json, 200, {ok:true, guideContext:null}, confirmedReads);
+
   unavailable = true;
-  await check(json, 503, {ok:false, code:'unavailable'}, 1);
+  await check(json, 503, {ok:false, code:'unavailable'}, [placesRead]);
 });
 
 async function naraSaveInput(note = '') {
@@ -270,12 +331,43 @@ test('starter trip local save keeps reviewed attractions, credit and private edi
   assert.equal(draft.days[0].stops[1].travellerNote, '');
 });
 
+test('starter trip local save restores the confirmed guide context on the manual draft', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput('My private note');
+  const requests = [];
+  const result = await reviewStarterTripSave(preview, input, async (url, options) => {
+    requests.push({url, method:options.method, body:JSON.parse(options.body)});
+    return Response.json({ok:true, guideContext});
+  });
+  assert.deepEqual(requests, [{url:'/api/starter-trip', method:'POST',
+    body:{starter:nara.key, lang:'ja', digest:preview.digest}}]);
+  assert.equal(result.ok, true);
+  const {draft} = result;
+  assert.equal(draft.origin, 'manual');
+  assert.deepEqual(draft.guideContext, guideContext);
+  assert.equal(Object.hasOwn(draft, 'tripIntent'), false);
+  assert.equal(Object.hasOwn(draft, 'destinationId'), false);
+  assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft]);
+});
+
+test('starter trip local save keeps the itinerary when guide context is null or malformed', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput();
+  for (const context of [null, {...guideContext, destinationId:'invalid'}]) {
+    const result = await reviewStarterTripSave(preview, input, async () => Response.json({ok:true, guideContext:context}));
+    assert.equal(result.ok, true);
+    assert.equal(Object.hasOwn(result.draft, 'guideContext'), false);
+    assert.deepEqual(result.draft.days[0].stops.map(stop => stop.title), ['興福寺', '薬師寺']);
+  }
+});
+
 test('starter trip local save preserves edited itinerary text on a successful recheck', async () => {
   const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
   const {preview, input} = await naraSaveInput();
   const result = await reviewStarterTripSave(preview, {...input, title:'My trip', dayTitle:'My day',
     stops:['薬師寺', '近鉄奈良駅'], startDate:'2026-12-20'}, async () => Response.json({ok:true}));
   assert.equal(result.ok, true);
+  assert.equal(Object.hasOwn(result.draft, 'guideContext'), false);
   assert.equal(result.draft.title, 'My trip');
   assert.equal(result.draft.days[0].title, 'My day');
   assert.equal(result.draft.startDate, '2026-12-20');

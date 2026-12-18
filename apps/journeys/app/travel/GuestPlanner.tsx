@@ -2,7 +2,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import type {GuideSnapshot} from '../../lib/contracts/trips';
-import {deleteGuestTrip,guideDraft,readGuestTrips,restorableGuideDrafts,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest-drafts';
+import {deleteGuestTrip,guideContextFields,guideDraft,readGuestTrips,restorableGuideDrafts,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest-drafts';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {useApp,Modal} from './ui';
 import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
@@ -196,9 +196,13 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const removalStop=removalDay&&structureRemoval?.stopKey?removalDay.stops.find(stop=>stop.editorKey===structureRemoval.stopKey):null;
  const removalValid=removalDay&&(!structureRemoval?.stopKey||removalStop);
  const stopCount=draft.days.reduce((count,day)=>count+day.stops.length,0);
+ const guideContext=draft.origin==='manual'?guideContextFields(draft.guideContext).guideContext:undefined;
+ const shelf=draft.destinationId&&draft.tripIntent?.cityId
+  ? {cityId:draft.tripIntent.cityId,destinationId:draft.destinationId,measurementEnabled:journeyFlowEnabled}
+  : guideContext&&{...guideContext,measurementEnabled:false};
  return <section className="os-guide os-stop" ref={editorRoot}>
   <h2>{t('Device-only draft','只在此裝置的草稿')}</h2>
-  {tripGuideMatchingEnabled&&draft.destinationId&&<TripIntentGuides tripId={draft.id} cityId={draft.tripIntent?.cityId} destinationId={draft.destinationId} locale={locale} {...(journeyFlowEnabled?{}:{measurementEnabled:false})} {...(actorId?{actorId}:{})} deviceOnly/>}
+  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={locale} {...(actorId?{actorId}:{})} deviceOnly/>}
   {draft.origin==='manual'?<div>
    <label>{t('Draft trip title','草稿行程標題')}<input value={draft.title} maxLength={200} onChange={event=>editDetails({title:event.target.value})}/></label>
    <label>{t('Draft start date (optional)','草稿開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>editDetails({startDate:event.target.value||null})}/></label>
