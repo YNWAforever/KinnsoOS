@@ -33,7 +33,7 @@ export async function readStarterTrip(key: string, locale: PublicLanguage,
   const directions = [...starter.directions];
   const {title: articleTitle, url: articleUrl} = starter.article;
   const digest = createHash('sha256').update(JSON.stringify([
-    key, locale, stops.map(stop => stop.title), directions, articleUrl
+    key, locale, stops.map(stop => stop.title), directions, articleUrl, articleTitle
   ]), 'utf8').digest('hex');
 
   return {status: 'ready', preview: {

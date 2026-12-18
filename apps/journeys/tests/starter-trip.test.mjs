@@ -5,6 +5,7 @@ import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import world from '../lib/places/world-data.json' with {type:'json'};
 import {readStarterTrip, starterTripHref} from '../lib/studio/starter-trip.ts';
 import {resolveGuideStarter} from '../lib/editorial/starters.ts';
+import {bundledIndex} from '../lib/editorial/archive.ts';
 import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
 
 const origin = 'https://test.supabase.co';
@@ -54,7 +55,7 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
     assert.equal(preview.href, href);
     assert.equal(starterTripHref(key, locale), href);
     assert.equal(preview.digest, createHash('sha256').update(JSON.stringify([
-      key, locale, preview.stops.map(stop => stop.title), preview.directions, articleUrl
+      key, locale, preview.stops.map(stop => stop.title), preview.directions, articleUrl, recipe.title
     ]), 'utf8').digest('hex'));
     if (recipe === nara) {
       assert.deepEqual(preview.stops.map(stop => stop.title), ['興福寺', '薬師寺']);
@@ -202,6 +203,31 @@ test('starter trip recheck accepts only three review fields and never writes sto
   ]) await check(raw, 400, invalid, 0);
 
   const review = {ok:false, code:'route_needs_review'};
+  const legacyDigest = createHash('sha256').update(JSON.stringify([
+    nara.key, nara.locale, result.preview.stops.map(stop => stop.title), result.preview.directions,
+    result.preview.articleUrl
+  ]), 'utf8').digest('hex');
+  await check(JSON.stringify({...body, digest:legacyDigest}), 409, review, 1);
+  const article = bundledIndex(nara.locale).find(({reading}) => reading.id === nara.id).reading;
+  const recipeTitle = nara.title;
+  const articleTitle = article.title;
+  try {
+    // Simulate a revised reviewed article title in the recipe and bundled archive.
+    nara.title = article.title = articleTitle+'（更新）';
+    const changed = await readStarterTrip(nara.key, nara.locale, env, active);
+    assert.equal(changed.status, 'ready');
+    assert.equal(changed.preview.articleTitle, article.title);
+    assert.equal(changed.preview.note, '出典: '+article.title+'\n'+result.preview.articleUrl);
+    assert.deepEqual(changed.preview.stops, result.preview.stops);
+    assert.deepEqual(changed.preview.directions, result.preview.directions);
+    assert.equal(changed.preview.articleUrl, result.preview.articleUrl);
+    assert.notEqual(changed.preview.digest, body.digest);
+    await check(json, 409, review, 1);
+    await check(JSON.stringify({...body, digest:changed.preview.digest}), 200, {ok:true}, 1);
+  } finally {
+    nara.title = recipeTitle;
+    article.title = articleTitle;
+  }
   await check(JSON.stringify({...body, digest:'0'.repeat(64)}), 409, review, 1);
   await check(JSON.stringify({...body, starter:'unknown'}), 409, review, 0);
   unavailable = true;

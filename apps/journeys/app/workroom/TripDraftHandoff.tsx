@@ -126,7 +126,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
   {starterPreview&&<section className="cs-brief-preview" aria-label={t('Reviewed route','已核對路線')}>
    <h2>{starterPreview.city}</h2>
    <h3>{t('Reviewed stops','已核對站點')}</h3>
-   <ol>{starterPreview.stops.map(stop=><li key={stop.url}><Link href={stop.url}>{stop.title}</Link></li>)}</ol>
+   <ol>{starterPreview.stops.map(stop=><li key={stop.url}><a href={stop.url} target="_blank" rel="noopener noreferrer">{stop.title}</a></li>)}</ol>
    {starterPreview.directions.length>0&&<>
     <h3>{t('Directions','交通指引')}</h3>
     <ul>{starterPreview.directions.map(direction=><li key={direction}>{direction}</li>)}</ul>

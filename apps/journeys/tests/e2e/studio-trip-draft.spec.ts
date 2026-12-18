@@ -498,6 +498,28 @@ test('invalid input stays editable without a device write',async({page})=>{
  expect(await stored(page)).toEqual([]);
 });
 
+test('a Japanese reviewed Place opens separately from a dirty starter itinerary',async({page,context})=>{
+ await page.goto('/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja');
+ const title=page.getByRole('textbox',{name:'Trip title',exact:true});
+ await title.fill('My edited Nara trip');
+ const place=page.getByRole('region',{name:'Reviewed route',exact:true}).getByRole('link',{name:'興福寺',exact:true});
+ await expect(place).toHaveAttribute('href','/ja/places/q1070863');
+ await expect(place).toHaveAttribute('target','_blank');
+ const url=page.url();
+ await context.route('**/ja/places/q1070863',route=>route.fulfill({body:'Place reference'}));
+ const [reference]=await Promise.all([page.waitForEvent('popup'),place.click()]);
+ await expect(reference).toHaveURL(/\/ja\/places\/q1070863$/);
+ await reference.close();
+ await expect(page).toHaveURL(url);
+ await expect(title).toHaveValue('My edited Nara trip');
+ await page.getByRole('link',{name:'View saved device trips',exact:true}).click();
+ const guard=page.getByRole('dialog',{name:'Unsaved device draft',exact:true});
+ await expect(guard).toBeVisible();
+ await guard.getByRole('button',{name:'Continue editing',exact:true}).click();
+ await expect(title).toHaveValue('My edited Nara trip');
+ expect(await stored(page)).toEqual([]);
+});
+
 test('leaving an unsaved itinerary uses the existing device-draft navigation guard',async({page})=>{
  await openPlanner(page);await fillPlanner(page);
  await page.getByRole('link',{name:'View saved device trips',exact:true}).click();
