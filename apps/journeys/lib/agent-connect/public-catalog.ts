@@ -47,6 +47,8 @@ export const catalogOutputSchema = {
           id: stringField, title: stringField, city: stringField, language: stringField,
           summary: stringField, attribution: stringField,
           url: { type: 'string', format: 'uri' },
+          planUrl: { type: 'string', format: 'uri' },
+          studioUrl: { type: 'string', format: 'uri' },
           sourceUrl: { type: 'string', format: 'uri' },
         },
       },

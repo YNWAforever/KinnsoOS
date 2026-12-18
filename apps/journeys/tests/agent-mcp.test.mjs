@@ -102,15 +102,25 @@ test('stateless MCP round-trips negotiate supported versions and expose only fou
       assert.equal(tool.inputSchema.properties.limit.maximum, 10);
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.outputSchema.type, 'object');
+      const itemSchema = tool.outputSchema.properties.items.items;
+      assert.deepEqual(itemSchema.properties.planUrl, { type: 'string', format: 'uri' });
+      assert.deepEqual(itemSchema.properties.studioUrl, { type: 'string', format: 'uri' });
+      assert.deepEqual(itemSchema.required, ['id', 'title', 'city', 'url', 'sourceUrl', 'language', 'summary', 'attribution']);
     }
 
-    const response = await route.POST(post(call({ q: ' Kyoto ', locale: 'en', limit: 2 }), { headers }));
-    const { result: found } = await response.json();
-    assert.deepEqual(JSON.parse(found.content[0].text), found.structuredContent);
-    assert.equal(found.structuredContent.kind, 'places');
-    assert.equal(found.structuredContent.items[0].title, 'Kyoto');
-    assert.equal(found.structuredContent.siteUrl, site);
-    assert.equal(found.structuredContent.items[0].sourceUrl, 'https://www.kinnso.ai/en/articles/destinations/cheap-things-to-do-taipei');
+    for (const kind of ['guides', 'articles', 'places']) {
+      const request = call({ q: ' Kyoto ', locale: 'en', limit: 2 }, 'kinnso_search_' + kind);
+      const { result: found } = await (await route.POST(post(request, { headers }))).json();
+      assert.deepEqual(JSON.parse(found.content[0].text), found.structuredContent);
+      assert.equal(found.structuredContent.kind, kind);
+      assert.equal(found.structuredContent.items[0].title, 'Kyoto');
+      assert.equal(found.structuredContent.siteUrl, site);
+      assert.equal(found.structuredContent.items[0].sourceUrl, 'https://www.kinnso.ai/en/articles/destinations/cheap-things-to-do-taipei');
+      for (const item of found.structuredContent.items) {
+        assert.equal(Object.hasOwn(item, 'planUrl'), false);
+        assert.equal(Object.hasOwn(item, 'studioUrl'), false);
+      }
+    }
   }
   const get = await route.GET(new Request(site + '/mcp', { headers: { accept: 'text/event-stream' } }));
   assert.equal(get.status, 405);
@@ -397,6 +407,8 @@ test('a catalogue article URL can be copied directly into a draft', async t => {
   const [article] = result.items;
   assert.equal(article.url, 'https://kinnso-os.vercel.app/ja/articles/destinations/%E4%BA%AC%E9%83%BD');
   assert.equal(article.sourceUrl, sourceUrl);
+  assert.equal(Object.hasOwn(article, 'planUrl'), false);
+  assert.equal(Object.hasOwn(article, 'studioUrl'), false);
   const sourceSchema = draftSchema.properties.stops.items.properties.sourceUrl;
   const pattern = new RegExp(sourceSchema.pattern, 'u');
   for (const copiedUrl of [article.url, article.sourceUrl]) {

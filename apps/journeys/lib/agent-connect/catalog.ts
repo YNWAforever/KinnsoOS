@@ -17,6 +17,7 @@ export type CatalogQuery = { q: string; locale: PublicLanguage; limit: number };
 export type CatalogItem = {
   id: string; title: string; city: string; url: string; sourceUrl: string;
   language: string; summary: string; attribution: string;
+  planUrl?: string; studioUrl?: string;
 };
 export type CatalogResult = {
   kind: CatalogKind; locale: PublicLanguage; items: CatalogItem[];
@@ -285,20 +286,27 @@ async function searchStarters(query: CatalogQuery, env: Environment, transport: 
   const inventory = await readStarterInventory(locale, {}, env, transport);
   if (inventory.status === 'unavailable') return unavailable;
 
+  const { starterTripHref } = await import('../studio/starter-trip.ts');
   const needle = normal(query.q);
   const items = inventory.items.filter(plan => matches(needle, [
     plan.route, ...plan.stops.map(stop => stop.title), plan.stops[0].city,
     plan.original, plan.title, locale,
-  ])).slice(0, query.limit).map(plan => ({
-    id: 'starter:' + plan.key + ':' + locale,
-    title: plan.route,
-    city: plan.stops[0].city,
-    url: new URL(plan.href, CONSOLIDATED_ORIGIN).href,
-    sourceUrl: plan.article.url,
-    language,
-    summary: plan.stops.map(stop => stop.title).join(' → '),
-    attribution: 'Kinnso',
-  }));
+  ])).slice(0, query.limit).map(plan => {
+    const studioUrl = new URL(plan.href, CONSOLIDATED_ORIGIN).href;
+    const planUrl = new URL(starterTripHref(plan.key, plan.locale as PublicLanguage), CONSOLIDATED_ORIGIN).href;
+    return {
+      id: 'starter:' + plan.key + ':' + locale,
+      title: plan.route,
+      city: plan.stops[0].city,
+      url: studioUrl,
+      planUrl,
+      studioUrl,
+      sourceUrl: plan.article.url,
+      language,
+      summary: plan.stops.map(stop => stop.title).join(' → '),
+      attribution: 'Kinnso',
+    };
+  });
   return { kind: 'starters', locale, items, status: 'ready' };
 }
 

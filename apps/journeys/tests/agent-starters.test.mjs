@@ -130,6 +130,8 @@ test('MCP and JSON return the same reviewed Japanese route', async () => {
   assert.deepEqual(json.items, [{
     id:'starter:nara-kofukuji-yakushiji-rail:ja', title:nara.route, city:'奈良市',
     url:'https://kinnso-os.vercel.app/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&lang=ja',
+    planUrl: 'https://kinnso-os.vercel.app/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja',
+    studioUrl: 'https://kinnso-os.vercel.app/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&lang=ja',
     sourceUrl:'https://www.kinnso.ai/ja/articles/destinations/nara-things-to-do',
     language:'ja', summary:'興福寺 → 薬師寺', attribution:'Kinnso',
   }])
@@ -161,8 +163,13 @@ test('all locales browse only their eligible recipes in reviewed order, with def
       const r = expected[index];
       assert.equal(item.language, locale.toLowerCase());
       assert.equal(item.sourceUrl, 'https://www.kinnso.ai/' + locale.toLowerCase() + '/articles/' + r.id);
-      assert.equal(item.url, site + '/' + (locale === 'zh-HK' ? locale : 'en') +
-        '/studio/guides/new?starter=' + r.key + '&lang=' + locale);
+      const prefix = locale === 'zh-HK' ? 'zh-HK' : 'en';
+      assert.equal(item.planUrl, site + '/' + prefix + '/workroom/plan?starter=' + r.key + '&lang=' + locale);
+      assert.equal(item.studioUrl, site + '/' + prefix + '/studio/guides/new?starter=' + r.key + '&lang=' + locale);
+      assert.equal(item.url, item.studioUrl);
+      assert.equal(new URL(item.planUrl).protocol, 'https:');
+      assert.equal(new URL(item.studioUrl).origin, site);
+      assert.deepEqual([...new URL(item.planUrl).searchParams.keys()], ['starter', 'lang']);
     }
     assert.deepEqual(ids(await both(routes, { locale, limit: 1 })), expected.slice(0, 1).map(identity));
   }
@@ -213,7 +220,15 @@ test('invalid queries have the existing JSON and MCP transport error semantics w
 
 test('holds, stale and missing source editions, mixed cities and inactive stops fail closed', async () => {
   const hold = fixture({ env: { KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([nara.id + ':ja']) } });
-  assert.deepEqual(ids(await both(hold, { locale: 'ja' })), [identity(kl)]);
+  const afterWithdrawal = await both(hold, { locale: 'ja' });
+  assert.deepEqual(ids(afterWithdrawal), [identity(kl)]);
+  const [remaining] = afterWithdrawal.items;
+  assert.equal(remaining.planUrl, site + '/en/workroom/plan?starter=' + kl.key + '&lang=ja');
+  assert.equal(remaining.studioUrl, site + '/en/studio/guides/new?starter=' + kl.key + '&lang=ja');
+  assert.equal(remaining.url, remaining.studioUrl);
+  const serialized = JSON.stringify(afterWithdrawal);
+  assert.ok(!serialized.includes(identity(nara)));
+  assert.ok(!serialized.includes(nara.key));
   const ueno = recipes.find(r => r.key === 'ueno-seven');
   const alias = 'destinations/' + ueno.id.split('/')[1];
   const scoped = fixture({ env: { KINNSO_ARCHIVE_WITHDRAWALS: JSON.stringify([alias + ':zh-tw']) } });
