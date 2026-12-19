@@ -7,8 +7,8 @@ import * as adoptionIntent from '../lib/guides/adoption-intent.ts';
 
 const source=await readFile(new URL('../app/travel/TripWorkspace.tsx',import.meta.url),'utf8');
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
-function preview(actorId,id,valid=true,includeHidden=false){
- const ImportPreview=()=>null,module={exports:{}},jsx=(type,props)=>({type,props});
+function preview(actorId,id,valid=true){
+ const ImportPreview=()=>null,module={exports:{}},jsx=(type,props,key)=>({type,props,key});
  const context=createContext({module,exports:module.exports,require:name=>{
   if(name==='react')return{useState:initial=>[initial===true&&!valid?false:initial,()=>{}],useRef:initial=>({current:initial}),useEffect:()=>{}};
   if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
@@ -22,22 +22,33 @@ function preview(actorId,id,valid=true,includeHidden=false){
  }});
  runInContext(compiled.code,context);
  const tree=module.exports.TripWorkspace({actorId,id});
- const nodes=node=>!node||typeof node!=='object'||(!includeHidden&&node.props?.hidden)?[]:[node,...[node.props?.children].flat(Infinity).flatMap(nodes)];
- return nodes(tree).filter(node=>node.type===ImportPreview);
+ const flatten=node=>Array.isArray(node)?node.flatMap(flatten):!node||typeof node!=='object'?[]:[node,...flatten(node.props?.children)];
+ const nodes=flatten(tree),children=tree.props.children;
+ const shelves=nodes.filter(node=>node.type===ImportPreview);
+ const slot=nodes.find(node=>node.props?.children===shelves[0]&&shelves.length);
+ return {nodes,shelves,slot,index:children.indexOf(slot)};
 }
-test('the anonymous trip index offers an explicit device preview after cancelled sign-in',()=>{
- const children=preview(null);assert.equal(children.length,1,'cancelled login must not hide the original device copies');
- assert.equal(children[0].props.actorId,null,'a device preview cannot gain an authenticated import capability');
+test('the keyed device slot follows guest heading or account content and precedes guest sign-in',()=>{
+ const guest=preview(null),account=preview('account-A'),invalid=preview('account-A',undefined,false);
+ for(const view of [guest,account,invalid]){
+  assert.equal(view.shelves.length,1);
+  assert.ok(view.slot.key);
+  assert.equal(view.slot.key,guest.slot.key);
+  assert.equal(view.index,1);
+ }
+ const position=(view,predicate)=>view.nodes.findIndex(predicate);
+ const heading=position(guest,n=>n.type==='h1'),slot=guest.nodes.indexOf(guest.slot);
+ const prompt=position(guest,n=>n.props.children==='Sign in to keep trips in your Kinnso account.');
+ assert.ok(heading>=0&&heading<slot&&slot<prompt&&prompt<position(guest,n=>n.type==='a'&&n.props.children==='Sign in'));
+ const status=position(account,n=>n.props['data-testid']==='trip-save-state');
+ assert.ok(status>=0&&status<account.nodes.indexOf(account.slot));
+ assert.equal(account.shelves[0].props.actorId,'account-A');
+ assert.equal(guest.shelves[0].props.actorId,null);
+ assert.equal(invalid.slot.props.hidden,true);
+ assert.equal(invalid.shelves[0].props.actorId,null);
 });
-test('an invalidated account view cannot expose device previews in place of account content',()=>{
- assert.equal(preview('account-A',undefined,false).length,0);
-});
-
-test('the hidden device surface remains mounted during invalidation with account import disabled',()=>{
- const children=preview('account-A',undefined,false,true);assert.equal(children.length,1,'account invalidation must conceal rather than discard device editing state');assert.equal(children[0].props.actorId,null);
-});
-test('an anonymous private-trip deep link does not reveal unrelated device copies',()=>{
- assert.equal(preview(null,'private-trip-A').length,0);
+test('private-trip deep links omit unrelated copies',()=>{
+ for(const actor of [null,'account-A'])assert.equal(preview(actor,'private-trip-A').shelves.length,0);
 });
 const guideCode=await transform(await readFile(new URL('../app/travel/GuideWorkspace.tsx',import.meta.url),'utf8'),{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 function guideRecovery(actorId,valid=true,kind='itinerary',all=false,locale='en'){

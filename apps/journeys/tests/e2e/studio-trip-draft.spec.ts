@@ -52,9 +52,19 @@ async function holdNextDraftOpen(page:Page){
  });
 }
 
+function showSavedTrips(page:Page,en=true){
+ return page.getByRole('button',{name:en?'Show saved trips':'顯示已儲存的行程',exact:true});
+}
+function continueEditing(page:Page,title:string,en=true){
+ return page.getByRole('button',{name:(en?'Continue editing':'繼續編輯')+' · '+title,exact:true}).click();
+}
+function reviewForImport(page:Page,title:string,en=true){
+ return page.getByRole('button',{name:(en?'Review for account import':'核對匯入帳戶')+' · '+title,exact:true}).click();
+}
+
 for(const locale of ['en','zh-HK'])test(`empty device draft results acknowledge loading and completion in ${locale}`,async({page})=>{
  await page.goto('/'+locale+'/trips');
- const button=page.getByRole('button',{name:locale==='en'?'Preview device-only drafts':'預覽裝置草稿',exact:true});
+ const button=showSavedTrips(page,locale==='en');
  const status=page.getByRole('status',{name:locale==='en'?'Local import status':'本機匯入狀態',exact:true});
  await holdNextDraftOpen(page);
  await button.click();
@@ -104,13 +114,15 @@ for(const locale of ['en','zh-HK'])test(`saved stop timing validates, moves, reo
  expect(saved.days[1].stops[1]).toEqual({...original.days[0].stops[0],startMinuteOfDay:0,durationMinutes:90});
  expect(saved.days[0].stops[0]).toEqual({...original.days[0].stops[1],startMinuteOfDay:null,durationMinutes:1440});
  expect(JSON.stringify(saved)).not.toMatch(/editorKey|scheduleInput/);
- await page.reload();await page.goto('/'+locale+'/trips');await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
- await page.getByRole('button',{name:title,exact:true}).click();await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await page.reload();await page.goto('/'+locale+'/trips');await showSavedTrips(page,en).click();
+ await continueEditing(page,title,en);
  await expect(time(2,2)).toHaveValue('00:00');await expect(duration(2,2)).toHaveValue('90');
  await expect(stop(2,2).getByRole('textbox',{name:en?'Draft private note':'草稿私人筆記',exact:true})).toHaveValue('PRIVATE_TIMING_NOTE');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  await time(2,2).fill('');await duration(2,2).fill('');await save.click();
  await expect(page.getByRole('status',{name:en?'Local import status':'本機匯入狀態',exact:true})).toContainText(en?'Device draft saved':'裝置草稿已保存');
+ await reviewForImport(page,title,en);
+ await expect(page.getByRole('link',{name:en?'Sign in and return to preview':'登入後返回預覽',exact:true})).toBeVisible();
  const [cleared]=await stored(page);expect(cleared.id).toBe(original.id);expect(cleared.days[1].stops[1]).toEqual(original.days[0].stops[0]);
  expect(cleared.days[0].stops[0].durationMinutes).toBe(1440);expect(apiPosts).toEqual([]);
 });
@@ -149,8 +161,8 @@ for(const locale of ['en','zh-HK'])test(`moving a saved stop between days preser
  const [saved]=await stored(page);expect(saved.id).toBe(original.id);expect(saved.ownerId).toBe(original.ownerId);expect(saved.days.map((value:any)=>value.offset)).toEqual([0,1]);
  expect(saved.days[0].stops.map((value:any)=>value.title)).toEqual([en?'Coffee':'咖啡店']);
  expect(saved.days[1].stops[1]).toEqual(original.days[0].stops[0]);expect(JSON.stringify(saved)).not.toContain('editorKey');
- await page.reload();await page.goto('/'+locale+'/trips');await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
- await page.getByRole('button',{name:title,exact:true}).click();await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await page.reload();await page.goto('/'+locale+'/trips');await showSavedTrips(page,en).click();
+ await continueEditing(page,title,en);
  await expect(day(2).getByRole('textbox',{name:en?'Draft private note':'草稿私人筆記',exact:true}).last()).toHaveValue('PRIVATE_CROSS_DAY_NOTE');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
@@ -209,8 +221,8 @@ for(const locale of ['en','zh-HK'])test(`saved manual trip structure preserves s
  const [saved]=await stored(page);expect(saved.id).toBe(original.id);expect(saved.ownerId).toBe(original.ownerId);expect(saved.days.map((value:any)=>value.offset)).toEqual([0,1]);
  expect(saved.days.map((value:any)=>value.stops.map((value:any)=>[value.title,value.travellerNote]))).toEqual([[[en?'Night market':'夜市','MARKET_PRIVATE']],[[en?'Harbour':'海旁','PRIVATE_KEEP'],[museum,'MUSEUM_PRIVATE']]]);
  expect(JSON.stringify(saved)).not.toContain('editorKey');
- await page.reload();await page.goto('/'+locale+'/trips');await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
- await page.getByRole('button',{name:original.title,exact:true}).click();await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await page.reload();await page.goto('/'+locale+'/trips');await showSavedTrips(page,en).click();
+ await continueEditing(page,original.title,en);
  await expect(stop(2,1).getByRole('textbox',{name:en?'Draft private note':'草稿私人筆記',exact:true})).toHaveValue('PRIVATE_KEEP');
  await expect(stop(2,2).getByRole('textbox',{name:en?'Draft private note':'草稿私人筆記',exact:true})).toHaveValue('MUSEUM_PRIVATE');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(apiPosts).toEqual([]);
@@ -277,9 +289,8 @@ for(const locale of ['en','zh-HK'])test(`saved manual trip details survive editi
  const [saved]=await stored(page);expect(saved).toMatchObject({id:original.id,ownerId:original.ownerId,title:renamed,startDate:'2026-12-01',timezone:'Asia/Tokyo'});
  expect(saved.days.map((day:any)=>day.stops)).toEqual(original.days.map((day:any)=>day.stops));
  await page.reload();await page.goto('/'+locale+'/trips');
- await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
- await page.getByRole('button',{name:renamed,exact:true}).click();
- await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await showSavedTrips(page,en).click();
+ await continueEditing(page,renamed,en);
  await expect(page.getByRole('textbox',{name:en?'Draft trip title':'草稿行程標題',exact:true})).toHaveValue(renamed);
  await expect(page.getByLabel(en?'Draft start date (optional)':'草稿開始日期（可選）',{exact:true}).filter({visible:true})).toHaveValue('2026-12-01');
  await expect(page.getByRole('textbox',{name:en?'Draft time zone':'草稿時區',exact:true})).toHaveValue('Asia/Tokyo');
@@ -365,9 +376,8 @@ test('a traveller can arrange multiple days, confirm removal and reopen the comp
  const [copy]=await stored(page);expect(copy.days.map((day:any)=>[day.offset,day.title,day.stops.map((stop:any)=>stop.title)])).toEqual([[0,'Market day',['Night market','Tea']],[1,'Day 1',['Harbour','Coffee']]]);
  expect(copy.days.flatMap((day:any)=>day.stops).map((stop:any)=>stop.travellerNote)).toEqual(['PRIVATE_TRIP_NOTE','','','']);
  await page.reload();await page.goto('/en/trips');
- await page.getByRole('button',{name:'Preview device-only drafts',exact:true}).click();
- await page.getByRole('button',{name:'Harbour weekend',exact:true}).click();
- await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await showSavedTrips(page).click();
+ await continueEditing(page,'Harbour weekend');
  await expect(page.getByRole('textbox',{name:'Draft stop title',exact:true})).toHaveCount(4);
  await page.getByRole('textbox',{name:'Draft stop title',exact:true}).last().fill('Revised coffee');
  await page.getByRole('button',{name:'Save device draft',exact:true}).click();
@@ -413,9 +423,8 @@ test('long day titles wrap in mobile itinerary previews',async({page})=>{
  await page.getByRole('button',{name:'Save itinerary on this device',exact:true}).click();
  await expect(page.getByRole('status',{name:'Device draft status',exact:true})).toContainText('Device draft saved');
  await page.goto('/en/trips');
- await page.getByRole('button',{name:'Preview device-only drafts',exact:true}).click();
- await page.getByRole('button',{name:'Harbour weekend',exact:true}).click();
- await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await showSavedTrips(page).click();
+ await continueEditing(page,'Harbour weekend');
  const restoredHeading=page.getByRole('heading',{name:title,exact:true});
  expect(await restoredHeading.evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -448,15 +457,14 @@ test('homepage to reviewed device trip survives reload, editing and deletion in 
  expect(rows[0].days[0].stops[0]).toMatchObject({travellerNote:'PRIVATE_TRIP_NOTE',startMinuteOfDay:null,durationMinutes:null});
  expect(posts).toEqual([]);expect(page.url()).not.toContain('PRIVATE');
  await page.reload();await page.getByRole('link',{name:'Open existing workflow',exact:true}).click();
- await page.getByRole('button',{name:'Preview device-only drafts',exact:true}).click();
- await page.getByRole('button',{name:'Harbour weekend',exact:true}).click();
- await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await showSavedTrips(page).click();
+ await continueEditing(page,'Harbour weekend');
  await expect(page.getByRole('textbox',{name:'Draft private note',exact:true}).first()).toHaveValue('PRIVATE_TRIP_NOTE');
  await page.getByRole('textbox',{name:'Draft stop title',exact:true}).first().fill('Revised harbour');
  await page.getByRole('button',{name:'Save device draft',exact:true}).click();
  await expect(page.getByText('Device draft saved. Review it before confirming account import.',{exact:true})).toBeVisible();
  expect((await stored(page))[0].days[0].stops[0].title).toBe('Revised harbour');
- await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await continueEditing(page,'Harbour weekend');
  await page.getByRole('button',{name:'Delete this device draft',exact:true}).click();
  await page.getByRole('dialog').getByRole('button',{name:'Delete device copy',exact:true}).click();
  await expect(page.getByText('This device copy was deleted. Account trips and other copies are kept.',{exact:true})).toBeVisible();
@@ -915,10 +923,9 @@ for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its 
  await openNaraGuide();
 
  await page.goto(`/${locale}/trips`);
- await page.getByRole('button',{name:en?'Preview device-only drafts':'預覽裝置草稿',exact:true}).click();
- await page.getByRole('button',{name:draft.title,exact:true}).click();
+ await showSavedTrips(page,en).click();
  const beforeEdit=lookups.length;
- await page.getByRole('button',{name:en?'Edit this saved device draft':'編輯此已保存的裝置草稿',exact:true}).click();
+ await continueEditing(page,draft.title,en);
  await openNaraGuide();
  expect(lookups.slice(beforeEdit)).toContainEqual(naraGuideContext);
 });
@@ -1074,9 +1081,8 @@ test('a selected place is retained on device through recovery and another save',
  const selected={planSource:'place',cityId:'Q1490',placeId:'Q615183',destinationId:null,locale:'en'};
  expect((await stored(page))[0].tripIntent).toEqual(selected);
  await page.goto('/en/trips');
- await page.getByRole('button',{name:'Preview device-only drafts',exact:true}).click();
- await page.getByRole('button',{name:'Harbour weekend',exact:true}).click();
- await page.getByRole('button',{name:'Edit this saved device draft',exact:true}).click();
+ await showSavedTrips(page).click();
+ await continueEditing(page,'Harbour weekend');
  await page.getByRole('textbox',{name:'Draft stop title',exact:true}).first().fill('Revised harbour');
  await page.getByRole('button',{name:'Save device draft',exact:true}).click();
  await expect(page.getByText('Device draft saved. Review it before confirming account import.',{exact:true})).toBeVisible();

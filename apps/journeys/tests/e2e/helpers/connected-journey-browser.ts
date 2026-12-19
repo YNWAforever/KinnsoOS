@@ -20,8 +20,8 @@ const workroom = {
     deviceHeading: 'この端末だけの下書き', deviceSaved: '端末の下書きを保存しました。アカウントには同期されていません。',
     shelf: 'この端末の旅程に合うガイド', openGuide: '合うガイドを開く', languageNotRecorded: '言語の記録なし',
     emptyShelf: 'この目的地に合う公開ガイドはまだありません。',
-    tripsHeading: 'Preview and import local trips', previewDrafts: 'Preview device-only drafts',
-    editDraft: 'Edit this saved device draft', draftTitle: '下書きの旅程名',
+    tripsHeading: 'Saved on this device', previewDrafts: 'Show saved trips',
+    editDraft: 'Continue editing', draftTitle: '下書きの旅程名',
     draftDate: '下書きの開始日（任意）', draftTimezone: '下書きのタイムゾーン', draftStop: '下書きの立ち寄り先名',
     draftPrivateNote: '下書きの非公開メモ', stopPrefix: '立ち寄り先 ', addDay: '日を追加',
     draftDayTitle: '下書きの日のタイトル', dayTwo: '保存済み：2日目', saveDraft: '端末の下書きを保存',
@@ -37,8 +37,8 @@ const workroom = {
     shelf: 'Guides for this device trip', openGuide: 'Open matching guide',
     languageNotRecorded: 'Language not recorded',
     emptyShelf: 'No published guides match this destination yet.',
-    tripsHeading: 'Preview and import local trips', previewDrafts: 'Preview device-only drafts',
-    editDraft: 'Edit this saved device draft', draftTitle: 'Draft trip title',
+    tripsHeading: 'Saved on this device', previewDrafts: 'Show saved trips',
+    editDraft: 'Continue editing', draftTitle: 'Draft trip title',
     draftDate: 'Draft start date (optional)', draftStop: 'Draft stop title',
     draftPrivateNote: 'Draft private note', stopPrefix: 'Stop ', addDay: 'Add day',
     draftDayTitle: 'Draft day title', dayTwo: 'Saved day 2', saveDraft: 'Save device draft',
@@ -55,8 +55,8 @@ const workroom = {
     shelf: '此裝置行程的攻略', openGuide: '開啟相符攻略',
     languageNotRecorded: '未記錄語言',
     emptyShelf: '暫時沒有已發布的攻略符合此目的地。',
-    tripsHeading: '預覽及匯入本機行程', previewDrafts: '預覽裝置草稿',
-    editDraft: '編輯此已保存的裝置草稿', draftTitle: '草稿行程標題',
+    tripsHeading: '已儲存在此裝置', previewDrafts: '顯示已儲存的行程',
+    editDraft: '繼續編輯', draftTitle: '草稿行程標題',
     draftDate: '草稿開始日期（可選）', draftStop: '草稿站點名稱',
     draftPrivateNote: '草稿私人筆記', stopPrefix: '站點 ', addDay: '加入一天',
     draftDayTitle: '草稿當日標題', dayTwo: '已保存日程 2', saveDraft: '保存裝置草稿',
@@ -344,11 +344,11 @@ async function openSavedDraftForEditing(page: Page, origin: string, locale: Plan
   const preview = visible(page.getByRole('button', { name: words.previewDrafts, exact: true }));
   await expect(preview).toBeEnabled();
   await enterControl(page, preview);
-  await enterControl(page, visible(page.getByRole('button', { name: title, exact: true })));
-  await enterControl(page, visible(page.getByRole('button', { name: words.editDraft, exact: true })));
+  await enterControl(page, visible(page.getByRole('button', { name: words.editDraft + ' · ' + title, exact: true })));
   const editor = deviceEditor(page);
   await expect(editor).toHaveCount(1);
   await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
+  await expect(editor.getByTestId('guest-save-state')).toBeVisible();
   await waitForClientReady(page);
 }
 
@@ -410,7 +410,7 @@ async function editAndSaveDraft(page: Page, locale: PlannerLocale, edit: {
   await expectNoOverflow(page, `${locale} edited device draft`);
   await enterControl(page, visible(editor.getByRole('button', { name: words.saveDraft, exact: true })));
   await expect(visible(page.getByRole('status', { name: words.importStatus, exact: true }))).toHaveText(words.editedSaved);
-  await expect(visible(page.getByRole('button', { name: words.editDraft, exact: true }))).toBeVisible();
+  await expect(visible(page.getByRole('button', { name: words.editDraft + ' · ' + edit.title, exact: true }))).toBeVisible();
 }
 
 async function signInFromGuide(page: Page, journey: ConnectedJourney, locale: Locale, guideTitle: string, guideId: string) {

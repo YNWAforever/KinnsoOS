@@ -53,8 +53,9 @@ const copy = {
     saveDevice: 'Save itinerary on this device',
     deviceSaved: 'Device draft saved. It is not synced to an account.',
     deviceShelf: 'Guides for this device trip',
-    previewDrafts: 'Preview device-only drafts',
-    editDraft: 'Edit this saved device draft',
+    previewDrafts: 'Show saved trips',
+    editDraft: 'Continue editing',
+    reviewDraft: 'Review for account import',
     draftTitle: 'Draft trip title',
     draftStop: 'Draft stop title',
     confirmImport: 'Confirm import to this account',
@@ -88,8 +89,9 @@ const copy = {
     saveDevice: '保存行程至此裝置',
     deviceSaved: '裝置草稿已保存，尚未同步至帳戶。',
     deviceShelf: '此裝置行程的攻略',
-    previewDrafts: '預覽裝置草稿',
-    editDraft: '編輯此已保存的裝置草稿',
+    previewDrafts: '顯示已儲存的行程',
+    editDraft: '繼續編輯',
+    reviewDraft: '核對匯入帳戶',
     draftTitle: '草稿行程標題',
     draftStop: '草稿站點名稱',
     confirmImport: '確認匯入此帳戶',
@@ -547,14 +549,13 @@ export function travellerPilotFixture(prefix: string) {
 
       await page.goto('/' + locale + '/trips');
       await page.getByRole('button', { name: words.previewDrafts, exact: true }).click();
-      await page.getByRole('button', { name: title, exact: true }).click();
-      await page.getByRole('button', { name: words.editDraft, exact: true }).click();
+      await page.getByRole('button', { name: words.editDraft + ' · ' + title, exact: true }).click();
       await expect(page.getByRole('textbox', { name: words.draftTitle, exact: true })).toHaveValue(title);
       await expect(page.getByRole('textbox', { name: words.draftStop, exact: true })).toHaveValue(stop);
 
       await page.goto('/' + locale + '/trips');
       await page.getByRole('button', { name: words.previewDrafts, exact: true }).click();
-      await page.getByRole('button', { name: title, exact: true }).click();
+      await page.getByRole('button', { name: words.reviewDraft + ' · ' + title, exact: true }).click();
       await expect(page.getByRole('button', { name: words.confirmImport, exact: true })).toBeVisible();
       const importRequestIds: string[] = [];
       let loseImportAcknowledgement = true;
@@ -835,9 +836,8 @@ export function travellerPilotFixture(prefix: string) {
     await page.getByRole('button', { name: 'Save itinerary on this device', exact: true }).click();
     await expect(page.getByText('Device draft saved. It is not synced to an account.', { exact: true }).first()).toBeVisible();
     await page.goto('/en/trips');
-    await page.getByRole('button', { name: 'Preview device-only drafts', exact: true }).click();
-    await page.getByRole('button', { name: title, exact: true }).click();
-    await page.getByRole('button', { name: 'Edit this saved device draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
+    await page.getByRole('button', { name: 'Continue editing · ' + title, exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(title);
   }
 

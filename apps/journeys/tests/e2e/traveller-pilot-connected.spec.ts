@@ -190,12 +190,11 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
         new URL(response.url()).pathname === '/api/trips' && response.request().method() === 'GET');
       await page.locator('main').getByRole('link', { name: 'My trips', exact: true }).click();
       await listResponse;
-      await page.getByRole('button', { name: 'Preview device-only drafts', exact: true }).click();
-      await page.getByRole('button', { name: draftTitle, exact: true }).click();
+      await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
       const deniedDraftShelf = page.waitForResponse(response =>
         new URL(response.url()).pathname === '/api/public-guides/matched' &&
         response.request().method() === 'GET');
-      await page.getByRole('button', { name: 'Edit this saved device draft', exact: true }).click();
+      await page.getByRole('button', { name: 'Continue editing · ' + draftTitle, exact: true }).click();
       expect((await deniedDraftShelf).status()).toBe(403);
       await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(draftTitle);
       await expect(page.getByRole('heading', { name: 'Guides for this device trip', exact: true })).toHaveCount(0);
