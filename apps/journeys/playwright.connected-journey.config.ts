@@ -13,6 +13,7 @@ export default defineConfig({
   projects: [{ name: 'connected-journey', use: { ...devices['Desktop Chrome'] } }],
   use: {
     baseURL: journeyOrigins.matching,
+    timezoneId: 'Asia/Singapore',
     trace: 'off', video: 'off', screenshot: 'off', serviceWorkers: 'block',
   },
   webServer: Object.entries(journeyOrigins).map(([profile, origin]) => ({
