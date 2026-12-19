@@ -90,6 +90,7 @@ export type ExactPublicGuideRead = {
   status: 'ready' | 'partial' | 'empty' | 'unavailable';
   items: ExactPublicGuideMatch[];
   reservedIds: ReadonlySet<string>;
+  fallbackAllowed: boolean;
 };
 
 export async function readExactPublicGuides(
@@ -104,8 +105,9 @@ export async function readExactPublicGuides(
 - Canonical distinct requested IDs come from `parseGuideMatchPlaceIds`. An empty/invalid list returns `empty` without a backend call. A missing backend yields `unavailable`.
 - The helper makes one anonymous RPC call with `p_limit: 25`. Every valid UUID `row.id` is added to `reservedIds` before any row field validation.
 - It preserves existing exact validation: row shape, ranked positive integer `version`, eligible published non-demo status, `trip_match_visible`, active public creator, public handle, matched IDs requested, current public itinerary version equality, future-publication handling and matched-Place containment.
-- It returns eligible guides in database order, stops after `limit` validated items and never performs destination/city fallback. With survivors it returns `ready` or `partial` when any processed candidate was malformed. Without survivors, malformed/schema/transport failure returns `unavailable`, while a successful zero-row read returns `empty`.
-- `readTripGuideMatches` keeps its existing signature and flag/access behavior. It delegates exact rows to this helper, propagates `unavailable`, excludes every `reservedIds` entry from destination fallback and preserves all current shelf statuses and metadata.
+- It returns eligible guides in database order, stops after `limit` validated items and never performs destination/city fallback. With survivors it returns `ready` or `partial` when any processed candidate was malformed. Without survivors, malformed candidates return `unavailable` with `fallbackAllowed: true`, while a successful zero-row read returns `empty` with `fallbackAllowed: true`.
+- `fallbackAllowed` is `false` only when the exact call could not be completed safely: invalid options or requested-set processing, missing backend, RPC/transport failure or an invalid RPC envelope. It lets the existing traveller shelf distinguish a successfully completed exact ranking with no usable candidate from an exact service failure. The creator supply reader treats every non-`ready`/`empty` result as `unavailable` regardless of `fallbackAllowed`.
+- `readTripGuideMatches` keeps its existing signature and flag/access behavior. It delegates exact rows to this helper. When the helper returns `unavailable` with `fallbackAllowed: false`, the matcher returns its existing unavailable shelf without fallback. When exact candidates were malformed but the RPC completed (`fallbackAllowed: true`), the matcher marks the shelf malformed and continues its existing destination fallback while excluding every `reservedIds` entry. A valid destination fallback can therefore survive as `partial`, and no valid fallback leaves `unavailable`, preserving all existing traveller shelf tests and metadata.
 
 - [ ] **Step 1: Write direct failing exact-reader tests**
 
@@ -119,7 +121,7 @@ assert.ok((await readExactPublicGuides(saved, env, db.fetch, {
 })).reservedIds.has(id(99)));
 ```
 
-The second fixture row has a valid ID but malformed metadata and must appear in `reservedIds` without becoming an item. Cover `ready`, `partial`, `empty`, `unavailable`, version expansion/mismatch, future current publication, withdrawal/null current guide, inactive or private creator, malformed handle, RPC outage and invalid `limit`. Keep all existing `tests/trip-guide-matches.test.mjs` cases unchanged.
+The second fixture row has a valid ID but malformed metadata and must appear in `reservedIds` without becoming an item. Cover `ready`, `partial`, `empty`, malformed-only `unavailable` with `fallbackAllowed: true`, version expansion/mismatch, future current publication, withdrawal/null current guide, inactive or private creator, malformed handle, RPC outage and invalid `limit` with `fallbackAllowed: false`. Keep all existing `tests/trip-guide-matches.test.mjs` cases unchanged.
 
 - [ ] **Step 2: Run the focused tests and confirm they fail**
 
@@ -131,7 +133,7 @@ Expected: FAIL because `exact-guide-matches.ts` does not exist.
 
 Move the exact RPC row validation, public-card projection, active-creator check, ranked-version revalidation and reservation logic into `lib/seo/exact-guide-matches.ts` under the interface above. Keep one `candidateLimit = 25` source of truth for the helper. Do not add logging, credentials, caching or a second SQL query.
 
-In `lib/seo/trip-guide-matches.ts`, keep the feature-flag and destination/city validation at entry. When requested IDs exist, call `readExactPublicGuides`. An `unavailable` result returns the existing unavailable shelf without fallback. Otherwise append its items and mark `malformed` when its status is `partial`. Pass `reservedIds` into fallback filtering so malformed or racing exact IDs cannot reappear as destination cards. Leave the fallback query, recent ordering, candidate bound and legacy public response behavior unchanged.
+In `lib/seo/trip-guide-matches.ts`, keep the feature-flag and destination/city validation at entry. When requested IDs exist, call `readExactPublicGuides`. An `unavailable` result with `fallbackAllowed: false` returns the existing unavailable shelf without fallback. Otherwise append its items, mark `malformed` when the status is `partial` or malformed-only `unavailable`, retain every `reservedIds` entry and continue the existing fallback query when fewer than three items are present. Pass `reservedIds` into fallback filtering so malformed or racing exact IDs cannot reappear as destination cards. Leave the fallback query, recent ordering, candidate bound and legacy public response behavior unchanged.
 
 - [ ] **Step 4: Run focused tests and type checking**
 
