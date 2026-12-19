@@ -147,6 +147,15 @@ function bookingPanel(page: Page) {
   return visible(page.getByTestId('booking-request-panel'));
 }
 
+function bookingControls(panel: Locator) {
+  return {
+    start: panel.getByTestId('booking-request-start'),
+    end: panel.getByTestId('booking-request-end'),
+    party: panel.getByTestId('booking-request-party'),
+    note: panel.getByTestId('booking-request-note'),
+  };
+}
+
 function flowBaseline(journey: ConnectedJourney) {
   return observeConnectedJourney(journey.traveller.id).journeyFlowEvents;
 }
@@ -379,10 +388,7 @@ async function chooseSavedDates(page: Page, locale: Locale, expected: {
   await expect(panel).toHaveCount(1);
   const action = visible(panel.getByRole('button', { name: words.useSavedDates, exact: true }));
   await expect(action).toBeVisible();
-  const start = panel.getByLabel(words.start, { exact: true });
-  const end = panel.getByLabel(words.end, { exact: true });
-  const party = panel.getByTestId('booking-request-party');
-  const note = panel.getByLabel(words.note, { exact: true });
+  const { start, end, party, note } = bookingControls(panel);
   expect(await start.inputValue()).not.toBe(expected.start);
   expect(await end.inputValue()).toBe('');
   await party.selectOption(String(expected.party));
@@ -630,20 +636,21 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
       status: 'requested', start: finalDate, end: finalEnd, party: expectedCommand.party,
     });
     const words = booking['zh-HK'];
-    expect(await panel.getByLabel(words.start, { exact: true }).isDisabled()).toBe(true);
+    expect(await panel.getByTestId('booking-request-start').isDisabled()).toBe(true);
     await page.reload();
     const restoredPanel = bookingPanel(page);
     await expect(restoredPanel).toHaveCount(1);
+    const restoredControls = bookingControls(restoredPanel);
     const restoredRetry = visible(restoredPanel.getByRole('button', { name: words.retry, exact: true }));
     await expect(restoredRetry).toBeVisible();
     await expect(restoredRetry).toBeEnabled();
     await expect(visible(restoredPanel.getByTestId('booking-request-error'))).toHaveText(words.uncertain);
-    expect(await restoredPanel.getByLabel(words.start, { exact: true }).inputValue()).toBe(finalDate);
-    expect(await restoredPanel.getByLabel(words.end, { exact: true }).inputValue()).toBe(finalEnd);
-    expect(await restoredPanel.getByTestId('booking-request-party').inputValue()).toBe(String(expectedCommand.party));
-    expect(await restoredPanel.getByLabel(words.note, { exact: true }).inputValue()).toBe(expectedCommand.message);
-    expect(await restoredPanel.getByLabel(words.start, { exact: true }).isDisabled()).toBe(true);
-    expect(await restoredPanel.getByTestId('booking-request-party').isDisabled()).toBe(true);
+    expect(await restoredControls.start.inputValue()).toBe(finalDate);
+    expect(await restoredControls.end.inputValue()).toBe(finalEnd);
+    expect(await restoredControls.party.inputValue()).toBe(String(expectedCommand.party));
+    expect(await restoredControls.note.inputValue()).toBe(expectedCommand.message);
+    expect(await restoredControls.start.isDisabled()).toBe(true);
+    expect(await restoredControls.party.isDisabled()).toBe(true);
     expect(tracker.bookings).toHaveLength(1);
     await expectStoredBooking(journey, journey.westKowloon.guide.id, {
       status: 'requested', start: finalDate, end: finalEnd, party: expectedCommand.party,
