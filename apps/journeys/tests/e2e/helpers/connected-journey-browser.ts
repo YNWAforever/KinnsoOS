@@ -344,15 +344,18 @@ async function saveInitialDraft(page: Page, locale: PlannerLocale, city: DraftCi
   await expect(confirm).toBeFocused();
   await page.keyboard.press('Space');
   await expect(confirm).toBeChecked();
+  const save = visible(handoff.getByRole('button', { name: words.saveInitial, exact: true }));
+  await expect(save).toBeEnabled();
+  await page.keyboard.press('Tab');
+  await expect(save).toBeFocused();
   const nav = page.locator('.k-bottom-nav');
   if (await nav.isVisible()) {
     const panel = handoff.locator('.cs-save-panel');
-    await panel.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await expect(panel).toBeInViewport({ ratio: 1 });
     const bounds = (await panel.boundingBox())!;
     expect(bounds.y + bounds.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
   }
-  await enterControl(page, visible(handoff.getByRole('button', { name: words.saveInitial, exact: true })));
+  await page.keyboard.press('Enter');
   const editor = deviceEditor(page);
   await expect(editor).toHaveCount(1);
   await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
