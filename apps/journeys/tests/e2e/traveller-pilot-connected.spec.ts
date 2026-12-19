@@ -65,7 +65,9 @@ test('qualifies the selected configured pair with reviewed mappings, visible ent
       expect(shelf.headers()['vary']).toContain('Cookie');
       const body = await shelf.json();
       expect(body.data.status).toBe('ready');
-      expect(body.data.items.map((item: { id: string }) => item.id)).toContain(city.guide.id);
+      expect(body.data.items).toContainEqual(expect.objectContaining({
+        id: city.guide.id, match: { kind: 'destination', matchedPlaceIds: [] },
+      }));
     }
     if (pilot.partnerCity === 'Q334') {
       const singapore = pilot.city('Q334');
@@ -157,7 +159,7 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
   const draftTitle = 'Paused device draft ' + randomUUID().slice(0, 8);
   try {
     await pilot.openDraftEditor(page, { locale: 'en', entry: 'place' });
-    await pilot.saveDeviceDraft(page, { locale: 'en', title: draftTitle,
+    const lookup = await pilot.saveDeviceDraft(page, { locale: 'en', title: draftTitle,
       stop: 'Paused draft stop', note: 'Paused draft note' });
     const trip = await pilot.createContextualTrip(page, 'en', 'Q8646', 'Paused run trip ' + randomUUID().slice(0, 8));
     const path = '/api/trips/' + trip.id + '/matched-guides';
@@ -192,8 +194,8 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
       await listResponse;
       await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
       const deniedDraftShelf = page.waitForResponse(response =>
-        new URL(response.url()).pathname === '/api/public-guides/matched' &&
-        response.request().method() === 'GET');
+        response.url() === lookup.url && response.request().method() === lookup.method &&
+        response.request().postData() === lookup.body);
       await page.getByRole('button', { name: 'Continue editing · ' + draftTitle, exact: true }).click();
       expect((await deniedDraftShelf).status()).toBe(403);
       await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(draftTitle);

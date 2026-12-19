@@ -1,6 +1,6 @@
 import { expect, test as base, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
-import { createConnectedJourney, journeyOrigins, localPlannerPath } from './helpers/connected-journey';
+import { createConnectedJourney, journeyOrigins, localPlannerPath, type ConnectedJourney } from './helpers/connected-journey';
 import {
   runClosedControlJourney, runDesktopNaraJourney, runJapaneseKualaLumpurJourney, runMobileWestKowloonJourney,
 } from './helpers/connected-journey-browser';
@@ -67,17 +67,23 @@ test('Nara MCP and JSON starters agree on the Japanese planner and distinct Stud
   expect(starter.url === starter.studioUrl && starter.planUrl !== starter.studioUrl).toBe(true);
 });
 
-function matches(request: APIRequestContext, origin: string, city: { cityId: string; destinationId: string }) {
-  return request.get(origin + '/api/public-guides/matched', {
-    params: { cityId: city.cityId, destinationId: city.destinationId }, maxRedirects: 0,
+function matches(request: APIRequestContext, origin: string, city: ConnectedJourney['nara'] | ConnectedJourney['westKowloon'] | ConnectedJourney['kualaLumpur']) {
+  return request.post(origin + '/api/public-guides/matched', {
+    data: { cityId: city.cityId, destinationId: city.destinationId, placeIds: city.places.map(place => place.id) }, maxRedirects: 0,
   });
 }
 
 test('Nara and West Kowloon match their own published itineraries', async ({ request }) => {
-  for (const city of [journey.nara, journey.westKowloon]) {
+  for (const city of [journey.nara, journey.westKowloon] as const) {
     const body = await responseBody(await matches(request, journeyOrigins.matching, city));
     expect(body.ok === true && body.data.status === 'ready').toBe(true);
-    expect(body.data.items.length).toBe(1);
+    const ids = city.places.map(place => place.id).sort();
+    const expected = [{ id: city.guide.id, match: { kind: 'saved_places', matchedPlaceIds: ids } }];
+    if ('partial' in city) expected.push(
+      { id: city.partial.id, match: { kind: 'saved_places', matchedPlaceIds: [city.places[0].id] } },
+      { id: city.fallback.id, match: { kind: 'destination', matchedPlaceIds: [] } },
+    );
+    expect(body.data.items).toMatchObject(expected);
     expect(body.data.items[0].id === city.guide.id && body.data.items[0].title === city.guide.title).toBe(true);
   }
 });

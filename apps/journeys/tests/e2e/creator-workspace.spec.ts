@@ -340,6 +340,7 @@ test('creator completes manual onboarding and authors, recovers, publishes and w
  await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact: true })).toBeVisible();
  const versions = await admin.from('guide_versions').select('version').eq('guide_id', guideId); expect(versions.data?.map(v => v.version)).toEqual([1]);
  await page.getByRole('link', { name: 'View published guide', exact: true }).click(); await expect(page.getByRole('heading', { name: 'New site authored square', exact: true })).toBeVisible();
+ await expect(page.getByRole('region', {name: 'Reviewed starter coverage'})).toHaveCount(0);
  await page.goto('/en/studio/guides/' + guideId + '/edit'); await page.getByRole('button', { name: 'Withdraw adoption', exact: true }).click(); await expect(page.getByText('New adoptions withdrawn; traveller notes retained.', { exact: true })).toBeVisible();
  const withdrawn = await admin.from('guide_versions').select('withdrawn_at').eq('guide_id', guideId).single(); expect(withdrawn.data?.withdrawn_at).toBeTruthy();
  await page.getByTestId('account-trigger').click();
@@ -565,6 +566,43 @@ async function checkShelf(page: Page) {
 function shelfAction(page: Page, starter: JapaneseStarter) {
  return shelf(page).getByRole('link', {name: 'Use this route ' + starter.route + ' 日本語', exact: true});
 }
+
+test('private starter coverage follows local edits and permits saving without Places', async ({page}) => {
+ test.setTimeout(90_000);
+ const teardown = await installStarterFixture();
+ try {
+  await keepStarterTrafficLocal(page.context());
+  await completeManualOnboarding(page);
+  await page.goto(starterPath(nara));
+  await checkJapanesePreview(page, nara);
+  const requests: string[] = [];
+  page.on('request', request => {
+   const path = new URL(request.url()).pathname;
+   if (path.startsWith('/api/')) requests.push(request.method() + ' ' + path);
+  });
+  await startDraft(page).click();
+  const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
+  const row = panel.getByRole('listitem').filter({hasText: nara.route});
+  await expect(row).toContainText('2 of 2 stops');
+  await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
+  const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
+  const detach = page.getByTestId('world-stop-detach');
+  await detach.first().click();
+  await expect(row).toContainText('1 of 2 stops');
+  await detach.click();
+  await expect(panel).toContainText('Add Places to your stops to see coverage.');
+  await page.getByRole('button', {name: 'Save draft', exact: true}).click();
+  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  const saved = await page.request.get(path);
+  expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
+   .toEqual([null, null]);
+  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path, 'PUT ' + path];
+  expect(requests.filter(request => !allowed.includes(request))).toEqual([]);
+  expect(requests).toContain('PUT ' + path);
+ } finally {
+  await teardown();
+ }
+});
 
 test('Japanese starter discovery survives sign-in and waits for confirmation', async ({page, browser, baseURL}) => {
  test.setTimeout(120_000);

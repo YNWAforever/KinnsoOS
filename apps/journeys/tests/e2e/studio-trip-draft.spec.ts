@@ -555,11 +555,14 @@ const naraTimeZone='Asia/Tokyo';
 const naraTest=test.extend({timezoneId:naraTimeZone});
 const singaporeNaraTest=test.extend({timezoneId:'Asia/Singapore'});
 const naraGuideContext={cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'};
+const naraIds=['7e24b7e1-9c92-5fb2-a6f5-1b4f13073d19','bfcdc1aa-cc47-57db-84e4-c09672300509'];
+const naraLookup={...naraGuideContext,placeIds:naraIds};
 const naraGuide={
+ match:{kind:'saved_places',matchedPlaceIds:naraIds},
  id:'33333333-3333-4333-8333-333333333333',title:'Nara temple walk',city:'Nara',
  summary:'A day visiting the temples of Nara.',coverUrl:null,creatorHandle:'nara-creator',savesCount:0,
 };
-const matchedGuidesPath='**/api/public-guides/matched?**';
+const matchedGuidesPath='**/api/public-guides/matched**';
 
 async function openNaraStarter(page:Page,locale:string){
  const response=await page.goto(`/${locale}/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja`);
@@ -714,7 +717,7 @@ singaporeNaraTest('an unavailable Japanese starter retains Japanese fallback con
 async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
  const heading=page.getByRole('heading',{name:'この端末の旅程に合うガイド',exact:true});
  const journeyPosts:string[]=[];
- const lookups:Record<string,string>[]=[];
+ const lookups:(typeof naraLookup)[]=[];
  const flow={
   id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',context:{planSource:'city',...naraGuideContext,locale},
   source:'unknown',plannerOpened:true,createdAt:new Date().toISOString(),expiresAt:Date.now()+600_000,
@@ -739,7 +742,8 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  });
  await page.route(matchedGuidesPath,async route=>{
   const {searchParams}=new URL(route.request().url());
-  expect(searchParams.size).toBe(2);
+  expect(searchParams.size).toBe(0);
+  expect(route.request().method()).toBe('POST');
   if(!lookups.length){
    const [draft]=await stored(page);
    const bindings=JSON.stringify({
@@ -750,7 +754,7 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
     return Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]));
    },{keys:journeyTrackingKeys,bindings});
   }
-  lookups.push(Object.fromEntries(searchParams));
+  lookups.push(route.request().postDataJSON());
   await route.fulfill(matched);
  });
  await openNaraStarter(page,locale);
@@ -766,7 +770,7 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
   page.getByRole('button',{name:'この端末に旅程を保存',exact:true}).click(),
  ]);
  expect(response.status()).toBe(matched.status);
- expect(lookups).toContainEqual(naraGuideContext);
+ expect(lookups).toContainEqual(naraLookup);
  await expect(page.getByRole('status',{name:'端末の下書きの状態',exact:true})).toContainText('端末の下書きを保存しました');
  async function expectNoJourneyWrites(unlinkedBookingRequestId?:string){
   const expected={...trackingBaseline};
@@ -794,6 +798,63 @@ const bookingActor='44444444-4444-4444-8444-444444444444';
 const bookingReceipt='55555555-5555-4555-8555-555555555555';
 const futureDate=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
 const matchingNaraGuide={status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}};
+
+naraTest('Nara groups saved places before destination guides in Japanese and English',async({page})=>{
+ const partial={...naraGuide,id:'55555555-5555-4555-8555-555555555555',title:'One temple',
+  match:{kind:'saved_places',matchedPlaceIds:naraIds.slice(0,1)}};
+ const fallback={...naraGuide,id:'66666666-6666-4666-8666-666666666666',title:'Around town',
+  match:{kind:'destination',matchedPlaceIds:[]}};
+ const {lookups,expectNoJourneyWrites}=await saveNaraStarter(page,'en',{
+  status:200,json:{ok:true,data:{status:'ready',items:[naraGuide,partial,fallback]}},
+ });
+ const ja=page.getByRole('region',{name:'この端末の旅程に合うガイド'});
+ await expect(ja.locator('h3')).toHaveText([naraGuide.title,partial.title,'この目的地のほかのガイド',fallback.title]);
+ await expect(ja.locator('li p:first-of-type')).toHaveText(['保存した2か所のうち2か所を掲載','保存した2か所のうち1か所を掲載','目的地の一致・立ち寄り先を確認してください']);
+ const [draft]=await stored(page);
+ expect(draft.days[0].stops.map((stop:{placeId:string})=>stop.placeId)).toEqual(naraIds);
+ // Reopen the same confirmed data without the Japanese presentation override.
+ delete draft.presentationLocale;
+ await page.evaluate(value=>new Promise<void>((resolve,reject)=>{
+  const open=indexedDB.open('kinnso_guest_drafts_v1',1);
+  open.onerror=()=>reject(open.error);
+  open.onsuccess=()=>{
+   const tx=open.result.transaction('trips','readwrite');
+   tx.objectStore('trips').put(value);
+   tx.oncomplete=()=>resolve();
+   tx.onabort=()=>reject(tx.error);
+   open.result.close();
+  };
+ }),draft);
+ await page.goto('/en/trips');
+ await showSavedTrips(page,true).click();
+ await continueEditing(page,draft.title,true);
+ const en=page.getByRole('region',{name:'Guides for this device trip'});
+ await expect(en.locator('h3')).toHaveText([naraGuide.title,partial.title,'Other guides for this destination',fallback.title]);
+ await expect(en.locator('li p:first-of-type')).toHaveText(['Covers 2 of your 2 saved places','Covers 1 of your 2 saved places','Destination match · Check its stops']);
+ expect(lookups).toEqual(Array(lookups.length).fill(naraLookup));
+ await expectNoJourneyWrites();
+});
+
+naraTest('Nara refreshes the shelf only after saving a removed stop',async({page})=>{
+ const {lookups,expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide);
+ const full=page.getByText('保存した2か所のうち2か所を掲載',{exact:true});
+ await expect(full).toBeVisible();
+ const before=lookups.length;
+ const remove={name:'立ち寄り先を削除',exact:true};
+ await page.getByRole('button',remove).last().click();
+ await page.getByRole('dialog').getByRole('button',remove).click();
+ await expect(page.getByRole('button',remove)).toHaveCount(1);
+ await expect(full).toBeVisible();
+ expect(lookups).toEqual(Array(before).fill(naraLookup));
+ await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
+ await expect(page.getByText('保存した場所を掲載',{exact:true})).toBeVisible();
+ // Development remounts can replay the effect. Every request must use the new snapshot.
+ const refreshed=lookups.slice(before);
+ expect(refreshed.length).toBeGreaterThan(0);
+ for(const lookup of refreshed)expect(lookup).toEqual({...naraGuideContext,placeIds:naraIds.slice(0,1)});
+ expect((await stored(page))[0].days[0].stops).toMatchObject([{placeId:naraIds[0]}]);
+ await expectNoJourneyWrites();
+});
 
 async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean){
  // The home config's local backend has no published-guide rows. Mount the actual
@@ -998,7 +1059,7 @@ for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its 
  const beforeEdit=lookups.length;
  await continueEditing(page,draft.title,en);
  await openNaraGuide();
- expect(lookups.slice(beforeEdit)).toContainEqual(naraGuideContext);
+ expect(lookups.slice(beforeEdit)).toContainEqual(naraLookup);
 });
 
 for(const locale of ['en','zh-HK'])for(const {name,status,json} of [

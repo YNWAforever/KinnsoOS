@@ -503,21 +503,33 @@ export function travellerPilotFixture(prefix: string) {
     await page.getByRole('checkbox', { name: words.deviceConfirm, exact: true }).check();
     const deviceShelf = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/public-guides/matched' &&
-        url.searchParams.get('destinationId') === targetCity.destinationId &&
-        url.searchParams.get('cityId') === cityKey && response.request().method() === 'GET';
+      return url.pathname === '/api/public-guides/matched';
     });
     await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
     await page.keyboard.press('Enter');
     const deviceResponse = await deviceShelf;
+    const lookup = deviceResponse.request();
+    const url = new URL(lookup.url());
+    const context = { destinationId: targetCity.destinationId, cityId: cityKey };
+    if (lookup.method() === 'POST') {
+      expect(url.search).toBe('');
+      expect(lookup.postDataJSON()).toEqual({ ...context, placeIds: [targetCity.places[0].id] });
+    } else {
+      expect(lookup.method()).toBe('GET');
+      expect(url.searchParams.size).toBe(2);
+      expect(Object.fromEntries(url.searchParams)).toEqual(context);
+    }
     expect(deviceResponse.status()).toBe(200);
     expect(deviceResponse.headers()['cache-control'] ?? '').toContain('no-store');
     const deviceBody = await deviceResponse.json();
     expect(deviceBody.data.status).toBe('ready');
-    expect(deviceBody.data.items.map((item: { id: string }) => item.id)).toContain(guide.id);
+    expect(deviceBody.data.items).toContainEqual(expect.objectContaining({
+      id: guide.id, match: { kind: 'destination', matchedPlaceIds: [] },
+    }));
     await expect(page.getByRole('heading', { name: words.deviceShelf, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: words.openGuide, exact: true })).toBeVisible();
     await expect(page.getByText(words.deviceSaved, { exact: true }).first()).toBeVisible();
+    return { method: lookup.method(), url: lookup.url(), body: lookup.postData() };
   }
 
   async function runLanguageJourney(browser: Browser, options: {

@@ -364,11 +364,11 @@ export async function createConnectedJourney({ afterCommit }: { afterCommit?: Af
     }).eq('id', author.id).select('id').single();
     if (profile.error || profile.data?.id !== author.id) throw Error('Creator unavailable');
 
-    async function publish(city: Scenario, title: string) {
+    async function publish(city: Scenario, title: string, overlap = city.places.length) {
       const id = randomUUID();
-      const stops = city.places.map((place, index) => ({
-        title: place.name, description: 'Meet at the visitor entrance and follow the marked path.',
-        placeId: place.id, startMinuteOfDay: 600 + index * 90, durationMinutes: 45,
+      const stops = city.places.slice(0, Math.max(1, overlap)).map((place, index) => ({
+        title: overlap ? place.name : 'Town centre', description: 'Meet at the visitor entrance and follow the marked path.',
+        placeId: overlap ? place.id : null, startMinuteOfDay: 600 + index * 90, durationMinutes: 45,
       }));
       stage = 'local itinerary draft';
       guideIds.push(id);
@@ -395,9 +395,11 @@ export async function createConnectedJourney({ afterCommit }: { afterCommit?: Af
     }
 
     const naraGuide = await publish(nara, 'Nara temple walk');
+    const partial = await publish(nara, 'One Nara temple', 1);
+    const fallback = await publish(nara, 'Nara town centre', 0);
     const westGuide = await publish(westKowloon, 'West Kowloon museum walk');
     return {
-      nara: { ...nara, ...naraLinks, guide: naraGuide },
+      nara: { ...nara, ...naraLinks, guide: naraGuide, partial, fallback },
       westKowloon: { ...westKowloon, ...westLinks, guide: westGuide },
       kualaLumpur: { ...kualaLumpur, ...kualaLinks, guide: null },
       traveller, cleanup,

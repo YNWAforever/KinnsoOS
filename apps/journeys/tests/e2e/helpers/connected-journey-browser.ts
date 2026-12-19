@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   expect, type APIRequestContext, type Locator, type Page, type Response as PlaywrightResponse, type Route,
 } from '@playwright/test';
@@ -8,7 +9,7 @@ import {
 
 type Locale = 'en' | 'zh-HK';
 type PlannerLocale = Locale | 'ja';
-type DraftCity = Pick<ConnectedJourney['nara'], 'cityId' | 'destinationId' | 'stops' | 'timezone'>;
+type DraftCity = Pick<ConnectedJourney['nara'], 'cityId' | 'destinationId' | 'stops' | 'timezone' | 'places'>;
 type MatchedCity = ConnectedJourney['nara'] | ConnectedJourney['westKowloon'];
 
 const workroom = {
@@ -211,8 +212,10 @@ function publicShelfResponse(origin: string, city: DraftCity) {
   return (response: PlaywrightResponse) => {
     const url = new URL(response.url());
     return url.origin === origin && url.pathname === '/api/public-guides/matched' &&
-      response.request().method() === 'GET' && url.searchParams.get('destinationId') === city.destinationId &&
-      url.searchParams.get('cityId') === city.cityId;
+      response.request().method() === 'POST' && !url.search &&
+      isDeepStrictEqual(response.request().postDataJSON(), {
+        destinationId: city.destinationId, cityId: city.cityId, placeIds: city.places.map(place => place.id).sort(),
+      });
   };
 }
 
@@ -231,9 +234,17 @@ async function expectReadyShelf(page: Page, locale: PlannerLocale, city: Matched
   const shelf = page.getByRole('region', { name: words.shelf, exact: true });
   await expect(shelf).toBeVisible();
   await expect(shelf.getByRole('heading', { name: city.guide.title, exact: true })).toBeVisible();
-  const guideLink = shelf.getByRole('link', { name: words.openGuide, exact: true });
+  if ('partial' in city) {
+    await expect(shelf.locator('h3')).toHaveText([
+      city.guide.title, city.partial.title, 'この目的地のほかのガイド', city.fallback.title,
+    ]);
+    await expect(shelf.locator('li p:first-of-type')).toHaveText([
+      '保存した2か所のうち2か所を掲載', '保存した2か所のうち1か所を掲載', '目的地の一致・立ち寄り先を確認してください',
+    ]);
+  }
+  const guideLink = shelf.getByRole('listitem').first().getByRole('link', { name: words.openGuide, exact: true });
   expect(await guideLink.getAttribute('href')).toBe(`/${locale}/g/${city.guide.id}`);
-  await expect(shelf.getByText(words.languageNotRecorded, { exact: true })).toHaveCount(1);
+  await expect(shelf.getByText(words.languageNotRecorded, { exact: true })).toHaveCount('partial' in city ? 3 : 1);
   await waitForClientReady(page);
 }
 
@@ -595,7 +606,7 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   expect(tracker.observed.filter(request => (request.path === '/api/trips' || request.path.startsWith('/api/trips/')) &&
     request.method !== 'GET')).toEqual([]);
   const shelf = visible(page.getByRole('region', { name: workroom.ja.shelf, exact: true }));
-  const guideLink = visible(shelf.getByRole('link', { name: workroom.ja.openGuide, exact: true }));
+  const guideLink = visible(shelf.getByRole('listitem').first().getByRole('link', { name: workroom.ja.openGuide, exact: true }));
   await expect(guideLink).toBeVisible();
   await enterControl(page, guideLink);
   const guidePath = `/ja/g/${journey.nara.guide.id}`;
