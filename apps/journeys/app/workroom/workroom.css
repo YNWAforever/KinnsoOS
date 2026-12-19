@@ -22,6 +22,12 @@
 
 .cs-planner-return { margin-bottom: 1rem; }
 .cs-planner-return a, .cs-route-source a, .cs-route-lists a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: #28634d;
   text-decoration: underline;
   text-underline-offset: .2em;

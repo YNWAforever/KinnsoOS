@@ -595,10 +595,21 @@ for(const [width,height] of [[390,844],[360,800],[195,422]])naraTest(`reviewed N
  for(const token of ['noopener','noreferrer'])await expect(source).toHaveAttribute('rel',new RegExp(token));
  expect(await page.locator('body').innerText()).not.toContain(url);
  expect(await source.evaluate(a=>Array.from(a.getClientRects()).every(r=>r.left>=0&&r.right<=innerWidth))).toBe(true);
- if(width===195)expect(await source.evaluate(a=>a.getClientRects().length)).toBeGreaterThan(1);
+ if(width===195)expect(await source.evaluate(a=>{
+  const text=document.createRange();
+  text.selectNodeContents(a);
+  return text.getClientRects().length;
+ })).toBeGreaterThan(1);
  await fits();
  const top=page.getByRole('link',{name:'保存した端末の旅程',exact:true});
  await expect(top).toHaveAttribute('href','/en/trips');
+ const stopsLinks=region.locator('ol').getByRole('link');
+ await expect(stopsLinks).toHaveCount(2);
+ for(const link of [top,source,...await stopsLinks.all()]){
+  const bounds=(await link.boundingBox())!;
+  expect(bounds.height).toBeGreaterThanOrEqual(44);
+  expect(bounds.width).toBeGreaterThanOrEqual(44);
+ }
  expect(await top.evaluate(a=>a.compareDocumentPosition(document.querySelector('.cs-trip-handoff form')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
  const details=page.locator('details').filter({hasText:adjustments});
  await expect(details).toHaveJSProperty('open',false);
@@ -624,14 +635,31 @@ for(const [width,height] of [[390,844],[360,800],[195,422]])naraTest(`reviewed N
  await expect(back).toHaveAttribute('href','/en/trips');
  await expect(save).toBeDisabled();
  await expect(panel).toHaveCSS('position','static');
+ const nav=page.locator('.k-bottom-nav');
+ if(width!==195){
+  await expect(nav).toBeVisible();
+  await consent.focus();
+  await expect(consent).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(consent).toBeChecked();
+  await expect(save).toBeEnabled();
+ }
  for(const control of [consent,save,back]){
-  await control.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  if(width===195){
+   await control.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  }else if(control!==consent){
+   await page.keyboard.press('Tab');
+   await expect(control).toBeFocused();
+   await expect(panel).toBeInViewport({ratio:1});
+   const bounds=(await panel.boundingBox())!;
+   expect(bounds.y+bounds.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+  }
   await expect(control).toBeInViewport({ratio:1});
   expect(await control.evaluate(el=>{
    const r=el.getBoundingClientRect();
    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&el.scrollWidth<=el.clientWidth;
   })).toBe(true);
-  if(control===consent)await consent.check();
+  if(width===195&&control===consent)await consent.check();
  }
  await fits();
  await save.click();
