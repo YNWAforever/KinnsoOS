@@ -26,6 +26,8 @@ Traditional Chinese starters keep the current Chinese fallback. Other public lan
 
 The planner region and the Japanese device editor use `lang="ja"` so assistive technology announces those controls in Japanese. The surrounding page language stays the account language.
 
+The first render of a Japanese starter uses Japanese labels. The page does not paint English controls and then replace them after the browser loads.
+
 ## Japanese continuity
 
 On a Japanese starter, these surfaces use Japanese text.
@@ -40,6 +42,8 @@ After save, the traveller can open `/en/trips`, preview device drafts and choose
 A saved Japanese device trip stores an optional presentation language of `ja`. The device reader keeps a valid value and ignores any other value without discarding the trip. Trips saved before this change have no presentation language and keep the account-language labels. Account import does not send the presentation language. The imported account trip follows the account language.
 
 Guide links from a Japanese shelf may keep the existing `/ja/g/...` address. Opening a guide does not change the booking form language in this phase.
+
+My call: a Japanese shelf uses the Japanese public guide address. If the saved device trip has dates, opening that guide still writes the existing date hint. The booking form stays in the account language. Keeping the shelf on English guide links would send a Japanese traveller to the English guide page.
 
 ## Destination time zone
 
@@ -74,12 +78,14 @@ The presentation language stays on the device copy. It is not a public URL param
 On a local build, with the device zone set to Asia/Singapore:
 
 - A Japanese Nara starter shows Japanese planner controls and suggests `Asia/Tokyo`.
+- The Japanese planner labels are present in the first page response.
 - A Japanese Kuala Lumpur starter shows Japanese planner controls and suggests `Asia/Kuala_Lumpur`.
 - Saving, reopening from `/en/trips` and editing that trip keeps Japanese editor and shelf labels, and keeps the saved time zone.
 - An English starter and a Hong Kong Chinese starter keep their current labels and receive the destination time zone.
 - A saved trip from before this change still opens, with its stored time zone and the current account-language labels.
 - Editing the time zone before save keeps the edited value.
 - The closed matching control still hides the shelf and keeps the saved trip usable.
+- Opening a matching guide from a Japanese shelf with saved dates still carries those dates into the booking form, and the booking form stays in English.
 - No booking is sent, no v2 journey write occurs, and production stays unchanged.
 
 ## Left to the builder
