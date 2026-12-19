@@ -6,17 +6,20 @@ import type { DraftPayload } from '../../lib/creators/contracts';
 import { contentLanguage } from '../../lib/seo/public-language';
 import { draftPlaceIds, reviewedStarterCoverage, type StarterCoverageRoute } from '../../lib/studio/starter-coverage';
 import { starterSupplyCopy, type StarterPublishedCoverage } from '../../lib/studio/starter-supply';
+import { parseGuideMatchPlaceIds } from '../../lib/trips/match-place-ids';
 import { useApp } from './ui';
 import styles from './starter-coverage.module.css';
 
-function validatedCoverage(value: StarterPublishedCoverage | undefined): StarterPublishedCoverage | undefined {
+function validatedCoverage(route: StarterCoverageRoute): StarterPublishedCoverage | undefined {
+  const value = route.publishedCoverage;
   if (value === undefined) return undefined;
   const unavailable = { status: 'unavailable' } as const;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return unavailable;
   if (value.status === 'unavailable') return value;
 
   const { matchedStopCount, totalStopCount } = value;
-  if (!Number.isSafeInteger(totalStopCount) || totalStopCount < 1 ||
+  const reviewedPlaceIds = parseGuideMatchPlaceIds(route.stops.map(stop => stop.placeId));
+  if (!reviewedPlaceIds?.length || totalStopCount !== reviewedPlaceIds.length ||
       !Number.isSafeInteger(matchedStopCount)) return unavailable;
   if (value.status === 'uncovered') return matchedStopCount === 0 ? value : unavailable;
   if (value.status !== 'partial' && value.status !== 'covered') return unavailable;
@@ -45,7 +48,7 @@ export function StarterCoverage({ routes, payload }: {
       '此私人比較不會改動你的攻略或影響發布準備狀態。')}</p>
     {covered.length ? <ul>
       {covered.map(({ route, coveredStopCount, totalStopCount }) => {
-        const coverage = validatedCoverage(route.publishedCoverage);
+        const coverage = validatedCoverage(route);
         return <li key={route.key + ':' + route.locale}>
           <span lang={contentLanguage(route.locale)}>{route.route}</span>
           <strong>{t(

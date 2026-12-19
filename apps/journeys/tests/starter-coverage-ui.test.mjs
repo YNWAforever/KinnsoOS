@@ -95,6 +95,8 @@ for (const [locale, draftCounts, viewGuide, statuses] of [
     const h = await workspaceHarness('StarterCoverage', { fetch: assert.fail }, { locale });
     h.props.payload = { content: { days: [{ stops: [{ placeId: a }] }] } };
     const malformed = [
+      { ...supply[2], matchedStopCount: 3, totalStopCount: 3 },
+      { ...supply[1], totalStopCount: 3 }, { ...supply[0], totalStopCount: 3 },
       null, false, 0, '', [], {}, { status: 'unknown' }, { status: 'uncovered' },
       { ...supply[0], matchedStopCount: 1 }, { ...supply[0], totalStopCount: 0 },
       { ...supply[1], matchedStopCount: 2 }, { ...supply[1], matchedStopCount: 0 },
@@ -111,6 +113,16 @@ for (const [locale, draftCounts, viewGuide, statuses] of [
       const expected = `River walk ${draftCounts[0]}` + (publishedCoverage === undefined ? '' : ` ${statuses[3]}`);
       assert.equal(h.text(row).trim(), expected);
       assert.equal(h.elements(row).filter(e => e.type === 'a').length, 0);
+    }
+
+    const stops = [...routes[0].stops, { ...routes[0].stops[0], placeId: a.toUpperCase() }];
+    for (const [index, publishedCoverage] of supply.entries()) {
+      h.props.routes = [{ ...routes[0], stops, publishedCoverage }];
+      h.render();
+      const row = h.elements().find(e => e.type === 'li');
+      assert.ok(h.text(row).includes(draftCounts[0]));
+      assert.ok(h.elements(row).some(e => h.text(e) === statuses[index]));
+      assert.equal(h.elements(row).filter(e => e.type === 'a').length, index === 1 || index === 2 ? 1 : 0);
     }
   });
 }
