@@ -607,6 +607,7 @@ test('private starter coverage follows local edits and permits saving without Pl
   const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
   const row = panel.getByRole('listitem').filter({hasText: nara.route});
   await expect(row).toContainText('2 of 2 stops');
+  await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
   await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
   const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
   const detach = page.getByTestId('world-stop-detach');
@@ -624,6 +625,7 @@ test('private starter coverage follows local edits and permits saving without Pl
   await detach.first().click();
   await page.clock.runFor(400);
   await expect(row).toContainText('1 of 2 stops');
+  await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
   expect(requests.slice(beforeEdits)).toEqual([]);
   await detach.click();
   await page.clock.runFor(400);
