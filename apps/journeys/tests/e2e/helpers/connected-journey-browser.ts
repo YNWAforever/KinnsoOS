@@ -1,4 +1,6 @@
-import { expect, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test';
+import {
+  expect, type APIRequestContext, type Locator, type Page, type Response as PlaywrightResponse, type Route,
+} from '@playwright/test';
 import { journeyTrackingKeys } from '../../../lib/journey-flow/consent';
 import {
   journeyOrigins, localPlannerPath, observeConnectedJourney, type ConnectedJourney,
@@ -109,6 +111,28 @@ function trackPage(page: Page) {
 
 type Tracker = ReturnType<typeof trackPage>;
 
+const visible = (target: Locator) => target.filter({ visible: true });
+
+function starterHandoff(page: Page, locale: Locale) {
+  return visible(page.locator('section.cs-trip-handoff')).filter({
+    has: page.getByRole('heading', { name: workroom[locale].planHeading, exact: true }),
+  });
+}
+
+function starterForm(page: Page, locale: Locale) {
+  return starterHandoff(page, locale).locator('form').filter({
+    has: page.getByRole('textbox', { name: workroom[locale].tripTitle, exact: true }),
+  });
+}
+
+function deviceEditor(page: Page) {
+  return visible(page.getByTestId('guest-save-state')).locator('..');
+}
+
+function bookingPanel(page: Page) {
+  return visible(page.getByTestId('booking-request-panel'));
+}
+
 function flowBaseline(journey: ConnectedJourney) {
   return observeConnectedJourney(journey.traveller.id).journeyFlowEvents;
 }
@@ -135,7 +159,7 @@ async function expectNoJourneyFlowWrites(page: Page, journey: ConnectedJourney, 
 }
 
 function publicShelfResponse(origin: string, city: DraftCity) {
-  return (response: { url(): string; request(): { method(): string } }) => {
+  return (response: PlaywrightResponse) => {
     const url = new URL(response.url());
     return url.origin === origin && url.pathname === '/api/public-guides/matched' &&
       response.request().method() === 'GET' && url.searchParams.get('destinationId') === city.destinationId &&
@@ -143,7 +167,12 @@ function publicShelfResponse(origin: string, city: DraftCity) {
   };
 }
 
-async function expectReadyShelf(page: Page, locale: Locale, city: MatchedCity, response: Awaited<ReturnType<Page['waitForResponse']>>) {
+function waitForPublicShelf(page: Page, origin: string, city: DraftCity) {
+  return page.waitForResponse(publicShelfResponse(origin, city)).catch(() => null);
+}
+
+async function expectReadyShelf(page: Page, locale: Locale, city: MatchedCity, response: PlaywrightResponse | null) {
+  if (!response) throw Error('Expected a matching guide shelf response');
   const words = workroom[locale];
   expect(response.status()).toBe(200);
   const body = await response.json();
@@ -205,90 +234,108 @@ async function saveInitialDraft(page: Page, locale: Locale, city: DraftCity, dra
   title: string; date: string; note: string; expectedTitle: string | null;
 }) {
   const words = workroom[locale];
-  await expect(page.getByRole('heading', { name: words.planHeading, exact: true })).toBeVisible();
-  const title = page.getByRole('textbox', { name: words.tripTitle, exact: true });
-  const stops = page.getByRole('textbox', { name: words.stops, exact: true });
+  const handoff = starterHandoff(page, locale);
+  await expect(handoff).toHaveCount(1);
+  await expect(handoff.getByRole('heading', { name: words.planHeading, exact: true })).toBeVisible();
+  const form = starterForm(page, locale);
+  await expect(form).toHaveCount(1);
+  const title = form.getByRole('textbox', { name: words.tripTitle, exact: true });
+  const stops = form.getByRole('textbox', { name: words.stops, exact: true });
+  const startDate = form.getByLabel(words.startDate, { exact: true });
   const autoTitle = await title.inputValue();
   expect(autoTitle.length).toBeGreaterThan(0);
   if (draft.expectedTitle !== null) expect(autoTitle).toBe(draft.expectedTitle);
   expect(await stops.inputValue()).toBe(city.stops.join('\n'));
-  expect(await page.getByLabel(words.startDate, { exact: true }).inputValue()).toBe('');
+  expect(await startDate.inputValue()).toBe('');
   await expectNoOverflow(page, `${locale} starter planner`);
   await title.fill(draft.title);
-  await page.getByLabel(words.startDate, { exact: true }).fill(draft.date);
-  await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(draft.note);
-  const confirm = page.getByRole('checkbox', { name: words.confirmDevice, exact: true });
+  await startDate.fill(draft.date);
+  await form.getByRole('textbox', { name: words.tripNote, exact: true }).fill(draft.note);
+  const confirm = visible(handoff.getByRole('checkbox', { name: words.confirmDevice, exact: true }));
+  await expect(confirm).toHaveCount(1);
   await confirm.focus();
   expect(await confirm.evaluate(element => document.activeElement === element)).toBe(true);
   await page.keyboard.press('Space');
   await expect(confirm).toBeChecked();
-  await enterControl(page, page.getByRole('button', { name: words.saveInitial, exact: true }));
-  await expect(page.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
-  await expect(page.getByTestId('guest-save-state')).toHaveText(words.deviceSaved);
+  await enterControl(page, visible(handoff.getByRole('button', { name: words.saveInitial, exact: true })));
+  const editor = deviceEditor(page);
+  await expect(editor).toHaveCount(1);
+  await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
+  await expect(visible(page.getByTestId('guest-save-state'))).toHaveText(words.deviceSaved);
 }
 
 async function openSavedDraftForEditing(page: Page, origin: string, locale: Locale, title: string) {
   const words = workroom[locale];
   const response = await page.goto(origin + `/${locale}/trips`);
   expect(response?.status()).toBe(200);
-  await expect(page.getByRole('heading', { name: words.tripsHeading, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: words.tripsHeading, exact: true }))).toBeVisible();
   await expectNoOverflow(page, `${locale} saved draft list`);
-  await enterControl(page, page.getByRole('button', { name: words.previewDrafts, exact: true }));
-  await enterControl(page, page.getByRole('button', { name: title, exact: true }));
-  await enterControl(page, page.getByRole('button', { name: words.editDraft, exact: true }));
-  await expect(page.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
+  await enterControl(page, visible(page.getByRole('button', { name: words.previewDrafts, exact: true })));
+  await enterControl(page, visible(page.getByRole('button', { name: title, exact: true })));
+  await enterControl(page, visible(page.getByRole('button', { name: words.editDraft, exact: true })));
+  const editor = deviceEditor(page);
+  await expect(editor).toHaveCount(1);
+  await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
 }
 
-function stopOne(page: Page, locale: Locale) {
-  return page.getByRole('group', { name: workroom[locale].stopOne, exact: true }).first();
+function stopOne(editor: Locator, locale: Locale) {
+  return editor.getByRole('group', { name: workroom[locale].stopOne, exact: true }).first();
 }
 
 async function expectRestoredDraft(page: Page, locale: Locale, expected: {
   title: string; date: string; firstStop: string; note: string; twoDays: boolean;
 }) {
   const words = workroom[locale];
-  expect(await page.getByRole('textbox', { name: words.draftTitle, exact: true }).inputValue()).toBe(expected.title);
-  expect(await page.getByLabel(words.draftDate, { exact: true }).inputValue()).toBe(expected.date);
-  const stop = stopOne(page, locale);
+  const editor = deviceEditor(page);
+  await expect(editor).toHaveCount(1);
+  expect(await editor.getByRole('textbox', { name: words.draftTitle, exact: true }).inputValue()).toBe(expected.title);
+  expect(await editor.getByLabel(words.draftDate, { exact: true }).inputValue()).toBe(expected.date);
+  const stop = stopOne(editor, locale);
   expect(await stop.getByRole('textbox', { name: words.draftStop, exact: true }).inputValue()).toBe(expected.firstStop);
   expect(await stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true }).inputValue()).toBe(expected.note);
-  await expect(page.getByRole('group', { name: words.dayTwo, exact: true })).toHaveCount(expected.twoDays ? 1 : 0);
+  await expect(editor.getByRole('group', { name: words.dayTwo, exact: true })).toHaveCount(expected.twoDays ? 1 : 0);
 }
 
 async function editAndSaveDraft(page: Page, locale: Locale, edit: {
   title: string; date: string; firstStop: string; note: string; secondDayTitle: string;
 }) {
   const words = workroom[locale];
-  await page.getByRole('textbox', { name: words.draftTitle, exact: true }).fill(edit.title);
-  await page.getByLabel(words.draftDate, { exact: true }).fill(edit.date);
-  const stop = stopOne(page, locale);
+  const editor = deviceEditor(page);
+  await expect(editor).toHaveCount(1);
+  await editor.getByRole('textbox', { name: words.draftTitle, exact: true }).fill(edit.title);
+  await editor.getByLabel(words.draftDate, { exact: true }).fill(edit.date);
+  const stop = stopOne(editor, locale);
   await stop.getByRole('textbox', { name: words.draftStop, exact: true }).fill(edit.firstStop);
   await stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true }).fill(edit.note);
-  await enterControl(page, page.getByRole('button', { name: words.addDay, exact: true }));
-  const dayTwo = page.getByRole('group', { name: words.dayTwo, exact: true });
+  await enterControl(page, visible(editor.getByRole('button', { name: words.addDay, exact: true })));
+  const dayTwo = editor.getByRole('group', { name: words.dayTwo, exact: true });
   await expect(dayTwo).toBeVisible();
   await dayTwo.getByRole('textbox', { name: words.draftDayTitle, exact: true }).fill(edit.secondDayTitle);
   await expectNoOverflow(page, `${locale} edited device draft`);
-  await enterControl(page, page.getByRole('button', { name: words.saveDraft, exact: true }));
-  await expect(page.getByRole('status', { name: words.importStatus, exact: true })).toHaveText(words.editedSaved);
-  await expect(page.getByRole('button', { name: words.editDraft, exact: true })).toBeVisible();
+  await enterControl(page, visible(editor.getByRole('button', { name: words.saveDraft, exact: true })));
+  await expect(visible(page.getByRole('status', { name: words.importStatus, exact: true }))).toHaveText(words.editedSaved);
+  await expect(visible(page.getByRole('button', { name: words.editDraft, exact: true }))).toBeVisible();
 }
 
 async function signInFromGuide(page: Page, journey: ConnectedJourney, locale: Locale, guideTitle: string, guideId: string) {
   const words = booking[locale];
   const nextPath = `/${locale}/g/${guideId}`;
-  await expect(page.getByRole('heading', { name: guideTitle, exact: true })).toBeVisible();
-  await expect(page.getByTestId('booking-request-panel')).toBeVisible();
-  const signIn = page.getByTestId('booking-request-panel').getByRole('link', { name: words.signInLink, exact: true });
+  await expect(visible(page.getByRole('heading', { name: guideTitle, exact: true }))).toBeVisible();
+  const panel = bookingPanel(page);
+  await expect(panel).toHaveCount(1);
+  await expect(panel).toBeVisible();
+  const signIn = visible(panel.getByRole('link', { name: words.signInLink, exact: true }));
   await expect(signIn).toBeVisible();
   expect(await signIn.getAttribute('href')).toBe(`/${locale}/sign-in?next=${encodeURIComponent(nextPath)}`);
   await enterControl(page, signIn);
   await page.waitForURL(url => url.origin === journeyOrigins.matching && url.pathname === `/${locale}/sign-in`);
   expect(new URL(page.url()).searchParams.get('next')).toBe(nextPath);
-  await expect(page.getByRole('heading', { name: words.signInHeading, exact: true })).toBeVisible();
-  await page.getByLabel(words.email, { exact: true }).fill(journey.traveller.email);
-  await page.getByLabel(words.password, { exact: true }).fill(journey.traveller.password);
-  await enterControl(page, page.getByRole('button', { name: words.signInButton, exact: true }));
+  await expect(visible(page.getByRole('heading', { name: words.signInHeading, exact: true }))).toBeVisible();
+  const signInForm = visible(page.locator('form.k-form'));
+  await expect(signInForm).toHaveCount(1);
+  await signInForm.getByLabel(words.email, { exact: true }).fill(journey.traveller.email);
+  await signInForm.getByLabel(words.password, { exact: true }).fill(journey.traveller.password);
+  await enterControl(page, visible(signInForm.getByRole('button', { name: words.signInButton, exact: true })));
   await page.waitForURL(url => url.origin === journeyOrigins.matching && url.pathname === nextPath &&
     url.search === '' && url.hash === '', { timeout: 30_000 });
 }
@@ -297,8 +344,9 @@ async function chooseSavedDates(page: Page, locale: Locale, expected: {
   start: string; end: string; party: number; message: string;
 }) {
   const words = booking[locale];
-  const panel = page.getByTestId('booking-request-panel');
-  const action = panel.getByRole('button', { name: words.useSavedDates, exact: true });
+  const panel = bookingPanel(page);
+  await expect(panel).toHaveCount(1);
+  const action = visible(panel.getByRole('button', { name: words.useSavedDates, exact: true }));
   await expect(action).toBeVisible();
   const start = panel.getByLabel(words.start, { exact: true });
   const end = panel.getByLabel(words.end, { exact: true });
@@ -340,27 +388,29 @@ async function expectStoredBooking(journey: ConnectedJourney, guideId: string, e
 }
 
 function historyRow(page: Page, locale: Locale, guideId: string) {
-  return page.getByTestId('my-booking-row').filter({ has: page.locator(`a[href="/${locale}/g/${guideId}"]`) });
+  return visible(page.getByTestId('my-booking-row')).filter({ has: page.locator(`a[href="/${locale}/g/${guideId}"]`) });
 }
 
 async function withdrawFromHistory(page: Page, locale: Locale, journey: ConnectedJourney, guideId: string) {
   const words = booking[locale];
-  const panel = page.getByTestId('booking-request-panel');
-  const all = panel.getByRole('link', { name: words.allRequests, exact: true });
+  const panel = bookingPanel(page);
+  await expect(panel).toHaveCount(1);
+  const all = visible(panel.getByRole('link', { name: words.allRequests, exact: true }));
   await enterControl(page, all);
   await page.waitForURL(url => url.origin === journeyOrigins.matching && url.pathname === `/${locale}/requests`);
-  await expect(page.getByRole('heading', { name: words.historyHeading, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: words.historyHeading, exact: true }))).toBeVisible();
   await expectNoOverflow(page, `${locale} request history`);
   const row = historyRow(page, locale, guideId);
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute('data-status', 'requested');
-  await enterControl(page, row.getByTestId('my-booking-withdraw'));
-  await expect(page.getByTestId('my-booking-notice')).toHaveText(words.withdrawn);
+  await enterControl(page, visible(row.getByTestId('my-booking-withdraw')));
+  await expect(visible(page.getByTestId('my-booking-notice'))).toHaveText(words.withdrawn);
   await expect(row).toHaveAttribute('data-status', 'withdrawn');
-  await expect(row.getByTestId('my-booking-withdraw')).toHaveCount(0);
+  await expect(visible(row.getByTestId('my-booking-withdraw'))).toHaveCount(0);
 }
 
-async function expectEmptyShelf(page: Page, city: ConnectedJourney['kualaLumpur'], response: Awaited<ReturnType<Page['waitForResponse']>>) {
+async function expectEmptyShelf(page: Page, city: ConnectedJourney['kualaLumpur'], response: PlaywrightResponse | null) {
+  if (!response) throw Error('Expected an empty matching guide shelf response');
   expect(response.status()).toBe(200);
   const body = await response.json();
   expect(body.ok).toBe(true);
@@ -391,7 +441,7 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   const initialNote = 'Initial private note for the Nara day.';
   const finalNote = 'Edited private note after returning to the saved trip.';
   const finalStop = journey.nara.stops[0] + '・朝';
-  const shelfResponse = page.waitForResponse(publicShelfResponse(journeyOrigins.matching, journey.nara));
+  const shelfResponse = waitForPublicShelf(page, journeyOrigins.matching, journey.nara);
   await saveInitialDraft(page, 'en', journey.nara, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: starter.title,
   });
@@ -413,14 +463,14 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   expect(observeConnectedJourney(journey.traveller.id).accountTrips).toBe(0);
   expect(tracker.observed.filter(request => (request.path === '/api/trips' || request.path.startsWith('/api/trips/')) &&
     request.method !== 'GET')).toEqual([]);
-  const shelf = page.getByRole('region', { name: workroom.en.shelf, exact: true });
-  const guideLink = shelf.getByRole('link', { name: workroom.en.openGuide, exact: true });
+  const shelf = visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }));
+  const guideLink = visible(shelf.getByRole('link', { name: workroom.en.openGuide, exact: true }));
   await expect(guideLink).toBeVisible();
   await enterControl(page, guideLink);
   const guidePath = `/${'en'}/g/${journey.nara.guide.id}`;
   await page.waitForURL(url => url.origin === journeyOrigins.matching && url.pathname === guidePath &&
     url.search === '' && url.hash === '');
-  await expect(page.getByRole('heading', { name: journey.nara.guide.title, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: journey.nara.guide.title, exact: true }))).toBeVisible();
   await expectNoOverflow(page, 'desktop Nara guide signed out');
   await signInFromGuide(page, journey, 'en', journey.nara.guide.title, journey.nara.guide.id);
   const interest = await page.request.get(journeyOrigins.matching + '/api/pilot-interest', { maxRedirects: 0 });
@@ -431,7 +481,7 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   expect(observeConnectedJourney(journey.traveller.id).pilotInterestRows).toBe(0);
   expect(tracker.observed.filter(request => (request.path === '/api/pilot-interest' && request.method !== 'GET') ||
     request.path === '/api/ops/pilot-interest')).toEqual([]);
-  await expect(page.getByRole('heading', { name: journey.nara.guide.title, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: journey.nara.guide.title, exact: true }))).toBeVisible();
   await expectNoOverflow(page, 'desktop Nara guide signed in');
   const expectedCommand = {
     guideId: journey.nara.guide.id, start: finalDate, end: finalEnd, party: 3,
@@ -440,10 +490,11 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   await chooseSavedDates(page, 'en', expectedCommand);
   expect(tracker.bookings).toEqual([]);
   expect(observeConnectedJourney(journey.traveller.id, journey.nara.guide.id).bookingRows).toBe(0);
-  const panel = page.getByTestId('booking-request-panel');
-  await enterControl(page, panel.getByRole('button', { name: booking.en.send, exact: true }));
-  await expect(panel.getByTestId('booking-request-message')).toHaveText(booking.en.saved);
-  const inlineRow = panel.getByTestId('booking-request-row');
+  const panel = bookingPanel(page);
+  await expect(panel).toHaveCount(1);
+  await enterControl(page, visible(panel.getByRole('button', { name: booking.en.send, exact: true })));
+  await expect(visible(panel.getByTestId('booking-request-message'))).toHaveText(booking.en.saved);
+  const inlineRow = visible(panel.getByTestId('booking-request-row'));
   await expect(inlineRow).toHaveCount(1);
   await expect(inlineRow).toHaveAttribute('data-status', 'requested');
   await expect.poll(() => tracker.bookings.length).toBe(1);
@@ -466,7 +517,7 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   const routeTitle = await openPublicStarter(page, origin, '/zh-HK/readings?city=q8646',
     journey.westKowloon.planPath, '規劃我的行程');
   await expect(page).toHaveURL(new URL(journey.westKowloon.planPath, origin).href);
-  await expect(page.getByRole('heading', { name: workroom['zh-HK'].planHeading, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: workroom['zh-HK'].planHeading, exact: true }))).toBeVisible();
   const initialDate = utcDay(22);
   const finalDate = utcDay(36);
   const finalEnd = followingDay(finalDate);
@@ -475,7 +526,7 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   const initialNote = '西九龍行程私人筆記初稿。';
   const finalNote = '返回裝置草稿後修改的私人筆記。';
   const finalStop = journey.westKowloon.stops[0] + '・早晨';
-  const shelfResponse = page.waitForResponse(publicShelfResponse(origin, journey.westKowloon));
+  const shelfResponse = waitForPublicShelf(page, origin, journey.westKowloon);
   await saveInitialDraft(page, 'zh-HK', journey.westKowloon, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
   });
@@ -497,16 +548,16 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   expect(observeConnectedJourney(journey.traveller.id).accountTrips).toBe(0);
   expect(tracker.observed.filter(request => (request.path === '/api/trips' || request.path.startsWith('/api/trips/')) &&
     request.method !== 'GET')).toEqual([]);
-  const shelf = page.getByRole('region', { name: workroom['zh-HK'].shelf, exact: true });
-  const guideLink = shelf.getByRole('link', { name: workroom['zh-HK'].openGuide, exact: true });
+  const shelf = visible(page.getByRole('region', { name: workroom['zh-HK'].shelf, exact: true }));
+  const guideLink = visible(shelf.getByRole('link', { name: workroom['zh-HK'].openGuide, exact: true }));
   await expect(guideLink).toBeVisible();
   await enterControl(page, guideLink);
   const guidePath = `/zh-HK/g/${journey.westKowloon.guide.id}`;
   await page.waitForURL(url => url.origin === origin && url.pathname === guidePath && url.search === '' && url.hash === '');
-  await expect(page.getByRole('heading', { name: journey.westKowloon.guide.title, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: journey.westKowloon.guide.title, exact: true }))).toBeVisible();
   await expectNoOverflow(page, 'mobile West Kowloon guide signed out');
   await signInFromGuide(page, journey, 'zh-HK', journey.westKowloon.guide.title, journey.westKowloon.guide.id);
-  await expect(page.getByRole('heading', { name: journey.westKowloon.guide.title, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: journey.westKowloon.guide.title, exact: true }))).toBeVisible();
   await expectNoOverflow(page, 'mobile West Kowloon guide signed in');
   const expectedCommand = {
     guideId: journey.westKowloon.guide.id, start: finalDate, end: finalEnd, party: 4,
@@ -515,7 +566,8 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   await chooseSavedDates(page, 'zh-HK', expectedCommand);
   expect(tracker.bookings).toEqual([]);
   expect(observeConnectedJourney(journey.traveller.id, journey.westKowloon.guide.id).bookingRows).toBe(0);
-  const panel = page.getByTestId('booking-request-panel');
+  const panel = bookingPanel(page);
+  await expect(panel).toHaveCount(1);
   let protectedStatus: number | null = null;
   let loseAcknowledgement = true;
   const pattern = '**/api/booking-requests';
@@ -532,9 +584,9 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   };
   await page.route(pattern, routeHandler);
   try {
-    await enterControl(page, panel.getByRole('button', { name: booking['zh-HK'].send, exact: true }));
-    await expect(panel.getByTestId('booking-request-error')).toHaveText(booking['zh-HK'].uncertain);
-    const retry = panel.getByRole('button', { name: booking['zh-HK'].retry, exact: true });
+    await enterControl(page, visible(panel.getByRole('button', { name: booking['zh-HK'].send, exact: true })));
+    await expect(visible(panel.getByTestId('booking-request-error'))).toHaveText(booking['zh-HK'].uncertain);
+    const retry = visible(panel.getByRole('button', { name: booking['zh-HK'].retry, exact: true }));
     await expect(retry).toBeEnabled();
     expect(protectedStatus).toBe(201);
     expect(tracker.bookings).toHaveLength(1);
@@ -545,11 +597,12 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
     const words = booking['zh-HK'];
     expect(await panel.getByLabel(words.start, { exact: true }).isDisabled()).toBe(true);
     await page.reload();
-    const restoredRetry = page.getByTestId('booking-request-panel').getByRole('button', { name: words.retry, exact: true });
+    const restoredPanel = bookingPanel(page);
+    await expect(restoredPanel).toHaveCount(1);
+    const restoredRetry = visible(restoredPanel.getByRole('button', { name: words.retry, exact: true }));
     await expect(restoredRetry).toBeVisible();
     await expect(restoredRetry).toBeEnabled();
-    await expect(page.getByTestId('booking-request-panel').getByTestId('booking-request-error')).toHaveText(words.uncertain);
-    const restoredPanel = page.getByTestId('booking-request-panel');
+    await expect(visible(restoredPanel.getByTestId('booking-request-error'))).toHaveText(words.uncertain);
     expect(await restoredPanel.getByLabel(words.start, { exact: true }).inputValue()).toBe(finalDate);
     expect(await restoredPanel.getByLabel(words.end, { exact: true }).inputValue()).toBe(finalEnd);
     expect(await restoredPanel.getByLabel(words.party, { exact: true }).inputValue()).toBe(String(expectedCommand.party));
@@ -563,12 +616,13 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
     await expectNoOverflow(page, 'mobile West Kowloon recovered request');
     const retried = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/booking-requests' &&
-      response.request().method() === 'POST' && response.status() === 201);
+      response.request().method() === 'POST' && response.status() === 201).catch(() => null);
     await enterControl(page, restoredRetry);
-    expect((await retried).status()).toBe(201);
-    await expect(restoredPanel.getByTestId('booking-request-message')).toHaveText(words.saved);
-    await expect(restoredPanel.getByTestId('booking-request-row')).toHaveCount(1);
-    await expect(restoredPanel.getByTestId('booking-request-row')).toHaveAttribute('data-status', 'requested');
+    expect((await retried)?.status()).toBe(201);
+    await expect(visible(restoredPanel.getByTestId('booking-request-message'))).toHaveText(words.saved);
+    const restoredRow = visible(restoredPanel.getByTestId('booking-request-row'));
+    await expect(restoredRow).toHaveCount(1);
+    await expect(restoredRow).toHaveAttribute('data-status', 'requested');
     await expect.poll(() => tracker.bookings.length).toBe(2);
     expect(tracker.bookings[1].requestId).toBe(tracker.bookings[0].requestId);
     await expectSubmittedCommand(tracker.bookings[1], expectedCommand);
@@ -593,7 +647,7 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   const routeTitle = await openPublicStarter(page, origin, journey.kualaLumpur.placePath,
     journey.kualaLumpur.planPath, '旅のプランを作る');
   await expect(page).toHaveURL(new URL(journey.kualaLumpur.planPath, origin).href);
-  await expect(page.getByRole('heading', { name: workroom.en.planHeading, exact: true })).toBeVisible();
+  await expect(visible(page.getByRole('heading', { name: workroom.en.planHeading, exact: true }))).toBeVisible();
   const initialDate = utcDay(23);
   const finalDate = utcDay(37);
   const initialTitle = 'クアラルンプール草稿';
@@ -601,7 +655,7 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   const initialNote = 'クアラルンプールの最初のメモ。';
   const finalNote = '端末に戻ってから編集したメモ。';
   const finalStop = journey.kualaLumpur.stops[0] + '・朝';
-  const shelfResponse = page.waitForResponse(publicShelfResponse(origin, journey.kualaLumpur));
+  const shelfResponse = waitForPublicShelf(page, origin, journey.kualaLumpur);
   await saveInitialDraft(page, 'en', journey.kualaLumpur, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
   });
@@ -619,8 +673,8 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   await expectRestoredDraft(page, 'en', {
     title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
   });
-  await expect(page.getByRole('region', { name: workroom.en.shelf, exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: workroom.en.shelf, exact: true })
+  await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toBeVisible();
+  await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))
     .getByText(workroom.en.emptyShelf, { exact: true })).toBeVisible();
   await expectNoOverflow(page, 'Kuala Lumpur edited draft restored with empty shelf');
   expect(tracker.observed.some(request => request.path === '/api/public-guides/matched')).toBe(true);
@@ -654,8 +708,8 @@ export async function runClosedControlJourney(page: Page, journey: ConnectedJour
   await saveInitialDraft(page, 'en', journey.nara, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: null,
   });
-  await expect(page.getByRole('region', { name: workroom.en.shelf, exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: workroom.en.openGuide, exact: true })).toHaveCount(0);
+  await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toHaveCount(0);
+  await expect(visible(page.getByRole('link', { name: workroom.en.openGuide, exact: true }))).toHaveCount(0);
   await expectNoOverflow(page, 'closed control confirmed device draft');
   await openSavedDraftForEditing(page, origin, 'en', initialTitle);
   await expectRestoredDraft(page, 'en', {
@@ -669,8 +723,8 @@ export async function runClosedControlJourney(page: Page, journey: ConnectedJour
   await expectRestoredDraft(page, 'en', {
     title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
   });
-  await expect(page.getByRole('region', { name: workroom.en.shelf, exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: workroom.en.openGuide, exact: true })).toHaveCount(0);
+  await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toHaveCount(0);
+  await expect(visible(page.getByRole('link', { name: workroom.en.openGuide, exact: true }))).toHaveCount(0);
   await expectNoOverflow(page, 'closed control edited draft restored');
   expect(tracker.observed.filter(request => request.path === '/api/public-guides/matched' ||
     request.path.includes('/matched-guides'))).toEqual([]);
