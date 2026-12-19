@@ -2,6 +2,15 @@ import type {StarterTripPreview} from './starter-trip.ts';
 import {prepareManualTripDraft, type DeviceTripIdentity} from './manual-trip.ts';
 import {guideContextFields, presentationLocaleFields, type GuestTrip} from '../trips/guest-drafts.ts';
 
+function titleCounts(titles: string[]) {
+  const counts = new Map<string, number>();
+  for (const title of titles) {
+    const key = title.trim();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export async function reviewStarterTripSave(preview: StarterTripPreview, input: {
   title: string; dayTitle: string; stops: string[]; note: string;
   timezone: string; startDate: string; identity: DeviceTripIdentity;
@@ -29,6 +38,16 @@ export async function reviewStarterTripSave(preview: StarterTripPreview, input: 
       days: [{title: input.dayTitle, stops: input.stops}],
       note: input.note ? preview.note+'\n\n'+input.note : preview.note
     }, input.identity);
+    const reviewed = titleCounts(preview.stops.map(stop => stop.title));
+    const submitted = titleCounts(input.stops);
+    const places = new Map(preview.stops.map(stop => [stop.title.trim(), stop.placeId]));
+    for (const stop of draft.days[0].stops) {
+      const title = stop.title.trim();
+      const placeId = places.get(title);
+      if (placeId && reviewed.get(title) === 1 && submitted.get(title) === 1) {
+        stop.placeId = placeId;
+      }
+    }
     return {ok: true, draft: {...draft, ...presentationLocaleFields(preview.locale)}};
   } catch {
     return {ok: false, code: 'invalid'};

@@ -279,6 +279,20 @@ test('removing a selected destination clears the choice and a stale move cannot 
  assert.equal(p.elements().find(node=>node.type==='select').props.value,'');assert.equal(p.button('Move stop to day').props.disabled,true);assert.equal(p.writes.length,0);
 });
 
+test('saving a renamed device stop retains its Place and a new stop has none',async()=>{
+ const copy=manualCopy(),placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ copy.days[0].stops[0].placeId=placeId;
+ const p=planner(null,copy);
+ p.fields('Draft stop title')[0].props.onChange({target:{value:'Pier'}});p.render();
+ p.button('Add stop').props.onClick();p.render();
+ p.fields('Draft stop title')[1].props.onChange({target:{value:'Harbour'}});p.render();
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ const [edited,added]=p.writes[0].trip.days[0].stops;
+ assert.equal(edited.title,'Pier');
+ assert.equal(edited.placeId,placeId);
+ assert.equal(Object.hasOwn(added,'placeId'),false);
+});
+
 test('saved manual days and stops can be arranged without writing until Save or persisting editor keys',async()=>{
  const original=manualCopy(),completed=[],p=planner(null,original,copy=>completed.push(copy));
  assert.ok(p.button('Add day'),'manual copies need a day action');p.button('Add day').props.onClick();p.render();

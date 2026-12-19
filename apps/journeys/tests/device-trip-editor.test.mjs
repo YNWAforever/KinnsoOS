@@ -13,6 +13,21 @@ function change(value,command){assert.equal(typeof editor.changeManualTripStruct
 function snapshot(value){assert.equal(typeof editor.guestTripEditSnapshot,'function');return editor.guestTripEditSnapshot(value);}
 function timing(value,stopKey,field,text){assert.equal(typeof editor.changeManualStopSchedule,'function');return editor.changeManualStopSchedule(value,stopKey,field,text);}
 
+test('a restored Place follows its stop through reordering and transfer without tagging new stops',()=>{
+ const copy=trip(),placeId='aaAAaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ copy.days[0].stops[0].placeId=placeId;
+ copy.days[0].stops[1].placeId='bad';
+ const editing=begin(restorableDeviceDrafts([copy])[0]);
+ const [source,target]=editing.days,dayKey=source.editorKey,stopKey=source.stops[0].editorKey;
+ const moved=change(editing,{type:'moveStop',dayKey,stopKey,direction:1});
+ assert.equal(snapshot(moved).days[0].stops[1].placeId,placeId.toLowerCase());
+ const transferred=change(moved,{type:'transferStop',dayKey,stopKey,targetDayKey:target.editorKey});
+ const saved=snapshot(change(transferred,{type:'addStop',dayKey:target.editorKey}));
+ assert.equal(Object.hasOwn(saved.days[0].stops[0],'placeId'),false);
+ assert.equal(saved.days[1].stops[1].placeId,placeId.toLowerCase());
+ assert.equal(Object.hasOwn(saved.days[1].stops[2],'placeId'),false);
+});
+
 test('manual stop timing distinguishes blank, midnight and maximum duration in saved snapshots',()=>{
  const original=begin(),key=original.days[0].stops[0].editorKey;
  for(const [time,duration,start,minutes] of [['','',null,null],['00:00','1',0,1],['23:59','1440',1439,1440],['09:05','045',545,45]]){

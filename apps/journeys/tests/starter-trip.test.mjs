@@ -48,9 +48,10 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
     assert.equal(preview.city, world.cities[places[0].cityId].names[locale]);
     for (const place of places) assert.equal(preview.cityId, place.cityId, key);
     assert.deepEqual(preview.stops.map(stop => stop.title), places.map(place => place.names[locale]));
+    assert.deepEqual(preview.stops.map(stop => stop.placeId), recipe.placeIds);
     assert.equal(preview.stops.length, recipe.placeIds.length);
     for (const stop of preview.stops) {
-      assert.deepEqual(Object.keys(stop).sort(), ['title', 'url']);
+      assert.deepEqual(Object.keys(stop).sort(), ['placeId', 'title', 'url']);
       assert.match(stop.url, new RegExp('^/'+locale+'/places/[^/]+$'));
     }
     assert.deepEqual(preview.directions, recipe === nara ? naraDirections : []);
@@ -307,6 +308,27 @@ async function naraSaveInput(note = '') {
     note, timezone:'Asia/Tokyo', startDate:'', identity:{id:'nara-copy', ownerId:'guest-nara-owner'}
   }};
 }
+
+test('starter saves only assign reviewed Places to titles unique on both sides', async () => {
+  const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');
+  const {preview, input} = await naraSaveInput();
+  const [first, second] = preview.stops;
+  async function save(stops, reviewed = preview) {
+    const saved = await reviewStarterTripSave(reviewed, {...input, stops}, async () => Response.json({ok:true}));
+    assert.equal(saved.ok, true);
+    return saved.draft.days[0].stops;
+  }
+  const reordered = await save([second.title, first.title]);
+  assert.deepEqual(reordered.map(stop => stop.placeId), [...nara.placeIds].reverse());
+  const edited = await save([first.title+' edited', ' '+second.title+' ', 'New stop']);
+  assert.equal(edited[1].placeId, second.placeId);
+  assert.equal(Object.hasOwn(edited[0], 'placeId'), false);
+  assert.equal(Object.hasOwn(edited[2], 'placeId'), false);
+  const duplicated = await save([first.title, ' '+first.title, second.title]);
+  assert.deepEqual(duplicated.map(stop => Object.hasOwn(stop, 'placeId')), [false, false, true]);
+  const ambiguous = await save([first.title], {...preview, stops:[first, {...second, title:first.title+' '}]});
+  assert.equal(Object.hasOwn(ambiguous[0], 'placeId'), false);
+});
 
 test('starter trip local save keeps reviewed attractions, credit and private edits in a manual draft', async () => {
   const {reviewStarterTripSave} = await import('../lib/studio/starter-trip-save.ts');

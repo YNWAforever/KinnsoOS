@@ -8,7 +8,7 @@ import {tripScheduleIssue} from '../trips/input-validation.ts';
 export type StarterTripPreview = {
   key: string; locale: PublicLanguage; title: string; dayTitle: string; city: string; cityId: string;
   timezone: string;
-  stops: {title: string; url: string}[]; directions: string[];
+  stops: {title: string; url: string; placeId: string}[]; directions: string[];
   articleTitle: string; articleUrl: string; note: string; digest: string; href: string;
 };
 
@@ -33,7 +33,7 @@ export async function readStarterTrip(key: string, locale: PublicLanguage,
   const chinese = locale === 'zh-HK' || locale === 'zh-tw';
   const dayTitle = locale === 'ja' ? '1日目' : chinese ? '第 1 天' : 'Day 1';
   const source = locale === 'ja' ? '出典' : chinese ? '資料來源' : 'Source';
-  const stops = starter.stops.map(({title, url}) => ({title, url}));
+  const stops = starter.stops.map(({title, url, id}) => ({title, url, placeId: id}));
   const directions = [...starter.directions];
   const {title: articleTitle, url: articleUrl} = starter.article;
   const digest = createHash('sha256').update(JSON.stringify([
