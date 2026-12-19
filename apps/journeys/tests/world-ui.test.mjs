@@ -4,11 +4,41 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
-import {publicLanguages} from '../lib/seo/public-language.ts';
+import {starterTripHref} from '../lib/studio/starter-trip.ts';
+import {publicAccountLanguage, publicLanguages} from '../lib/seo/public-language.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {searchWorldPlaces} from '../lib/places/world.ts';
+
+function assertStarterCards(html, locale, expected) {
+  const section = html.match(/<section[^>]*aria-labelledby="route-heading"[^>]*>.*?<\/section>/s)[0];
+  const cards = [...section.matchAll(/<article\b[^>]*>.*?<\/article>/gs)];
+  assert.equal(cards.length, expected.length);
+  const [trip, guide] = {
+    en: ['Plan my trip', 'Start a private guide'],
+    'zh-HK': ['規劃我的行程', '建立私人指南'],
+    'zh-tw': ['規劃我的行程', '建立私人指南'],
+    ja: ['旅のプランを作る', '非公開ガイドを作成'],
+  }[locale];
+  for (const {key, route} of expected) {
+    const card = cards.find(([markup]) => markup.includes('id="' + key + '"'));
+    assert.ok(card, key);
+    const links = [...card[0].matchAll(/(<a\b[^>]*>)(.*?)<\/a>/gs)];
+    const [plan, creator] = links.slice(-2);
+    assert.match(plan[1], /data-starter-action="plan"/);
+    assert.match(creator[1], /data-starter-action="creator"/);
+    assert.equal(plan[2].replace(/<[^>]+>/g, ''), trip);
+    assert.equal(creator[2].replace(/<[^>]+>/g, ''), guide);
+    assert.ok(plan[1].includes('href="' + starterTripHref(key, locale).replaceAll('&', '&amp;') + '"'));
+    assert.ok(creator[1].includes('href="/' + publicAccountLanguage(locale) +
+      '/studio/guides/new?starter=' + key + '&amp;lang=' + locale + '"'));
+    assert.ok(creator[1].includes('aria-label="' + guide + ' · ' + route + '"'));
+  }
+  const note = section.indexOf('id="route-trip-note"');
+  assert.ok(note >= 0 && note < cards[0].index);
+  assert.ok(section.indexOf('id="route-creator-note"') > section.lastIndexOf('</article>'));
+}
 
 const require = createRequire(import.meta.url);
 const place = {
@@ -247,10 +277,9 @@ test('Japanese routes respect exact Place membership and filtered first-page res
   const naraGuideHref = '/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&amp;lang=ja';
   assert.ok(nara.includes(naraPlanHref), 'Nara guest plan URL');
   assert.ok(nara.includes(naraGuideHref));
+  assertStarterCards(nara, ja, [naraRecipe]);
+  assertStarterCards(kualaLumpur, ja, [klRecipe]);
   const naraCard = nara.match(/<article[^>]*id="nara-kofukuji-yakushiji-rail"[^>]*>[\s\S]*?<\/article>/)[0];
-  const cardLinks = [...naraCard.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
-  assert.equal(cardLinks.find(([, href]) => href === naraPlanHref)[2].replace(/<[^>]+>/g, ''), '旅のプランを作る');
-  assert.equal(cardLinks.find(([, href]) => href === naraGuideHref)[2].replace(/<[^>]+>/g, ''), '非公開ガイドを作成');
   const stopLinks = naraCard.match(/<ol>[\s\S]*?<\/ol>/)[0];
   assert.doesNotMatch(stopLinks, /近鉄奈良駅|大和西大寺駅|西ノ京駅/);
   assert.ok(kualaLumpur.includes('starter=kuala-lumpur-klcc-merdeka-route&amp;lang=ja'));
@@ -311,7 +340,7 @@ test('Japanese routes respect exact Place membership and filtered first-page res
     const localRecipes = recipes.filter(row => row.locale === locale);
     const legacy = archive({...data, readings: localeRows.filter(row => localRecipes.some(recipe => recipe.id === row.id))});
     const legacyHtml = await html(legacy, locale);
-    for (const {key} of localRecipes) assert.ok(legacyHtml.includes('starter=' + key + '&amp;lang=' + locale));
+    assertStarterCards(legacyHtml, locale, localRecipes);
   }
 });
 

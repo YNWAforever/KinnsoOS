@@ -191,14 +191,25 @@ test('all nine curated editions render localized private starter cards on their 
     assert.equal(html.match(/studio\/guides\/new/g)?.length, 1);
     assert.ok(html.includes('/' + language.publicAccountLanguage(locale) + '/studio/guides/new?starter=' + key + '&amp;lang=' + locale));
     const routeSection = html.match(/<section aria-labelledby="route-heading".*?<\/section>/s)[0];
+    const actions = [...routeSection.matchAll(/<a\b[^>]*data-starter-action="([^"]+)"[^>]*>/g)];
+    assert.deepEqual(actions.map(match => match[1]), ['plan', 'creator']);
+    const [plan, creator] = actions;
+    const source = routeSection.indexOf('href="' + row.url + '"');
+    assert.ok(source >= 0 && plan.index > source && plan.index > routeSection.lastIndexOf('</ol>'));
+    assert.match(plan[0], /aria-describedby="route-trip-note"/);
+    assert.match(creator[0], /aria-describedby="route-creator-note"/);
+    const tripLabel = {
+      en: 'Plan my trip', 'zh-HK': '規劃我的行程', 'zh-tw': '規劃我的行程', ja: '旅のプランを作る',
+    }[locale];
+    assert.ok(plan[0].includes('aria-label="' + tripLabel + ' · ' + recipe.route + '"'));
     const orderedStops = [...routeSection.matchAll(/<li><a href="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(orderedStops, placeIds.map(id => '/' + locale + '/places/' +
       inventory.places.find(p => p.id === id).qid.toLowerCase()));
     assert.ok(html.includes('href="' + row.url + '" rel="external noreferrer"'));
     if (locale === 'ja') {
       assert.match(html, /記事から旅のルートを組み立てる/);
-      assert.match(html, /id="route-note">Kinnso アカウントが必要です。編集画面は英語で開きます。スポット名とルートは日本語のまま引き継がれます。<\/p>/);
-      assert.ok(html.includes('aria-describedby="route-note" aria-label="非公開ガイドを作成 · ' + recipe.route + '"'));
+      assert.match(html, /id="route-creator-note"[^>]*>Kinnso アカウントが必要です。編集画面は英語で開きます。スポット名とルートは日本語のまま引き継がれます。<\/p>/);
+      assert.ok(creator[0].includes('aria-label="非公開ガイドを作成 · ' + recipe.route + '"'));
       assert.match(html, /非公開ガイドを作成<\/a>/);
     }
     assert.doesNotMatch(html, /<form|<button/);

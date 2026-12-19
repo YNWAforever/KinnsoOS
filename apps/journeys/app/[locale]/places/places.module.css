@@ -97,6 +97,7 @@
 .places .primary,
 .mapLink,
 .pagination a,
+.creatorAction,
 .link {
   display: inline-flex;
   align-items: center;
@@ -113,7 +114,7 @@
   border-radius: 9px;
 }
 .places .primary:hover { background: #ffad6e; }
-.link { color: var(--picks-deep); text-decoration: underline; text-underline-offset: 4px; }
+.creatorAction, .link { color: var(--picks-deep); text-decoration: underline; text-underline-offset: 4px; }
 .link:hover { color: var(--picks-ink); }
 .summary, .row {
   display: flex;
@@ -356,7 +357,10 @@
 }
 .plan li + li::after { content: ''; position: absolute; left: 12px; bottom: calc(50% + 13px); height: 18px; border-left: 2px dotted #b4652a; }
 .plan li a { display: flex; align-items: center; min-height: 44px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
-.plan .primary { margin-top: auto; width: 100%; text-align: center; }
+.plan .primary, .creatorAction { max-width: 100%; overflow-wrap: anywhere; text-align: center; }
+.plan .primary { margin-top: auto; width: 100%; }
+.creatorAction { align-self: center; margin-top: 6px; font-weight: 500; }
+.routes .creatorNote { margin: 16px 0 0; color: var(--picks-muted); font-size: .9rem; }
 
 @media (max-width: 700px) {
   .nearby, .search.archiveSearch { grid-template-columns: minmax(0, 1fr); }
