@@ -36,7 +36,7 @@ function runtime(){
  return{react,jsx,mount};
 }
 
-function panelEnvironment({fetch,invalidations,recoveryCalls}){
+function panelEnvironment({fetch,invalidations,recoveryCalls,bookingDateHint={},recovery={}}){
  const rt=runtime(),module={exports:{}};
  const context=createContext({
   module,exports:module.exports,Error,URL,URLSearchParams,AbortController,crypto,fetch,
@@ -47,8 +47,9 @@ function panelEnvironment({fetch,invalidations,recoveryCalls}){
    if(name==='../../lib/api/validation')return validation;
    if(name==='../../lib/seo/booking-labels.ts')return bookingLabelsModule;
    if(name==='../../lib/seo/public-language.ts')return publicLanguageModule;
+   if(name==='../../lib/trips/booking-date-hint')return{readBookingDateHint:()=>null,clearBookingDateHint:()=>{},...bookingDateHint};
    if(name==='../../lib/trips/local-drafts')return{invalidateAccountViews:(...args)=>invalidations.push(args),subscribeAccountInvalidation:()=>()=>{}};
-   if(name==='./useWorkspaceRecovery')return{useWorkspaceRecovery:args=>{recoveryCalls.push(args);return{ready:true,saved:false,error:'',retain:async()=>{},clear:async()=>{},release:async()=>{},complete:async()=>{}};}};
+   if(name==='./useWorkspaceRecovery')return{useWorkspaceRecovery:args=>{recoveryCalls.push(args);return{ready:true,saved:false,error:'',retain:async()=>{},clear:async()=>{},release:async()=>{},complete:async()=>{},...recovery};}};
    if(name==='./ui')return{useApp:()=>({t:(en)=>en,href:path=>'/en/'+path,locale:'en',journeyFlowEnabled:false})};
    throw Error('unexpected dependency '+name);
   },
@@ -133,4 +134,248 @@ test('useWorkspaceRecovery forwards explicit policy and defaults measurement off
   assert.deepEqual(sync,[['actor-A',expected]]);
   mounted.unmount();
  }
+});
+
+const guideId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const actorId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const requestId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const multiDay={startsOn:'2030-05-01',endsOn:'2030-05-03'};
+const recoveredDraft={startsOn:'2030-06-01',endsOn:'2030-06-04',partySize:5,note:'Window seat please'};
+const englishHintCopy={
+ useSavedTripDates:'Use dates from my saved trip',
+ savedTripDatesNote:'These dates came only from your saved device trip in this tab. Nothing is sent until you choose Send request.',
+ savedTripDatesApplied:'Saved trip dates added. Review them before sending your request.',
+};
+
+function hintFixture(range=multiDay){
+ const fixture={record:{guideId,range},reads:[],clears:[]};
+ fixture.module={
+  readBookingDateHint(id){fixture.reads.push(id);return fixture.record?.guideId===id?fixture.record.range:null;},
+  clearBookingDateHint(id){fixture.clears.push(id);if(fixture.record?.guideId===id)fixture.record=null;},
+ };
+ return fixture;
+}
+
+function hintAction(tree,copy=englishHintCopy.useSavedTripDates){
+ return nodes(tree).find(node=>node.type==='button'&&node.props.children===copy);
+}
+
+function field(tree,name){
+ const node=nodes(tree).find(node=>node.props?.['data-testid']==='booking-request-'+name);
+ assert.ok(node,name);
+ return node.props;
+}
+
+function formValues(tree){
+ return{startsOn:field(tree,'start').value,endsOn:field(tree,'end').value,partySize:field(tree,'party').value,note:field(tree,'note').value};
+}
+
+async function mountHintForm({hint=hintFixture(),recovery={},measurementEnabled=false,language='en',fetch}={}){
+ const recoveryCalls=[],fetchCalls=[],retained=[];
+ const {module,mount}=panelEnvironment({invalidations:[],recoveryCalls,bookingDateHint:hint.module,
+  recovery:{retain:async action=>{retained.push(action);},...recovery},
+  fetch:async(...args)=>{fetchCalls.push(args);if(fetch)return fetch(...args);throw Error('unexpected booking fetch');},
+ });
+ const mounted=await mount(module.exports.BookingForm,{actorId,guideId,unavailable:[],onExpired(){},onSent(){},
+  labels:bookingLabelsModule.bookingLabels[language],measurementEnabled});
+ return{mounted,hint,recoveryCalls,fetchCalls,retained};
+}
+
+test('saved trip date copy is present in every public booking language',()=>{
+ for(const language of ['en','zh-HK','zh-tw','zh-cn','ja','ko','th']){
+  for(const key of Object.keys(englishHintCopy)){
+   const copy=bookingLabelsModule.bookingLabels[language][key];
+   assert.equal(typeof copy,'string',`${language}.${key}`);
+   assert.ok(copy.trim(),`${language}.${key}`);
+   if(language==='en')assert.equal(copy,englishHintCopy[key]);
+  }
+ }
+});
+
+test('signed-out visitors cannot read or apply a saved trip date hint',async()=>{
+ const hint=hintFixture();
+ const {module,mount}=panelEnvironment({invalidations:[],recoveryCalls:[],bookingDateHint:hint.module,
+  fetch:async url=>String(url)==='/api/booking-requests'?{status:401,ok:false}:{status:200,ok:true,json:async()=>({data:{ranges:[]}})},
+ });
+ const mounted=await mount(module.exports.BookingRequestPanel,{guideId,locale:'en'});
+ assert.ok(nodes(mounted.tree()).some(node=>node.type==='a'&&node.props.children===bookingLabelsModule.bookingLabels.en.signIn));
+ assert.equal(nodes(mounted.tree()).some(node=>node.type?.name==='BookingForm'),false);
+ assert.equal(hintAction(mounted.tree()),undefined);
+ assert.deepEqual(hint.reads,[]);
+ mounted.unmount();
+});
+
+test('booking recovery must be ready before reading or offering the hint',async()=>{
+ const {mounted,hint}=await mountHintForm({recovery:{ready:false}});
+ assert.equal(hintAction(mounted.tree()),undefined);
+ assert.deepEqual(hint.reads,[]);
+ mounted.unmount();
+});
+
+test('another guide has no saved trip date action',async()=>{
+ const hint=hintFixture();
+ hint.record.guideId=requestId;
+ const {mounted}=await mountHintForm({hint});
+ assert.equal(hintAction(mounted.tree()),undefined);
+ assert.deepEqual(hint.reads,[guideId]);
+ mounted.unmount();
+});
+
+for(const measurementEnabled of [false,true]){
+ test('ready form offers the localized hint without filling dates; measurement '+measurementEnabled,async()=>{
+  const language='zh-HK';
+  const {mounted,hint,recoveryCalls,fetchCalls}=await mountHintForm({language,measurementEnabled});
+  const action=hintAction(mounted.tree(),'使用已儲存行程的日期');
+  assert.ok(action);
+  assert.equal(action.props.type,'button');
+  assert.ok(nodes(mounted.tree()).some(node=>node.props?.children==='這些日期僅來自此分頁中你已儲存的裝置行程。在你選擇「送出申請」前，不會傳送任何資料。'));
+  assert.notEqual(field(mounted.tree(),'start').value,multiDay.startsOn);
+  assert.equal(field(mounted.tree(),'end').value,'');
+  assert.deepEqual(hint.reads,[guideId]);
+  assert.equal(recoveryCalls.at(-1).journeyFlowEnabled,measurementEnabled);
+  assert.equal(recoveryCalls.at(-1).dirty,false);
+  assert.deepEqual(fetchCalls,[]);
+  mounted.unmount();
+ });
+}
+
+test('selecting the action re-reads the hint, edits dates only, and marks the draft dirty without submitting',async()=>{
+ const {mounted,hint,recoveryCalls,fetchCalls,retained}=await mountHintForm();
+ field(mounted.tree(),'party').onChange({target:{value:'5'}});
+ field(mounted.tree(),'note').onChange({target:{value:'Window seat please'}});
+ mounted.render();
+ hint.record.range={startsOn:'2030-07-01',endsOn:'2030-07-04'};
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ action.props.onClick();
+ const tree=mounted.render();
+ assert.deepEqual(formValues(tree),{startsOn:'2030-07-01',endsOn:'2030-07-04',partySize:5,note:'Window seat please'});
+ assert.equal(recoveryCalls.at(-1).dirty,true);
+ assert.deepEqual({...recoveryCalls.at(-1).draft},formValues(tree));
+ assert.deepEqual(hint.reads,[guideId,guideId]);
+ assert.deepEqual(hint.clears,[guideId]);
+ assert.equal(hintAction(tree),undefined);
+ assert.equal(nodes(tree).find(node=>node.props?.role==='status')?.props.children,englishHintCopy.savedTripDatesApplied);
+ assert.deepEqual(fetchCalls,[]);
+ assert.deepEqual(retained,[]);
+ mounted.unmount();
+});
+
+test('applying the hint to a pristine form marks its recovery draft dirty',async()=>{
+ const {mounted,recoveryCalls}=await mountHintForm();
+ assert.equal(recoveryCalls.at(-1).dirty,false);
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ action.props.onClick();
+ const tree=mounted.render();
+ assert.deepEqual(formValues(tree),{...multiDay,partySize:2,note:''});
+ assert.equal(recoveryCalls.at(-1).dirty,true);
+ assert.deepEqual({...recoveryCalls.at(-1).draft},formValues(tree));
+ mounted.unmount();
+});
+
+test('an expired or replaced hint disappears on selection without editing the draft',async()=>{
+ const {mounted,hint,recoveryCalls,fetchCalls,retained}=await mountHintForm();
+ const before=formValues(mounted.tree());
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ hint.record=null;
+ action.props.onClick();
+ const tree=mounted.render();
+ assert.deepEqual(formValues(tree),before);
+ assert.equal(recoveryCalls.at(-1).dirty,false);
+ assert.equal(hintAction(tree),undefined);
+ assert.equal(nodes(tree).some(node=>node.props?.role==='status'),false);
+ assert.deepEqual(hint.reads,[guideId,guideId]);
+ assert.deepEqual(hint.clears,[]);
+ assert.deepEqual(fetchCalls,[]);
+ assert.deepEqual(retained,[]);
+ mounted.unmount();
+});
+
+for(const [range,expectedEnd] of [[multiDay,'2030-05-03'],[{startsOn:'2030-05-01',endsOn:null},'']]){
+ test('recovered draft keeps its values until explicit selection; end date '+(expectedEnd||'empty'),async()=>{
+  const recovery={ready:false};
+  // The recovery fixture exposes readiness through a getter as the draft is restored.
+  const hint=hintFixture(range),recoveryCalls=[];
+  const {module,mount}=panelEnvironment({invalidations:[],recoveryCalls,bookingDateHint:hint.module,
+   recovery:{get ready(){return recovery.ready;}},fetch:async()=>{throw Error('no fetch expected');},
+  });
+  const mounted=await mount(module.exports.BookingForm,{actorId,guideId,unavailable:[],onExpired(){},onSent(){},labels:bookingLabelsModule.bookingLabels.en,measurementEnabled:false});
+  recoveryCalls.at(-1).restore({version:1,draft:recoveredDraft,pending:null});
+  recovery.ready=true;
+  mounted.render();
+  const tree=mounted.render();
+  assert.deepEqual(formValues(tree),recoveredDraft);
+  const action=hintAction(tree);
+  assert.ok(action);
+  action.props.onClick();
+  assert.deepEqual(formValues(mounted.render()),{...recoveredDraft,startsOn:'2030-05-01',endsOn:expectedEnd});
+  assert.equal(recoveryCalls.at(-1).dirty,true);
+  assert.deepEqual(hint.clears,[guideId]);
+  mounted.unmount();
+ });
+}
+
+test('restored pending commands hide the action and leave the command intact',async()=>{
+ const hint=hintFixture(),recovery={ready:false},recoveryCalls=[];
+ const {module,mount}=panelEnvironment({invalidations:[],recoveryCalls,bookingDateHint:hint.module,
+  recovery:{get ready(){return recovery.ready;}},fetch:async()=>{throw Error('no fetch expected');},
+ });
+ const mounted=await mount(module.exports.BookingForm,{actorId,guideId,unavailable:[],onExpired(){},onSent(){},labels:bookingLabelsModule.bookingLabels.en,measurementEnabled:false});
+ const pending={id:requestId,command:{guideId,startsOn:recoveredDraft.startsOn,endsOn:recoveredDraft.endsOn,partySize:5,message:recoveredDraft.note}};
+ recoveryCalls.at(-1).restore({version:1,draft:recoveredDraft,pending});
+ recovery.ready=true;
+ mounted.render();
+ const tree=mounted.render();
+ assert.equal(hintAction(tree),undefined);
+ assert.deepEqual(formValues(tree),recoveredDraft);
+ assert.equal(recoveryCalls.at(-1).pending.id,requestId);
+ assert.deepEqual(hint.reads,[]);
+ assert.deepEqual(hint.clears,[]);
+ mounted.unmount();
+});
+
+test('busy form hides the action and blocks a click captured before submission',async()=>{
+ let finishRetain;
+ const {mounted,hint,recoveryCalls,fetchCalls}=await mountHintForm({recovery:{retain:()=>new Promise(resolve=>{finishRetain=resolve;})}});
+ const before=formValues(mounted.tree());
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ nodes(mounted.tree()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+ assert.equal(hintAction(mounted.render()),undefined);
+ action.props.onClick();
+ assert.deepEqual(formValues(mounted.render()),before);
+ assert.equal(recoveryCalls.at(-1).dirty,false);
+ assert.deepEqual(hint.reads,[guideId]);
+ assert.deepEqual(hint.clears,[]);
+ assert.deepEqual(fetchCalls,[]);
+ // Unmount before releasing the in-flight recovery operation.
+ mounted.unmount();
+ finishRetain();
+ await tick();
+});
+
+test('successful booking clears an unapplied hint before displaying the reset form',async()=>{
+ const {mounted,hint,recoveryCalls,fetchCalls}=await mountHintForm({fetch:async()=>({status:201,ok:true,json:async()=>({ok:true,data:{id:requestId}})})});
+ field(mounted.tree(),'note').onChange({target:{value:'My request'}});
+ field(mounted.tree(),'start').onChange({target:{value:'2030-08-01'}});
+ mounted.render();
+ assert.ok(hintAction(mounted.tree()));
+ nodes(mounted.tree()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+ await tick();
+ const tree=mounted.render();
+ assert.deepEqual(hint.clears,[guideId]);
+ assert.equal(hint.record,null);
+ assert.equal(hintAction(tree),undefined);
+ assert.equal(field(tree,'note').value,'');
+ assert.equal(recoveryCalls.at(-1).dirty,false);
+ assert.equal(nodes(tree).find(node=>node.props?.role==='status')?.props.children,bookingLabelsModule.bookingLabels.en.saved);
+ assert.equal(fetchCalls.length,1);
+ const [url,options]=fetchCalls[0];
+ assert.equal(url,'/api/booking-requests');
+ const body=JSON.parse(options.body);
+ assert.deepEqual(body,{guideId,startsOn:'2030-08-01',endsOn:null,partySize:2,message:'My request',requestId:body.requestId});
+ assert.ok(validation.uuid(body.requestId));
+ mounted.unmount();
 });
