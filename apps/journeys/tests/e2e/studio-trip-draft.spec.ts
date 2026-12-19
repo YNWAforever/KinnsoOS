@@ -521,11 +521,87 @@ async function openNaraStarter(page:Page,locale:string){
  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
 }
 
+
+const adjustments='ルートの日名と立ち寄り先を調整（任意）';
+for(const [width,height] of [[390,844],[360,800],[195,422]])naraTest(`reviewed Nara route fits and saves edits at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height});
+ await page.route('**/api/starter-trip',route=>route.fulfill({json:{ok:true}}));
+ await openNaraStarter(page,'en');
+ const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+ const region=page.getByRole('region',{name:'確認済みのルート'});
+ const title='興福寺 → 近鉄奈良駅 → 大和西大寺駅 → 西ノ京駅 → 薬師寺';
+ const article='興福寺と薬師寺をめぐる奈良の寺院散策';
+ const url='https://www.kinnso.ai/ja/articles/destinations/nara-things-to-do';
+ await expect(region.getByRole('heading',{name:title,exact:true})).toBeVisible();
+ await expect(region.getByText(title,{exact:true})).toHaveCount(1);
+ await expect(region.getByText('奈良市',{exact:true})).toBeVisible();
+ await expect(region.locator('ol li')).toHaveText(['興福寺','薬師寺']);
+ await expect(region.getByRole('list',{name:'移動案内'}).getByRole('listitem')).toHaveText(['近鉄奈良駅','大和西大寺駅','西ノ京駅']);
+ const source=region.getByRole('link',{name:article+' 新しいタブで開く',exact:true});
+ await expect(source).toBeVisible();
+ await expect(source).toHaveText(article);
+ await expect(source).toHaveAttribute('href',url);
+ await expect(source).toHaveAttribute('target','_blank');
+ for(const token of ['noopener','noreferrer'])await expect(source).toHaveAttribute('rel',new RegExp(token));
+ expect(await page.locator('body').innerText()).not.toContain(url);
+ expect(await source.evaluate(a=>Array.from(a.getClientRects()).every(r=>r.left>=0&&r.right<=innerWidth))).toBe(true);
+ if(width===195)expect(await source.evaluate(a=>a.getClientRects().length)).toBeGreaterThan(1);
+ await fits();
+ const top=page.getByRole('link',{name:'保存した端末の旅程',exact:true});
+ await expect(top).toHaveAttribute('href','/en/trips');
+ expect(await top.evaluate(a=>a.compareDocumentPosition(document.querySelector('.cs-trip-handoff form')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+ const details=page.locator('details').filter({hasText:adjustments});
+ await expect(details).toHaveJSProperty('open',false);
+ const day=details.getByLabel('その日のタイトル');
+ const stops=details.getByLabel('立ち寄り先（1行に1か所）');
+ await expect(day).toHaveValue('1日目');
+ await expect(stops).toHaveValue('興福寺\n薬師寺');
+ const summary=details.locator('summary');
+ await summary.click();
+ await day.fill('寺院巡り');
+ await stops.fill('薬師寺\n興福寺');
+ await fits();
+ await summary.click();
+ await summary.click();
+ await expect(day).toHaveValue('寺院巡り');
+ await summary.click();
+ expect(await stored(page)).toEqual([]);
+ const panel=page.locator('.cs-save-panel');
+ const actions=panel.locator('.cs-actions');
+ const consent=panel.getByRole('checkbox');
+ const save=actions.getByRole('button',{name:'この端末に旅程を保存'});
+ const back=actions.getByRole('link',{name:'保存した端末の旅程を見る'});
+ await expect(back).toHaveAttribute('href','/en/trips');
+ await expect(save).toBeDisabled();
+ await expect(panel).toHaveCSS('position','static');
+ for(const control of [consent,save,back]){
+  await control.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  await expect(control).toBeInViewport({ratio:1});
+  expect(await control.evaluate(el=>{
+   const r=el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&el.scrollWidth<=el.clientWidth;
+  })).toBe(true);
+  if(control===consent)await consent.check();
+ }
+ await fits();
+ await save.click();
+ const heading=page.getByRole('heading',{name:'この端末だけの下書き'});
+ await expect(heading).toBeFocused();
+ await expect(heading).toBeInViewport();
+ await expect(heading.locator('+ [role=status]')).toContainText('端末の下書きを保存しました');
+ await expect(top).toBeVisible();
+ await fits();
+ const copies=await stored(page);
+ expect(copies).toHaveLength(1);
+ expect(copies[0].days[0]).toMatchObject({title:'寺院巡り',stops:[{title:'薬師寺',travellerNote:'出典: '+article+'\n'+url},{title:'興福寺'}]});
+ await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
+ await expect(page.getByTestId('guest-save-state')).toContainText('端末の下書きを保存しました');
+ expect(await stored(page)).toMatchObject([{id:copies[0].id,ownerId:copies[0].ownerId}]);
+});
+
 singaporeNaraTest('a Nara starter keeps Asia/Tokyo on a Singapore device and keeps a typed zone',async({page})=>{
- await page.goto('/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja');
+ await openNaraStarter(page,'en');
  await expect(page.getByRole('region',{name:'確認済みのルート',exact:true})).toBeVisible();
- await page.waitForLoadState('load');
- await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
  const zone=page.getByRole('textbox',{name:'タイムゾーン',exact:true});
  await expect(zone).toHaveValue('Asia/Tokyo');
  await zone.fill('Asia/Singapore');
@@ -542,6 +618,11 @@ singaporeNaraTest('an unavailable Japanese starter retains Japanese fallback con
  await expect(page.locator('.cs-trip-handoff')).toHaveAttribute('lang','ja');
  await page.waitForLoadState('load');
  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ await expect(page.locator('details').filter({hasText:adjustments})).toHaveCount(0);
+ await expect(page.getByLabel('その日のタイトル')).toBeVisible();
+ await expect(page.getByRole('button',{name:'日を追加'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'旅程を確認'})).toBeVisible();
+ await expect(page.locator('.cs-save-panel')).toHaveCount(0);
  await page.getByRole('textbox',{name:'旅程名',exact:true}).fill('Fallback itinerary');
  await page.getByRole('textbox',{name:'立ち寄り先（1行に1か所）',exact:true}).fill('Temple');
  await page.getByRole('button',{name:'旅程を確認',exact:true}).click();

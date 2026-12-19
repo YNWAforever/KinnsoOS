@@ -15,6 +15,10 @@ export function travellerCopy(accountCopy: AccountCopy, language?: TravellerLang
 }
 
 const japaneseCopy: Record<string, string> = {
+  "Saved device trips": "保存した端末の旅程",
+  "Source": "出典",
+  "Opens in a new tab": "新しいタブで開く",
+  "Adjust route and stop names (optional)": "ルートの日名と立ち寄り先を調整（任意）",
   "Add day": "日を追加",
   "Anyone using this browser can open device drafts. Account import is a separate confirmation.": "このブラウザーを使う人は端末の下書きを開けます。アカウントへの取り込みには別途確認が必要です。",
   "Check the itinerary details. Your input is kept.": "旅程の内容を確認してください。入力内容は保持されています。",

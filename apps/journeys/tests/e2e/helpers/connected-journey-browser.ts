@@ -13,6 +13,7 @@ type MatchedCity = ConnectedJourney['nara'] | ConnectedJourney['westKowloon'];
 
 const workroom = {
   ja: {
+    adjustments: 'ルートの日名と立ち寄り先を調整（任意）',
     planHeading: '旅程を計画', tripTitle: '旅程名', startDate: '開始日（任意）',
     stops: '立ち寄り先（1行に1か所）', tripNote: '旅程メモ（任意）', timezone: 'タイムゾーン',
     confirmDevice: 'この旅程とメモをこの端末に保存します。', saveInitial: 'この端末に旅程を保存',
@@ -27,6 +28,7 @@ const workroom = {
     importStatus: 'Local import status', editedSaved: 'Device draft saved. Review it before confirming account import.',
   },
   en: {
+    adjustments: 'Adjust route and stop names (optional)',
     timezone: 'Time zone', draftTimezone: 'Draft time zone', planHeading: 'Plan my trip', tripTitle: 'Trip title', startDate: 'Start date (optional)',
     stops: 'Stops, one per line', tripNote: 'Trip note (optional)',
     confirmDevice: 'I want to save this itinerary and its notes on this device.',
@@ -44,6 +46,7 @@ const workroom = {
     editedSaved: 'Device draft saved. Review it before confirming account import.',
   },
   'zh-HK': {
+    adjustments: '調整路線及站點名稱（可選）',
     timezone: '時區', draftTimezone: '草稿時區', planHeading: '規劃我的行程', tripTitle: '行程標題', startDate: '開始日期（可選）',
     stops: '站點，每行一個', tripNote: '行程筆記（可選）',
     confirmDevice: '我確認將此行程及筆記保存於這部裝置。',
@@ -291,6 +294,9 @@ async function saveInitialDraft(page: Page, locale: PlannerLocale, city: DraftCi
   const form = starterForm(page, locale);
   await expect(form).toHaveCount(1);
   const title = form.getByRole('textbox', { name: words.tripTitle, exact: true });
+  const summary = form.locator('details > summary').filter({ hasText: words.adjustments });
+  await expect(summary.locator('..')).toHaveJSProperty('open', false);
+  await summary.click();
   const stops = form.getByRole('textbox', { name: words.stops, exact: true });
   const startDate = form.getByLabel(words.startDate, { exact: true });
   const autoTitle = await title.inputValue();

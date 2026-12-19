@@ -19,3 +19,47 @@
 .cs-trip-handoff li,.cs-trip-note{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
 .cs-trip-note{margin:16px 0;padding:16px;background:#edf1e9;border-radius:10px}
 @media(max-width:700px){.cs-trip-fields{grid-template-columns:1fr;gap:0}}
+
+.cs-planner-return { margin-bottom: 1rem; }
+.cs-planner-return a, .cs-route-source a, .cs-route-lists a {
+  color: #28634d;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.cs-starter-summary, .cs-save-panel {
+  margin-block: 1rem;
+  padding: clamp(.75rem, 3vw, 1.25rem);
+  border: 1px solid #cbd1c6;
+  border-radius: 12px;
+  background: #f1f6ef;
+  line-height: 1.6;
+}
+.cs-starter-summary h2, .cs-save-panel p { margin-top: 0; }
+.cs-starter-summary h2, .cs-route-source { overflow-wrap: anywhere; }
+.cs-route-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.cs-route-lists :is(ol, ul) { padding-inline-start: 1.5em; }
+.cs-route-adjustments { margin-block: 1rem; border-block: 1px solid #cbd1c6; }
+.cs-route-adjustments summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: .875rem;
+}
+.cs-save-panel :is(input, .k-btn) { scroll-margin-block: 5rem; }
+@media (max-width: 700px) {
+  .cs-route-lists, .cs-trip-handoff .cs-trip-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .cs-trip-handoff .k-btn {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+  }
+  .cs-save-panel .k-btn { width: 100%; }
+}
