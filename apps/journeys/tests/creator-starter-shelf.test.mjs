@@ -25,6 +25,55 @@ const chineseHeading = '已核對的起步路線';
 
 const sentinelPlaceId = '11111111-eeee-4eee-8eee-eeeeeeeeeeee';
 
+const guideId = '33333333-3333-4333-8333-333333333333';
+const guide = { id: guideId, title: 'Published temple route', creatorHandle: 'public-author' };
+const uncovered = { status: 'uncovered', matchedStopCount: 0, totalStopCount: 2 };
+const covered = { status: 'covered', matchedStopCount: 2, totalStopCount: 2, guide };
+const partial = { status: 'partial', matchedStopCount: 1, totalStopCount: 2, guide };
+const unchecked = { status: 'unavailable' };
+// In recipe order: Tokyo, Ueno, Osaka, Ueno, Siam, Tokyo, West Kowloon, Nara, KL.
+const coverageByRecipe = [covered, uncovered, unchecked, uncovered, partial, covered, partial, covered,
+  { status: 'uncovered', matchedStopCount: 0, totalStopCount: 3 }];
+const recipeOrder = [7, 8, 4, 0, 1, 2, 3, 5, 6];
+const supplyOrder = [8, 7, 4, 1, 3, 6, 0, 5, 2];
+const supplyText = {
+  en: {
+    note: 'Published coverage reflects current eligible public guides and does not measure demand.',
+    outage: 'Published guide coverage is temporarily unavailable. You can still start a private guide from any reviewed route.',
+    uncovered: 'No eligible published guide yet',
+    partial: 'Best eligible guide covers 1 of 2 reviewed stops',
+    covered: 'Eligible published guide covers all 2 reviewed stops',
+    unavailable: 'Published guide coverage could not be checked',
+    label: 'View published guide: Published temple route',
+    link: 'View published guide',
+  },
+  'zh-HK': {
+    note: '已發布涵蓋情況反映目前符合資格的公開攻略，並不代表需求。',
+    outage: '已發布攻略涵蓋情況暫時未能核對。你仍可從任何已核對路線建立私人攻略。',
+    uncovered: '暫未有符合資格的已發布攻略',
+    partial: '最符合的已發布攻略涵蓋 2 個已核對站點中的 1 個',
+    covered: '已發布攻略涵蓋全部 2 個已核對站點',
+    unavailable: '暫時未能核對已發布攻略涵蓋情況',
+    label: '查看已發布攻略：Published temple route',
+    link: '查看已發布攻略',
+  },
+};
+
+function placeSet(recipe, sentinel) {
+  const ids = [...recipe.placeIds];
+  if (sentinel && recipe === recipes[7]) ids[0] = sentinel;
+  return ids.sort().join(',');
+}
+
+function cardsIn(html) {
+  return [...html.matchAll(/<article\b[^>]*>(.*?)<\/article>/gs)].map(match => match[0]);
+}
+
+function starterHrefs(cards) {
+  return cards.map(card => card.match(/href="([^"]+\?starter=[^"]+)"/)?.[1].replace('&amp;', '&'));
+}
+
+
 function starterFixture(recipe) {
   const { key, locale, id, title, placeIds } = recipe;
   return {
@@ -38,8 +87,14 @@ function starterFixture(recipe) {
   };
 }
 
-async function server({ session = actor, settings = env, unavailable, omitted = [], userId, sentinelPlaceId } = {}) {
-  const calls = [], pending = [];
+async function server({ session = actor, settings = env, unavailable, omitted = [], userId, sentinelPlaceId, allUnavailable = false } = {}) {
+  const calls = [], pending = [], lookupCalls = [];
+  const lookup = async ids => {
+    lookupCalls.push([...ids].join(','));
+    if (allUnavailable) throw Error('Public guide reader unavailable');
+    const index = recipes.findIndex(recipe => placeSet(recipe, sentinelPlaceId) === ids.join(','));
+    return coverageByRecipe[index];
+  };
   let holdInventories = false, css;
   const { renderStarterShelf, readStarterCoverageRoutes } = await load('./app/[locale]/[[...route]]/StarterShelf.tsx', null, null, {
     onCss: stylesheet => { css = stylesheet; },
@@ -52,25 +107,31 @@ async function server({ session = actor, settings = env, unavailable, omitted = 
       return new Promise(resolve => pending.push(() => resolve(result)));
     },
   });
-  const { default: page } = await load(entry, session, null, { env: settings, shelf: { renderStarterShelf, readStarterCoverageRoutes }, userId });
+  const { default: page } = await load(entry, session, null, { env: settings, shelf: {
+    renderStarterShelf: locale => renderStarterShelf(locale, lookup),
+    readStarterCoverageRoutes: () => readStarterCoverageRoutes(lookup),
+  }, userId });
   const request = (locale, path) => page({ params: Promise.resolve({ locale, route: path.split('/') }) });
   async function open(locale, path) {
     holdInventories = true;
     const response = request(locale, path);
     await tick();
     assert.deepEqual(calls, editions, 'each inventory starts before any inventory resolves');
+    assert.deepEqual(lookupCalls, [], 'supply waits for validated inventories');
     pending.forEach(resolve => resolve());
     return (await response).props.children.props;
   }
-  return { calls, request, open, css };
+  return { calls, lookupCalls, request, open, css, readCoverage: () => readStarterCoverageRoutes(lookup) };
 }
 
-test('ready creators see nine distinct editions in language order', async () => {
+test('ready creators see nine editions sorted by supply within their language groups', async () => {
   for (const [locale, path, heading, note, action] of [
     ['en', 'studio', englishHeading, 'Choose a reviewed route to open a private Studio draft. Route titles and stop names stay in their original language. Studio currently opens in English and Hong Kong Chinese.', 'Use this route'],
     ['zh-HK', 'studio/guides', chineseHeading, '選擇已核對的路線以開啟私人 Studio 草稿。路線及景點名稱保留原文。Studio 目前以英文及香港中文提供。', '使用這條路線'],
   ]) {
-    const { starterShelf, starterCoverage } = await (await server()).open(locale, path);
+    const fixture = await server();
+    const { starterShelf, starterCoverage } = await fixture.open(locale, path);
+    assert.deepEqual(fixture.lookupCalls.sort(), [...new Set(recipes.map(recipe => placeSet(recipe)))].sort());
     assert.equal(starterCoverage, undefined);
     assert.ok(starterShelf, 'page passes a rendered shelf');
     const html = renderToStaticMarkup(starterShelf);
@@ -78,19 +139,15 @@ test('ready creators see nine distinct editions in language order', async () => 
     assert.ok(headingId && html.includes('id="' + headingId + '"'));
     assert.ok(html.includes(heading));
     assert.ok(html.includes(note));
+    assert.ok(html.includes(supplyText[locale].note));
+    assert.ok(!html.includes(supplyText[locale].outage));
 
-    const cards = [...html.matchAll(/<article\b[^>]*>(.*?)<\/article>/gs)].map(match => match[0]);
-    const hrefs = cards.map(card => card.match(/href="([^"]+\?starter=[^"]+)"/)?.[1].replace('&amp;', '&'));
+    const cards = cardsIn(html);
+    const hrefs = starterHrefs(cards);
     assert.equal(new Set(hrefs).size, 9);
-    assert.deepEqual(hrefs.slice(0, 2), [
-      '/en/studio/guides/new?starter=nara-kofukuji-yakushiji-rail&lang=ja',
-      '/en/studio/guides/new?starter=kuala-lumpur-klcc-merdeka-route&lang=ja',
-    ]);
-    assert.deepEqual(hrefs.map(href => new URL(href, origin).searchParams.get('lang')),
-      ['ja', 'ja', 'en', 'zh-tw', 'zh-tw', 'zh-HK', 'zh-HK', 'zh-HK', 'zh-HK']);
-    const expected = [['ja'], ['en'], ['zh-tw', 'zh-HK']].flatMap(group =>
-      recipes.filter(recipe => group.includes(recipe.locale))).map(starterFixture);
+    const expected = supplyOrder.map(index => starterFixture(recipes[index]));
     assert.deepEqual(hrefs, expected.map(recipe => recipe.href));
+    assert.deepEqual([...html.matchAll(/<ul\b[^>]*>(.*?)<\/ul>/gs)].map(match => cardsIn(match[1]).length), [2, 1, 6]);
     const actionNames = [];
     cards.forEach((card, index) => {
       const recipe = expected[index];
@@ -99,6 +156,18 @@ test('ready creators see nine distinct editions in language order', async () => 
       assert.ok(card.includes('>' + recipe.route + '<'));
       assert.ok(card.includes('href="' + recipe.article.url + '"'));
       assert.ok(card.includes('>' + recipe.article.title + '<'));
+      const { status } = coverageByRecipe[supplyOrder[index]];
+      const text = supplyText[locale];
+      assert.ok(card.includes(text[status]), status + ' status is rendered');
+      if (status === 'covered' || status === 'partial') {
+        assert.ok(card.includes(guide.title));
+        assert.ok(card.includes('@' + guide.creatorHandle));
+        assert.ok(card.includes('href="/' + locale + '/g/' + guideId + '"'));
+        assert.ok(card.includes('aria-label="' + text.label + '"'));
+        assert.ok(card.includes('>' + text.link + '<'));
+      } else {
+        assert.doesNotMatch(card, /href="[^"]+\/g\//);
+      }
       const actionIds = card.match(/aria-labelledby="([^"]+)"/)?.[1].split(' ');
       const name = actionIds?.map(id => card.match(new RegExp('id="' + id + '"[^>]*>([^<]+)<'))?.[1]);
       assert.deepEqual(name, [action, recipe.route, labels[recipe.locale]]);
@@ -112,9 +181,29 @@ test('ready creators see nine distinct editions in language order', async () => 
   }
 });
 
+test('a global public guide outage preserves recipe order and every draft action', async () => {
+  for (const [locale, action] of [['en', 'Use this route'], ['zh-HK', '使用這條路線']]) {
+    const fixture = await server({ allUnavailable: true });
+    const { starterShelf } = await fixture.open(locale, 'studio');
+    const html = renderToStaticMarkup(starterShelf);
+    const cards = cardsIn(html);
+    const text = supplyText[locale];
+    assert.equal(html.split(text.outage).length - 1, 1);
+    assert.ok(html.includes(text.note));
+    assert.ok(!html.includes(text.unavailable));
+    assert.deepEqual(starterHrefs(cards), recipeOrder.map(index => starterFixture(recipes[index]).href));
+    assert.equal(cards.filter(card => card.includes('>' + action + '<')).length, 9);
+    assert.doesNotMatch(html, /href="[^"]+\/g\//);
+    assert.equal(fixture.lookupCalls.length, 7);
+  }
+});
+
 test('the serialized starter slot keeps Place UUIDs out of element props and keys', async () => {
   const { starterShelf } = await (await server({ sentinelPlaceId })).open('en', 'studio/guides');
-  const serialized = JSON.stringify(starterShelf);
+  // Next Link has circular component metadata outside the serialized element props.
+  const serialized = JSON.stringify(starterShelf, function (key, value) {
+    return key === 'type' && isValidElement(this) && typeof value !== 'string' ? '[component]' : value;
+  });
   assert.ok(serialized.includes('nara-kofukuji-yakushiji-rail'));
   assert.ok(!serialized.includes(sentinelPlaceId), 'a display-only stop must not expose its Place UUID');
   for (const { placeIds } of recipes) {
@@ -124,14 +213,19 @@ test('the serialized starter slot keeps Place UUIDs out of element props and key
 
 const editors = ['studio/guides/new', 'studio/guides/22222222-2222-4222-8222-222222222222/edit'];
 
-test('guide editors receive only the validated projection in shelf order', async () => {
-  const expected = editions.flatMap(language => recipes.filter(row => row.locale === language))
-    .map(starterFixture).map(({ key, locale, route, stops }) => ({
+test('guide editors receive the validated supply projection in original recipe order', async () => {
+  const expected = recipeOrder.map(index => {
+    const { key, locale, route, stops } = starterFixture(recipes[index]);
+    return {
       key, locale, route, city: stops[0].city, stops: stops.map(({ id, title }) => ({ placeId: id, title })),
-    }));
+      publishedCoverage: coverageByRecipe[index],
+    };
+  });
   expected[0].stops[0].placeId = sentinelPlaceId;
   for (const locale of ['en', 'zh-HK']) for (const path of editors) {
-    const props = await (await server({ sentinelPlaceId })).open(locale, path);
+    const fixture = await server({ sentinelPlaceId });
+    const props = await fixture.open(locale, path);
+    assert.deepEqual(fixture.lookupCalls.sort(), [...new Set(recipes.map(recipe => placeSet(recipe, sentinelPlaceId)))].sort());
     assert.equal(props.starterShelf, undefined);
     assert.deepEqual(structuredClone(props.starterCoverage), expected);
   }
@@ -139,8 +233,10 @@ test('guide editors receive only the validated projection in shelf order', async
 
 test('any unavailable inventory suppresses editor coverage', async () => {
   for (const unavailable of editions) {
-    const props = await (await server({ unavailable })).open('en', editors[0]);
+    const fixture = await server({ unavailable });
+    const props = await fixture.open('en', editors[0]);
     assert.equal(props.starterCoverage, undefined);
+    assert.deepEqual(fixture.lookupCalls, []);
   }
 });
 
@@ -154,7 +250,7 @@ test('ineligible accounts and unrelated routes never read starter inventory', as
     [{}, ['demo/studio', 'demo/studio/guides', 'studio/adventures', 'studio/adventures/new',
       ...editors.map(path => 'demo/' + path), 'studio/guides/' + '-'.repeat(36) + '/edit']],
   ]) {
-    const { calls, request } = await server(options);
+    const { calls, lookupCalls, request } = await server(options);
     for (const path of routes) {
       if ((options.session === null || options.userId) && path.startsWith('studio')) {
         await assert.rejects(request('en', path), error => error.destination?.startsWith('/en/sign-in?'));
@@ -165,6 +261,7 @@ test('ineligible accounts and unrelated routes never read starter inventory', as
       }
     }
     unauthorizedInventoryReads += calls.length;
+    assert.deepEqual(lookupCalls, []);
   }
   assert.equal(unauthorizedInventoryReads, 0);
 });
@@ -190,12 +287,18 @@ test('the initial suspense fallback exposes the shelf without JavaScript only to
 test('one unavailable inventory hides the shelf and successful empty inventories omit their groups', async () => {
   const unavailable = await server({ unavailable: 'zh-tw' });
   assert.equal((await unavailable.open('en', 'studio')).starterShelf, undefined);
+  assert.deepEqual(unavailable.lookupCalls, []);
   const partial = await server({ omitted: ['siam-beauty', 'tokyo-daiso'] });
   const html = renderToStaticMarkup((await partial.open('en', 'studio')).starterShelf);
   assert.equal((html.match(/<article\b/g) ?? []).length, 6);
   assert.doesNotMatch(html, /tokyo-daiso|>English</);
+  assert.deepEqual(partial.lookupCalls.sort(), [...new Set(recipes.filter(recipe => !['siam-beauty', 'tokyo-daiso'].includes(recipe.key)).map(recipe => placeSet(recipe)))].sort());
   const empty = await server({ omitted: recipes.map(recipe => recipe.key) });
   assert.equal((await empty.open('en', 'studio')).starterShelf, undefined);
+  assert.deepEqual(empty.lookupCalls, []);
+  const emptyEditor = await server({ omitted: recipes.map(recipe => recipe.key) });
+  assert.deepEqual(structuredClone(await emptyEditor.readCoverage()), []);
+  assert.deepEqual(emptyEditor.lookupCalls, []);
 });
 
 const ready = {

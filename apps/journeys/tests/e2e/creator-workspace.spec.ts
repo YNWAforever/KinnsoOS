@@ -3,6 +3,8 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
 import recipes from '../../lib/editorial/starters.json' with {type: 'json'};
+import world from '../../lib/places/world-data.json' with {type: 'json'};
+import { authoredLanguage, contentLanguage, publicAccountLanguage, type PublicLanguage } from '../../lib/seo/public-language';
 import { createClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
 import {
@@ -554,6 +556,25 @@ async function checkShelf(page: Page) {
   '大阪中之島雙館漫遊與全家小食', '東京上野散步與便利店小食',
   '東京銀座散步與大創購物', '西九文化區：M+ → 香港故宮文化博物館',
  ]);
+ const labels: Partial<Record<PublicLanguage, string>> = {
+  ja: '日本語', en: 'English', 'zh-tw': '繁體中文（台灣）', 'zh-HK': '繁體中文（香港）',
+ };
+ for (const recipe of recipes) {
+  const language = recipe.locale as PublicLanguage;
+  const card = section.getByRole('article').filter({has: page.getByRole('heading', {name: recipe.route, exact: true})});
+  await expect(card).toHaveAttribute('lang', contentLanguage(language));
+  await expect(card.getByText(labels[language]!, {exact: true})).toBeVisible();
+  const stops = recipe.placeIds.map(id => {
+   const place = world.places.find(item => item.id === id)!;
+   return place.names[language as keyof typeof place.names];
+  });
+  await expect(card.getByRole('listitem')).toHaveText(stops);
+  const source = 'https://www.kinnso.ai/' + authoredLanguage(language) + '/articles/' + recipe.id;
+  await expect(card.locator('a[href="' + source + '"]')).toBeVisible();
+  const action = card.getByRole('link', {name: 'Use this route ' + recipe.route + ' ' + labels[language], exact: true});
+  await expect(action).toHaveAttribute('href', '/' + publicAccountLanguage(language) + '/studio/guides/new?starter=' + recipe.key + '&lang=' + language);
+  await expect(card.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
+ }
  for (const starter of japaneseStarters) {
   const card = section.getByRole('article').filter({has: page.getByRole('heading', {name: starter.route, exact: true})});
   await expect(card).toHaveAttribute('lang', 'ja');

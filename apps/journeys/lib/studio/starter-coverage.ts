@@ -1,5 +1,6 @@
 import type { DraftPayload } from '../creators/contracts';
 import type { PublicLanguage } from '../seo/public-language';
+import type { StarterPublishedCoverage } from './starter-supply';
 
 export type StarterCoverageRoute = {
   key: string;
@@ -7,6 +8,7 @@ export type StarterCoverageRoute = {
   route: string;
   city: string;
   stops: { placeId: string; title: string }[];
+  publishedCoverage?: StarterPublishedCoverage;
 };
 
 export type CoveredStarterRoute = {
