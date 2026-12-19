@@ -577,8 +577,10 @@ test('private starter coverage follows local edits and permits saving without Pl
   await checkJapanesePreview(page, nara);
   const requests: string[] = [];
   page.on('request', request => {
-   const path = new URL(request.url()).pathname;
-   if (path.startsWith('/api/')) requests.push(request.method() + ' ' + path);
+   if (['fetch', 'xhr'].includes(request.resourceType())) {
+    const url = new URL(request.url());
+    requests.push(request.method() + ' ' + (url.origin === new URL(page.url()).origin ? '' : url.origin) + url.pathname);
+   }
   });
   await startDraft(page).click();
   const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
@@ -587,18 +589,30 @@ test('private starter coverage follows local edits and permits saving without Pl
   await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
   const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
   const detach = page.getByTestId('world-stop-detach');
+  await expect(detach).toHaveCount(2);
+  await expect(page.getByTestId('world-stop-linked').filter({hasText: 'Loading linked place'})).toHaveCount(0);
+  // Keep both edits inside the editor's 900 ms autosave window even on slow machines.
+  const now = Date.now();
+  await page.clock.install({time: new Date(now)});
+  await page.clock.pauseAt(new Date(now + 1000));
+  const beforeEdits = requests.length;
   await detach.first().click();
+  await page.clock.runFor(400);
   await expect(row).toContainText('1 of 2 stops');
+  expect(requests.slice(beforeEdits)).toEqual([]);
   await detach.click();
+  await page.clock.runFor(400);
   await expect(panel).toContainText('Add Places to your stops to see coverage.');
+  expect(requests.slice(beforeEdits)).toEqual([]);
   await page.getByRole('button', {name: 'Save draft', exact: true}).click();
+  await page.clock.resume();
   await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
   const saved = await page.request.get(path);
   expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
    .toEqual([null, null]);
   const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path, 'PUT ' + path];
   expect(requests.filter(request => !allowed.includes(request))).toEqual([]);
-  expect(requests).toContain('PUT ' + path);
+  expect(requests.slice(beforeEdits)).toEqual(['PUT ' + path]);
  } finally {
   await teardown();
  }

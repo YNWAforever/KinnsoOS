@@ -484,10 +484,31 @@ export function travellerPilotFixture(prefix: string) {
     await expect(page.getByRole('textbox', { name: words.tripTitle, exact: true })).toBeVisible();
   }
 
+  async function deviceShelfResponse(page: Page, cityKey: CityKey, expectedPlaceIds: readonly string[]) {
+    const response = await page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/public-guides/matched');
+    const lookup = response.request();
+    const url = new URL(lookup.url());
+    expect(url.origin).toBe(origin);
+    const context = { destinationId: city(cityKey).destinationId, cityId: cityKey };
+    if (expectedPlaceIds.length) {
+      expect(lookup.method()).toBe('POST');
+      expect(url.search).toBe('');
+      expect(lookup.postDataJSON()).toEqual({ ...context, placeIds: [...expectedPlaceIds].sort() });
+    } else {
+      expect(lookup.method()).toBe('GET');
+      expect(lookup.postData()).toBeNull();
+      expect(url.searchParams.size).toBe(2);
+      expect(Object.fromEntries(url.searchParams)).toEqual(context);
+    }
+    return response;
+  }
+
   async function saveDeviceDraft(page: Page, options: {
     locale: Locale;
     title: string;
     stop: string;
+    expectedPlaceIds: readonly string[];
     note: string;
     cityKey?: CityKey;
   }) {
@@ -501,24 +522,10 @@ export function travellerPilotFixture(prefix: string) {
     await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(note);
     await page.getByRole('button', { name: words.reviewItinerary, exact: true }).click();
     await page.getByRole('checkbox', { name: words.deviceConfirm, exact: true }).check();
-    const deviceShelf = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.pathname === '/api/public-guides/matched';
-    });
+    const deviceShelf = deviceShelfResponse(page, cityKey, options.expectedPlaceIds);
     await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
     await page.keyboard.press('Enter');
     const deviceResponse = await deviceShelf;
-    const lookup = deviceResponse.request();
-    const url = new URL(lookup.url());
-    const context = { destinationId: targetCity.destinationId, cityId: cityKey };
-    if (lookup.method() === 'POST') {
-      expect(url.search).toBe('');
-      expect(lookup.postDataJSON()).toEqual({ ...context, placeIds: [targetCity.places[0].id] });
-    } else {
-      expect(lookup.method()).toBe('GET');
-      expect(url.searchParams.size).toBe(2);
-      expect(Object.fromEntries(url.searchParams)).toEqual(context);
-    }
     expect(deviceResponse.status()).toBe(200);
     expect(deviceResponse.headers()['cache-control'] ?? '').toContain('no-store');
     const deviceBody = await deviceResponse.json();
@@ -529,7 +536,6 @@ export function travellerPilotFixture(prefix: string) {
     await expect(page.getByRole('heading', { name: words.deviceShelf, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: words.openGuide, exact: true })).toBeVisible();
     await expect(page.getByText(words.deviceSaved, { exact: true }).first()).toBeVisible();
-    return { method: lookup.method(), url: lookup.url(), body: lookup.postData() };
   }
 
   async function runLanguageJourney(browser: Browser, options: {
@@ -556,7 +562,7 @@ export function travellerPilotFixture(prefix: string) {
     try {
       await openDraftEditor(page, { locale, entry, mobile, cityKey: journeyCityKey });
       expect(observed.filter(isAutomaticAiRequest)).toEqual([]);
-      await saveDeviceDraft(page, { locale, title, stop, note, cityKey: journeyCityKey });
+      await saveDeviceDraft(page, { locale, title, stop, note, cityKey: journeyCityKey, expectedPlaceIds: [] });
       if (mobile) await noOverflow(page);
 
       await page.goto('/' + locale + '/trips');
@@ -745,7 +751,7 @@ export function travellerPilotFixture(prefix: string) {
       await openDraftEditor(page, { locale: 'en', entry: 'place', cityKey: partnerCity });
       await saveDeviceDraft(page, {
         locale: 'en', cityKey: partnerCity, title,
-        stop: 'Warm bridge walk', note: 'Warm private note',
+        stop: 'Warm bridge walk', expectedPlaceIds: [], note: 'Warm private note',
       });
       await page.getByRole('link', { name: copy.en.openGuide, exact: true }).click();
       await page.waitForURL(url => url.pathname === '/en/g/' + target.guide.id);
@@ -898,6 +904,7 @@ export function travellerPilotFixture(prefix: string) {
     noOverflow,
     openDraftEditor,
     saveDeviceDraft,
+    deviceShelfResponse,
     runLanguageJourney,
     runWarmMeasurementExercise,
     assertMeasurementBoundaries,

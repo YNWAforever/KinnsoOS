@@ -152,6 +152,47 @@ test('a guide withdrawn between reads leaves an honest empty account shelf', asy
   }
 });
 
+test('a linked device draft posts only its reviewed stop, not the first city Place', async ({ browser }) => {
+  const context = await pilot.as(browser, 'en');
+  try {
+    const page = await context.newPage();
+    const city = pilot.city('Q8646');
+    const place = city.places[1];
+    const title = 'Linked device draft ' + randomUUID().slice(0, 8);
+    // Manual free-text entry never links a stop. Seed a confirmed starter-style record instead.
+    await page.goto(origin + '/en/trips');
+    await page.evaluate(draft => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('kinnso_guest_drafts_v1', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('trips', { keyPath: 'id' });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('trips', 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore('trips').add(draft);
+        open.result.close();
+      };
+    }), {
+      id: randomUUID(), ownerId: 'guest-' + randomUUID(), purpose: 'personal', origin: 'manual',
+      title, timezone: city.timezone, startDate: null, pendingPhotos: [],
+      guideContext: { cityId: 'Q8646', destinationId: city.destinationId },
+      days: [{ offset: 0, title: 'Day 1', stops: [{
+        title: place.name, placeId: place.id, travellerNote: 'Private note', startMinuteOfDay: null, durationMinutes: null,
+      }] }],
+    });
+    await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
+    const shelf = pilot.deviceShelfResponse(page, 'Q8646', [place.id]);
+    await page.getByRole('button', { name: 'Continue editing · ' + title, exact: true }).click();
+    const response = await shelf;
+    expect(response.status()).toBe(200);
+    expect((await response.json()).data.items).toContainEqual(expect.objectContaining({
+      id: city.guide.id, match: { kind: 'destination', matchedPlaceIds: [] },
+    }));
+  } finally {
+    await context.close();
+  }
+});
+
 test('pausing the designated run closes pilot shelf reads and preserves the saved account trip', async ({ browser }) => {
   const context = await pilot.as(browser, 'en');
   const page = await context.newPage();
@@ -159,8 +200,8 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
   const draftTitle = 'Paused device draft ' + randomUUID().slice(0, 8);
   try {
     await pilot.openDraftEditor(page, { locale: 'en', entry: 'place' });
-    const lookup = await pilot.saveDeviceDraft(page, { locale: 'en', title: draftTitle,
-      stop: 'Paused draft stop', note: 'Paused draft note' });
+    await pilot.saveDeviceDraft(page, { locale: 'en', title: draftTitle,
+      stop: 'Paused draft stop', expectedPlaceIds: [], note: 'Paused draft note' });
     const trip = await pilot.createContextualTrip(page, 'en', 'Q8646', 'Paused run trip ' + randomUUID().slice(0, 8));
     const path = '/api/trips/' + trip.id + '/matched-guides';
     const first = page.waitForResponse(response =>
@@ -193,9 +234,7 @@ test('pausing the designated run closes pilot shelf reads and preserves the save
       await page.locator('main').getByRole('link', { name: 'My trips', exact: true }).click();
       await listResponse;
       await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
-      const deniedDraftShelf = page.waitForResponse(response =>
-        response.url() === lookup.url && response.request().method() === lookup.method &&
-        response.request().postData() === lookup.body);
+      const deniedDraftShelf = pilot.deviceShelfResponse(page, pilot.partnerCity, []);
       await page.getByRole('button', { name: 'Continue editing · ' + draftTitle, exact: true }).click();
       expect((await deniedDraftShelf).status()).toBe(403);
       await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(draftTitle);
