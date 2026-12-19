@@ -32,10 +32,30 @@ const noBookings = `not exists (select from public.booking_requests)
 type Starter = { key: string; lang: 'ja' | 'zh-HK' };
 type Target = ReturnType<typeof verifyTestTarget>;
 type Account = Awaited<ReturnType<typeof createConnectedAccount>>;
+type AfterCommit = (step: 'seed' | 'cleanup') => void;
+
+class JourneySetupError extends Error {}
+
+async function setupRead(url: URL, label: string, timeout: number) {
+  const signal = AbortSignal.timeout(timeout);
+  try {
+    const response = await fetch(url, { headers: { Connection: 'close' }, redirect: 'error', signal });
+    if (!response.ok) throw new JourneySetupError(`${label} returned HTTP ${response.status}`);
+    return { headers: response.headers, body: await response.json() };
+  } catch (error) {
+    if (error instanceof JourneySetupError) throw error;
+    if (signal.aborted) throw new JourneySetupError(`${label} timed out`);
+    if (error instanceof SyntaxError) throw new JourneySetupError(`${label} returned invalid JSON`);
+    const code = (error as { cause?: { code?: string } })?.cause?.code;
+    const reason = code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'UND_ERR_SOCKET'].includes(code)
+      ? code : 'transport error';
+    throw new JourneySetupError(`${label} failed (${reason})`);
+  }
+}
 
 export function localPlannerPath(href: unknown, { key, lang }: Starter) {
   const path = (lang === 'ja' ? '/en' : '/zh-HK') + '/workroom/plan?' + new URLSearchParams({ starter: key, lang });
-  if (href !== 'https://kinnso-os.vercel.app' + path) throw Error('Unapproved starter planner link');
+  if (href !== 'https://kinnso-os.vercel.app' + path) throw new JourneySetupError('Unapproved starter planner link');
   const approved = new URL(href);
   return approved.pathname + approved.search;
 }
@@ -47,11 +67,11 @@ async function verifiedRehearsal() {
     throw Error('BLOCKED: connected journeys require an owned rehearsal target');
   }
   const build = verifiedConnectedArtifact(fileURLToPath(new URL('../../../', import.meta.url)));
-  for (const origin of Object.values(journeyOrigins)) {
-    const health = await fetch(origin + '/api/health', { redirect: 'error', signal: AbortSignal.timeout(15_000) });
-    if (!health.ok || health.headers.get('x-kinnso-local-build') !== JSON.stringify(build) ||
-        (await health.json().catch(() => null))?.ok !== true) {
-      throw Error('BLOCKED: connected journey server health or build identity mismatch');
+  for (const [profile, origin] of Object.entries(journeyOrigins)) {
+    const health = await setupRead(new URL('/api/health', origin), `${profile} health`, 15_000);
+    if (health.body?.ok !== true) throw Error(`BLOCKED: ${profile} database health check failed`);
+    if (health.headers.get('x-kinnso-local-build') !== JSON.stringify(build)) {
+      throw Error(`BLOCKED: ${profile} build identity mismatch`);
     }
   }
   return target;
@@ -82,20 +102,22 @@ type Scenario = ReturnType<typeof scenario>;
 async function plannerLinks(city: Scenario) {
   const url = new URL('/api/agent-catalog', journeyOrigins.matching);
   url.search = new URLSearchParams({ kind: 'starters', locale: city.lang, limit: '10' }).toString();
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) });
-  const catalog = await response.json().catch(() => null);
-  if (!response.ok || catalog?.status !== 'ready' || catalog.locale !== city.lang || !Array.isArray(catalog.items)) {
-    throw Error('Connected starter catalogue unavailable');
+  const label = `${city.destinationName} starter catalogue (${city.lang})`;
+  const { body: catalog } = await setupRead(url, label, 20_000);
+  if (catalog?.status !== 'ready' || catalog.locale !== city.lang || !Array.isArray(catalog.items)) {
+    throw new JourneySetupError(`${label} returned an unexpected status, locale or item list`);
   }
-  const items = catalog.items.filter((item: { id: string }) => item.id === `starter:${city.key}:${city.lang}`);
-  if (items.length !== 1 || items[0].summary !== city.stops.join(' → ')) {
-    throw Error('Connected catalogue is missing a reviewed route or stop');
+  const items = catalog.items.filter((item: { id: string }) => item?.id === `starter:${city.key}:${city.lang}`);
+  if (items.length !== 1) throw new JourneySetupError(`${label} matched ${items.length} reviewed routes, expected one`);
+  if (items[0].summary !== city.stops.join(' → ')) {
+    throw new JourneySetupError(`${label} returned a different stop sequence`);
   }
   const planUrl: string = items[0].planUrl;
   return { planUrl, planPath: localPlannerPath(planUrl, city) };
 }
 
-function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, kualaLumpur: Scenario) {
+function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, kualaLumpur: Scenario,
+  afterCommit?: AfterCommit) {
   const createdAt = new Date().toISOString();
   const temporary = [nara, kualaLumpur];
   const destinations = temporary.map(city => ({
@@ -132,11 +154,9 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
     create temp table journey_memberships on commit drop as
       select * from jsonb_populate_recordset(null::public.kinnso_world_place_cities, ${sqlJson(memberships)});`;
   const sql = (statement: string) => runStarterFixtureSql(statement, target);
-
-  function seed() {
-    const result = sql(`${scope}
-      select ${approvedHongKong} and ${noBookings}
-        and not exists (select from public.kinnso_trip_destination_approvals join journey_approvals using (city_qid))
+  const vacant = `${approvedHongKong} and ${noBookings}
+        and not exists (select from public.kinnso_trip_destination_approvals a join journey_approvals f
+          on a.city_qid = f.city_qid or a.place_id = f.place_id or a.destination_id = f.destination_id)
         and not exists (select from public.places p join jsonb_populate_recordset(null::public.places,
           ${sqlJson(places)}) f on p.id = f.id or p.provider_place_id = f.provider_place_id)
         and not exists (select from public.kinnso_world_place_cities m join journey_memberships f
@@ -145,8 +165,32 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
           on d.id = f.id or d.slug = f.slug or lower(d.name) = lower(f.name))
         and not exists (select from public.guides g where public.trip_match_visible(g) and
           (public.destination_id(g) = '${hongKongId}' or public.trip_match_city(g) in
-            (select lower(name) from journey_destinations)))
-        as available \\gset
+            (select lower(name) from journey_destinations)))`;
+  const sameDestination = `d.id = f.id and d.slug = f.slug and d.name = f.name and d.created_at = f.created_at
+    and d.updated_at = f.updated_at and d.match_terms = f.match_terms and d.status = f.status
+    and d.published_at = f.published_at`;
+  const sameApproval = 'a.city_qid = f.city_qid and a.place_id = f.place_id and a.destination_id = f.destination_id';
+  const sameMembership = 'm.place_id = f.place_id and m.place_qid = f.place_qid and m.city_qid = f.city_qid';
+  let installed = false;
+
+  function transaction(statement: string) {
+    try {
+      const result = sql(scope + statement);
+      if (result === 'installed') afterCommit?.('seed');
+      if (result === 'cleaned') afterCommit?.('cleanup');
+      return result;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function readback(condition: string) {
+    return sql(`${scope} select (${condition}); rollback;`) === 't';
+  }
+
+  function seed() {
+    const result = transaction(`
+      select ${vacant} as available \\gset
       \\if :available
         insert into public.destinations (id, slug, name, match_terms, status, published_at, created_at, updated_at)
           select id, slug, name, match_terms, status, published_at, created_at, updated_at from journey_destinations;
@@ -164,15 +208,32 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
         rollback;
         select 'occupied';
       \\endif`);
-    if (result !== 'installed') throw Error('BLOCKED: connected journey fixture collision or invalid baseline');
+    if (result === 'occupied') throw new JourneySetupError('BLOCKED: connected journey fixture collision or invalid baseline');
+    if (result !== 'installed') {
+      installed = readback(`${approvedHongKong} and ${noBookings}
+        and (select count(*) from public.destinations d join journey_destinations f on ${sameDestination}) = ${destinations.length}
+        and (select count(*) from public.kinnso_trip_destination_approvals a join journey_approvals f on ${sameApproval}) = ${approvals.length}
+        and (select count(*) from public.kinnso_world_place_cities m join journey_memberships f on ${sameMembership}) = ${memberships.length}
+        and (select count(*) from public.places p join jsonb_populate_recordset(null::public.places, ${sqlJson(places)}) f
+          on p.id = f.id and p.destination_id = f.destination_id and p.provider_place_id = f.provider_place_id
+          and p.created_at = '${createdAt}'::timestamptz) = ${places.length}`);
+      if (!installed) throw new JourneySetupError('BLOCKED: seed failed and fixture ownership could not be confirmed');
+      throw new JourneySetupError('Connected journey seed acknowledgement lost after verified commit');
+    }
+    installed = true;
   }
 
   function cleanup(creatorIds: string[], travellerId: string | undefined, guideIds: string[]) {
+    if (!installed) return;
     const creator = sqlJson(creatorIds);
     const traveller = sqlJson(travellerId ? [travellerId] : []);
     const guides = sqlJson(guideIds);
     const users = sqlJson(travellerId ? [...creatorIds, travellerId] : creatorIds);
-    sql(`${scope}
+    const noAccountsOrGuides = `not exists (select from auth.users where ${users} ? id::text)
+      and not exists (select from public.creators where ${users} ? id::text)
+      and not exists (select from public.guides where ${guides} ? id::text)
+      and not exists (select from public.guide_versions where ${guides} ? guide_id::text)`;
+    const result = transaction(`
       ${placeSql.lock}
       do $cleanup$
       declare removed integer;
@@ -190,58 +251,56 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
         delete from public.guides where ${guides} ? id::text and ${creator} ? creator_id::text;
         delete from auth.users where ${users} ? id::text;
         delete from public.kinnso_trip_destination_approvals a using journey_approvals f
-          where a.city_qid = f.city_qid and a.place_id = f.place_id and a.destination_id = f.destination_id;
+          where ${sameApproval};
         get diagnostics removed = row_count;
         if removed <> ${approvals.length} then raise exception 'Journey approvals changed'; end if;
         delete from public.kinnso_world_place_cities m using journey_memberships f
-          where m.place_id = f.place_id and m.place_qid = f.place_qid and m.city_qid = f.city_qid;
+          where ${sameMembership};
         get diagnostics removed = row_count;
         if removed <> ${memberships.length} then raise exception 'Journey memberships changed'; end if;
         ${placeSql.remove(undefined)}
         get diagnostics removed = row_count;
         if removed <> ${places.length} then raise exception 'Journey Places changed'; end if;
         delete from public.destinations d using journey_destinations f
-          where d.id = f.id and d.slug = f.slug and d.name = f.name and d.created_at = f.created_at
-            and d.updated_at = f.updated_at and d.match_terms = f.match_terms and d.status = f.status
+          where ${sameDestination}
             and not exists (select from public.places where destination_id = d.id)
             and not exists (select from public.kinnso_trip_destination_approvals where destination_id = d.id)
             and not exists (select from public.destination_aliases where destination_id = d.id)
             and not exists (select from public.trips where destination_id = d.id);
         get diagnostics removed = row_count;
         if removed <> ${destinations.length} then raise exception 'Journey destinations changed'; end if;
-        if not (${approvedHongKong} and ${noBookings})
-          or exists (select from auth.users where ${users} ? id::text)
-          or exists (select from public.creators where ${users} ? id::text)
-          or exists (select from public.guides where ${guides} ? id::text)
-          or exists (select from public.guide_versions where ${guides} ? guide_id::text)
+        if not (${approvedHongKong} and ${noBookings} and ${noAccountsOrGuides})
         then raise exception 'Journey cleanup incomplete'; end if;
       end $cleanup$;
-      commit;`);
+      commit;
+      select 'cleaned';`);
+    if (result !== 'cleaned' && !readback(`${vacant} and ${noAccountsOrGuides}`)) {
+      throw Error('BLOCKED: connected journey cleanup failed and fixture absence could not be confirmed');
+    }
+    installed = false;
   }
   return { seed, cleanup };
 }
 
-export async function createConnectedJourney() {
+export async function createConnectedJourney({ afterCommit }: { afterCommit?: AfterCommit } = {}) {
   const target = await verifiedRehearsal();
   const nara = scenario('nara-kofukuji-yakushiji-rail', 'ja', 'Q169134', 'Nara', 2);
   const westKowloon = scenario('west-kowloon-two-museums', 'zh-HK', 'Q8646', 'Hong Kong', 2, hongKongId);
   const kualaLumpur = scenario('kuala-lumpur-klcc-merdeka-route', 'ja', 'Q1865', 'Kuala Lumpur', 3);
-  const catalog = journeyCatalog(target, nara, westKowloon, kualaLumpur);
+  const catalog = journeyCatalog(target, nara, westKowloon, kualaLumpur, afterCommit);
   const { admin, anonymous, fixture, attestFixtureDraft } = await import('../../integration/local-fixtures.mjs');
   const actors = await fixture();
   const guideIds: string[] = [];
   let traveller: Account | undefined;
-  let cleaned = false;
 
   async function cleanup() {
-    if (cleaned) return;
     catalog.cleanup(actors.actorIds(), traveller?.id, guideIds);
-    cleaned = true;
   }
 
-  catalog.seed();
-  let stage = 'starter catalogue';
+  let stage = 'catalogue seed';
   try {
+    catalog.seed();
+    stage = 'starter catalogue';
     const naraLinks = await plannerLinks(nara);
     const westLinks = await plannerLinks(westKowloon);
     const kualaLinks = await plannerLinks(kualaLumpur);
@@ -293,8 +352,9 @@ export async function createConnectedJourney() {
       kualaLumpur: { ...kualaLumpur, ...kualaLinks, guide: null },
       traveller, cleanup,
     };
-  } catch {
+  } catch (error) {
     await cleanup();
+    if (error instanceof JourneySetupError) throw error;
     throw Error('Connected journey setup failed during ' + stage);
   }
 }

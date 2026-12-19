@@ -127,3 +127,33 @@ test('competing setup preserves the existing fixtures and cleanup permits a fres
   const fresh = await responseBody(await matches(request, journeyOrigins.matching, journey.westKowloon));
   expect(fresh.data.items[0]?.id === journey.westKowloon.guide.id).toBe(true);
 });
+
+test('lost seed and cleanup acknowledgements recover after real commits and permit a fresh run', async () => {
+  test.setTimeout(240_000);
+  await journey.cleanup();
+  const commits: string[] = [];
+  let failedSeed = false;
+  try {
+    journey = await createConnectedJourney({
+      afterCommit(step) {
+        commits.push(step);
+        if (step === 'seed') throw Error('Lost seed acknowledgement');
+      },
+    });
+  } catch (error) {
+    failedSeed = error instanceof Error && error.message.includes('seed acknowledgement lost');
+  }
+  expect(failedSeed).toBe(true);
+  expect(commits).toEqual(['seed', 'cleanup']);
+
+  journey = await createConnectedJourney({
+    afterCommit(step) {
+      commits.push(step);
+      if (step === 'cleanup') throw Error('Lost cleanup acknowledgement');
+    },
+  });
+  await journey.cleanup();
+  await journey.cleanup();
+  expect(commits).toEqual(['seed', 'cleanup', 'seed', 'cleanup']);
+  journey = await createConnectedJourney();
+});
