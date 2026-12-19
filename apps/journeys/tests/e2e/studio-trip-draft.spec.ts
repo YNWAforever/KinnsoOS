@@ -524,7 +524,7 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
   id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',context:{planSource:'city',...naraGuideContext,locale},
   source:'unknown',plannerOpened:true,createdAt:new Date().toISOString(),expiresAt:Date.now()+600_000,
  };
- let bindings:string;
+ let trackingBaseline:Record<string,string|null>;
  await page.addInitScript(({decision,version,active,flow})=>{
   if(localStorage.getItem(version))return;
   localStorage.setItem(decision,'accepted');
@@ -547,10 +547,13 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
   expect(searchParams.size).toBe(2);
   if(!lookups.length){
    const [draft]=await stored(page);
-   bindings=JSON.stringify({
+   const bindings=JSON.stringify({
     expiresAt:flow.expiresAt,trips:{[draft.id]:flow},openedGuides:{},guideSelections:{},guideRequests:{},
    });
-   await page.evaluate(({key,bindings})=>localStorage.setItem(key,bindings),{key:journeyTrackingKeys[1],bindings});
+   trackingBaseline=await page.evaluate(({keys,bindings})=>{
+    localStorage.setItem(keys[1],bindings);
+    return Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]));
+   },{keys:journeyTrackingKeys,bindings});
   }
   lookups.push(Object.fromEntries(searchParams));
   await route.fulfill(matched);
@@ -570,8 +573,16 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  expect(response.status()).toBe(matched.status);
  expect(lookups).toContainEqual(naraGuideContext);
  await expect(page.getByRole('status',{name:en?'Device draft status':'裝置草稿狀態',exact:true})).toContainText(en?'Device draft saved':'裝置草稿已保存');
- async function expectNoJourneyWrites(){
-  expect(await page.evaluate(key=>localStorage.getItem(key),journeyTrackingKeys[1])).toBe(bindings);
+ async function expectNoJourneyWrites(unlinkedBookingRequestId?:string){
+  const expected={...trackingBaseline};
+  if(unlinkedBookingRequestId!==undefined){
+   // Explicit submission retains the existing unlinked attribution decision.
+   const bindingKey=journeyTrackingKeys[1];
+   const bindings=JSON.parse(expected[bindingKey]!);
+   bindings.guideRequests[naraGuide.id+':'+unlinkedBookingRequestId]={state:'submitted',selection:null};
+   expected[bindingKey]=JSON.stringify(bindings);
+  }
+  expect(await page.evaluate(keys=>Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)])),journeyTrackingKeys)).toEqual(expected);
   expect(journeyPosts).toEqual([]);
  }
  return {heading,lookups,expectNoJourneyWrites};
@@ -643,6 +654,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
   days:[{offset:0},{offset:1,title:'Second Nara day'}]});
  expect(await bookingDateHint(page)).toBeNull();
  await expect(heading).toBeVisible();
+ await expectNoJourneyWrites();
  const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
  await expect(guideLink).toHaveAttribute('href',naraGuidePath);
  const beforeClick=Date.now();
@@ -663,9 +675,11 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  await expect(action).toBeVisible();
  await expect(page.getByTestId('booking-request-unavailable')).toContainText(futureDate(90));
  expect(await bookingDateHint(page)).toBe(rawHint);
+ await expectNoJourneyWrites();
  await page.reload();
  await expect(action).toBeVisible();
  expect(await bookingDateHint(page)).toBe(rawHint);
+ await expectNoJourneyWrites();
  const start=page.getByTestId('booking-request-start'),end=page.getByTestId('booking-request-end');
  const party=page.getByTestId('booking-request-party'),note=page.getByTestId('booking-request-note');
  await expect(start).not.toHaveValue(startsOn);
@@ -687,10 +701,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  expect(booking.posts).toEqual([{guideId:naraGuide.id,startsOn,endsOn,partySize:4,message:'Meet at the station',
   requestId:expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)}]);
  expect(booking.journeyPosts).toEqual([]);
- const tracking=await page.evaluate(keys=>keys.map(key=>localStorage.getItem(key)),journeyTrackingKeys);
- expect(JSON.stringify(tracking)).not.toContain(startsOn);
- expect(JSON.stringify(tracking)).not.toContain(endsOn);
- expect(JSON.stringify(tracking)).not.toContain(BOOKING_DATE_HINT_KEY);
+ await expectNoJourneyWrites((booking.posts[0] as {requestId:string}).requestId);
 });
 
 naraTest('booking date hint rejects expired, malformed and other-guide records',async({page,context})=>{
