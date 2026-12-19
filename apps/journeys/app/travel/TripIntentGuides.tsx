@@ -12,6 +12,7 @@ import styles from './trip-intent-guides.module.css';
 type Props = {
   tripId: string;
   locale: PublicLanguage;
+  presentationLocale?: 'ja';
   deviceOnly: boolean;
   savedTripDates?: () => BookingDateRange | null;
   cityId?: string;
@@ -22,6 +23,12 @@ type Props = {
 };
 
 const copy = {
+  ja: {
+    account: 'この旅程に合うガイド', device: 'この端末の旅程に合うガイド',
+    loading: '合うガイドを読み込み中…', empty: 'この目的地に合う公開ガイドはまだありません。',
+    partial: '一部のガイドを読み込めませんでした。', unavailable: '現在ガイドを利用できません。',
+    retry: 'ガイドの読み込みを再試行', open: '合うガイドを開く', by: '作者',
+  },
   en: {
     account: 'Guides for this trip', device: 'Guides for this device trip',
     loading: 'Loading matching guides…', empty: 'No published guides match this destination yet.',
@@ -61,11 +68,12 @@ export function TripIntentGuides(props: Props) {
   return <GuideShelf key={scope} {...props} endpoint={endpoint} scope={scope}/>;
 }
 
-function GuideShelf({tripId, locale, deviceOnly, savedTripDates, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope}: Props & {
+function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDates, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope}: Props & {
   endpoint: string;
   scope: string;
 }) {
-  const labels = locale === 'zh-HK' ? copy['zh-HK'] : copy.en;
+  const japanese = deviceOnly && presentationLocale === 'ja';
+  const labels = japanese ? copy.ja : locale === 'zh-HK' ? copy['zh-HK'] : copy.en;
   const heading = useId();
   const requestNavigation = useDraftNavigation();
   const [attempt, setAttempt] = useState(0);
@@ -124,12 +132,12 @@ function GuideShelf({tripId, locale, deviceOnly, savedTripDates, actorId, measur
         return <li key={guide.id} className={styles.card}>
           <h3 id={titleId}>{guide.title}</h3>
           <p>{labels.by + ' @' + guide.creatorHandle}</p>
-          <p>{locale === 'zh-HK' ? '未記錄語言' : 'Language not recorded'}</p>
+          <p>{japanese ? '言語の記録なし' : locale === 'zh-HK' ? '未記錄語言' : 'Language not recorded'}</p>
           {guide.summary && <p>{guide.summary}</p>}
           <a href={href} className={styles.link} aria-label={labels.open} aria-describedby={titleId}
             data-draft-navigation="link" onClick={event => {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              if (locale !== 'en' && locale !== 'zh-HK') return;
+              if (locale !== 'en' && locale !== 'zh-HK' && !japanese) return;
               event.preventDefault();
               requestNavigation(href, destination => {
                 if (deviceOnly && savedTripDates) {

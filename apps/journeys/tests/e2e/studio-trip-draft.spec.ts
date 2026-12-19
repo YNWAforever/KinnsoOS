@@ -512,25 +512,29 @@ const naraGuide={
 const matchedGuidesPath='**/api/public-guides/matched?**';
 
 async function openNaraStarter(page:Page,locale:string){
- await page.goto(`/${locale}/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja`);
- await expect(page.getByRole('textbox',{name:locale==='en'?'Time zone':'時區',exact:true})).toHaveValue(naraTimeZone);
+ const response=await page.goto(`/${locale}/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja`);
+ expect(await response?.text()).toContain('旅程を計画');
+ await page.waitForLoadState('load');
+ await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ await expect(page.getByRole('textbox',{name:'タイムゾーン',exact:true})).toHaveValue(naraTimeZone);
+ await expect(page.getByText(/^(Loading workspace…|正在載入工作區…)$/)).toHaveCount(0);
+ await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
 }
 
 singaporeNaraTest('a Nara starter keeps Asia/Tokyo on a Singapore device and keeps a typed zone',async({page})=>{
  await page.goto('/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja');
- await expect(page.getByRole('region',{name:'Reviewed route',exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'確認済みのルート',exact:true})).toBeVisible();
  await page.waitForLoadState('load');
  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
- const zone=page.getByRole('textbox',{name:'Time zone',exact:true});
+ const zone=page.getByRole('textbox',{name:'タイムゾーン',exact:true});
  await expect(zone).toHaveValue('Asia/Tokyo');
  await zone.fill('Asia/Singapore');
- await expect(page.getByRole('heading',{name:'Plan my trip',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'旅程を計画',exact:true})).toBeVisible();
  await expect(zone).toHaveValue('Asia/Singapore');
 });
 
 async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
- const en=locale==='en';
- const heading=page.getByRole('heading',{name:en?'Guides for this device trip':'此裝置行程的攻略',exact:true});
+ const heading=page.getByRole('heading',{name:'この端末の旅程に合うガイド',exact:true});
  const journeyPosts:string[]=[];
  const lookups:Record<string,string>[]=[];
  const flow={
@@ -572,20 +576,20 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
   await route.fulfill(matched);
  });
  await openNaraStarter(page,locale);
- await expect(page.getByRole('region',{name:en?'Reviewed route':'已核對路線',exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'確認済みのルート',exact:true})).toBeVisible();
  await expect(heading).toHaveCount(0);
  expect(await stored(page)).toEqual([]);
- if(startDate)await page.getByLabel('Start date (optional)',{exact:true}).fill(startDate);
+ if(startDate)await page.getByLabel('開始日（任意）',{exact:true}).fill(startDate);
  expect(await bookingDateHint(page)).toBeNull();
- await page.getByRole('checkbox',{name:en?'I want to save this itinerary and its notes on this device.':'我確認將此行程及筆記保存於這部裝置。',exact:true}).check();
+ await page.getByRole('checkbox',{name:'この旅程とメモをこの端末に保存します。',exact:true}).check();
  expect(lookups).toEqual([]);
  const [response]=await Promise.all([
   page.waitForResponse(matchedGuidesPath,{timeout:5000}),
-  page.getByRole('button',{name:en?'Save itinerary on this device':'保存行程至此裝置',exact:true}).click(),
+  page.getByRole('button',{name:'この端末に旅程を保存',exact:true}).click(),
  ]);
  expect(response.status()).toBe(matched.status);
  expect(lookups).toContainEqual(naraGuideContext);
- await expect(page.getByRole('status',{name:en?'Device draft status':'裝置草稿狀態',exact:true})).toContainText(en?'Device draft saved':'裝置草稿已保存');
+ await expect(page.getByRole('status',{name:'端末の下書きの状態',exact:true})).toContainText('端末の下書きを保存しました');
  async function expectNoJourneyWrites(unlinkedBookingRequestId?:string){
   const expected={...trackingBaseline};
   if(unlinkedBookingRequestId!==undefined){
@@ -605,7 +609,8 @@ async function bookingDateHint(page:Page){
  return page.evaluate(key=>sessionStorage.getItem(key),BOOKING_DATE_HINT_KEY);
 }
 
-const naraGuidePath='/en/g/'+naraGuide.id;
+const naraGuidePath='/ja/g/'+naraGuide.id;
+const englishNaraGuidePath='/en/g/'+naraGuide.id;
 const otherBookingGuide='66666666-6666-4666-8666-666666666666';
 const bookingActor='44444444-4444-4444-8444-444444444444';
 const bookingReceipt='55555555-5555-4555-8555-555555555555';
@@ -620,7 +625,7 @@ async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean)
    import {createRoot} from 'react-dom/client';
    import {BookingRequestPanel} from './app/travel/BookingRequestPanel';
    createRoot(document.getElementById('root')).render(
-    <BookingRequestPanel guideId={window.location.pathname.split('/').at(-1)!} locale="en" matchingHandoff measurementEnabled/>);
+    <BookingRequestPanel guideId={window.location.pathname.split('/').at(-1)!} locale={window.location.pathname.split('/')[1]} matchingHandoff measurementEnabled/>);
   `},
   bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
   define:{'process.env.NODE_ENV':'"production"','process.env':'{}'},
@@ -631,7 +636,7 @@ async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean)
  context.on('request',request=>{
   if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/journey-flow')journeyPosts.push(request.url());
  });
- await context.route(url=>url.pathname===naraGuidePath||url.pathname===`/en/g/${otherBookingGuide}`,route=>route.fulfill({
+ await context.route(url=>url.pathname===naraGuidePath||url.pathname===englishNaraGuidePath||url.pathname===`/en/g/${otherBookingGuide}`,route=>route.fulfill({
   contentType:'text/html',body:`<!doctype html><html lang="en"><h1>${naraGuide.title}</h1><main id="root"></main><script src="/nara-booking-fixture.js"></script></html>`,
  }));
  await context.route('**/nara-booking-fixture.js',route=>route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text}));
@@ -656,12 +661,12 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  const startsOn=futureDate(60),endsOn=futureDate(61);
  const booking=await mockNaraBooking(context,false);
  const {heading,expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,startsOn);
- await page.getByRole('button',{name:'Add day',exact:true}).click();
- const secondDay=page.getByRole('group',{name:'Saved day 2',exact:true});
- await secondDay.getByRole('textbox',{name:'Draft day title',exact:true}).fill('Second Nara day');
- await page.getByRole('button',{name:'Save device draft',exact:true}).click();
+ await page.getByRole('button',{name:'日を追加',exact:true}).click();
+ const secondDay=page.getByRole('group',{name:'保存済み：2日目',exact:true});
+ await secondDay.getByRole('textbox',{name:'下書きの日のタイトル',exact:true}).fill('Second Nara day');
+ await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
  await expect.poll(async()=>(await stored(page))[0]?.days.length).toBe(2);
- await expect(page.getByRole('status',{name:'Device draft status',exact:true})).toContainText('Device draft saved');
+ await expect(page.getByRole('status',{name:'端末の下書きの状態',exact:true})).toContainText('端末の下書きを保存しました');
  const drafts=await stored(page);
  expect(drafts).toHaveLength(1);
  expect(drafts[0]).toMatchObject({origin:'manual',startDate:startsOn,guideContext:naraGuideContext,
@@ -669,7 +674,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  expect(await bookingDateHint(page)).toBeNull();
  await expect(heading).toBeVisible();
  await expectNoJourneyWrites();
- const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
+ const guideLink=page.getByRole('link',{name:'合うガイドを開く',exact:true});
  await expect(guideLink).toHaveAttribute('href',naraGuidePath);
  const beforeClick=Date.now();
  await guideLink.click();
@@ -720,7 +725,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
 
 naraTest('booking date hint removes invalid records and preserves another guide’s live hint',async({page,context})=>{
  const booking=await mockNaraBooking(context,true);
- await page.goto(naraGuidePath);
+ await page.goto(englishNaraGuidePath);
  const action=page.getByRole('button',{name:'Use dates from my saved trip',exact:true});
  const submit=page.getByRole('button',{name:'Send request',exact:true});
  await expect(submit).toBeEnabled();
@@ -764,11 +769,11 @@ naraTest('booking date hint is absent on an ordinary new-tab Nara starter guide 
  const booking=await mockNaraBooking(context,true);
  const startsOn=futureDate(60);
  const {expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,startsOn);
- const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
+ const guideLink=page.getByRole('link',{name:'合うガイドを開く',exact:true});
  await expect(guideLink).toBeVisible();
  const [guide]=await Promise.all([context.waitForEvent('page'),guideLink.click({button:'middle'})]);
  await expect(guide).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
- await expect(guide.getByRole('button',{name:'Send request',exact:true})).toBeEnabled();
+ await expect(guide.getByTestId('booking-request-submit')).toBeEnabled();
  await expect(guide.getByRole('button',{name:'Use dates from my saved trip',exact:true})).toHaveCount(0);
  await expect(guide.getByTestId('booking-request-start')).not.toHaveValue(startsOn);
  await expect(guide.getByTestId('booking-request-end')).toHaveValue('');
@@ -783,14 +788,14 @@ naraTest('booking date hint is absent on an ordinary new-tab Nara starter guide 
 for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its device guide shelf after save and reopen without journey writes in ${locale}`,async({page})=>{
  const en=locale==='en';
  const {heading,lookups,expectNoJourneyWrites}=await saveNaraStarter(page,locale,{status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}});
- const guidePath=`/${locale}/g/${naraGuide.id}`;
+ const guidePath=`/ja/g/${naraGuide.id}`;
  await page.route(url=>url.pathname===guidePath,route=>route.fulfill({contentType:'text/html',body:`<h1>${naraGuide.title}</h1>`}));
  async function openNaraGuide(){
   await expect(heading).toBeVisible();
-  const link=page.getByRole('link',{name:en?'Open matching guide':'開啟相符攻略',exact:true});
+  const link=page.getByRole('link',{name:'合うガイドを開く',exact:true});
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('href',guidePath);
-  await expect(page.getByText(en?'By @nara-creator':'作者 @nara-creator',{exact:true})).toBeVisible();
+  await expect(page.getByText('作者 @nara-creator',{exact:true})).toBeVisible();
   await link.click();
   await page.waitForURL(url=>url.pathname===guidePath);
   expect(new URL(page.url()).hash).toBe('');
@@ -818,7 +823,7 @@ for(const locale of ['en','zh-HK'])for(const {name,status,json} of [
  {name:'a confirmed Nara starter hides the guide shelf on a 403 response',status:403,json:{ok:false,code:'FORBIDDEN',retryable:false,requestId:'44444444-4444-4444-8444-444444444444'}},
 ])naraTest(`${name} in ${locale}`,async({page})=>{
  const {heading,expectNoJourneyWrites}=await saveNaraStarter(page,locale,{status,json});
- const empty=page.getByText(locale==='en'?'No published guides match this destination yet.':'暫時沒有已發布的攻略符合此目的地。',{exact:true});
+ const empty=page.getByText('この目的地に合う公開ガイドはまだありません。',{exact:true});
  if(status===200){
   await expect(heading).toBeVisible();
   await expect(empty).toBeVisible();
@@ -832,9 +837,10 @@ for(const locale of ['en','zh-HK'])for(const {name,status,json} of [
 
 naraTest('a Japanese reviewed Place opens separately from a dirty starter itinerary',async({page,context})=>{
  await openNaraStarter(page,'en');
- const title=page.getByRole('textbox',{name:'Trip title',exact:true});
+ const title=page.getByRole('textbox',{name:'旅程名',exact:true});
  await title.fill('My edited Nara trip');
- const place=page.getByRole('region',{name:'Reviewed route',exact:true}).getByRole('link',{name:'興福寺',exact:true});
+ await expect(title).toHaveValue('My edited Nara trip');
+ const place=page.getByRole('region',{name:'確認済みのルート',exact:true}).getByRole('link',{name:'興福寺',exact:true});
  await expect(place).toHaveAttribute('href','/ja/places/q1070863');
  await expect(place).toHaveAttribute('target','_blank');
  const url=page.url();
@@ -844,10 +850,10 @@ naraTest('a Japanese reviewed Place opens separately from a dirty starter itiner
  await reference.close();
  await expect(page).toHaveURL(url);
  await expect(title).toHaveValue('My edited Nara trip');
- await page.getByRole('link',{name:'View saved device trips',exact:true}).click();
- const guard=page.getByRole('dialog',{name:'Unsaved device draft',exact:true});
+ await page.getByRole('link',{name:'保存した端末の旅程を見る',exact:true}).click();
+ const guard=page.getByRole('dialog',{name:'未保存の端末下書き',exact:true});
  await expect(guard).toBeVisible();
- await guard.getByRole('button',{name:'Continue editing',exact:true}).click();
+ await guard.getByRole('button',{name:'編集を続ける',exact:true}).click();
  await expect(title).toHaveValue('My edited Nara trip');
  expect(await stored(page)).toEqual([]);
 });

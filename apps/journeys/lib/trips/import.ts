@@ -10,8 +10,8 @@ export type ImportPayload={tripIntent?:TripIntentContext;title:string;timezone:s
 export type ImportPreview={ok:true;localOwnerId:string;sourceId:string;payload:ImportPayload;unverifiedSources:number}|{ok:false;reason:string};
 export function previewLocalImport(input:unknown,selectedLocalOwner:string):ImportPreview {
  try{
-  const importRecord=isRecord(input)&&input.origin==='manual'&&guideContextFields(input.guideContext).guideContext
-   ? {...input,guideContext:undefined}
+  const importRecord=isRecord(input)&&input.origin==='manual'
+   ? {...input,guideContext:guideContextFields(input.guideContext).guideContext ? undefined : input.guideContext,presentationLocale:undefined}
    : input;
   if(new TextEncoder().encode(JSON.stringify(importRecord)).length>262144)throw new Error('too_large');
   const r=record(input),owner=r.ownerId??r.owner;

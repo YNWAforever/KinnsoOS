@@ -1,6 +1,6 @@
 import type {StarterTripPreview} from './starter-trip.ts';
 import {prepareManualTripDraft, type DeviceTripIdentity} from './manual-trip.ts';
-import {guideContextFields, type GuestTrip} from '../trips/guest-drafts.ts';
+import {guideContextFields, presentationLocaleFields, type GuestTrip} from '../trips/guest-drafts.ts';
 
 export async function reviewStarterTripSave(preview: StarterTripPreview, input: {
   title: string; dayTitle: string; stops: string[]; note: string;
@@ -29,7 +29,7 @@ export async function reviewStarterTripSave(preview: StarterTripPreview, input: 
       days: [{title: input.dayTitle, stops: input.stops}],
       note: input.note ? preview.note+'\n\n'+input.note : preview.note
     }, input.identity);
-    return {ok: true, draft};
+    return {ok: true, draft: {...draft, ...presentationLocaleFields(preview.locale)}};
   } catch {
     return {ok: false, code: 'invalid'};
   }

@@ -10,6 +10,7 @@ import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {prepareManualTripDraft} from '../../lib/studio/manual-trip';
 import {reviewStarterTripSave} from '../../lib/studio/starter-trip-save';
 import type {StarterTripPreview} from '../../lib/studio/starter-trip';
+import {travellerCopy,travellerLanguage} from '../../lib/studio/traveller-copy';
 import {plannerTimezone} from '../../lib/studio/planner-timezone';
 import {tripScheduleIssue} from '../../lib/trips/input-validation';
 import {sameValue} from '../../lib/studio/contracts';
@@ -32,10 +33,11 @@ export function TripDraftHandoff(props:Props){
  return <AccountTripDraftHandoff key={props.actorId??'guest'} {...props}/>;
 }
 function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,starterUnavailable}:Props){
- const {t,href}=useApp(),[saved,setSaved]=useState<GuestTrip|null>(null),[valid,setValid]=useState(true);
+ const {t:accountCopy,href,locale}=useApp(),[saved,setSaved]=useState<GuestTrip|null>(null),[valid,setValid]=useState(true);
+ const language=travellerLanguage(locale,starterPreview?.locale==='ja'?'ja':undefined),t=travellerCopy(accountCopy,language);
  useEffect(()=>subscribeAccountInvalidation(next=>{if(next!==actorId){setSaved(null);setValid(false);}}),[actorId]);
  if(!valid)return <p role="alert">{t('Your account changed. Start a new task.','帳戶已變更，請重新開始任務。')}</p>;
- return <section className="cs-card cs-trip-handoff">
+ return <section className="cs-card cs-trip-handoff" lang={language==='ja'?'ja':undefined}>
   <h1>{t('Plan my trip','規劃我的行程')}</h1>
   {saved?<GuestPlanner initialDraft={saved} actorId={actorId} onSaved={setSaved} onDeleted={()=>setSaved(null)}/>:<>
    {starterUnavailable&&<p role="status">{t('This route is unavailable. You can start an empty itinerary below.','此路線暫時未能提供。你可以在下方建立空白行程。')}</p>}
@@ -46,7 +48,8 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,
 }
 
 function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:Props&{onSaved:(trip:GuestTrip)=>void}){
- const {t,journeyFlowEnabled=true}=useApp();
+ const {t:accountCopy,locale,journeyFlowEnabled=true}=useApp();
+ const language=travellerLanguage(locale,starterPreview?.locale==='ja'?'ja':undefined),t=travellerCopy(accountCopy,language);
  const [identity]=useState(()=>({id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()}));
  const destinationTimezone=starterPreview?.timezone??'';
  const [title,setTitle]=useState(starterPreview?.title??''),[timezone,setTimezone]=useState(()=>plannerTimezone(destinationTimezone,'UTC')),[date,setDate]=useState(''),[note,setNote]=useState(initialNote);
@@ -71,7 +74,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
  function addDay(){
   if(locked.current||days.length>=30)return;
   const key=crypto.randomUUID();
-  setDays(current=>current.length>=30?current:[...current,{key,title:t(`Day ${current.length+1}`,`第 ${current.length+1} 天`),stops:''}]);change();
+  setDays(current=>current.length>=30?current:[...current,{key,title:t(`Day ${current.length+1}`,`第 ${current.length+1} 天`,`${current.length+1}日目`),stops:''}]);change();
  }
  function moveDay(key:string,direction:-1|1){
   if(locked.current)return;
@@ -127,7 +130,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
    return false;
   }finally{if(active()){locked.current=false;setBusy(false);}}
  }
- useUnsavedDraftGuard({dirty:edited||!!note,busy,scopeKey:(actorId??'guest')+':'+identity.id,saveLatest:save});
+ useUnsavedDraftGuard({dirty:edited||!!note,busy,presentationLocale:language==='ja'?'ja':undefined,scopeKey:(actorId??'guest')+':'+identity.id,saveLatest:save});
  const removeTarget=days.find(day=>day.key===removeKey);
  return <>
   {starterPreview&&<section className="cs-brief-preview" aria-label={t('Reviewed route','已核對路線')}>
@@ -151,7 +154,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
     </div>
     <p className="cs-note">{starterPreview?t('Use up to 20 stops for the first day.','首天最多可填寫二十個站點。'):t('Up to 30 days, 20 stops per day and 200 stops in total.','最多三十天，每天二十個站點，整份行程合共二百個站點。')}</p>
     {days.map((day,index)=><fieldset className="cs-trip-day" key={day.key}>
-     <legend>{t(`Day ${index+1}`,`第 ${index+1} 天`)}</legend>
+     <legend>{t(`Day ${index+1}`,`第 ${index+1} 天`,`${index+1}日目`)}</legend>
      <label>{t('Day title','當日標題')}<input value={day.title} maxLength={200} onChange={event=>editDay(day.key,'title',event.target.value)}/></label>
      <label>{t('Stops, one per line','站點，每行一個')}<textarea rows={5} maxLength={4020} value={day.stops} onChange={event=>editDay(day.key,'stops',event.target.value)}/></label>
      {!starterPreview&&<div className="cs-actions">
@@ -177,7 +180,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
    <button className="k-btn primary" disabled={busy||!confirmed} onClick={()=>void save()}>{busy?t('Saving device draft…','正在保存裝置草稿…'):t('Save itinerary on this device','保存行程至此裝置')}</button>
   </section>}
   {error&&<p className="cs-error" role="alert">{error}</p>}
-  {removeTarget&&<Modal title={t('Remove this day?','移除此日？')} onClose={()=>{if(!busy)setRemoveKey(null);}}><div className="k-modal-body">
+  {removeTarget&&<Modal lang={language==='ja'?'ja':undefined} title={t('Remove this day?','移除此日？')} onClose={()=>{if(!busy)setRemoveKey(null);}}><div className="k-modal-body">
    <p>{removeTarget.title}</p><p>{t('This removes the day and its stops from this unsaved itinerary.','這會從尚未保存的行程中移除此日及所有站點。')}</p>
    <div className="cs-actions"><button className="k-btn" disabled={busy} onClick={()=>setRemoveKey(null)}>{t('Keep day','保留此日')}</button><button className="k-btn" disabled={busy} onClick={removeDay}>{t('Remove day','移除此日')}</button></div>
   </div></Modal>}

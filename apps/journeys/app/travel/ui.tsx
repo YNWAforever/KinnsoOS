@@ -69,12 +69,14 @@ export function Modal({
   onClose,
   returnFocus,
   closeDisabled = false,
+  lang,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   returnFocus?: HTMLElement|null;
   closeDisabled?: boolean;
+  lang?: 'ja';
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -86,6 +88,7 @@ export function Modal({
   return (
     <dialog
       className="k-modal"
+      lang={lang}
       ref={ref}
       onCancel={event=>{event.preventDefault();if(!closeDisabled)onClose();}}
       onKeyDown={event=>{
@@ -102,7 +105,7 @@ export function Modal({
         <h2 id="modal-title">{title}</h2>
         <button
           className="k-icon-btn"
-          aria-label="Close / 關閉"
+          aria-label={lang==='ja'?'閉じる':'Close / 關閉'}
           disabled={closeDisabled}
           onClick={onClose}
         >

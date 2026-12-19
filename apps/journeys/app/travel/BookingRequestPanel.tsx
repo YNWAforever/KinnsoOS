@@ -178,8 +178,13 @@ export function BookingRequestPanel({ guideId, locale = 'en', matchingHandoff = 
 }) {
   const app = useApp();
   const journeyEnabled = measurementEnabled ?? app?.journeyFlowEnabled ?? true;
-  const language = publicLanguage(app?.locale ?? locale);
-  if (!language) throw new Error('unsupported_public_language');
+  const pageLanguage = publicLanguage(app?.locale ?? locale);
+  if (!pageLanguage) throw new Error('unsupported_public_language');
+  const [accountHandoff, setAccountHandoff] = useState(false);
+  useEffect(() => {
+    setAccountHandoff(pageLanguage === 'ja' && readBookingDateHint(guideId) !== null);
+  }, [pageLanguage, guideId]);
+  const language = pageLanguage === 'ja' && accountHandoff ? publicAccountLanguage(pageLanguage) : pageLanguage;
   const labels = bookingLabels[language];
   const requestActionId = useId();
   const handoffCopy = language === 'en' ? 'Check dates and request this trip'

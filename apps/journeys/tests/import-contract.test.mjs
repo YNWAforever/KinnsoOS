@@ -64,3 +64,9 @@ test('a recovered device trip carries its bounded selection through the account 
   assert.equal(calls.length,1);
  }finally{delete globalThis.__tripImportRpc;}
 });
+
+test('Japanese device display preference is excluded from the account import payload',()=>{
+ const draft=prepareManualTripDraft({title:'Route',timezone:'Asia/Tokyo',startDate:'',note:'',days:[{title:'Day 1',stops:['Temple']}]},{id:'ja-copy',ownerId:'guest-owner'});
+ const result=importer.previewLocalImport({...draft,presentationLocale:'ja'},draft.ownerId);
+ assert.equal(result.ok,true);assert.equal(Object.hasOwn(result.payload,'presentationLocale'),false);
+});

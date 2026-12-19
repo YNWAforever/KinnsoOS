@@ -1,3 +1,4 @@
+import * as travellerCopyModule from '../lib/studio/traveller-copy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -40,6 +41,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='../../lib/trips/booking-date-hint')return{savedTripDateRange};
    if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
+    if(name==='../../lib/studio/traveller-copy')return travellerCopyModule;
     throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.GuestPlanner({...(initialDraft?{initialDraft,onSaved}:{guide}),actorId,onDeleted});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}return tree;}

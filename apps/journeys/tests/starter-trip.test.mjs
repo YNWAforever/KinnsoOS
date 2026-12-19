@@ -98,7 +98,8 @@ test('all nine starters retain their creator URL and save restorable manual stop
         assert.equal(savedStops.includes(direction), stops.includes(direction), key+' '+direction);
       }
       assert.equal(draft.origin, 'manual');
-      assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos','purpose','startDate','timezone','title']);
+      assert.equal(draft.presentationLocale, locale === 'ja' ? 'ja' : undefined);
+      assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos',...(locale === 'ja' ? ['presentationLocale'] : []),'purpose','startDate','timezone','title']);
       assert.deepEqual(restorableDeviceDrafts([structuredClone(draft)]), [draft], key);
     }
   }
@@ -319,7 +320,8 @@ test('starter trip local save keeps reviewed attractions, credit and private edi
     body:{starter:nara.key, lang:'ja', digest:preview.digest}}]);
   assert.equal(result.ok, true);
   const {draft} = result;
-  assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos','purpose','startDate','timezone','title']);
+  assert.equal(draft.presentationLocale, 'ja');
+  assert.deepEqual(Object.keys(draft).sort(), ['days','id','origin','ownerId','pendingPhotos','presentationLocale','purpose','startDate','timezone','title']);
   assert.equal(draft.origin, 'manual');
   assert.equal(draft.id, 'nara-copy');
   assert.equal(draft.ownerId, 'guest-nara-owner');
@@ -409,3 +411,12 @@ test('starter trip local save rejects overlong notes after rechecking', async ()
     assert.deepEqual(result, {ok:false, code:'invalid'});
   }
 });
+
+ test('device presentation survives edits and invalid values are ignored', () => {
+ const base = prepareManualTripDraft({title:'Nara',timezone:'Asia/Tokyo',startDate:'',note:'',days:[{title:'Day 1',stops:['Temple']}]},{id:'existing',ownerId:'guest-owner'});
+ assert.deepEqual(restorableDeviceDrafts([base]),[base]);
+ assert.deepEqual(restorableDeviceDrafts([{...base,presentationLocale:'fr'}]),[base]);
+ const japanese = {...base,presentationLocale:'ja'};
+ assert.deepEqual(restorableDeviceDrafts([japanese]),[japanese]);
+ assert.equal(previewLocalImport(japanese,japanese.ownerId).payload.presentationLocale,undefined);
+ });

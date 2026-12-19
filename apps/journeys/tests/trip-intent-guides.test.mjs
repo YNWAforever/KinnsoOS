@@ -42,7 +42,7 @@ async function navigationShelf(props, guard) {
     setItem(key, value) { changes.push(key); entries.set(key, value); },
     removeItem(key) { changes.push(key); entries.delete(key); },
   };
-  const hooks = [], links = [], buttons = new Map();
+  const hooks = [], links = [], headings = [], buttons = new Map();
   let cursor = 0, navigation;
   const react = {
     createContext: () => ({Provider: 'provider'}),
@@ -70,6 +70,7 @@ async function navigationShelf(props, guard) {
   function jsx(type, props) {
     if (typeof type === 'function') return type(props);
     if (type === 'a') links.push(props);
+    if (type === 'h2') headings.push(props.children);
     if (type === 'button') buttons.set(props.children, props);
     return {type, props};
   }
@@ -96,6 +97,7 @@ async function navigationShelf(props, guard) {
   function render() {
     cursor = 0;
     links.length = 0;
+    headings.length = 0;
     buttons.clear();
     navigation = module.exports.UnsavedDraftNavigationProvider({children: null}).props.value;
     module.exports.TripIntentGuides({tripId, actorId, destinationId, cityId: 'Q1490', locale: 'en',
@@ -118,15 +120,16 @@ async function navigationShelf(props, guard) {
     button.onClick();
   }
   const hint = () => JSON.parse(sessionStorage.getItem(BOOKING_DATE_HINT_KEY));
-  return {click, choose, link, requests, pushes, opened, entries, changes, hint, sessionStorage};
+  return {click, choose, link, requests, pushes, opened, entries, changes, hint, sessionStorage, headings};
 }
 
-for (const [locale, measurementEnabled] of [['en', false], ['zh-HK', true]]) {
+for (const [locale, measurementEnabled] of [['en', false], ['zh-HK', true], ['ja', false]]) {
   test(locale + ' writes one hint for the selected device guide only when navigation commits', async context => {
     const savedTripDates = context.mock.fn(() => dates);
-    const view = await navigationShelf({locale, measurementEnabled, savedTripDates});
+    const view = await navigationShelf({locale, measurementEnabled, savedTripDates, ...(locale === 'ja' ? {presentationLocale:'ja'} : {})});
     const href = '/' + locale + '/g/' + guides[1].id;
     assert.equal(view.link.href, href);
+    if(locale==='ja') assert.deepEqual(view.headings,['この端末の旅程に合うガイド']);
     assert.deepEqual(view.changes, []);
     assert.equal(view.click(), true);
     assert.equal(view.requests.length, 1);

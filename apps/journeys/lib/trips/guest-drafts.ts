@@ -4,8 +4,12 @@ import {readTripIntentContext, type TripIntentContext} from '../journey-flow/con
 import {uuid} from '../api/validation.ts';
 type DraftSource={guideId:string;version:number};
 export type GuideContext={cityId:string;destinationId:string};
-export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
+export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';presentationLocale?:'ja';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;days:{offset:number;title:string;stops:{title:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
 export function guideDraft(guide:GuideSnapshot,id:string,ownerId:string,timezone:string):GuestTrip{return{id,ownerId,purpose:'personal',title:guide.title,timezone,startDate:null,source:{guideId:guide.id,version:guide.version},pendingPhotos:[],days:guide.days.map(day=>({offset:day.offset,title:day.title,stops:day.stops.map(stop=>({title:stop.title,travellerNote:'',startMinuteOfDay:stop.startMinuteOfDay,durationMinutes:stop.durationMinutes,source:{guideId:guide.id,version:guide.version}}))}))}}
+
+export function presentationLocaleFields(value:unknown):Pick<GuestTrip,'presentationLocale'>{
+ return value==='ja'?{presentationLocale:'ja'}:{};
+}
 
 export function guideContextFields(value:unknown):Pick<GuestTrip,'guideContext'>{
  if(!value||typeof value!=='object'||Array.isArray(value))return{};
@@ -33,7 +37,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
    if(!value||typeof value!=='object')return[];
    const row=value as GuestTrip;
    const guideFields=guideContextFields(row.guideContext);
-   const deviceRecord=row.guideContext===undefined?row:{...row,guideContext:guideFields.guideContext};
+   const deviceRecord={...row,guideContext:guideFields.guideContext,presentationLocale:presentationLocaleFields(row.presentationLocale).presentationLocale};
    // Up to 200 notes of 4,000 characters (including Unicode) may exceed the
    // account import limit. Bound device records separately, including extras.
    if(new TextEncoder().encode(JSON.stringify(deviceRecord)).length>4*1024*1024)return[];
@@ -61,7 +65,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields,...presentationLocaleFields(row.presentationLocale)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }
