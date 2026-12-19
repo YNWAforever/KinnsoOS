@@ -1,4 +1,5 @@
 import * as validation from '../lib/api/validation.ts';
+import * as matchIds from '../lib/trips/match-place-ids.ts';
 import * as tripContracts from '../lib/contracts/trips.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,6 +63,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/guides/adoption-intent')return adoptionIntent;
   if(path==='../../lib/guides/repository')return{guides:ports.guides??{get:async()=>({ok:false,code:'NOT_FOUND',retryable:false})}};
   if(path==='./TripIntentGuides')return{TripIntentGuides:()=>null};
+  if(path==='../../lib/trips/match-place-ids')return matchIds;
   if(['./ImportPreview','./RecordCapture','./SharePreview','./TripWarnings','./TodayItinerary','./PendingAdoptionRecovery','./TripIndexShareHolds','../../lib/trips/export'].includes(path))return{};
   throw Error(path);
  }});
@@ -278,10 +280,15 @@ test('Load current version refreshes the shelf for the same actor, trip and dest
  let reads = 0;
  const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports: {
   tripGuideMatchingEnabled: true,
-  trips: {get: async () => { reads++; return {ok: true, data: {...snapshot(), destinationId}}; }},
+  trips: {get: async () => {
+   const data = {...snapshot(), destinationId};
+   if (++reads === 2) data.days[0].stops[0].placeId = guideId;
+   return {ok: true, data};
+  }},
  }});
  const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
  const before = shelf();
+ assert.deepEqual(before.savedPlaceIds, []);
  await h.edit('Trip title', 'Unsaved title');
  h.button('Load current version').props.onClick();
  h.render();
@@ -291,6 +298,7 @@ test('Load current version refreshes the shelf for the same actor, trip and dest
  assert.equal(shelf().actorId, actorId);
  assert.equal(shelf().tripId, tripId);
  assert.equal(shelf().destinationId, destinationId);
+ assert.deepEqual(shelf().savedPlaceIds, [guideId]);
  assert.equal(h.field('Trip title').props.value, 'Unsaved title');
  assert.deepEqual(h.navigation, []);
 });
