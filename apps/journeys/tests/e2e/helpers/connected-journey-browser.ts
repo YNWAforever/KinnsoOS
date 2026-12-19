@@ -18,11 +18,12 @@ const workroom = {
     saveInitial: 'Save itinerary on this device', deviceHeading: 'Device-only draft',
     deviceSaved: 'Device draft saved. It is not synced to an account.',
     shelf: 'Guides for this device trip', openGuide: 'Open matching guide',
+    languageNotRecorded: 'Language not recorded',
     emptyShelf: 'No published guides match this destination yet.',
     tripsHeading: 'Preview and import local trips', previewDrafts: 'Preview device-only drafts',
     editDraft: 'Edit this saved device draft', draftTitle: 'Draft trip title',
     draftDate: 'Draft start date (optional)', draftStop: 'Draft stop title',
-    draftPrivateNote: 'Draft private note', stopOne: 'Stop 1', addDay: 'Add day',
+    draftPrivateNote: 'Draft private note', stopPrefix: 'Stop ', addDay: 'Add day',
     draftDayTitle: 'Draft day title', dayTwo: 'Saved day 2', saveDraft: 'Save device draft',
     importStatus: 'Local import status',
     editedSaved: 'Device draft saved. Review it before confirming account import.',
@@ -34,16 +35,29 @@ const workroom = {
     saveInitial: '保存行程至此裝置', deviceHeading: '只在此裝置的草稿',
     deviceSaved: '裝置草稿已保存，尚未同步至帳戶。',
     shelf: '此裝置行程的攻略', openGuide: '開啟相符攻略',
+    languageNotRecorded: '未記錄語言',
     emptyShelf: '暫時沒有已發布的攻略符合此目的地。',
     tripsHeading: '預覽及匯入本機行程', previewDrafts: '預覽裝置草稿',
     editDraft: '編輯此已保存的裝置草稿', draftTitle: '草稿行程標題',
     draftDate: '草稿開始日期（可選）', draftStop: '草稿站點名稱',
-    draftPrivateNote: '草稿私人筆記', stopOne: '站點 1', addDay: '加入一天',
+    draftPrivateNote: '草稿私人筆記', stopPrefix: '站點 ', addDay: '加入一天',
     draftDayTitle: '草稿當日標題', dayTwo: '已保存日程 2', saveDraft: '保存裝置草稿',
     importStatus: '本機匯入狀態',
     editedSaved: '裝置草稿已保存，請先核對，再確認匯入帳戶。',
   },
 } as const;
+
+const starterCredits = {
+  nara: '出典: 興福寺と薬師寺をめぐる奈良の寺院散策\nhttps://www.kinnso.ai/ja/articles/destinations/nara-things-to-do',
+  westKowloon: '資料來源: 西九兩館散步：M+ 與香港故宮文化博物館\nhttps://www.kinnso.ai/zh-hk/articles/destinations/hong-kong-travel-guide',
+  kualaLumpur: '出典: KLCCからムルデカ広場・国立モスクへ\nhttps://www.kinnso.ai/ja/articles/destinations/kj-tips-travel-malaysia-kuala-lumpur-must-go-info',
+} as const;
+
+function expectCreditedNote(actual: string, expected: { credit: string; travellerNote: string }) {
+  expect(actual).toBe(expected.credit + '\n\n' + expected.travellerNote);
+  expect(actual.split(expected.credit)).toHaveLength(2);
+  expect(actual.slice(expected.credit.length + 2)).toBe(expected.travellerNote);
+}
 
 const booking = {
   en: {
@@ -184,6 +198,7 @@ async function expectReadyShelf(page: Page, locale: Locale, city: MatchedCity, r
   await expect(shelf.getByRole('heading', { name: city.guide.title, exact: true })).toBeVisible();
   const guideLink = shelf.getByRole('link', { name: words.openGuide, exact: true });
   expect(await guideLink.getAttribute('href')).toBe(`/${locale}/g/${city.guide.id}`);
+  await expect(shelf.getByText(words.languageNotRecorded, { exact: true })).toHaveCount(1);
 }
 
 async function fetchNaraCatalogue(request: APIRequestContext) {
@@ -279,25 +294,38 @@ async function openSavedDraftForEditing(page: Page, origin: string, locale: Loca
 }
 
 function stopOne(editor: Locator, locale: Locale) {
-  return editor.getByRole('group', { name: workroom[locale].stopOne, exact: true }).first();
+  return editor.getByRole('group', { name: workroom[locale].stopPrefix + '1', exact: true }).first();
 }
 
 async function expectRestoredDraft(page: Page, locale: Locale, expected: {
-  title: string; date: string; firstStop: string; note: string; twoDays: boolean;
+  title: string; date: string; stops: string[]; credit: string; travellerNote: string; secondDayTitle: string | null;
 }) {
   const words = workroom[locale];
   const editor = deviceEditor(page);
   await expect(editor).toHaveCount(1);
   expect(await editor.getByRole('textbox', { name: words.draftTitle, exact: true }).inputValue()).toBe(expected.title);
   expect(await editor.getByLabel(words.draftDate, { exact: true }).inputValue()).toBe(expected.date);
-  const stop = stopOne(editor, locale);
-  expect(await stop.getByRole('textbox', { name: words.draftStop, exact: true }).inputValue()).toBe(expected.firstStop);
-  expect(await stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true }).inputValue()).toBe(expected.note);
-  await expect(editor.getByRole('group', { name: words.dayTwo, exact: true })).toHaveCount(expected.twoDays ? 1 : 0);
+  await expect(editor.getByRole('textbox', { name: words.draftStop, exact: true })).toHaveCount(expected.stops.length);
+  for (const [index, expectedStop] of expected.stops.entries()) {
+    const stop = editor.getByRole('group', { name: words.stopPrefix + (index + 1), exact: true });
+    await expect(stop).toHaveCount(1);
+    expect(await stop.getByRole('textbox', { name: words.draftStop, exact: true }).inputValue()).toBe(expectedStop);
+    const privateNote = await stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true }).inputValue();
+    if (index === 0) expectCreditedNote(privateNote, expected);
+    else expect(privateNote).toBe('');
+  }
+  const dayTwo = editor.getByRole('group', { name: words.dayTwo, exact: true });
+  if (expected.secondDayTitle === null) {
+    await expect(dayTwo).toHaveCount(0);
+  } else {
+    await expect(dayTwo).toHaveCount(1);
+    expect(await dayTwo.getByRole('textbox', { name: words.draftDayTitle, exact: true }).inputValue()).toBe(expected.secondDayTitle);
+  }
 }
 
 async function editAndSaveDraft(page: Page, locale: Locale, edit: {
-  title: string; date: string; firstStop: string; note: string; secondDayTitle: string;
+  title: string; date: string; credit: string;
+  initialTravellerNote: string; travellerNote: string; secondDayTitle: string;
 }) {
   const words = workroom[locale];
   const editor = deviceEditor(page);
@@ -305,8 +333,11 @@ async function editAndSaveDraft(page: Page, locale: Locale, edit: {
   await editor.getByRole('textbox', { name: words.draftTitle, exact: true }).fill(edit.title);
   await editor.getByLabel(words.draftDate, { exact: true }).fill(edit.date);
   const stop = stopOne(editor, locale);
-  await stop.getByRole('textbox', { name: words.draftStop, exact: true }).fill(edit.firstStop);
-  await stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true }).fill(edit.note);
+  const privateNote = stop.getByRole('textbox', { name: words.draftPrivateNote, exact: true });
+  expectCreditedNote(await privateNote.inputValue(), {
+    credit: edit.credit, travellerNote: edit.initialTravellerNote,
+  });
+  await privateNote.fill(edit.credit + '\n\n' + edit.travellerNote);
   await enterControl(page, visible(editor.getByRole('button', { name: words.addDay, exact: true })));
   const dayTwo = editor.getByRole('group', { name: words.dayTwo, exact: true });
   await expect(dayTwo).toBeVisible();
@@ -440,7 +471,6 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   const finalTitle = 'Nara edited private day';
   const initialNote = 'Initial private note for the Nara day.';
   const finalNote = 'Edited private note after returning to the saved trip.';
-  const finalStop = journey.nara.stops[0] + '・朝';
   const shelfResponse = waitForPublicShelf(page, journeyOrigins.matching, journey.nara);
   await saveInitialDraft(page, 'en', journey.nara, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: starter.title,
@@ -449,15 +479,18 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   await expectNoOverflow(page, 'desktop Nara confirmed device draft');
   await openSavedDraftForEditing(page, journeyOrigins.matching, 'en', initialTitle);
   await expectRestoredDraft(page, 'en', {
-    title: initialTitle, date: initialDate, firstStop: journey.nara.stops[0], note: initialNote, twoDays: false,
+    title: initialTitle, date: initialDate, stops: journey.nara.stops,
+    credit: starterCredits.nara, travellerNote: initialNote, secondDayTitle: null,
   });
   await expectNoOverflow(page, 'desktop Nara restored draft');
   await editAndSaveDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, secondDayTitle: 'Second Nara day',
+    title: finalTitle, date: finalDate, credit: starterCredits.nara,
+    initialTravellerNote: initialNote, travellerNote: finalNote, secondDayTitle: 'Second Nara day',
   });
   await openSavedDraftForEditing(page, journeyOrigins.matching, 'en', finalTitle);
   await expectRestoredDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
+    title: finalTitle, date: finalDate, stops: journey.nara.stops,
+    credit: starterCredits.nara, travellerNote: finalNote, secondDayTitle: 'Second Nara day',
   });
   await expectNoOverflow(page, 'desktop Nara edited draft restored');
   expect(observeConnectedJourney(journey.traveller.id).accountTrips).toBe(0);
@@ -525,7 +558,6 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   const finalTitle = '西九龍私人行程（已修改）';
   const initialNote = '西九龍行程私人筆記初稿。';
   const finalNote = '返回裝置草稿後修改的私人筆記。';
-  const finalStop = journey.westKowloon.stops[0] + '・早晨';
   const shelfResponse = waitForPublicShelf(page, origin, journey.westKowloon);
   await saveInitialDraft(page, 'zh-HK', journey.westKowloon, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
@@ -534,15 +566,18 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   await expectNoOverflow(page, 'mobile West Kowloon confirmed device draft');
   await openSavedDraftForEditing(page, origin, 'zh-HK', initialTitle);
   await expectRestoredDraft(page, 'zh-HK', {
-    title: initialTitle, date: initialDate, firstStop: journey.westKowloon.stops[0], note: initialNote, twoDays: false,
+    title: initialTitle, date: initialDate, stops: journey.westKowloon.stops,
+    credit: starterCredits.westKowloon, travellerNote: initialNote, secondDayTitle: null,
   });
   await expectNoOverflow(page, 'mobile West Kowloon restored draft');
   await editAndSaveDraft(page, 'zh-HK', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, secondDayTitle: '西九龍第二天',
+    title: finalTitle, date: finalDate, credit: starterCredits.westKowloon,
+    initialTravellerNote: initialNote, travellerNote: finalNote, secondDayTitle: '西九龍第二天',
   });
   await openSavedDraftForEditing(page, origin, 'zh-HK', finalTitle);
   await expectRestoredDraft(page, 'zh-HK', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
+    title: finalTitle, date: finalDate, stops: journey.westKowloon.stops,
+    credit: starterCredits.westKowloon, travellerNote: finalNote, secondDayTitle: '西九龍第二天',
   });
   await expectNoOverflow(page, 'mobile West Kowloon edited draft restored');
   expect(observeConnectedJourney(journey.traveller.id).accountTrips).toBe(0);
@@ -654,7 +689,6 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   const finalTitle = 'クアラルンプールの非公開プラン';
   const initialNote = 'クアラルンプールの最初のメモ。';
   const finalNote = '端末に戻ってから編集したメモ。';
-  const finalStop = journey.kualaLumpur.stops[0] + '・朝';
   const shelfResponse = waitForPublicShelf(page, origin, journey.kualaLumpur);
   await saveInitialDraft(page, 'en', journey.kualaLumpur, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
@@ -663,15 +697,18 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   await expectNoOverflow(page, 'Kuala Lumpur confirmed device draft');
   await openSavedDraftForEditing(page, origin, 'en', initialTitle);
   await expectRestoredDraft(page, 'en', {
-    title: initialTitle, date: initialDate, firstStop: journey.kualaLumpur.stops[0], note: initialNote, twoDays: false,
+    title: initialTitle, date: initialDate, stops: journey.kualaLumpur.stops,
+    credit: starterCredits.kualaLumpur, travellerNote: initialNote, secondDayTitle: null,
   });
   await expectNoOverflow(page, 'Kuala Lumpur restored draft');
   await editAndSaveDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, secondDayTitle: 'Second Kuala Lumpur day',
+    title: finalTitle, date: finalDate, credit: starterCredits.kualaLumpur,
+    initialTravellerNote: initialNote, travellerNote: finalNote, secondDayTitle: 'Second Kuala Lumpur day',
   });
   await openSavedDraftForEditing(page, origin, 'en', finalTitle);
   await expectRestoredDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
+    title: finalTitle, date: finalDate, stops: journey.kualaLumpur.stops,
+    credit: starterCredits.kualaLumpur, travellerNote: finalNote, secondDayTitle: 'Second Kuala Lumpur day',
   });
   await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toBeVisible();
   await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))
@@ -704,7 +741,6 @@ export async function runClosedControlJourney(page: Page, journey: ConnectedJour
   const finalTitle = 'Closed control usable saved trip';
   const initialNote = 'Closed control private note before editing.';
   const finalNote = 'Closed control private note after editing and returning.';
-  const finalStop = journey.nara.stops[0] + '・改';
   await saveInitialDraft(page, 'en', journey.nara, {
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: null,
   });
@@ -713,15 +749,18 @@ export async function runClosedControlJourney(page: Page, journey: ConnectedJour
   await expectNoOverflow(page, 'closed control confirmed device draft');
   await openSavedDraftForEditing(page, origin, 'en', initialTitle);
   await expectRestoredDraft(page, 'en', {
-    title: initialTitle, date: initialDate, firstStop: journey.nara.stops[0], note: initialNote, twoDays: false,
+    title: initialTitle, date: initialDate, stops: journey.nara.stops,
+    credit: starterCredits.nara, travellerNote: initialNote, secondDayTitle: null,
   });
   await expectNoOverflow(page, 'closed control restored draft');
   await editAndSaveDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, secondDayTitle: 'Second closed control day',
+    title: finalTitle, date: finalDate, credit: starterCredits.nara,
+    initialTravellerNote: initialNote, travellerNote: finalNote, secondDayTitle: 'Second closed control day',
   });
   await openSavedDraftForEditing(page, origin, 'en', finalTitle);
   await expectRestoredDraft(page, 'en', {
-    title: finalTitle, date: finalDate, firstStop: finalStop, note: finalNote, twoDays: true,
+    title: finalTitle, date: finalDate, stops: journey.nara.stops,
+    credit: starterCredits.nara, travellerNote: finalNote, secondDayTitle: 'Second closed control day',
   });
   await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toHaveCount(0);
   await expect(visible(page.getByRole('link', { name: workroom.en.openGuide, exact: true }))).toHaveCount(0);
