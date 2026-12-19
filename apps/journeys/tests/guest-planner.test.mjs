@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {transform} from 'esbuild';
-import {guideContextFields,guideDraft,restorableGuideDrafts} from '../lib/trips/guest-drafts.ts';
+import {guideContextFields,guideDraft,restorableDeviceDrafts,restorableGuideDrafts} from '../lib/trips/guest-drafts.ts';
+import {savedTripDateRange} from '../lib/trips/booking-date-hint.ts';
 import * as manual from '../lib/studio/manual-trip.ts';
 import {sameValue} from '../lib/studio/contracts.ts';
 import * as editor from '../lib/trips/device-trip-editor.ts';
@@ -14,7 +15,7 @@ const source=await readFile(new URL('../app/travel/GuestPlanner.tsx',import.meta
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const guide={id:'guide-one',version:2,title:'Kyoto walk',days:[{offset:0,title:'Morning',stops:[{title:'Temple',startMinuteOfDay:540,durationMinutes:60}]}]};
 const TripIntentGuides=()=>null;
-function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true){
+function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true,selectDrafts=restorableGuideDrafts){
  const states=[],refs=[],effects=[],writes=[],reads=[],deletes=[],listeners=new Map();let cursor=0,tree,guard;
  const react={
   useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
@@ -36,7 +37,8 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='../../lib/studio/manual-trip')return manual;
    if(name==='../../lib/studio/contracts')return{sameValue};
    if(name==='../../lib/trips/device-trip-editor')return editor;
-   if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
+   if(name==='../../lib/trips/booking-date-hint')return{savedTripDateRange};
+   if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     throw Error('Unexpected dependency '+name);
   }}));
@@ -55,15 +57,20 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
 
 const manualCopy=()=>({id:'manual-details',ownerId:'guest-manual',origin:'manual',purpose:'personal',title:'Original trip',timezone:'UTC',startDate:'2026-11-07',pendingPhotos:[],days:[{offset:0,title:'First day',stops:[{title:'Harbour',travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]});
 const shelf=view=>view.elements().find(node=>node.type===TripIntentGuides)?.props;
+function assertShelf(view,expected){
+ const {savedTripDates,...props}=shelf(view);
+ assert.equal(typeof savedTripDates,'function');
+ assert.deepEqual(props,expected);
+}
 test('a confirmed device draft supplies its city to the guide shelf without sending the itinerary',()=>{
  const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
   destinationId:'22222222-2222-4222-8222-222222222222'};
  copy.tripIntent={cityId:'Q1490',planSource:'city',locale:'zh-HK',destinationId:copy.destinationId};
  const expected={tripId:copy.id,cityId:'Q1490',destinationId:copy.destinationId,locale:'zh-HK',measurementEnabled:true,deviceOnly:true};
- assert.deepEqual({...shelf(planner(null,copy,()=>{},'zh-HK',undefined,true))},expected);
+ assertShelf(planner(null,copy,()=>{},'zh-HK',undefined,true),expected);
  assert.equal(shelf(planner(null,copy,()=>{})),undefined);
  const both={...copy,guideContext:{cityId:'Q169134',destinationId:'33333333-3333-4333-8333-333333333333'}};
- assert.deepEqual({...shelf(planner(null,both,()=>{},'zh-HK',undefined,true,false))},{...expected,measurementEnabled:false});
+ assertShelf(planner(null,both,()=>{},'zh-HK',undefined,true,false),{...expected,measurementEnabled:false});
 });
 
 test('a saved starter shows the device guide shelf with measurement disabled even when journey flow is enabled',()=>{
@@ -72,13 +79,92 @@ test('a saved starter shows the device guide shelf with measurement disabled eve
  const guideContext={cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'};
  const copy={...manualCopy(),id:tripId,guideContext};
  const expected={tripId,cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222',locale,measurementEnabled:false,deviceOnly:true};
- assert.deepEqual({...shelf(planner(null,copy,()=>{},locale,undefined,true))},expected);
+ assertShelf(planner(null,copy,()=>{},locale,undefined,true),expected);
  const actorId='33333333-3333-4333-8333-333333333333';
- assert.deepEqual({...shelf(planner(actorId,copy,()=>{},locale,undefined,true))},{...expected,actorId});
+ assertShelf(planner(actorId,copy,()=>{},locale,undefined,true),{...expected,actorId});
  assert.equal(shelf(planner(null,copy,()=>{},locale,undefined,false)),undefined);
  assert.equal(shelf(planner(null,{...manualCopy(),id:tripId},()=>{},locale,undefined,true)),undefined);
  const malformed={...copy,guideContext:{...guideContext,extra:true}};
  assert.equal(shelf(planner(null,malformed,()=>{},locale,undefined,true)),undefined);
+});
+
+function datedCopy(){
+ const copy=manualCopy();
+ return {...copy,id:'11111111-1111-4111-8111-111111111111',startDate:'2099-04-30',
+  guideContext:{cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'},
+  days:[...copy.days,{offset:1,title:'Second day',stops:[]}]};
+}
+const originalDates={startsOn:'2099-04-30',endsOn:'2099-05-01'};
+
+test('a captured shelf getter follows only confirmed saves, including Save and leave',async()=>{
+ const view=planner(null,datedCopy(),()=>{},'en',undefined,true);
+ const {savedTripDates}=shelf(view);
+ assert.equal(typeof savedTripDates,'function');
+ assert.deepEqual(savedTripDates(),originalDates);
+ view.field('Draft start date (optional)').props.onChange({target:{value:'2099-06-10'}});
+ view.button('Add day').props.onClick();
+ view.render();
+ assert.deepEqual(shelf(view).savedTripDates(),originalDates);
+ view.button('Save device draft').props.onClick();
+ await view.settle(0,undefined,false);
+ assert.deepEqual(savedTripDates(),originalDates);
+ await view.settleRead(0,[view.writes[0].trip]);
+ assert.deepEqual(savedTripDates(),{startsOn:'2099-06-10',endsOn:'2099-06-12'});
+
+ view.button('Add day').props.onClick();
+ view.render();
+ const pending=view.guard().saveLatest();
+ await view.settle(1);
+ assert.equal(await pending,true);
+ assert.deepEqual(savedTripDates(),{startsOn:'2099-06-10',endsOn:'2099-06-13'});
+});
+
+test('failed and invalidated readbacks retain the last confirmed shelf dates',async()=>{
+ const view=planner(null,datedCopy(),()=>{},'en',undefined,true);
+ view.field('Draft start date (optional)').props.onChange({target:{value:'2099-06-10'}});
+ view.render();
+ const failed=view.guard().saveLatest();
+ await view.settle(0,undefined,false);
+ await view.settleRead(0,[datedCopy()]);
+ assert.equal(await failed,false);
+ assert.deepEqual(shelf(view).savedTripDates(),originalDates);
+ const stale=view.guard().saveLatest();
+ await view.settle(1,undefined,false);
+ view.changeActor('33333333-3333-4333-8333-333333333333');
+ await view.settleRead(1,[view.writes[1].trip]);
+ assert.equal(await stale,false);
+ assert.deepEqual(shelf(view).savedTripDates(),originalDates);
+});
+
+test('resuming a different saved manual copy replaces shelf dates and deleting it clears them',async()=>{
+ const first=datedCopy();
+ const second={...first,id:'33333333-3333-4333-8333-333333333333',startDate:'2099-07-01'};
+ const view=planner(null,null,undefined,'en',undefined,true,true,restorableDeviceDrafts);
+ view.button('Find saved device drafts').props.onClick();
+ await view.settleRead(0,[first,second]);
+ view.elements().find(node=>node.props['data-draft-id']===second.id).props.onClick();
+ view.render();
+ const {savedTripDates}=shelf(view);
+ assert.deepEqual(savedTripDates(),{startsOn:'2099-07-01',endsOn:'2099-07-02'});
+ view.button('Delete this device draft').props.onClick();
+ view.render();
+ view.button('Delete device copy').props.onClick();
+ await new Promise(resolve=>setImmediate(resolve));
+ view.render();
+ assert.equal(savedTripDates(),null);
+ view.button('Find saved device drafts').props.onClick();
+ await view.settleRead(1,[first]);
+ view.elements().find(node=>node.props['data-draft-id']===first.id).props.onClick();
+ view.render();
+ assert.deepEqual(shelf(view).savedTripDates(),originalDates);
+});
+
+test('a guide copy with legacy shelf context cannot supply manual trip dates',()=>{
+ const {id,startDate,guideContext}=datedCopy();
+ const copy={...guideDraft(guide,id,'guest-guide','UTC'),startDate,
+  destinationId:guideContext.destinationId,tripIntent:{...guideContext,planSource:'city',locale:'en'}};
+ const view=planner(null,copy,()=>{},'en',undefined,true);
+ assert.equal(shelf(view).savedTripDates(),null);
 });
 
 const crossDayCopy=()=>({...manualCopy(),days:[...manualCopy().days,{offset:3,title:'Later',stops:[]}]});

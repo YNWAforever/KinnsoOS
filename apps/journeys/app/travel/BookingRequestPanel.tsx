@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { uuid } from '../../lib/api/validation';
 import { bookingLabels, bookingStatus, type BookingLabels } from '../../lib/seo/booking-labels.ts';
 import { publicAccountLanguage, publicLanguage } from '../../lib/seo/public-language.ts';
+import { readBookingDateHint, clearBookingDateHint, type BookingDateRange } from '../../lib/trips/booking-date-hint';
 import { invalidateAccountViews, subscribeAccountInvalidation } from '../../lib/trips/local-drafts';
 import { useWorkspaceRecovery } from './useWorkspaceRecovery';
 import { useApp } from './ui';
@@ -36,6 +37,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [hint, setHint] = useState<BookingDateRange | null>(null);
   const sending = useRef(false);
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
@@ -55,9 +57,27 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
     },
   });
 
+  useEffect(() => {
+    setHint(recovery.ready && !pending ? readBookingDateHint(guideId) : null);
+  }, [guideId, recovery.ready, pending]);
+
   function edit(patch: Partial<Draft>) {
     setForm(current => ({ ...current, ...patch }));
     setEdited(true);
+  }
+
+  function applySavedTripDates() {
+    if (!recovery.ready || pending || busy || sending.current) return;
+    const dates = readBookingDateHint(guideId);
+    if (!dates) {
+      setHint(null);
+      return;
+    }
+    edit({ startsOn: dates.startsOn, endsOn: dates.endsOn ?? '' });
+    clearBookingDateHint(guideId);
+    setHint(null);
+    setError(current => current === labels.overlap || current === labels.invalidRequest ? '' : current);
+    setMessage(labels.savedTripDatesApplied);
   }
 
   async function submit() {
@@ -95,6 +115,8 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
         const next = emptyDraft();
         await recovery.complete(action.id, next);
         if (own !== generation.current) return;
+        clearBookingDateHint(guideId);
+        setHint(null);
         setPending(null); setForm(next); setEdited(false);
         setMessage(labels.saved);
         onSent();
@@ -119,6 +141,10 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
 
   return <>
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {hint && recovery.ready && !pending && !busy && <div>
+        <button type="button" className="k-btn" onClick={applySavedTripDates}>{labels.useSavedTripDates}</button>
+        <p className="k-meta">{labels.savedTripDatesNote}</p>
+      </div>}
       <fieldset disabled={!recovery.ready || busy || Boolean(pending)} style={{ display: 'grid', gap: '8px', maxWidth: '32rem', border: 0, padding: 0 }}>
         <label>{labels.startDate}
           <input type="date" required min={iso(0)} value={form.startsOn} onChange={event => edit({ startsOn: event.target.value })} data-testid="booking-request-start" />

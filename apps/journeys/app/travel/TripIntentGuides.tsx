@@ -5,6 +5,7 @@ import {uuid} from '../../lib/api/validation';
 import {recordMatchedGuideOpened,recordShelf} from '../../lib/journey-flow/client';
 import type {PublicLanguage} from '../../lib/seo/public-language';
 import type {TripGuideShelf} from '../../lib/seo/trip-guide-matches';
+import {clearBookingDateHint, writeBookingDateHint, type BookingDateRange} from '../../lib/trips/booking-date-hint';
 import {useDraftNavigation} from './UnsavedDraftGuard';
 import styles from './trip-intent-guides.module.css';
 
@@ -12,6 +13,7 @@ type Props = {
   tripId: string;
   locale: PublicLanguage;
   deviceOnly: boolean;
+  savedTripDates?: () => BookingDateRange | null;
   cityId?: string;
   destinationId?: string | null;
   actorId?: string | null;
@@ -59,7 +61,7 @@ export function TripIntentGuides(props: Props) {
   return <GuideShelf key={scope} {...props} endpoint={endpoint} scope={scope}/>;
 }
 
-function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope}: Props & {
+function GuideShelf({tripId, locale, deviceOnly, savedTripDates, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope}: Props & {
   endpoint: string;
   scope: string;
 }) {
@@ -129,7 +131,14 @@ function GuideShelf({tripId, locale, deviceOnly, actorId, measurementEnabled = t
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               if (locale !== 'en' && locale !== 'zh-HK') return;
               event.preventDefault();
-              requestNavigation(href, destination => destination + recordMatchedGuideOpened(tripId, guide.id, measurementEnabled));
+              requestNavigation(href, destination => {
+                if (deviceOnly && savedTripDates) {
+                  const dates = savedTripDates?.();
+                  if (dates) writeBookingDateHint(guide.id, dates);
+                  else clearBookingDateHint();
+                }
+                return destination + recordMatchedGuideOpened(tripId, guide.id, measurementEnabled);
+              });
             }}>{labels.open}</a>
         </li>;
       })}
