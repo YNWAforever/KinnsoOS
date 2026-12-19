@@ -381,7 +381,7 @@ async function chooseSavedDates(page: Page, locale: Locale, expected: {
   await expect(action).toBeVisible();
   const start = panel.getByLabel(words.start, { exact: true });
   const end = panel.getByLabel(words.end, { exact: true });
-  const party = panel.getByLabel(words.party, { exact: true });
+  const party = panel.getByTestId('booking-request-party');
   const note = panel.getByLabel(words.note, { exact: true });
   expect(await start.inputValue()).not.toBe(expected.start);
   expect(await end.inputValue()).toBe('');
@@ -640,10 +640,10 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
     await expect(visible(restoredPanel.getByTestId('booking-request-error'))).toHaveText(words.uncertain);
     expect(await restoredPanel.getByLabel(words.start, { exact: true }).inputValue()).toBe(finalDate);
     expect(await restoredPanel.getByLabel(words.end, { exact: true }).inputValue()).toBe(finalEnd);
-    expect(await restoredPanel.getByLabel(words.party, { exact: true }).inputValue()).toBe(String(expectedCommand.party));
+    expect(await restoredPanel.getByTestId('booking-request-party').inputValue()).toBe(String(expectedCommand.party));
     expect(await restoredPanel.getByLabel(words.note, { exact: true }).inputValue()).toBe(expectedCommand.message);
     expect(await restoredPanel.getByLabel(words.start, { exact: true }).isDisabled()).toBe(true);
-    expect(await restoredPanel.getByLabel(words.party, { exact: true }).isDisabled()).toBe(true);
+    expect(await restoredPanel.getByTestId('booking-request-party').isDisabled()).toBe(true);
     expect(tracker.bookings).toHaveLength(1);
     await expectStoredBooking(journey, journey.westKowloon.guide.id, {
       status: 'requested', start: finalDate, end: finalEnd, party: expectedCommand.party,
