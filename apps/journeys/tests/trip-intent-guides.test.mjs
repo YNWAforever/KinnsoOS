@@ -220,12 +220,16 @@ test('discard after a failed guard save uses the previously confirmed dates', as
   assert.deepEqual(view.pushes, [view.link.href]);
 });
 
-test('unavailable hint storage still lets the router push the tracked destination', async () => {
+test('a failed hint replacement clears the previous guide hint and still pushes the tracked destination', async () => {
   const view = await navigationShelf({measurementEnabled: true, savedTripDates: () => dates},
     {dirty: false, busy: false, scopeKey: tripId});
+  const previous = {version: 1, guideId: guides[1].id, startsOn: '2099-03-01', endsOn: '2099-03-02', expiresAt: now + 1800000};
+  view.entries.set(BOOKING_DATE_HINT_KEY, JSON.stringify(previous));
   view.sessionStorage.setItem = () => { throw Error('storage unavailable'); };
   view.click();
+  assert.equal(view.sessionStorage.getItem(BOOKING_DATE_HINT_KEY), null);
   assert.deepEqual(view.pushes, [view.link.href + fragment]);
+  assert.deepEqual(view.opened, [[tripId, guides[1].id, true]]);
 });
 
 for (const [locale, account, device, open, empty, partial, unavailable, retry] of locales) {

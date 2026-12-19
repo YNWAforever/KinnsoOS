@@ -88,6 +88,24 @@ test('a newer write replaces the previous hint', () => {
     { ...record, guideId: other, endsOn: null, expiresAt: record.expiresAt + 1 });
 });
 
+test('a failed replacement removes the previous hint and tolerates removal failure', () => {
+  const replacement = { startsOn: '2099-06-10', endsOn: '2099-06-12' };
+  const readable = storage();
+  writeBookingDateHint(guide, range, now, readable);
+  const removable = {
+    ...readable,
+    setItem() { throw new Error('write failed'); },
+  };
+  assert.doesNotThrow(() => writeBookingDateHint(guide, replacement, now, removable));
+  assert.equal(readable.getItem(BOOKING_DATE_HINT_KEY), null);
+  const unremovable = {
+    ...storage(),
+    setItem() { throw new Error('write failed'); },
+    removeItem() { throw new Error('remove failed'); },
+  };
+  assert.doesNotThrow(() => writeBookingDateHint(guide, replacement, now, unremovable));
+});
+
 test('clear removes matching or invalid records and preserves another guide', () => {
   const store = storage();
   writeBookingDateHint(guide, range, now, store);
@@ -108,6 +126,7 @@ test('throwing or unavailable storage never interrupts callers', () => {
   for (const store of [
     { ...storage(), getItem: fail },
     { ...storage(), setItem: fail },
+    { ...storage(), setItem: fail, removeItem: fail },
     { ...storage(), getItem: () => '{', removeItem: fail },
     null, undefined,
   ]) {

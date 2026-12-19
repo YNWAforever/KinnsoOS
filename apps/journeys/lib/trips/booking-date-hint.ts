@@ -77,7 +77,11 @@ export function writeBookingDateHint(
       version: 1, guideId, startsOn: dates.startsOn, endsOn: dates.endsOn, expiresAt,
     }));
   } catch {
-    // Storage is optional and must never interrupt navigation.
+    try {
+      storage?.removeItem(BOOKING_DATE_HINT_KEY);
+    } catch {
+      // Storage is optional and must never interrupt navigation.
+    }
   }
 }
 
