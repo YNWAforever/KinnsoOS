@@ -6,6 +6,7 @@ import {transform} from 'esbuild';
 import * as validation from '../lib/api/validation.ts';
 import * as bookingLabelsModule from '../lib/seo/booking-labels.ts';
 import * as publicLanguageModule from '../lib/seo/public-language.ts';
+import {BOOKING_DATE_HINT_KEY,readBookingDateHint,writeBookingDateHint} from '../lib/trips/booking-date-hint.ts';
 
 const compiled=await transform(
  (await readFile(new URL('../app/travel/BookingRequestPanel.tsx',import.meta.url),'utf8'))+'\nexport {BookingForm};',
@@ -187,13 +188,13 @@ function formValues(tree){
  return{startsOn:field(tree,'start').value,endsOn:field(tree,'end').value,partySize:field(tree,'party').value,note:field(tree,'note').value};
 }
 
-async function mountHintForm({hint=hintFixture(),recovery={},measurementEnabled=false,language='en',fetch}={}){
+async function mountHintForm({hint=hintFixture(),recovery={},measurementEnabled=false,language='en',fetch,unavailable=[]}={}){
  const recoveryCalls=[],fetchCalls=[],retained=[];
  const {module,mount}=panelEnvironment({invalidations:[],recoveryCalls,bookingDateHint:hint.module,
   recovery:{retain:async action=>{retained.push(action);},...recovery},
   fetch:async(...args)=>{fetchCalls.push(args);if(fetch)return fetch(...args);throw Error('unexpected booking fetch');},
  });
- const mounted=await mount(module.exports.BookingForm,{actorId,guideId,unavailable:[],onExpired(){},onSent(){},
+ const mounted=await mount(module.exports.BookingForm,{actorId,guideId,unavailable,onExpired(){},onSent(){},
   labels:bookingLabelsModule.bookingLabels[language],measurementEnabled});
  return{mounted,hint,recoveryCalls,fetchCalls,retained};
 }
@@ -239,7 +240,7 @@ test('another guide has no saved trip date action',async()=>{
 });
 
 for(const measurementEnabled of [false,true]){
- test('ready form offers the localized hint without filling dates; measurement '+measurementEnabled,async()=>{
+ test('ready form offers and applies the localized hint on click; measurement '+measurementEnabled,async()=>{
   const language='zh-HK';
   const {mounted,hint,recoveryCalls,fetchCalls}=await mountHintForm({language,measurementEnabled});
   const action=hintAction(mounted.tree(),'使用已儲存行程的日期');
@@ -251,6 +252,16 @@ for(const measurementEnabled of [false,true]){
   assert.deepEqual(hint.reads,[guideId]);
   assert.equal(recoveryCalls.at(-1).journeyFlowEnabled,measurementEnabled);
   assert.equal(recoveryCalls.at(-1).dirty,false);
+  assert.deepEqual(fetchCalls,[]);
+  action.props.onClick();
+  const tree=mounted.render();
+  assert.deepEqual(formValues(tree),{...multiDay,partySize:2,note:''});
+  for(const [name,copy] of [['start','希望開始日期'],['end','結束日期（可選）']]){
+   assert.ok(nodes(tree).some(node=>node.type==='label'&&node.props.children[0]===copy&&node.props.children[1].props===field(tree,name)));
+  }
+  assert.equal(nodes(tree).find(node=>node.props?.role==='status')?.props.children,'已加入已儲存行程的日期。送出申請前請先核對。');
+  assert.equal(hintAction(tree,'使用已儲存行程的日期'),undefined);
+  assert.deepEqual(hint.clears,[guideId]);
   assert.deepEqual(fetchCalls,[]);
   mounted.unmount();
  });
@@ -370,6 +381,70 @@ test('an expired or replaced hint disappears on selection without editing the dr
  assert.deepEqual(retained,[]);
  mounted.unmount();
 });
+
+test('a hint that becomes past at UTC midnight cannot be applied from an already-open form',async()=>{
+ let now=Date.UTC(2030,4,1,23,55);
+ const records=new Map();
+ const storage={getItem:key=>records.get(key)??null,setItem:(key,value)=>records.set(key,value),removeItem:key=>records.delete(key)};
+ writeBookingDateHint(guideId,{startsOn:'2030-05-01',endsOn:'2030-05-03'},now,storage);
+ const hint={module:{readBookingDateHint:id=>readBookingDateHint(id,now,storage)}};
+ const {mounted,recoveryCalls,fetchCalls}=await mountHintForm({hint});
+ const before=formValues(mounted.tree());
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ now=Date.UTC(2030,4,2,0,5);
+ action.props.onClick();
+ const tree=mounted.render();
+ assert.deepEqual(formValues(tree),before);
+ assert.equal(hintAction(tree),undefined);
+ assert.equal(recoveryCalls.at(-1).dirty,false);
+ assert.equal(storage.getItem(BOOKING_DATE_HINT_KEY),null);
+ assert.deepEqual(fetchCalls,[]);
+ mounted.unmount();
+});
+
+test('applying saved dates clears a previous overlapping date warning',async()=>{
+ const {mounted,fetchCalls}=await mountHintForm({unavailable:[{startsOn:'2030-06-01',endsOn:'2030-06-04'}]});
+ field(mounted.tree(),'start').onChange({target:{value:'2030-06-02'}});
+ const before=mounted.render();
+ nodes(before).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+ const overlap=mounted.render();
+ assert.equal(nodes(overlap).find(node=>node.props?.role==='alert')?.props.children,bookingLabelsModule.bookingLabels.en.overlap);
+ const action=hintAction(overlap);
+ assert.ok(action);
+ action.props.onClick();
+ const tree=mounted.render();
+ assert.deepEqual(formValues(tree),{...multiDay,partySize:2,note:''});
+ assert.equal(nodes(tree).find(node=>node.props?.role==='status')?.props.children,englishHintCopy.savedTripDatesApplied);
+ assert.equal(nodes(tree).find(node=>node.props?.role==='alert'),undefined);
+ assert.deepEqual(fetchCalls,[]);
+ mounted.unmount();
+});
+
+for(const [status,reason,errorKey,cleared] of [
+ [400,'invalid-request','invalidRequest',true],
+ [400,'dates-unavailable','overlap',true],
+ [409,'duplicate','duplicate',false],
+ [429,'rate-limited','rateLimited',false],
+ [404,'guide-unavailable','guideUnavailable',false],
+]){
+ test(`applying saved dates ${cleared?'clears':'preserves'} the ${errorKey} response warning`,async()=>{
+  const {mounted,fetchCalls}=await mountHintForm({fetch:async()=>({status,json:async()=>({ok:false,reason})})});
+  nodes(mounted.tree()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+  await tick();
+  mounted.render();
+  const failed=mounted.render();
+  assert.equal(nodes(failed).find(node=>node.props?.role==='alert')?.props.children,bookingLabelsModule.bookingLabels.en[errorKey]);
+  const action=hintAction(failed);
+  assert.ok(action);
+  action.props.onClick();
+  const tree=mounted.render();
+  assert.equal(nodes(tree).find(node=>node.props?.role==='status')?.props.children,englishHintCopy.savedTripDatesApplied);
+  assert.equal(nodes(tree).find(node=>node.props?.role==='alert')?.props.children,cleared?undefined:bookingLabelsModule.bookingLabels.en[errorKey]);
+  assert.equal(fetchCalls.length,1);
+  mounted.unmount();
+ });
+}
 
 for(const [range,expectedEnd] of [[multiDay,'2030-05-03'],[{startsOn:'2030-05-01',endsOn:null},'']]){
  test('recovered draft keeps its values until explicit selection; end date '+(expectedEnd||'empty'),async()=>{

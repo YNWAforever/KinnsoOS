@@ -27,7 +27,7 @@
 
 - An unsaved start-date or day-count edit could leak into a later direct booking. Expected: a hint uses only the last confirmed device save. Save and leave uses the newly confirmed save; discard uses the previous confirmed save; cancelling writes nothing.
 - A stale hint could survive a shelf click from an undated trip. Expected: every committed device shelf link click replaces or clears the previous hint record.
-- Expired, malformed or other-guide records could break booking recovery. Expected: they are ignored and safely removed, and storage failure never blocks navigation or the form.
+- Expired, malformed or other-guide records could break booking recovery. Expected: invalid records are safely removed, valid other-guide records are ignored and preserved, and storage failure never blocks navigation or the form.
 - Applying dates could overwrite party size, a message or a pending request. Expected: party size and message are preserved, pending/busy forms never show the action, and nothing is sent until explicit submission.
 - A hint could leak into URL, server payload or v2 measurement. Expected: only the two visible date fields reach the existing booking request body, and no journey-flow key or event is written.
 
@@ -65,7 +65,7 @@ Use `now = Date.UTC(2026, 11, 18, 9, 0, 0)` and a manual trip starting `2026-12-
 - It returns `null` for non-manual drafts, `startDate:null` or empty, invalid dates such as `2026-02-30`, a past date, zero days or more than 30 days.
 - Writing stores exactly `{version:1, guideId, startsOn, endsOn, expiresAt:now+1800000}` under `BOOKING_DATE_HINT_KEY` in the supplied storage fake. `endsOn` may be `null`.
 - Reading the same guide before expiry returns only `{startsOn, endsOn}`. At `expiresAt` exactly it returns `null` and removes the record.
-- A different valid guide ID, invalid JSON, wrong version, extra or missing members, invalid dates, end before start, end more than 29 days after start and expired records return `null` and are removed.
+- A valid record for a different guide returns `null` and remains available to its original guide until applied, a successful request, clearing or expiry. Invalid JSON, wrong version, extra or missing members, invalid or past dates, end before start, end more than 29 days after start and expired or overlong records return `null` and are removed even on a different-guide read. Verify the UTC midnight and maximum remaining lifetime boundaries.
 - A newer write replaces the single record. `clearBookingDateHint()` removes any record. `clearBookingDateHint(otherGuideId)` leaves a record for this guide, while matching or invalid records are removed.
 - A storage fake whose `getItem`, `setItem` or `removeItem` throws never makes write/read/clear throw. No-storage environments return `null`/do nothing.
 
@@ -79,7 +79,7 @@ Expected: FAIL because `lib/trips/booking-date-hint.ts` does not exist.
 
 Use a UTC date-only validator and arithmetic. Accept a date only when `/^\\d{4}-\\d{2}-\\d{2}$/` matches, it is not year zero, and `new Date(value+'T00:00:00.000Z').toISOString().slice(0,10) === value`. `endsOn` is `null` for one day and otherwise `date(start + days.length - 1 days)`. `savedTripDateRange` accepts only `origin==='manual'`, a valid `startDate` on or after UTC today from `now`, and 1–30 days.
 
-Default storage lookup must check for browser `window` and wrap `window.sessionStorage` access. All read/write/remove operations catch storage exceptions. Validate record keys exactly and require UUID `guideId`, exact range constraints and finite integer `expiresAt`. On mismatch/invalid/expired read, remove the record best-effort. `clearBookingDateHint` with no ID removes unconditionally; with an ID removes only a matching or invalid record. Do not access browser storage at module import time.
+Default storage lookup must check for browser `window` and wrap `window.sessionStorage` access. All read/write/remove operations catch storage exceptions. Validate record keys exactly and require UUID `guideId`, exact range constraints and finite integer `expiresAt`. On every read, require a start date on or after UTC today and `now < expiresAt <= now + BOOKING_DATE_HINT_TTL_MS`. Remove invalid records best-effort before checking the guide match. Ignore a valid mismatched record and preserve it for the original guide. `clearBookingDateHint` with no ID removes unconditionally; with an ID removes only a matching or structurally invalid record. Do not access browser storage at module import time.
 
 Add `lib/trips/booking-date-hint.ts` and `tests/booking-date-hint.test.mjs` to `apps/journeys/scripts/source-manifest.json` beside existing trip/test entries.
 
@@ -191,7 +191,7 @@ In `booking-labels.ts`, add the three string properties to the English object an
 
 In `BookingRequestPanel.tsx`, import `readBookingDateHint`/`clearBookingDateHint` only in the client component. In `BookingForm`, hold an optional valid `BookingDateRange` in state. After `recovery.ready` becomes true, an effect reads the hint for `guideId`; read only when there is no pending command. Do not read for anonymous visitors because `BookingForm` is already gated on `actorId`. Hide or clear the action when busy.
 
-Render a `type="button"` action and localized note above the booking fields only when a hint exists, recovery is ready, no pending command exists and the form is not busy. The action handler must re-read `readBookingDateHint(guideId)` at click time. If no valid hint remains, set the hint state to null and return without changing the form. Otherwise update only `startsOn` and, for a multi-day hint, `endsOn` (empty string when `endsOn` is null), preserving party size and message; set `edited` true so existing workspace recovery persists the revised draft; clear the hint for this guide; remove the action; and set the localized applied status. Do not call `fetch`, `submit`, `retain` or the booking API from this handler.
+Render a `type="button"` action and localized note above the booking fields only when a hint exists, recovery is ready, no pending command exists and the form is not busy. The action handler must re-read `readBookingDateHint(guideId)` at click time. If no valid hint remains, set the hint state to null and return without changing the form. Otherwise update only `startsOn` and, for a multi-day hint, `endsOn` (empty string when `endsOn` is null), preserving party size and message. Set `edited` true so existing workspace recovery persists the revised draft, clear the hint for this guide, remove the action, clear obsolete overlap and invalid-request warnings while retaining unrelated errors, and set the localized applied status. Do not call `fetch`, `submit`, `retain` or the booking API from this handler.
 
 After the existing successful 201 acknowledgement clears the form, also clear any remaining hint for `guideId` and set hint state null before/with the reset. Preserve all existing error/retry/pending logic and payload construction. Do not pass hint data into request headers or bodies.
 
@@ -223,7 +223,7 @@ Extend the existing Nara starter shelf browser test or add a focused test using 
 
 Have the first authenticated-state response return 401 so the guide renders the signed-out prompt. Assert **Use dates from my saved trip** is absent while the hint still exists in tab storage. Then switch the local fixture to the authenticated response and reload the same guide to simulate returning after sign-in; the still-valid hint remains available. Assert **Use dates from my saved trip** appears, clicking it fills the start and inclusive end inputs, and zero POST requests were sent. Confirm the hint is removed. Then submit explicitly with the existing button and a local mocked 201 receipt; inspect the POST body contains only the existing fields with the dates, party size and message. Assert no `/api/journey-flow` POST occurs for the starter path and no date metadata appears in the payload.
 
-Also cover a reload before applying: the still-valid hint remains available. A stale/expired record, a record for another guide and an ordinary new-tab open show the normal booking form without the action. The exact expired/malformed cases can reuse direct `sessionStorage` fixtures.
+Also cover a reload before applying: the still-valid hint remains available. A stale/expired record, a record for another guide and an ordinary new-tab open show the normal booking form without the action or saved dates. Verify that a valid record for another guide persists and the action reappears when the same tab navigates to and reloads its original guide. The exact expired/malformed cases can reuse direct `sessionStorage` fixtures.
 
 - [ ] **Step 2: Run the focused browser test**
 

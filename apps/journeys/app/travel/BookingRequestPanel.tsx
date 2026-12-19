@@ -76,6 +76,7 @@ function BookingForm({ actorId, guideId, unavailable, onExpired, onSent, labels,
     edit({ startsOn: dates.startsOn, endsOn: dates.endsOn ?? '' });
     clearBookingDateHint(guideId);
     setHint(null);
+    setError(current => current === labels.overlap || current === labels.invalidRequest ? '' : current);
     setMessage(labels.savedTripDatesApplied);
   }
 

@@ -593,6 +593,7 @@ async function bookingDateHint(page:Page){
 }
 
 const naraGuidePath='/en/g/'+naraGuide.id;
+const otherBookingGuide='66666666-6666-4666-8666-666666666666';
 const bookingActor='44444444-4444-4444-8444-444444444444';
 const bookingReceipt='55555555-5555-4555-8555-555555555555';
 const futureDate=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
@@ -606,7 +607,7 @@ async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean)
    import {createRoot} from 'react-dom/client';
    import {BookingRequestPanel} from './app/travel/BookingRequestPanel';
    createRoot(document.getElementById('root')).render(
-    <BookingRequestPanel guideId="${naraGuide.id}" locale="en" matchingHandoff measurementEnabled/>);
+    <BookingRequestPanel guideId={window.location.pathname.split('/').at(-1)!} locale="en" matchingHandoff measurementEnabled/>);
   `},
   bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
   define:{'process.env.NODE_ENV':'"production"','process.env':'{}'},
@@ -617,7 +618,7 @@ async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean)
  context.on('request',request=>{
   if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/journey-flow')journeyPosts.push(request.url());
  });
- await context.route(url=>url.pathname===naraGuidePath,route=>route.fulfill({
+ await context.route(url=>url.pathname===naraGuidePath||url.pathname===`/en/g/${otherBookingGuide}`,route=>route.fulfill({
   contentType:'text/html',body:`<!doctype html><html lang="en"><h1>${naraGuide.title}</h1><main id="root"></main><script src="/nara-booking-fixture.js"></script></html>`,
  }));
  await context.route('**/nara-booking-fixture.js',route=>route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text}));
@@ -631,7 +632,7 @@ async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean)
   expect(request.headers()['x-kinnso-journey-flow']).toBeUndefined();
   return route.fulfill({status:201,json:{ok:true,data:{id:bookingReceipt}}});
  });
- await context.route(`**/api/guides/${naraGuide.id}/unavailable`,route=>route.fulfill({
+ await context.route(url=>[naraGuide.id,otherBookingGuide].some(id=>url.pathname===`/api/guides/${id}/unavailable`),route=>route.fulfill({
   json:{ok:true,data:{ranges:[{startsOn:futureDate(90),endsOn:futureDate(91)}]}},
  }));
  await context.route('**/api/journey-flow',route=>route.fulfill({json:{ok:true}}));
@@ -704,7 +705,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  await expectNoJourneyWrites((booking.posts[0] as {requestId:string}).requestId);
 });
 
-naraTest('booking date hint rejects expired, malformed and other-guide records',async({page,context})=>{
+naraTest('booking date hint removes invalid records and preserves another guide’s live hint',async({page,context})=>{
  const booking=await mockNaraBooking(context,true);
  await page.goto(naraGuidePath);
  const action=page.getByRole('button',{name:'Use dates from my saved trip',exact:true});
@@ -714,7 +715,8 @@ naraTest('booking date hint rejects expired, malformed and other-guide records',
  for(const raw of [
   JSON.stringify({...current,expiresAt:Date.now()-1}),
   '{malformed',
-  JSON.stringify({...current,guideId:'66666666-6666-4666-8666-666666666666'}),
+  JSON.stringify({...current,expiresAt:Date.now()+31*60_000}),
+  JSON.stringify({...current,startsOn:futureDate(-1),endsOn:futureDate(1)}),
  ]){
   await page.evaluate(({key,raw})=>sessionStorage.setItem(key,raw),{key:BOOKING_DATE_HINT_KEY,raw});
   await page.reload();
@@ -724,19 +726,39 @@ naraTest('booking date hint rejects expired, malformed and other-guide records',
   await expect(page.getByTestId('booking-request-end')).toHaveValue('');
   await expect.poll(()=>bookingDateHint(page)).toBeNull();
  }
+ const raw=JSON.stringify({...current,guideId:otherBookingGuide});
+ await page.evaluate(({key,raw})=>sessionStorage.setItem(key,raw),{key:BOOKING_DATE_HINT_KEY,raw});
+ await page.reload();
+ await expect(submit).toBeEnabled();
+ await expect(action).toHaveCount(0);
+ await expect(page.getByTestId('booking-request-start')).not.toHaveValue(current.startsOn);
+ await expect(page.getByTestId('booking-request-end')).toHaveValue('');
+ expect(await bookingDateHint(page)).toBe(raw);
+ await page.goto(`/en/g/${otherBookingGuide}`);
+ await expect(action).toBeVisible();
+ await page.reload();
+ await expect(action).toBeVisible();
+ expect(await bookingDateHint(page)).toBe(raw);
+ await action.click();
+ await expect(page.getByTestId('booking-request-start')).toHaveValue(current.startsOn);
+ await expect(page.getByTestId('booking-request-end')).toHaveValue(current.endsOn);
+ expect(await bookingDateHint(page)).toBeNull();
  expect(booking.posts).toEqual([]);
  expect(booking.journeyPosts).toEqual([]);
 });
 
 naraTest('booking date hint is absent on an ordinary new-tab Nara starter guide open',async({page,context})=>{
  const booking=await mockNaraBooking(context,true);
- const {expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,futureDate(60));
+ const startsOn=futureDate(60);
+ const {expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,startsOn);
  const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
  await expect(guideLink).toBeVisible();
  const [guide]=await Promise.all([context.waitForEvent('page'),guideLink.click({button:'middle'})]);
  await expect(guide).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
  await expect(guide.getByRole('button',{name:'Send request',exact:true})).toBeEnabled();
  await expect(guide.getByRole('button',{name:'Use dates from my saved trip',exact:true})).toHaveCount(0);
+ await expect(guide.getByTestId('booking-request-start')).not.toHaveValue(startsOn);
+ await expect(guide.getByTestId('booking-request-end')).toHaveValue('');
  expect(await bookingDateHint(guide)).toBeNull();
  expect(await bookingDateHint(page)).toBeNull();
  expect(booking.posts).toEqual([]);

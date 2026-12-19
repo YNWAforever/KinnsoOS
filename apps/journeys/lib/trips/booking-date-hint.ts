@@ -21,6 +21,11 @@ function dateTime(value: string): number {
   return Date.parse(value + 'T00:00:00.000Z');
 }
 
+function currentStartDate(startsOn: string, now: number): boolean {
+  const today = new Date(now);
+  return Number.isFinite(today.getTime()) && startsOn >= today.toISOString().slice(0, 10);
+}
+
 function validRange(startsOn: unknown, endsOn: unknown): boolean {
   if (!dateOnly(startsOn)) return false;
   if (endsOn === null) return true;
@@ -35,8 +40,7 @@ export function savedTripDateRange(
 ): BookingDateRange | null {
   const { origin, startDate, days } = trip;
   if (origin !== 'manual' || !dateOnly(startDate) || days.length < 1 || days.length > 30) return null;
-  const today = new Date(now);
-  if (!Number.isFinite(today.getTime()) || startDate < today.toISOString().slice(0, 10)) return null;
+  if (!currentStartDate(startDate, now)) return null;
   const endsOn = days.length === 1 ? null : new Date(dateTime(startDate) + (days.length - 1) * DAY_MS).toISOString().slice(0, 10);
   return validRange(startDate, endsOn) ? { startsOn: startDate, endsOn } : null;
 }
@@ -92,10 +96,12 @@ export function readBookingDateHint(
 ): BookingDateRange | null {
   try {
     const hint = parseHint(storage?.getItem(BOOKING_DATE_HINT_KEY) ?? null);
-    if (!hint || hint.guideId !== guideId || !(now < hint.expiresAt)) {
+    if (!hint || !(now < hint.expiresAt && hint.expiresAt <= now + BOOKING_DATE_HINT_TTL_MS) ||
+      !currentStartDate(hint.startsOn, now)) {
       storage?.removeItem(BOOKING_DATE_HINT_KEY);
       return null;
     }
+    if (hint.guideId !== guideId) return null;
     return { startsOn: hint.startsOn, endsOn: hint.endsOn };
   } catch {
     return null;

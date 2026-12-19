@@ -61,9 +61,9 @@ test('reads only dates until the exact expiry and then clears', () => {
   assert.equal(store.getItem(BOOKING_DATE_HINT_KEY), null);
 });
 
-test('invalid or mismatched records are removed on read', () => {
+test('invalid records are removed on read even for another guide', () => {
   const invalid = [
-    '{', JSON.stringify({ ...record, guideId: other }),
+    '{',
     ...[
       { version: 2 }, { tripId: 'private' }, { endsOn: undefined },
       { guideId: 'invalid' }, { startsOn: '2027-02-30' },
@@ -73,11 +73,57 @@ test('invalid or mismatched records are removed on read', () => {
     ].map(patch => JSON.stringify({ ...record, ...patch })),
   ];
   const store = storage();
-  for (const value of invalid) {
+  for (const value of invalid) for (const requested of [guide, other]) {
     store.setItem(BOOKING_DATE_HINT_KEY, value);
-    assert.equal(readBookingDateHint(guide, now, store), null, value);
+    assert.equal(readBookingDateHint(requested, now, store), null, value);
     assert.equal(store.getItem(BOOKING_DATE_HINT_KEY), null, value);
   }
+});
+
+test('a valid hint remains available to its original guide after a different guide reads it', () => {
+  const store = storage();
+  writeBookingDateHint(guide, range, now, store);
+  assert.equal(readBookingDateHint(other, now, store), null);
+  assert.deepEqual(JSON.parse(store.getItem(BOOKING_DATE_HINT_KEY)), record);
+  assert.deepEqual(readBookingDateHint(guide, now, store), range);
+  clearBookingDateHint(other, store);
+  assert.deepEqual(readBookingDateHint(guide, now, store), range);
+  clearBookingDateHint(guide, store);
+  assert.equal(readBookingDateHint(guide, now, store), null);
+
+  writeBookingDateHint(guide, range, now, store);
+  assert.equal(readBookingDateHint(other, record.expiresAt, store), null);
+  assert.equal(store.getItem(BOOKING_DATE_HINT_KEY), null);
+});
+
+test('a start date that becomes past at UTC midnight is rejected while the hint is still live', () => {
+  const beforeMidnight = Date.UTC(2026, 11, 18, 23, 55);
+  const afterMidnight = Date.UTC(2026, 11, 19, 0, 5);
+  const dates = savedTripDateRange({ ...trip, startDate: '2026-12-18' }, beforeMidnight);
+  assert.deepEqual(dates, { startsOn: '2026-12-18', endsOn: '2026-12-20' });
+  const store = storage();
+  for (const requested of [guide, other]) {
+    writeBookingDateHint(guide, dates, beforeMidnight, store);
+    assert.deepEqual(readBookingDateHint(guide, beforeMidnight, store), dates);
+    assert.equal(readBookingDateHint(requested, afterMidnight, store), null);
+    assert.equal(store.getItem(BOOKING_DATE_HINT_KEY), null);
+  }
+  const today = { startsOn: '2026-12-19', endsOn: null };
+  writeBookingDateHint(guide, today, beforeMidnight, store);
+  assert.deepEqual(readBookingDateHint(guide, afterMidnight, store), today);
+});
+
+test('remaining lifetime must be no longer than the hint TTL', () => {
+  const store = storage();
+  for (const requested of [guide, other]) for (const expiresAt of [
+    now + BOOKING_DATE_HINT_TTL_MS + 1, Date.UTC(2099, 0, 1),
+  ]) {
+    store.setItem(BOOKING_DATE_HINT_KEY, JSON.stringify({ ...record, expiresAt }));
+    assert.equal(readBookingDateHint(requested, now, store), null);
+    assert.equal(store.getItem(BOOKING_DATE_HINT_KEY), null);
+  }
+  store.setItem(BOOKING_DATE_HINT_KEY, JSON.stringify(record));
+  assert.deepEqual(readBookingDateHint(guide, now, store), range);
 });
 
 test('a newer write replaces the previous hint', () => {
