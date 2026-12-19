@@ -1,7 +1,9 @@
 import { parseGuideMatchPlaceIds } from '../trips/match-place-ids.ts';
 import { uuid } from '../api/validation.ts';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
-import { isNonDemoGuide, projectPublicGuideCard, readActiveCreatorIds, type PublicGuideCard } from './public-guides.ts';
+import {
+  isNonDemoGuide, isValidPublicCreatorHandle, projectPublicGuideCard, readActiveCreatorIds, type PublicGuideCard,
+} from './public-guides.ts';
 import { readPublicGuide } from './public-guide.ts';
 import { readPublicRows } from './public-http.ts';
 
@@ -94,7 +96,7 @@ export async function readExactPublicGuides(
       for (const [index, result] of results.entries()) {
         const { card, rankedVersion } = batch[index];
         if (result.status === 'rejected' || result.value?.kind !== 'itinerary' ||
-            result.value.version !== rankedVersion) {
+            result.value.version !== rankedVersion || !isValidPublicCreatorHandle(result.value.creator.handle)) {
           malformed = true;
           continue;
         }

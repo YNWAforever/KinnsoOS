@@ -67,7 +67,7 @@ function backend(rows, creators = [
     return Response.json({
       kind: 'itinerary', id: key, title: row.title, destinationId: row.destination_id,
       version: row.currentVersion ?? row.version, publishedAt: row.currentPublishedAt ?? row.published_at,
-      creator: {id: author, name: 'Author', handle: row.creator_handle},
+      creator: {id: author, name: 'Author', handle: 'currentHandle' in row ? row.currentHandle : row.creator_handle},
       days: [{id: 'day', offset: 0, title: 'Day', stops: (row.currentPlaces ?? row.matched_place_ids)
         .map((placeId, position) => ({
           id: String(position), title: 'Stop', description: '', position, placeId,
@@ -150,6 +150,36 @@ test('malformed ranking rows produce partial with survivors and unavailable with
       status: 'unavailable', items: [], reservedIds: new Set(row?.id ? [row.id] : []), fallbackAllowed: true,
     }, name);
   }
+});
+
+for (const [name, handle] of [
+  ['null', null],
+  ['omitted', undefined],
+  ['empty', ''],
+  ['invalid characters', 'bad handle'],
+  ['overlong', 'a'.repeat(81)],
+]) {
+  test('rejects current creator handle (' + name + ') even when the ranked handle is valid', async () => {
+    const row = guide(10, {currentHandle: handle});
+    const db = backend([row]);
+    assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, {now}), {
+      status: 'unavailable', items: [], reservedIds: new Set([id(10)]), fallbackAllowed: true,
+    });
+    assert.deepEqual(db.currentReads, [id(10)]);
+
+    const withSurvivor = await readExactPublicGuides(saved, env, backend([row, guide(1)]).fetch, {now});
+    assert.equal(withSurvivor.status, 'partial');
+    assert.equal(withSurvivor.fallbackAllowed, true);
+    assert.deepEqual(withSurvivor.items.map(item => item.id), [id(1)]);
+    assert.deepEqual(withSurvivor.reservedIds, new Set([id(10), id(1)]));
+  });
+}
+
+test('a current valid handle can differ from the ranked handle', async () => {
+  const db = backend([guide(1, {currentHandle: 'weekend-walks.v2'})]);
+  const result = await readExactPublicGuides(saved, env, db.fetch, {now});
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(item => item.id), [id(1)]);
 });
 
 test('ineligible ranked guides and future current publications never become exact matches', async () => {
