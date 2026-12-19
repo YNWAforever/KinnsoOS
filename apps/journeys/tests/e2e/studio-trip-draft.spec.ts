@@ -62,6 +62,48 @@ function reviewForImport(page:Page,title:string,en=true){
  return page.getByRole('button',{name:(en?'Review for account import':'核對匯入帳戶')+' · '+title,exact:true}).click();
 }
 
+test('signed-out trips reveal device details only on request and keep editing separate from import',async({page})=>{
+ const imports:string[]=[];
+ page.on('request',request=>{
+  if(new URL(request.url()).pathname==='/api/trips/import')imports.push(request.method());
+ });
+ await openPlanner(page);
+ await fillPlanner(page);
+ await page.getByRole('checkbox',{name:'I want to save this itinerary and its notes on this device.'}).check();
+ await page.getByRole('button',{name:'Save itinerary on this device'}).click();
+ await expect(page.getByTestId('guest-save-state')).toContainText('Device draft saved');
+ const [original]=await stored(page);
+ const renamed='Quiet harbour weekend';
+ const reveal=async(title:string)=>{
+  await page.goto('/en/trips');
+  const heading=page.getByRole('heading',{name:'Saved on this device',exact:true});
+  await expect(heading).toBeVisible();
+  const signIn=page.getByRole('main').getByRole('link',{name:'Sign in',exact:true});
+  await expect(signIn).toHaveAttribute('href','/en/sign-in?next=%2Fen%2Ftrips');
+  await expect(heading.or(signIn)).toHaveText(['Saved on this device','Sign in']);
+  await expect(showSavedTrips(page)).toBeEnabled();
+  await expect(page.locator('body')).not.toContainText(title);
+  await showSavedTrips(page).click();
+  const row=page.getByRole('listitem').filter({has:page.getByText(title,{exact:true})});
+  await expect(row.getByText('1 day · 2026-11-07',{exact:true})).toBeVisible();
+  for(const action of ['Continue editing','Review for account import'])
+   await expect(row.getByRole('button',{name:action+' · '+title,exact:true})).toBeVisible();
+ };
+ await reveal('Harbour weekend');
+ await continueEditing(page,'Harbour weekend');
+ await page.getByRole('textbox',{name:'Draft trip title',exact:true}).fill(renamed);
+ await page.getByRole('button',{name:'Save device draft',exact:true}).click();
+ await expect(page.getByText(renamed,{exact:true})).toBeVisible();
+ expect(await stored(page)).toMatchObject([{id:original.id,ownerId:original.ownerId,title:renamed}]);
+ expect(imports).toEqual([]);
+ await continueEditing(page,renamed);
+ await expect(page.getByRole('heading',{name:'Device-only draft',exact:true})).toBeFocused();
+ await reveal(renamed);
+ await reviewForImport(page,renamed);
+ await expect(page.getByRole('link',{name:'Sign in and return to preview'})).toHaveAttribute('href','/en/sign-in?next=%2Fen%2Ftrips');
+ expect(imports).toEqual([]);
+});
+
 for(const locale of ['en','zh-HK'])test(`empty device draft results acknowledge loading and completion in ${locale}`,async({page})=>{
  await page.goto('/'+locale+'/trips');
  const button=showSavedTrips(page,locale==='en');
@@ -602,9 +644,10 @@ for(const [width,height] of [[390,844],[360,800],[195,422]])naraTest(`reviewed N
  const copies=await stored(page);
  expect(copies).toHaveLength(1);
  expect(copies[0].days[0]).toMatchObject({title:'寺院巡り',stops:[{title:'薬師寺',travellerNote:'出典: '+article+'\n'+url},{title:'興福寺'}]});
+ await page.getByRole('textbox',{name:'下書きの旅程名',exact:true}).fill('奈良の週末');
  await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
  await expect(page.getByTestId('guest-save-state')).toContainText('端末の下書きを保存しました');
- expect(await stored(page)).toMatchObject([{id:copies[0].id,ownerId:copies[0].ownerId}]);
+ expect(await stored(page)).toMatchObject([{id:copies[0].id,ownerId:copies[0].ownerId,title:'奈良の週末'}]);
 });
 
 singaporeNaraTest('a Nara starter keeps Asia/Tokyo on a Singapore device and keeps a typed zone',async({page})=>{

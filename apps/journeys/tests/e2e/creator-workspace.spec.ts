@@ -491,7 +491,28 @@ async function checkPublicStarter(page: Page, starter: JapaneseStarter) {
  for (const [index, path] of starter.placePaths.entries()) {
   await expect(stops.nth(index)).toHaveAttribute('href', path);
  }
+ const plan = card.getByRole('link', {name: '旅のプランを作る · ' + starter.route, exact: true});
  const action = card.getByRole('link', {name: '非公開ガイドを作成 · ' + starter.route, exact: true});
+ await expect(plan).toHaveAttribute('href', '/en/workroom/plan' + starterQuery(starter));
+ await expect(plan).toHaveAccessibleDescription('このページを開いても保存されません。確認して編集してから、この端末に保存できます。');
+ await expect(card.locator('[data-starter-action]')).toHaveText(['旅のプランを作る', '非公開ガイドを作成']);
+ await expect(plan).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+ await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+ const viewport = page.viewportSize()!;
+ for (const width of [360, 390]) {
+  await page.setViewportSize({width, height: 800});
+  for (const target of [plan, card.getByRole('link', {name: starter.title, exact: true})]) {
+   await expect(target).toBeVisible();
+   expect(await target.evaluate(el => Array.from(el.getClientRects()).every(rect =>
+    rect.left >= 0 && rect.right <= document.documentElement.clientWidth) && el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await stops.last().focus();
+  await page.keyboard.press('Tab');
+  await expect(plan).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(action).toBeFocused();
+ }
+ await page.setViewportSize(viewport);
  await expect(action).toHaveAttribute('href', starterPath(starter));
  await expect(action).toHaveAccessibleDescription(englishEditorNote);
  return {action, stops};

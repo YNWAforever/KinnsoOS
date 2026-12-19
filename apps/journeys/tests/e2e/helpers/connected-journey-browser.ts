@@ -273,6 +273,13 @@ async function openPublicStarter(page: Page, origin: string, entryPath: string, 
   const entry = page.locator(`a[href=${JSON.stringify(planPath)}]`);
   await expect(entry).toHaveCount(1);
   await expect(entry).toBeVisible();
+  const card = page.getByRole('article').filter({ has: entry });
+  await expect(entry).toHaveAttribute('data-starter-action', 'plan');
+  await expect(card.locator('[data-starter-action]').first()).toHaveAttribute('data-starter-action', 'plan');
+  const creator = card.locator('a[data-starter-action="creator"]');
+  await expect(creator).toBeVisible();
+  await expect(entry).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(creator).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const label = await entry.getAttribute('aria-label');
   expect(typeof label).toBe('string');
   expect(label?.startsWith(action + ' · ')).toBe(true);
@@ -286,6 +293,7 @@ async function openPublicStarter(page: Page, origin: string, entryPath: string, 
 
 async function saveInitialDraft(page: Page, locale: PlannerLocale, city: DraftCity, draft: {
   title: string; date: string; note: string; expectedTitle: string | null; timezoneOverride?: string;
+  credit: string;
 }) {
   const words = workroom[locale];
   const handoff = starterHandoff(page, locale);
@@ -300,9 +308,19 @@ async function saveInitialDraft(page: Page, locale: PlannerLocale, city: DraftCi
   const stops = form.getByRole('textbox', { name: words.stops, exact: true });
   const startDate = form.getByLabel(words.startDate, { exact: true });
   const autoTitle = await title.inputValue();
+  const route = handoff.getByRole('region', { name: locale === 'ja' ? '確認済みのルート' : locale === 'en' ? 'Reviewed route' : '已核對路線', exact: true });
+  await expect(route.getByRole('heading', { name: autoTitle, exact: true })).toBeVisible();
+  await expect(route.locator('ol li')).toHaveText([...city.stops]);
+  const [source, url] = draft.credit.split('\n');
+  const article = route.locator(`a[href=${JSON.stringify(url)}]`);
+  await expect(article).toBeVisible();
+  await expect(article).toHaveText(source.slice(source.indexOf(': ') + 2));
   expect(autoTitle.length).toBeGreaterThan(0);
   if (draft.expectedTitle !== null) expect(autoTitle).toBe(draft.expectedTitle);
   expect(await stops.inputValue()).toBe(city.stops.join('\n'));
+  await summary.click();
+  await expect(summary.locator('..')).toHaveJSProperty('open', false);
+  await expect(stops).toBeHidden();
   expect(await startDate.inputValue()).toBe('');
   const zone = form.getByRole('textbox',{name: words.timezone, exact:true});
   await expect(zone).toHaveValue(city.timezone);
@@ -326,11 +344,20 @@ async function saveInitialDraft(page: Page, locale: PlannerLocale, city: DraftCi
   await expect(confirm).toBeFocused();
   await page.keyboard.press('Space');
   await expect(confirm).toBeChecked();
+  const nav = page.locator('.k-bottom-nav');
+  if (await nav.isVisible()) {
+    const panel = handoff.locator('.cs-save-panel');
+    await panel.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    const bounds = (await panel.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+  }
   await enterControl(page, visible(handoff.getByRole('button', { name: words.saveInitial, exact: true })));
   const editor = deviceEditor(page);
   await expect(editor).toHaveCount(1);
   await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeVisible();
   await expect(visible(page.getByTestId('guest-save-state'))).toHaveText(words.deviceSaved);
+  await expect(editor.getByRole('heading', { name: words.deviceHeading, exact: true })).toBeFocused();
   await waitForClientReady(page);
 }
 
@@ -343,6 +370,7 @@ async function openSavedDraftForEditing(page: Page, origin: string, locale: Plan
   await expectNoOverflow(page, `${locale} saved draft list`);
   const preview = visible(page.getByRole('button', { name: words.previewDrafts, exact: true }));
   await expect(preview).toBeEnabled();
+  await expect(page.locator('body')).not.toContainText(title);
   await enterControl(page, preview);
   await enterControl(page, visible(page.getByRole('button', { name: words.editDraft + ' · ' + title, exact: true })));
   const editor = deviceEditor(page);
@@ -539,6 +567,7 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   const finalNote = 'Edited private note after returning to the saved trip.';
   const shelfResponse = waitForPublicShelf(page, journeyOrigins.matching, journey.nara);
   await saveInitialDraft(page, 'ja', journey.nara, {
+    credit: starterCredits.nara,
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: starter.title, timezoneOverride: 'Asia/Singapore',
   });
   await expectReadyShelf(page, 'ja', journey.nara, await shelfResponse);
@@ -627,6 +656,7 @@ export async function runMobileWestKowloonJourney(page: Page, journey: Connected
   const finalNote = '返回裝置草稿後修改的私人筆記。';
   const shelfResponse = waitForPublicShelf(page, origin, journey.westKowloon);
   await saveInitialDraft(page, 'zh-HK', journey.westKowloon, {
+    credit: starterCredits.westKowloon,
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
   });
   await expectReadyShelf(page, 'zh-HK', journey.westKowloon, await shelfResponse);
@@ -761,6 +791,7 @@ export async function runJapaneseKualaLumpurJourney(page: Page, journey: Connect
   const finalNote = '端末に戻ってから編集したメモ。';
   const shelfResponse = waitForPublicShelf(page, origin, journey.kualaLumpur);
   await saveInitialDraft(page, 'ja', journey.kualaLumpur, {
+    credit: starterCredits.kualaLumpur,
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: routeTitle,
   });
   await expectEmptyShelf(page, journey.kualaLumpur, await shelfResponse);
@@ -812,6 +843,7 @@ export async function runClosedControlJourney(page: Page, journey: ConnectedJour
   const initialNote = 'Closed control private note before editing.';
   const finalNote = 'Closed control private note after editing and returning.';
   await saveInitialDraft(page, 'ja', journey.nara, {
+    credit: starterCredits.nara,
     title: initialTitle, date: initialDate, note: initialNote, expectedTitle: null,
   });
   await expect(visible(page.getByRole('region', { name: workroom.ja.shelf, exact: true }))).toHaveCount(0);
