@@ -1,6 +1,9 @@
-import {test,expect,type Page} from '@playwright/test';
+import {test,expect,type BrowserContext,type Page} from '@playwright/test';
+import {build} from 'esbuild';
+import {fileURLToPath} from 'node:url';
 import {analyticsConsentDecisionKey,analyticsConsentVersionKey} from '../../lib/telemetry/events';
 import {journeyTrackingKeys} from '../../lib/journey-flow/consent';
+import {BOOKING_DATE_HINT_KEY} from '../../lib/trips/booking-date-hint';
 
 async function openPlanner(page:Page,locale='en'){
  await page.goto('/'+locale);
@@ -512,7 +515,7 @@ async function openNaraStarter(page:Page,locale:string){
  await expect(page.getByRole('textbox',{name:locale==='en'?'Time zone':'時區',exact:true})).toHaveValue(naraTimeZone);
 }
 
-async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown}){
+async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
  const en=locale==='en';
  const heading=page.getByRole('heading',{name:en?'Guides for this device trip':'此裝置行程的攻略',exact:true});
  const journeyPosts:string[]=[];
@@ -556,6 +559,8 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  await expect(page.getByRole('region',{name:en?'Reviewed route':'已核對路線',exact:true})).toBeVisible();
  await expect(heading).toHaveCount(0);
  expect(await stored(page)).toEqual([]);
+ if(startDate)await page.getByLabel('Start date (optional)',{exact:true}).fill(startDate);
+ expect(await bookingDateHint(page)).toBeNull();
  await page.getByRole('checkbox',{name:en?'I want to save this itinerary and its notes on this device.':'我確認將此行程及筆記保存於這部裝置。',exact:true}).check();
  expect(lookups).toEqual([]);
  const [response]=await Promise.all([
@@ -571,6 +576,163 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
  }
  return {heading,lookups,expectNoJourneyWrites};
 }
+
+async function bookingDateHint(page:Page){
+ return page.evaluate(key=>sessionStorage.getItem(key),BOOKING_DATE_HINT_KEY);
+}
+
+const naraGuidePath='/en/g/'+naraGuide.id;
+const bookingActor='44444444-4444-4444-8444-444444444444';
+const bookingReceipt='55555555-5555-4555-8555-555555555555';
+const futureDate=(days:number)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+const matchingNaraGuide={status:200,json:{ok:true,data:{status:'ready',items:[naraGuide]}}};
+
+async function mockNaraBooking(context:BrowserContext,initiallySignedIn:boolean){
+ // The home config's local backend has no published-guide rows. Mount the actual
+ // booking panel at the matched guide URL using the same bundle pattern as trip-intent-loop.
+ const bundle=await build({
+  stdin:{resolveDir:fileURLToPath(new URL('../../',import.meta.url)),loader:'tsx',contents:`
+   import {createRoot} from 'react-dom/client';
+   import {BookingRequestPanel} from './app/travel/BookingRequestPanel';
+   createRoot(document.getElementById('root')).render(
+    <BookingRequestPanel guideId="${naraGuide.id}" locale="en" matchingHandoff measurementEnabled/>);
+  `},
+  bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',
+  define:{'process.env.NODE_ENV':'"production"','process.env':'{}'},
+ });
+ let signedIn=initiallySignedIn;
+ const posts:unknown[]=[];
+ const journeyPosts:string[]=[];
+ context.on('request',request=>{
+  if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/journey-flow')journeyPosts.push(request.url());
+ });
+ await context.route(url=>url.pathname===naraGuidePath,route=>route.fulfill({
+  contentType:'text/html',body:`<!doctype html><html lang="en"><h1>${naraGuide.title}</h1><main id="root"></main><script src="/nara-booking-fixture.js"></script></html>`,
+ }));
+ await context.route('**/nara-booking-fixture.js',route=>route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text}));
+ await context.route('**/api/booking-requests',async route=>{
+  const request=route.request();
+  if(request.method()==='GET')return route.fulfill(signedIn
+   ? {json:{ok:true,data:{actorId:bookingActor,items:[]}}}
+   : {status:401,json:{ok:false}});
+  expect(request.method()).toBe('POST');
+  posts.push(request.postDataJSON());
+  expect(request.headers()['x-kinnso-journey-flow']).toBeUndefined();
+  return route.fulfill({status:201,json:{ok:true,data:{id:bookingReceipt}}});
+ });
+ await context.route(`**/api/guides/${naraGuide.id}/unavailable`,route=>route.fulfill({
+  json:{ok:true,data:{ranges:[{startsOn:futureDate(90),endsOn:futureDate(91)}]}},
+ }));
+ await context.route('**/api/journey-flow',route=>route.fulfill({json:{ok:true}}));
+ return {posts,journeyPosts,signIn:()=>{signedIn=true;}};
+}
+
+naraTest('saved trip dates reach the matching guide after sign-in and reload',async({page,context})=>{
+ const startsOn=futureDate(60),endsOn=futureDate(61);
+ const booking=await mockNaraBooking(context,false);
+ const {heading,expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,startsOn);
+ await page.getByRole('button',{name:'Add day',exact:true}).click();
+ const secondDay=page.getByRole('group',{name:'Saved day 2',exact:true});
+ await secondDay.getByRole('textbox',{name:'Draft day title',exact:true}).fill('Second Nara day');
+ await page.getByRole('button',{name:'Save device draft',exact:true}).click();
+ await expect.poll(async()=>(await stored(page))[0]?.days.length).toBe(2);
+ await expect(page.getByRole('status',{name:'Device draft status',exact:true})).toContainText('Device draft saved');
+ const drafts=await stored(page);
+ expect(drafts).toHaveLength(1);
+ expect(drafts[0]).toMatchObject({origin:'manual',startDate:startsOn,guideContext:naraGuideContext,
+  days:[{offset:0},{offset:1,title:'Second Nara day'}]});
+ expect(await bookingDateHint(page)).toBeNull();
+ await expect(heading).toBeVisible();
+ const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
+ await expect(guideLink).toHaveAttribute('href',naraGuidePath);
+ const beforeClick=Date.now();
+ await guideLink.click();
+ await expect(page).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
+ const action=page.getByRole('button',{name:'Use dates from my saved trip',exact:true});
+ await expect(page.getByRole('link',{name:'Sign in to request a date',exact:true})).toBeVisible();
+ await expect(action).toHaveCount(0);
+ const rawHint=await bookingDateHint(page);
+ const hint=JSON.parse(rawHint!);
+ expect(hint).toEqual({version:1,guideId:naraGuide.id,startsOn,endsOn,expiresAt:expect.any(Number)});
+ expect(hint.expiresAt).toBeGreaterThanOrEqual(beforeClick+30*60_000);
+ expect(hint.expiresAt).toBeLessThanOrEqual(Date.now()+30*60_000);
+ await expectNoJourneyWrites();
+
+ booking.signIn();
+ await page.reload();
+ await expect(action).toBeVisible();
+ await expect(page.getByTestId('booking-request-unavailable')).toContainText(futureDate(90));
+ expect(await bookingDateHint(page)).toBe(rawHint);
+ await page.reload();
+ await expect(action).toBeVisible();
+ expect(await bookingDateHint(page)).toBe(rawHint);
+ const start=page.getByTestId('booking-request-start'),end=page.getByTestId('booking-request-end');
+ const party=page.getByTestId('booking-request-party'),note=page.getByTestId('booking-request-note');
+ await expect(start).not.toHaveValue(startsOn);
+ await expect(end).toHaveValue('');
+ await party.selectOption('4');
+ await note.fill('Meet at the station');
+ await action.click();
+ await expect(start).toHaveValue(startsOn);
+ await expect(end).toHaveValue(endsOn);
+ await expect(party).toHaveValue('4');
+ await expect(note).toHaveValue('Meet at the station');
+ await expect(action).toHaveCount(0);
+ expect(await bookingDateHint(page)).toBeNull();
+ expect(booking.posts).toEqual([]);
+ await expectNoJourneyWrites();
+
+ await page.getByRole('button',{name:'Send request',exact:true}).click();
+ await expect(page.getByTestId('booking-request-message')).toHaveText('Request saved. Check My requests for the latest status.');
+ expect(booking.posts).toEqual([{guideId:naraGuide.id,startsOn,endsOn,partySize:4,message:'Meet at the station',
+  requestId:expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)}]);
+ expect(booking.journeyPosts).toEqual([]);
+ const tracking=await page.evaluate(keys=>keys.map(key=>localStorage.getItem(key)),journeyTrackingKeys);
+ expect(JSON.stringify(tracking)).not.toContain(startsOn);
+ expect(JSON.stringify(tracking)).not.toContain(endsOn);
+ expect(JSON.stringify(tracking)).not.toContain(BOOKING_DATE_HINT_KEY);
+});
+
+naraTest('booking date hint rejects expired, malformed and other-guide records',async({page,context})=>{
+ const booking=await mockNaraBooking(context,true);
+ await page.goto(naraGuidePath);
+ const action=page.getByRole('button',{name:'Use dates from my saved trip',exact:true});
+ const submit=page.getByRole('button',{name:'Send request',exact:true});
+ await expect(submit).toBeEnabled();
+ const current={version:1,guideId:naraGuide.id,startsOn:futureDate(60),endsOn:futureDate(61),expiresAt:Date.now()+600_000};
+ for(const raw of [
+  JSON.stringify({...current,expiresAt:Date.now()-1}),
+  '{malformed',
+  JSON.stringify({...current,guideId:'66666666-6666-4666-8666-666666666666'}),
+ ]){
+  await page.evaluate(({key,raw})=>sessionStorage.setItem(key,raw),{key:BOOKING_DATE_HINT_KEY,raw});
+  await page.reload();
+  await expect(submit).toBeEnabled();
+  await expect(action).toHaveCount(0);
+  await expect(page.getByTestId('booking-request-start')).not.toHaveValue(current.startsOn);
+  await expect(page.getByTestId('booking-request-end')).toHaveValue('');
+  await expect.poll(()=>bookingDateHint(page)).toBeNull();
+ }
+ expect(booking.posts).toEqual([]);
+ expect(booking.journeyPosts).toEqual([]);
+});
+
+naraTest('booking date hint is absent on an ordinary new-tab Nara starter guide open',async({page,context})=>{
+ const booking=await mockNaraBooking(context,true);
+ const {expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide,futureDate(60));
+ const guideLink=page.getByRole('link',{name:'Open matching guide',exact:true});
+ await expect(guideLink).toBeVisible();
+ const [guide]=await Promise.all([context.waitForEvent('page'),guideLink.click({button:'middle'})]);
+ await expect(guide).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
+ await expect(guide.getByRole('button',{name:'Send request',exact:true})).toBeEnabled();
+ await expect(guide.getByRole('button',{name:'Use dates from my saved trip',exact:true})).toHaveCount(0);
+ expect(await bookingDateHint(guide)).toBeNull();
+ expect(await bookingDateHint(page)).toBeNull();
+ expect(booking.posts).toEqual([]);
+ expect(booking.journeyPosts).toEqual([]);
+ await expectNoJourneyWrites();
+ await guide.close();
+});
 
 for(const locale of ['en','zh-HK'])naraTest(`a confirmed Nara starter shows its device guide shelf after save and reopen without journey writes in ${locale}`,async({page})=>{
  const en=locale==='en';
