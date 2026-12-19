@@ -596,6 +596,10 @@ test('private starter coverage follows local edits and permits saving without Pl
   await page.clock.install({time: new Date(now)});
   await page.clock.pauseAt(new Date(now + 1000));
   const beforeEdits = requests.length;
+  // Setup can include Next.js navigation fetches. Check every path once editing starts.
+  const setupApi = requests.slice(0, beforeEdits).filter(request => request.includes('/api/'));
+  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path, 'PUT ' + path];
+  expect(setupApi.filter(request => !allowed.includes(request))).toEqual([]);
   await detach.first().click();
   await page.clock.runFor(400);
   await expect(row).toContainText('1 of 2 stops');
@@ -610,8 +614,6 @@ test('private starter coverage follows local edits and permits saving without Pl
   const saved = await page.request.get(path);
   expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
    .toEqual([null, null]);
-  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path, 'PUT ' + path];
-  expect(requests.filter(request => !allowed.includes(request))).toEqual([]);
   expect(requests.slice(beforeEdits)).toEqual(['PUT ' + path]);
  } finally {
   await teardown();
