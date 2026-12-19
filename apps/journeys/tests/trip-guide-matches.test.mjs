@@ -48,11 +48,13 @@ function backend(rows, creators = [{ id: author }], exact = []) {
     if (url.pathname === '/rest/v1/rpc/kinnso_guide') {
       const {p_guide_id:key}=JSON.parse(options.body);
       const row = Array.isArray(exact) && exact.find(item => item.id === key);
+      if (row?.missing) return Response.json({ message: 'guide_not_found' }, { status: 404 });
       if (row && !row.summaryOnly) {
         const ids = row.currentPlaces ?? row.matched_place_ids;
         return Response.json({
           kind: 'itinerary', id: key, title: row.title, destinationId: row.destination_id,
-          version: 1, publishedAt: row.published_at, creator: {id: author, name: 'Author', handle: row.creator_handle},
+          version: row.currentVersion ?? row.version ?? 1, publishedAt: row.published_at,
+          creator: {id: author, name: 'Author', handle: row.creator_handle},
           days: [{id: 'day', offset: 0, title: 'Day', stops: ids.map((placeId, position) => ({
             id: String(position), title: 'Stop', description: '', position, placeId,
             source: null, startMinuteOfDay: null, durationMinutes: null,
@@ -226,7 +228,8 @@ test('the same public reader rejects malformed itineraries while valid matches s
 });
 
 const saved = [id(50), id(51)];
-const exactGuide = (n, ids = saved) => guide(n, {destination_id: elsewhere, matched_place_ids: ids});
+const exactGuide = (n, ids = saved, patch = {}) =>
+  guide(n, {destination_id: elsewhere, matched_place_ids: ids, version: 1, ...patch});
 const match = db => readTripGuideMatches(destination, null, env, db.fetch, [...saved].reverse());
 
 test('database order survives and exact cards precede distinct fallback cards', async () => {
@@ -274,6 +277,49 @@ test('a changed itinerary or summary cannot confirm stale overlap', async () => 
   ]));
   assert.equal(result.status, 'partial');
   assert.deepEqual(result.items.map(item => item.id), [id(3), id(4)]);
+});
+
+test('a newly published version that expands overlap rejects the ranked exact match', async () => {
+  const expanded = exactGuide(1, [saved[0]], {currentVersion: 2, currentPlaces: [saved[0], saved[1]]});
+  const withFallback = await match(backend([guide(4)], undefined, [expanded]));
+  assert.equal(withFallback.status, 'partial');
+  assert.deepEqual(withFallback.items.map(({id, match}) => [id, match]), [
+    [id(4), {kind: 'destination', matchedPlaceIds: []}],
+  ]);
+  assert.deepEqual(await match(backend([], undefined, [expanded])), {status: 'unavailable', items: []});
+});
+
+test('exact rows require a valid ranked version', async () => {
+  for (const version of [undefined, null, 0, -1, 1.5, '1']) {
+    const row = exactGuide(1);
+    if (version === undefined) delete row.version;
+    else row.version = version;
+    const result = await match(backend([guide(4)], undefined, [row]));
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.items.map(item => item.id), [id(4)]);
+  }
+});
+
+test('a missing or non-itinerary public shape rejects an exact candidate as malformed', async () => {
+  for (const row of [{...exactGuide(1), missing: true}, {...exactGuide(1), summaryOnly: true}]) {
+    const result = await match(backend([guide(4)], undefined, [row]));
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.items.map(item => item.id), [id(4)]);
+  }
+});
+
+test('an uncertain exact candidate cannot return as a destination fallback', async () => {
+  const malformed = exactGuide(1);
+  delete malformed.version;
+  for (const [name, candidate] of [
+    ['version mismatch', exactGuide(1, [saved[0]], {currentVersion: 2, currentPlaces: [saved[0], saved[1]]})],
+    ['missing ranked version', malformed],
+    ['stale overlap', exactGuide(1, [saved[0]], {currentPlaces: []})],
+  ]) {
+    const result = await match(backend([guide(1), guide(4)], undefined, [candidate]));
+    assert.equal(result.status, 'partial', name);
+    assert.deepEqual(result.items.map(({id, match}) => [id, match.kind]), [[id(4), 'destination']], name);
+  }
 });
 
 test('empty exact results still allow a normalized city fallback inside eligible context', async () => {

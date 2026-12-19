@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {capabilities} from '../lib/contracts/capabilities.ts';
 import * as localizedEntries from '../lib/routing/localized-entries.ts';
 import {travellerPilotConfigured} from '../lib/pilot/traveller-config.ts';
+import {travellerTripIntentMode} from '../lib/pilot/traveller-request.ts';
 
 // Exercise the actual server route and route validator without starting Next or contacting Auth.
 function load(file, dependencies, env={}, window) {
@@ -38,6 +39,7 @@ const pageDependencies = {
   '../../../lib/catalog-results': {connectedCatalogRedirect:()=>null},
   '../../../lib/auth/actor': {currentActor: async () => null},
   '../../../lib/pilot/traveller-config': {travellerPilotConfigured},
+  '../../../lib/pilot/traveller-request': {travellerTripIntentMode, readTravellerPilotStudioIntent: async () => null},
   '../../../lib/contracts/capabilities': {capabilities},
   '../../../lib/journey-flow/consent': {journeyMeasurementEnabled: () => false},
   '../../../lib/walks/shop-notes': {shopNotesEnabled: () => false},
@@ -55,6 +57,57 @@ test('both locale entries pass the exact pilot path and disabled flag to Workben
     assert.equal(children.props.locale, locale);
     assert.equal(children.props.path, 'pilot');
     assert.equal(children.props.features.pilot, false);
+  }
+});
+
+test('page rendering always passes the server-derived traveller trip-intent mode to Workbench', async () => {
+  for (const [env, expected] of [
+    [{}, 'closed'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true'}, 'public'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '11111111-1111-4111-8111-111111111111'}, 'pilot'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: ' '}, 'closed'],
+  ]) {
+    const {default: page} = load('../app/[locale]/[[...route]]/page.tsx', pageDependencies, env);
+    const {props: {children}} = await page({
+      params: Promise.resolve({locale: 'en', route: ['pilot']}),
+      searchParams: Promise.resolve({}),
+    });
+    assert.equal(children.type, Workbench);
+    assert.equal(children.props.tripIntentMode, expected);
+  }
+});
+
+test('the guide-route Workbench call also receives the server-derived mode', async () => {
+  const guideDependencies = {
+    ...pageDependencies,
+    '../../../lib/seo/public-routes': {...pageDependencies['../../../lib/seo/public-routes'],
+      parsePublicRoute: () => ({kind: 'guide', reference: 'authored-guide'})},
+    '../../../lib/seo/legacy-guide': {isGuideSlug: () => false, resolvePublishedGuideId: async () => null},
+    '../../../lib/seo/guide-publication': {
+      readPublicGuidePage: async () => ({kind: 'itinerary', id: '11111111-1111-4111-8111-111111111111', days: []}),
+      guidePageMetadata: () => ({}),
+    },
+    '../../../lib/seo/catalogue-readings/boundary': {
+      withGuideReadings: async (_locale, _guide, content) => content,
+      withPublishedReadings: async (_locale, _values, content) => content,
+    },
+    '../../../lib/seo/catalogue-readings/server': {localizedMetadataFields: () => ({})},
+    '../../../lib/seo/public-language': {publicLanguage: value => value},
+    '../../../lib/auth/actor': {currentActor: async () => null},
+  };
+  for (const [env, expected] of [
+    [{}, 'closed'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true'}, 'public'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '11111111-1111-4111-8111-111111111111'}, 'pilot'],
+  ]) {
+    const {default: page} = load('../app/[locale]/[[...route]]/page.tsx', guideDependencies, env);
+    const tree = await page({
+      params: Promise.resolve({locale: 'en', route: ['g', 'authored-guide']}),
+      searchParams: Promise.resolve({}),
+    });
+    const workbench = elements(tree).find(node => node.type === Workbench);
+    assert.ok(workbench, 'guide route renders Workbench');
+    assert.equal(workbench.props.tripIntentMode, expected);
   }
 });
 
@@ -94,7 +147,7 @@ function elements(node) {
 // Drive effects and state at the actual component boundaries. Only Next's
 // router/dynamic loading, unrelated UI, and external repositories are stubbed.
 async function integration({locale='en', route, query='', flags='trips,ops,pilot', actor=operator,
-  participantRead=unavailable, controlRead=unavailable, studioIntent=null, pilotStudio=false} = {}) {
+  participantRead=unavailable, controlRead=unavailable, studioIntent=null, pilotStudio=false, tripIntentEnv={}} = {}) {
   const reads = [], listeners = new Set();
   const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
   const search = new URLSearchParams(query);
@@ -193,9 +246,10 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
   const {default: page} = load('../app/[locale]/[[...route]]/page.tsx',{
     ...pageDependencies,...common,'../../travel/Workbench':workbench,
     '../../../lib/auth/actor':{currentActor:async()=>actor},
-    '../../../lib/pilot/traveller-request':{readTravellerPilotStudioIntent:async()=>studioIntent},
+    '../../../lib/pilot/traveller-request':{travellerTripIntentMode,readTravellerPilotStudioIntent:async()=>studioIntent},
   }, {...connected,KINNSO_ENABLED_CAPABILITIES:flags,KINNSO_TRIP_INTENT_LOOP_ENABLED:'true',
-    ...(studioIntent?(pilotStudio?{KINNSO_TRAVELLER_PILOT_RUN_ID:'11111111-1111-4111-8111-111111111111'}:{KINNSO_TRIP_INTENT_PUBLIC_ENABLED:'true'}):{})});
+    ...(studioIntent?(pilotStudio?{KINNSO_TRAVELLER_PILOT_RUN_ID:'11111111-1111-4111-8111-111111111111'}:{KINNSO_TRIP_INTENT_PUBLIC_ENABLED:'true'}):{}),
+    ...tripIntentEnv});
   const {props:{children}} = await page({
     params:Promise.resolve({locale,route}), searchParams:Promise.resolve(Object.fromEntries(search)),
   });
@@ -216,6 +270,17 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
 
 const studioIntent={context:{planSource:'place',cityId:'Q1490',placeId:'Q615183',destinationId:null,locale:'en'},label:'Sensō-ji'};
 const studioQuery='planSource=place&cityId=Q1490&placeId=Q615183';
+
+test('Workbench exposes the server-derived trip-intent mode through the account shell context', async () => {
+  for (const [tripIntentEnv, expected] of [
+    [{}, 'closed'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true'}, 'public'],
+    [{KINNSO_TRIP_INTENT_PUBLIC_ENABLED: 'true', KINNSO_TRAVELLER_PILOT_RUN_ID: '11111111-1111-4111-8111-111111111111'}, 'pilot'],
+  ]) {
+    const h = await integration({route: ['pilot'], actor: ordinary, tripIntentEnv});
+    assert.equal(h.root.render().props.value.tripIntentMode, expected);
+  }
+});
 
 test('ConversationHome drops actor-bound pilot context on invalidation and preserves explicit public fixtures', async () => {
   const pilot=await integration({route:['workroom','plan'],query:studioQuery,flags:'trips',actor:ordinary,studioIntent,pilotStudio:true});

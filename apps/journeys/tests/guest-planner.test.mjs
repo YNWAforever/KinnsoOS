@@ -17,7 +17,7 @@ const source=await readFile(new URL('../app/travel/GuestPlanner.tsx',import.meta
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const guide={id:'guide-one',version:2,title:'Kyoto walk',days:[{offset:0,title:'Morning',stops:[{title:'Temple',startMinuteOfDay:540,durationMinutes:60}]}]};
 const TripIntentGuides=()=>null;
-function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true,selectDrafts=restorableGuideDrafts){
+function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true,selectDrafts=restorableGuideDrafts,tripIntentMode=undefined){
  const states=[],refs=[],effects=[],writes=[],reads=[],deletes=[],listeners=new Map();let cursor=0,tree,guard;
  const react={
   useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
@@ -32,7 +32,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='react')return react;
    if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
    if(name==='next/link')return{__esModule:true,default:'a'};
-   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path,locale,tripGuideMatchingEnabled,journeyFlowEnabled})};
+   if(name==='./ui')return{Modal:'dialog',useApp:()=>({t:(en,zh)=>locale==='zh-HK'?zh:en,href:path=>'/'+locale+'/'+path,locale,tripGuideMatchingEnabled,journeyFlowEnabled,tripIntentMode})};
    if(name==='./TripIntentGuides')return{TripIntentGuides};
    if(name==='./UnsavedDraftGuard')return{useUnsavedDraftGuard:value=>{guard=value;}};
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation:()=>()=>{}};
@@ -75,6 +75,17 @@ test('a confirmed device draft supplies its city to the guide shelf without send
  assert.equal(shelf(planner(null,copy,()=>{})),undefined);
  const both={...copy,guideContext:{cityId:'Q169134',destinationId:'33333333-3333-4333-8333-333333333333'}};
  assertShelf(planner(null,both,()=>{},'zh-HK',undefined,true,false),{...expected,measurementEnabled:false});
+});
+
+test('the shell trip-intent mode reaches the device shelf while legacy callers omit it',()=>{
+ const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
+  destinationId:'22222222-2222-4222-8222-222222222222'};
+ copy.tripIntent={cityId:'Q1490',planSource:'city',locale:'en',destinationId:copy.destinationId};
+ for(const mode of ['public','pilot','closed']){
+  assert.equal(shelf(planner(null,copy,()=>{},'en',undefined,true,true,restorableGuideDrafts,mode)).tripIntentMode,mode);
+ }
+ assert.equal('tripIntentMode' in shelf(planner(null,copy,()=>{},'en',undefined,true)),false);
+ assert.equal(shelf(planner(null,copy,()=>{},'en',undefined,false,true,restorableGuideDrafts,'public')),undefined);
 });
 
 test('a saved starter shows the device guide shelf with measurement disabled even when journey flow is enabled',()=>{

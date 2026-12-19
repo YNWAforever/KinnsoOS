@@ -252,10 +252,12 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
   }
 
   const [placeA, placeB, placeC, other] = guides.map(guide => guide.id);
-  const exact = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA, placeA, placeB, other]}};
+  const exact = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA, placeA, placeB]}};
   const fallback = {...guides[0], match: {kind: 'destination', matchedPlaceIds: []}};
+  const destinationLabel = locale === 'en' ? 'Destination match · Check its stops' : '目的地相符 · 請核對站點';
   test(locale + ' applies the request limit to distinct saved Places and labels a single match', async () => {
-    const {view, requests} = await mount([{status: 'ready', items: [exact]}], true, destinationId,
+    const singleExact = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA]}};
+    const {view, requests} = await mount([{status: 'ready', items: [singleExact]}], true, destinationId,
       {savedPlaceIds: ['invalid', ...Array(200).fill(placeA), placeA.toUpperCase()]});
     assert.equal(requests[0].init.method, 'POST');
     assert.deepEqual(JSON.parse(requests[0].init.body).placeIds, [placeA]);
@@ -288,23 +290,115 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(calls[2], '/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490');
   });
 
-  for (const [language, count, destinationLabel, separator] of [
-    ['en', 'Covers 2 of your 3 saved places', 'Destination match · Check its stops', 'Other guides for this destination'],
-    ['zh-HK', '涵蓋你已儲存的 3 個地點中的 2 個', '目的地相符 · 請核對站點', '此目的地的其他攻略'],
-    ['ja', '保存した3か所のうち2か所を掲載', '目的地の一致・立ち寄り先を確認してください', 'この目的地のほかのガイド'],
+  for (const [language, count, destinationLabel, separator, partialLabel] of [
+    ['en', 'Covers 2 of your 3 saved places', 'Destination match · Check its stops', 'Other guides for this destination',
+      'Some matching guides could not be loaded.'],
+    ['zh-HK', '涵蓋你已儲存的 3 個地點中的 2 個', '目的地相符 · 請核對站點', '此目的地的其他攻略',
+      '部分相符攻略未能載入。'],
+    ['ja', '保存した3か所のうち2か所を掲載', '目的地の一致・立ち寄り先を確認してください', 'この目的地のほかのガイド',
+      '一部のガイドを読み込めませんでした。'],
   ]) if (locale === language || (locale === 'en' && language === 'ja')) {
-    test(language + ' groups by distinct saved overlap and downgrades unrelated matches', async () => {
+    test(language + ' groups by distinct saved overlap and rejects inconsistent exact metadata', async () => {
       const unrelated = {...guides[2], match: {kind: 'saved_places', matchedPlaceIds: [other]}};
       const {view} = await mount([{status: 'ready', items: [fallback, exact, unrelated]}], true, destinationId,
         {locale: language, presentationLocale: language === 'ja' ? 'ja' : undefined, savedPlaceIds: [placeA, placeB, placeC, placeC]});
       const text = view.text();
       assert.ok(text.includes(count));
-      assert.equal(text.split(destinationLabel).length, 3);
+      assert.equal(text.split(destinationLabel).length, 2);
+      assert.ok(text.includes(partialLabel));
       assert.ok(text.indexOf(count) < text.indexOf(separator));
       assert.ok(text.indexOf(separator) < text.indexOf(fallback.title));
-      assert.ok(text.indexOf(separator) < text.indexOf(unrelated.title));
+      assert.ok(!text.includes(unrelated.title));
+      assert.ok(!text.includes('@' + unrelated.creatorHandle));
     });
   }
+
+  test(locale + ' rejects exact metadata with zero local overlap instead of showing destination fallback', async () => {
+    const zeroOverlap = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [other]}};
+    const mismatched = {...guides[2], match: {kind: 'saved_places', matchedPlaceIds: [placeA, other]}};
+    const {view} = await mount([{status: 'ready', items: [zeroOverlap, mismatched]}], true, destinationId,
+      {savedPlaceIds: [placeA, placeB]});
+    assert.ok(view.find('p', partial));
+    assert.ok(view.find('button', retry));
+    assert.equal(view.find('p', destinationLabel), undefined);
+    assert.equal(view.elements().filter(node => node.type === 'a').length, 0);
+    assert.ok(!view.text().includes(zeroOverlap.title));
+    assert.ok(!view.text().includes(mismatched.title));
+  });
+
+  test(locale + ' rejects partially mismatched exact metadata and keeps valid survivors', async () => {
+    const mismatched = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA, other]}};
+    const fallbackSurvivor = await mount([{status: 'ready', items: [mismatched, fallback]}], true, destinationId,
+      {savedPlaceIds: [placeA, placeB]});
+    assert.ok(fallbackSurvivor.view.find('p', partial));
+    assert.ok(fallbackSurvivor.view.find('p', destinationLabel));
+    assert.equal(fallbackSurvivor.view.elements().filter(node => node.type === 'a').length, 1);
+    assert.ok(fallbackSurvivor.view.text().includes(fallback.title));
+    assert.ok(!fallbackSurvivor.view.text().includes(mismatched.title));
+
+    const validExact = {...guides[2], match: {kind: 'saved_places', matchedPlaceIds: [placeB]}};
+    const exactSurvivor = await mount([{status: 'ready', items: [mismatched, validExact]}], true, destinationId,
+      {savedPlaceIds: [placeA, placeB]});
+    assert.ok(exactSurvivor.view.find('p', partial));
+    assert.equal(exactSurvivor.view.find('p', destinationLabel), undefined);
+    assert.equal(exactSurvivor.view.elements().filter(node => node.type === 'a').length, 1);
+    assert.ok(exactSurvivor.view.text().includes(validExact.title));
+    assert.ok(!exactSurvivor.view.text().includes(mismatched.title));
+    assert.ok(exactSurvivor.view.text().includes(locale === 'en'
+      ? 'Covers 1 of your 2 saved places' : '涵蓋你已儲存的 2 個地點中的 1 個'));
+  });
+
+  test(locale + ' discards an in-flight response from an older saved Place set', async () => {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const signals = [];
+    const view = await workspaceHarness('TripIntentGuides', {fetch: async (_url, init) => {
+      signals.push(init.signal);
+      return signals.length === 1 ? first.promise : second.promise;
+    }}, {tripId, deviceOnly: true, destinationId, cityId: 'Q1490', locale, tripIntentMode: 'pilot', actorId,
+      savedPlaceIds: [placeA]});
+    view.props.savedPlaceIds = [placeB];
+    view.render();
+    assert.equal(signals.length, 2);
+    assert.equal(signals[0].aborted, true);
+    assert.equal(view.find('p', destinationLabel), undefined);
+    first.resolve(Response.json({ok: true, data: {status: 'ready', items: [
+      {...guides[1], title: 'Old saved-set guide', match: {kind: 'saved_places', matchedPlaceIds: [placeA]}},
+    ]}}));
+    await tick();
+    view.render();
+    assert.ok(!view.text().includes('Old saved-set guide'));
+    assert.equal(view.find('p', destinationLabel), undefined);
+    second.resolve(Response.json({ok: true, data: {status: 'ready', items: [
+      {...guides[2], title: 'New saved-set guide', match: {kind: 'saved_places', matchedPlaceIds: [placeB]}},
+    ]}}));
+    await tick();
+    view.render();
+    assert.ok(view.text().includes('New saved-set guide'));
+    assert.ok(!view.text().includes('Old saved-set guide'));
+  });
+
+  test(locale + ' hides a rendered response when the saved Place set changes', async () => {
+    const next = Promise.withResolvers();
+    let reads = 0;
+    const view = await workspaceHarness('TripIntentGuides', {fetch: async () => {
+      reads++;
+      if (reads === 1) return Response.json({ok: true, data: {status: 'ready', items: [
+        {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA]}},
+      ]}});
+      return next.promise;
+    }}, {tripId, deviceOnly: true, destinationId, cityId: 'Q1490', locale, tripIntentMode: 'pilot', actorId,
+      savedPlaceIds: [placeA]});
+    assert.ok(view.text().includes(guides[1].title));
+    view.props.savedPlaceIds = [placeB];
+    view.render();
+    assert.equal(reads, 2);
+    assert.ok(!view.text().includes(guides[1].title));
+    assert.equal(view.find('p', destinationLabel), undefined);
+    next.resolve(Response.json({ok: true, data: {status: 'empty', items: []}}));
+    await tick();
+    view.render();
+  });
 
   test(locale + ' account GET labels legacy cards as destination and rejects invalid metadata', async () => {
     const {view, requests} = await mount([{status: 'ready', items: [guides[0],
@@ -372,6 +466,51 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.ok(view.find('p', empty));
   });
 
+  test(locale + ' explicit public device GET and POST omit credentials and the actor header', async () => {
+    const get = await mount([{status: 'empty', items: []}], true, destinationId, {tripIntentMode: 'public', actorId});
+    assert.equal(get.calls[0], '/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490');
+    assert.equal(get.requests[0].init.method, undefined);
+    assert.equal(get.requests[0].init.credentials, 'omit');
+    assert.equal(get.requests[0].init.mode, 'same-origin');
+    assert.equal(get.requests[0].init.headers['X-Kinnso-Intent-Actor'], undefined);
+    assert.equal(get.requests[0].init.headers['Content-Type'], undefined);
+
+    const post = await mount([{status: 'empty', items: []}], true, destinationId,
+      {tripIntentMode: 'public', actorId, savedPlaceIds: [placeA]});
+    assert.equal(post.calls[0], '/api/public-guides/matched');
+    assert.equal(post.requests[0].init.method, 'POST');
+    assert.equal(post.requests[0].init.credentials, 'omit');
+    assert.equal(post.requests[0].init.mode, 'same-origin');
+    assert.equal(post.requests[0].init.headers['X-Kinnso-Intent-Actor'], undefined);
+    assert.equal(post.requests[0].init.headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(post.requests[0].init.body), {destinationId, cityId: 'Q1490', placeIds: [placeA]});
+  });
+
+  test(locale + ' explicit pilot device GET and POST keep same-origin credentials and the actor header', async () => {
+    const get = await mount([{status: 'empty', items: []}], true, destinationId, {tripIntentMode: 'pilot', actorId});
+    assert.equal(get.requests[0].init.credentials, 'same-origin');
+    assert.equal(get.requests[0].init.mode, 'same-origin');
+    assert.equal(get.requests[0].init.headers['X-Kinnso-Intent-Actor'], actorId);
+
+    const post = await mount([{status: 'empty', items: []}], true, destinationId,
+      {tripIntentMode: 'pilot', actorId, savedPlaceIds: [placeA]});
+    assert.equal(post.calls[0], '/api/public-guides/matched');
+    assert.equal(post.requests[0].init.method, 'POST');
+    assert.equal(post.requests[0].init.credentials, 'same-origin');
+    assert.equal(post.requests[0].init.headers['X-Kinnso-Intent-Actor'], actorId);
+  });
+
+  test(locale + ' closed device mode omits identity and legacy callers keep the prior transport', async () => {
+    const closed = await mount([new Response(null, {status: 403})], true, destinationId, {tripIntentMode: 'closed', actorId});
+    assert.equal(closed.requests[0].init.credentials, 'omit');
+    assert.equal(closed.requests[0].init.headers['X-Kinnso-Intent-Actor'], undefined);
+    assert.deepEqual(closed.view.elements(), []);
+
+    const legacy = await mount([{status: 'empty', items: []}], true, destinationId, {actorId});
+    assert.equal(legacy.requests[0].init.credentials, 'same-origin');
+    assert.equal(legacy.requests[0].init.headers['X-Kinnso-Intent-Actor'], actorId);
+  });
+
   test(locale + ' account shelf requires a signed-in actor and binds requests to that actor', async () => {
     const memberId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const denied = await mount([{status: 'empty', items: []}], false, destinationId, { actorId: null });
@@ -383,11 +522,22 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(allowed.requests[0].init.credentials, 'same-origin');
     assert.equal(allowed.requests[0].init.mode, 'same-origin');
     assert.equal(allowed.requests[0].init.headers['X-Kinnso-Intent-Actor'], memberId);
+
+    const publicAccount = await mount([{status: 'empty', items: []}], false, destinationId,
+      {actorId: memberId, tripIntentMode: 'public'});
+    assert.deepEqual(publicAccount.calls, ['/api/trips/' + tripId + '/matched-guides']);
+    assert.equal(publicAccount.requests[0].init.credentials, 'same-origin');
+    assert.equal(publicAccount.requests[0].init.mode, 'same-origin');
+    assert.equal(publicAccount.requests[0].init.headers['X-Kinnso-Intent-Actor'], memberId);
   });
 
   test(locale + ' access denial hides the entire shelf for device and account trips', async () => {
-    for (const [deviceOnly, status] of [[true, 401], [true, 403], [false, 403], [false, 404]]) {
-      const {view} = await mount([new Response(null, {status})], deviceOnly, destinationId, {actorId});
+    for (const [deviceOnly, status, tripIntentMode] of [
+      [true, 401, undefined], [true, 403, undefined], [true, 403, 'public'], [true, 401, 'pilot'], [true, 403, 'closed'],
+      [false, 403, undefined], [false, 404, undefined],
+    ]) {
+      const {view} = await mount([new Response(null, {status})], deviceOnly, destinationId,
+        {actorId, ...(tripIntentMode ? {tripIntentMode} : {})});
       assert.deepEqual(view.elements(), []);
     }
   });
@@ -410,6 +560,22 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.deepEqual(view.elements(), []);
   });
 }
+
+test('public device shelves omit the actor header after an account change while pilot shelves send the new actor', async () => {
+  const nextActor = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  for (const [tripIntentMode, expected] of [['public', undefined], ['pilot', nextActor]]) {
+    const requests = [];
+    const view = await workspaceHarness('TripIntentGuides', {fetch: async (_url, init) => {
+      requests.push(init);
+      return Response.json({ok: true, data: {status: 'empty', items: []}});
+    }}, {tripId, deviceOnly: true, destinationId, cityId: 'Q1490', locale: 'en', tripIntentMode, actorId, savedPlaceIds: []});
+    view.props.actorId = nextActor;
+    view.render();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].credentials, tripIntentMode === 'public' ? 'omit' : 'same-origin');
+    assert.equal(requests[1].headers['X-Kinnso-Intent-Actor'], expected);
+  }
+});
 
 test('the shelf is scoped to the actor and city even when the trip and destination UUIDs stay the same', async () => {
   const calls = [];

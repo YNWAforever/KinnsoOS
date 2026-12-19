@@ -75,6 +75,15 @@ begin
        is distinct from array[least(place_a,place_b),greatest(place_a,place_b)]
     or (select array_agg(id) from public.kinnso_trip_guides_by_places(array[place_b],25))
        is distinct from array[ranked[1]]
+    or (select version from public.kinnso_trip_guides_by_places(array[place_a],25) where id=ranked[1])
+       is distinct from 1
+    or (select version from public.kinnso_trip_guides_by_places(array[place_a],25) where id=ranked[2])
+       is distinct from 2
+    or (select matched_place_ids from public.kinnso_trip_guides_by_places(array[place_a],25) where id=ranked[2])
+       is distinct from array[place_a]
+    or (select version from public.kinnso_trip_guides_by_places(array[place_a],25) where id=ranked[3])
+       is distinct from 1
+    or exists(select from public.kinnso_trip_guides_by_places(array[place_b],25) where id=ranked[2])
   then raise exception 'incorrect overlap, ranking, visibility or current version'; end if;
   if exists(select from public.kinnso_trip_guides_by_places(null,1))
     or exists(select from public.kinnso_trip_guides_by_places('{}',1))
@@ -100,6 +109,11 @@ begin
   set local role anon;
   if (select public.destination_id(g) from public.guides g where id=legacy_guide) is not null
     or (select public.trip_match_visible(g) from public.guides g where id=versioned_guide) is distinct from true
+    or (select version from public.kinnso_trip_guides_by_places(array[place_a],25) where id=versioned_guide)
+       is distinct from 2
+    or (select matched_place_ids from public.kinnso_trip_guides_by_places(array[place_a],25) where id=versioned_guide)
+       is distinct from array[place_a]
+    or exists(select from public.kinnso_trip_guides_by_places(array[place_b],25) where id=versioned_guide)
   then
     raise exception 'ambiguous destination bound or current guide version hidden';
   end if;
@@ -148,6 +162,10 @@ begin
   set local role anon;
   if public.kinnso_guide(versioned_guide)->>'version' is distinct from '3'
     or (select public.trip_match_visible(g) from public.guides g where id=versioned_guide) is distinct from true
+    or (select version from public.kinnso_trip_guides_by_places(array[place_b],25) where id=versioned_guide)
+       is distinct from 3
+    or (select matched_place_ids from public.kinnso_trip_guides_by_places(array[place_b],25) where id=versioned_guide)
+       is distinct from array[least(place_a,place_b),greatest(place_a,place_b)]
     or public.kinnso_guide(legacy_guide)->>'kind' is distinct from 'summary'
     or (select public.trip_match_visible(g) from public.guides g where id=legacy_guide) is distinct from true
   then

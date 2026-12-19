@@ -8,6 +8,7 @@ import type {TripGuideMatch, TripGuideShelf} from '../../lib/seo/trip-guide-matc
 import {MAX_GUIDE_MATCH_PLACE_IDS, parseGuideMatchPlaceIds} from '../../lib/trips/match-place-ids';
 import {clearBookingDateHint, writeBookingDateHint, type BookingDateRange} from '../../lib/trips/booking-date-hint';
 import {useDraftNavigation} from './UnsavedDraftGuard';
+import type {TripIntentMode} from './ui';
 import styles from './trip-intent-guides.module.css';
 
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
   cityId?: string;
   destinationId?: string | null;
   actorId?: string | null;
+  tripIntentMode?: TripIntentMode;
   measurementEnabled?: boolean;
   refreshKey?: number;
 };
@@ -53,16 +55,17 @@ const copy = {
 
 const unavailable: TripGuideShelf = {status: 'unavailable', items: []};
 
-function readMatch(match: unknown): TripGuideMatch | null {
+function readMatch(match: unknown, saved: ReadonlySet<string>): TripGuideMatch | null {
   if (match === undefined) return {kind: 'destination', matchedPlaceIds: []};
   if (!match || typeof match !== 'object' || !('kind' in match) || !('matchedPlaceIds' in match)) return null;
   const ids = parseGuideMatchPlaceIds(match.matchedPlaceIds);
   if (!ids) return null;
-  if (match.kind === 'destination' && !ids.length) return {kind: 'destination', matchedPlaceIds: []};
-  return match.kind === 'saved_places' && ids.length ? {kind: 'saved_places', matchedPlaceIds: ids} : null;
+  if (match.kind === 'destination') return ids.length ? null : {kind: 'destination', matchedPlaceIds: []};
+  if (match.kind !== 'saved_places' || !ids.length || ids.some(id => !saved.has(id))) return null;
+  return {kind: 'saved_places', matchedPlaceIds: ids};
 }
 
-function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null): TripGuideShelf {
+function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null, saved: ReadonlySet<string>): TripGuideShelf {
   const data = payload?.data;
   if (payload?.ok !== true || !data) return unavailable;
   if (data.status === 'empty') return Array.isArray(data.items) && !data.items.length ? {status: 'empty', items: []} : unavailable;
@@ -72,14 +75,14 @@ function readShelf(payload: {ok?: boolean; data?: TripGuideShelf} | null): TripG
   const items = candidates.flatMap(item => {
     if (!item || !uuid(item.id) || typeof item.title !== 'string' || typeof item.summary !== 'string' ||
         typeof item.creatorHandle !== 'string' || !item.creatorHandle.trim()) return [];
-    const match = readMatch(item.match);
+    const match = readMatch(item.match, saved);
     return match ? [{...item, match}] : [];
   });
   return {status: items.length < candidates.length ? 'partial' : data.status, items};
 }
 
 export function TripIntentGuides(props: Props) {
-  const {tripId, cityId, destinationId, deviceOnly, actorId} = props;
+  const {tripId, cityId, destinationId, deviceOnly, actorId, tripIntentMode} = props;
   if (!uuid(tripId) || (!deviceOnly && !uuid(actorId)) ||
       (deviceOnly && (!uuid(destinationId) || !cityId || !/^Q[1-9]\d{0,10}$/.test(cityId)))) return null;
   const distinct = new Set(props.savedPlaceIds?.filter(uuid).map(id => id.toLowerCase()));
@@ -88,11 +91,12 @@ export function TripIntentGuides(props: Props) {
   const endpoint = body ? '/api/public-guides/matched' : deviceOnly
     ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!) + '&cityId=' + cityId
     : '/api/trips/' + encodeURIComponent(tripId) + '/matched-guides';
-  const scope = [endpoint, tripId, actorId, cityId, destinationId, placeIds.join(',')].join(':');
+  const scope = [endpoint, tripId, actorId, cityId, destinationId, placeIds.join(','),
+    deviceOnly ? tripIntentMode ?? 'legacy' : 'account'].join(':');
   return <GuideShelf key={scope} {...props} savedPlaceIds={placeIds} body={body} endpoint={endpoint} scope={scope}/>;
 }
 
-function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDates, savedPlaceIds, actorId, measurementEnabled = true, refreshKey = 0, endpoint, scope, body}: Props & {
+function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDates, savedPlaceIds, actorId, tripIntentMode, measurementEnabled = true, refreshKey = 0, endpoint, scope, body}: Props & {
   body?: string;
   endpoint: string;
   scope: string;
@@ -103,6 +107,7 @@ function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDa
   const requestNavigation = useDraftNavigation();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{attempt: number; refreshKey: number; scope: string; shelf: TripGuideShelf | 'denied'} | null>(null);
+  const saved = new Set(savedPlaceIds);
 
   useEffect(() => {
     const resume = (event: PageTransitionEvent) => {
@@ -117,24 +122,25 @@ function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDa
     const complete = (shelf: TripGuideShelf | 'denied') => {
       if (!request.signal.aborted) setResult({attempt, refreshKey, scope, shelf});
     };
+    const omitIdentity = deviceOnly && tripIntentMode !== undefined && tripIntentMode !== 'pilot';
     void fetch(endpoint, {
       cache: 'no-store',
       mode: 'same-origin',
-      credentials: 'same-origin',
+      credentials: omitIdentity ? 'omit' : 'same-origin',
       redirect: 'error',
       ...(body && {method: 'POST', body}),
       headers: {
         ...(body && {'Content-Type': 'application/json'}),
-        ...(uuid(actorId) && {'X-Kinnso-Intent-Actor': actorId}),
+        ...(!omitIdentity && uuid(actorId) && {'X-Kinnso-Intent-Actor': actorId}),
       },
       signal: request.signal,
     }).then(async response => {
       if ([401, 403, 404].includes(response.status)) complete('denied');
-      else complete(response.ok ? readShelf(await response.json()) : unavailable);
+      else complete(response.ok ? readShelf(await response.json(), saved) : unavailable);
     })
       .catch(() => complete(unavailable));
     return () => request.abort();
-  }, [actorId, attempt, body, endpoint, refreshKey, scope]);
+  }, [actorId, attempt, body, deviceOnly, endpoint, refreshKey, scope, tripIntentMode]);
 
   const current = result?.attempt === attempt && result.refreshKey === refreshKey && result.scope === scope
     ? result.shelf : null;
@@ -145,12 +151,11 @@ function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDa
   }, [tripId,status,measurementEnabled]);
 
   if (current === 'denied') return null;
-  const saved = new Set(savedPlaceIds);
   const cards = (shelf?.items ?? []).map(guide => ({
     guide, count: guide.match.matchedPlaceIds.filter(id => saved.has(id)).length,
   }));
-  const exact = cards.filter(card => card.count > 0);
-  const fallback = cards.filter(card => card.count === 0);
+  const exact = cards.filter(card => card.guide.match.kind === 'saved_places');
+  const fallback = cards.filter(card => card.guide.match.kind === 'destination');
   return <section className={styles.shelf} aria-labelledby={heading}>
     <h2 id={heading}>{deviceOnly ? labels.device : labels.account}</h2>
     <div role="status">
@@ -172,7 +177,8 @@ function GuideShelf({tripId, locale, presentationLocale, deviceOnly, savedTripDa
         const titleId = heading + '-' + guide.id;
         return <li key={guide.id} className={styles.card}>
           <h3 id={titleId}>{guide.title}</h3>
-          <p className={styles.match}>{count ? labels.coverage(count, saved.size) : labels.destination}</p>
+          <p className={styles.match}>{guide.match.kind === 'saved_places'
+            ? labels.coverage(count, saved.size) : labels.destination}</p>
           <p>{labels.by + ' @' + guide.creatorHandle}</p>
           <p>{japanese ? '言語の記録なし' : locale === 'zh-HK' ? '未記錄語言' : 'Language not recorded'}</p>
           {guide.summary && <p>{guide.summary}</p>}

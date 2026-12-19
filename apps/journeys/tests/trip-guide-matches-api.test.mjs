@@ -104,7 +104,7 @@ async function route(bundleRoute, options = {}) {
     else assert.equal(url.pathname, '/rest/v1/guides');
     if (options.unavailable) return new Response(null, { status: 503 });
     return Response.json([{
-      ...(exact ? {matched_place_ids: [otherDestination]} : {}),
+      ...(exact ? {matched_place_ids: [otherDestination], version: 1} : {}),
       id: guide, destination_id: destination, creator_id: owner, creator_handle: 'weekend-walks',
       title: 'Public guide', summary: '', city: 'Hong Kong', cover_url: null, saves_count: 0,
       status: 'published', published_at: '2025-01-01T00:00:00Z', synthetic: false,

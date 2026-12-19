@@ -12,6 +12,7 @@ import * as categories from '../lib/seo/article-labels.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
 import {publicStarters} from '../lib/editorial/starters.ts';
 import {starterTripHref} from '../lib/studio/starter-trip.ts';
+import {travellerTripIntentMode} from '../lib/pilot/traveller-request.ts';
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {discoveryCopy} from '../app/[locale]/places/discovery-copy.ts';
@@ -146,6 +147,7 @@ test('the detail branch shares one read with metadata, bypasses listings and kee
       '../../../lib/walks/DestinationWalk': {resolvedWalk: () => { calls.push('walk'); return null; }},
       '../../../lib/walks/district-day': {readDistrictDay: async () => { calls.push('district'); return null; }},
       '../../../lib/seo/PublicArticleContent': {PublicArticleContent: () => 'Legacy reader'},
+      '../../../lib/pilot/traveller-request': {travellerTripIntentMode},
       './NativeArticle': reader({archiveRows: async () => []}),
     });
     const props = {params: Promise.resolve({locale: 'zh-HK', route: ['articles', 'destinations', 'walk']})};

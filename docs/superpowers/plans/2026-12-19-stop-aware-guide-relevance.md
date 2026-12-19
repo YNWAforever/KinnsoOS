@@ -126,7 +126,8 @@ git commit -m "Preserve reviewed places on saved starter stops"
 - `lib/trips/match-place-ids.ts` exports `MAX_GUIDE_MATCH_PLACE_IDS = 200`, `parseGuideMatchPlaceIds(value: unknown): string[] | null`, and `tripGuideMatchPlaceIds(trip: unknown): string[]`. The parser accepts only an array with no more than 200 canonical UUID strings, lowercases, deduplicates and sorts them. The trip extractor gathers valid non-null stop `placeId`s from `days[].stops[]` and returns an empty array for malformed input.
 - `TripGuideMatch` is `{kind: 'saved_places'; matchedPlaceIds: string[]} | {kind: 'destination'; matchedPlaceIds: []}`. `TripGuideShelf` items become `PublicGuideCard & {match: TripGuideMatch}` while its status union stays the same.
 - `readTripGuideMatches(destinationId, cityLabel, env, transport = fetch, savedPlaceIds: readonly string[] = [])` keeps existing fallback behavior when no valid saved Place IDs exist.
-- `public.kinnso_trip_guides_by_places(p_place_ids uuid[], p_limit integer)` returns eligible current public guide card rows plus `matched_place_ids uuid[]`, sorted by distinct match count, publication time and guide ID, and limited in the database. It returns no rows for null/empty or over-200 IDs or an invalid limit.
+- `public.kinnso_trip_guides_by_places(p_place_ids uuid[], p_limit integer)` returns eligible current public guide card rows plus `matched_place_ids uuid[]` and the integer `version` of the latest-version row that supplied the overlap, sorted by distinct match count, publication time and guide ID, and limited in the database. It returns no rows for null/empty or over-200 IDs or an invalid limit.
+- `readTripGuideMatches` requires a valid ranked `version` on every exact RPC row, passes it into the card candidate, and compares it with the version returned by `readPublicGuide` during anonymous revalidation. A version mismatch, missing/non-itinerary public shape, or matched-ID containment failure rejects the exact candidate as malformed.
 
 - [ ] **Step 1: Write failing parser, matcher, API and SQL tests**
 
@@ -145,10 +146,10 @@ assert.deepEqual(tripGuideMatchPlaceIds({days: 'invalid'}), []);
 In `tests/trip-guide-matches.test.mjs`, extend the backend mock for the exact RPC and assert:
 
 - With saved IDs, the exact RPC receives `{p_place_ids: [...], p_limit: 25}` and its rows keep database order, match kind `saved_places` and validated matched UUIDs.
-- Exact cards fill up to three slots before fallback. Fallback calls the existing destination/city query, excludes an already-matched guide ID, and receives `{kind: 'destination', matchedPlaceIds: []}`.
+- Exact cards fill up to three slots before fallback. Fallback calls the existing destination/city query, excludes every guide ID returned by the exact ranking path (including rejected or racing candidates), and receives `{kind: 'destination', matchedPlaceIds: []}`.
 - No fallback query is made when three valid exact cards are available.
 - An exact RPC failure returns `unavailable` with no fallback call. A fallback failure after valid exact cards returns `partial` with those cards. Malformed exact rows mark a surviving result `partial`.
-- Exact rows are rejected when a matched ID is invalid or was not requested. Existing creator, withdrawal, current-version, malformed-card, disabled-flag and city-fallback tests still pass with the new item shape.
+- Exact rows are rejected when a matched ID is invalid or was not requested, when the ranked `version` is missing or invalid, when the anonymous DTO is missing or non-itinerary, or when the DTO version differs from the ranked version even if its stops still contain the old matched IDs. Existing creator, withdrawal, current-version, malformed-card, disabled-flag and city-fallback tests still pass with the new item shape.
 
 In `tests/trip-guide-matches-api.test.mjs`, assert:
 
@@ -156,7 +157,7 @@ In `tests/trip-guide-matches-api.test.mjs`, assert:
 - The owner endpoint derives IDs from the owner-bound snapshot and ignores any caller-supplied `placeIds`. Its response contains exact match metadata when the snapshot has valid stop Place IDs.
 - Closed modes, pilot authentication/membership, current mapping, unavailable reads and disabled matching keep their existing status and zero-read behavior for both GET and POST.
 
-Extend `supabase/tests/trip_guide_matches.sql` with active Places and current published guide versions whose stops use them. As the anonymous role, assert the RPC returns only visible current guides, excludes draft/withdrawn/unpublished-version content, orders an older two-place overlap before a newer one-place overlap, keeps published-time then ID ties, and returns no rows for empty, over-200 or invalid limits.
+Extend `supabase/tests/trip_guide_matches.sql` with active Places and current published guide versions whose stops use them. As the anonymous role, assert the RPC returns only visible current guides, excludes draft/withdrawn/unpublished-version content, orders an older two-place overlap before a newer one-place overlap, keeps published-time then ID ties, returns the current ranked `version` including rows whose newest version changes the overlap, and returns no rows for empty, over-200 or invalid limits.
 
 - [ ] **Step 2: Run the JS tests and SQL fixture, confirming they fail**
 
@@ -170,13 +171,13 @@ On a verified disposable local database, apply the existing migrations and this 
 
 - [ ] **Step 3: Add the read-only database function**
 
-Create `supabase/migrations/20261219090000_kinnso_trip_guide_places.sql` with `public.kinnso_trip_guides_by_places(p_place_ids uuid[], p_limit integer)` as a stable security-definer SQL function using an empty search path. It reads each guide's latest `guide_versions` row for the current visible published guide, intersects distinct valid stop `placeId` values with the requested list, and returns no duplicate guide rows. It applies the result bound after ordering by overlap count, `published_at desc nulls last` and `id asc`. Revoke from `public`, `anon` and `authenticated`, grant execute to `anon`, `authenticated` and `service_role`, and notify PostgREST to reload the schema.
+Create `supabase/migrations/20261219090000_kinnso_trip_guide_places.sql` with `public.kinnso_trip_guides_by_places(p_place_ids uuid[], p_limit integer)` as a stable security-definer SQL function using an empty search path. It reads each guide's latest `guide_versions` row for the current visible published guide, intersects distinct valid stop `placeId` values with the requested list, returns that version's `version` alongside the matched IDs, and returns no duplicate guide rows. It applies the result bound after ordering by overlap count, `published_at desc nulls last` and `id asc`. Revoke from `public`, `anon` and `authenticated`, grant execute to `anon`, `authenticated` and `service_role`, and notify PostgREST to reload the schema.
 
 Update the rollback-only SQL fixture with owned test rows and anonymous assertions. No table, stored personal trip data or mutation is added.
 
 - [ ] **Step 4: Implement the matcher and endpoint contracts**
 
-Add `match-place-ids.ts` with the exact exported helpers. Refactor `readTripGuideMatches` so the optional saved Place IDs run the exact RPC first, validate returned match metadata, creator status and public guide readability, and preserve database order. Fill remaining shelf capacity from the existing destination/city path with fallback metadata, excluding exact IDs. Apply the status rules pinned in Step 1. Missing `match` metadata from a legacy mock may be treated as destination fallback only inside matcher tests if required for an incremental commit; the final public response always includes explicit match metadata for both kinds.
+Add `match-place-ids.ts` with the exact exported helpers. Refactor `readTripGuideMatches` so the optional saved Place IDs run the exact RPC first, require and validate the ranked `version` and match metadata on every exact row, reserve exact-result guide IDs before row validation so uncertain candidates cannot reappear as fallback, validate creator status and public guide readability, and preserve database order. During anonymous revalidation, reject a missing/non-itinerary public shape or any ranked-version mismatch as malformed while retaining matched-ID containment as defense in depth. Fill remaining shelf capacity from the existing destination/city path with fallback metadata, excluding every exact-result ID. Apply the status rules pinned in Step 1. Client compatibility for the intentionally supported legacy response missing `match` metadata remains destination fallback; the final public response always includes explicit match metadata for both kinds.
 
 In `app/api/public-guides/matched/route.ts`, keep the existing GET contract and fallback response metadata. Add POST with the exact three-key JSON body, bounded JSON reading and `parseGuideMatchPlaceIds`. Factor the shared mode/authentication/mapping resolution so GET and POST execute the same closed, pilot, public and unavailable checks before any guide read. In `app/api/trips/[id]/matched-guides/route.ts`, derive `tripGuideMatchPlaceIds(trip)` from the owner RPC snapshot and pass it to the matcher.
 
@@ -210,14 +211,19 @@ git commit -m "Add reviewed-place guide matching"
 - Modify: `apps/journeys/app/travel/trip-intent-guides.module.css`
 - Modify: `apps/journeys/app/travel/GuestPlanner.tsx`
 - Modify: `apps/journeys/app/travel/TripWorkspace.tsx`
+- Modify: `apps/journeys/app/travel/ui.tsx`
+- Modify: `apps/journeys/app/travel/Workbench.tsx`
+- Modify: `apps/journeys/app/[locale]/[[...route]]/page.tsx`
 - Modify: `apps/journeys/tests/trip-intent-guides.test.mjs`
 - Modify: `apps/journeys/tests/guest-planner.test.mjs`
+- Modify: `apps/journeys/tests/pilot-page-entry.test.mjs`
 
 **Interfaces:**
-- `TripIntentGuides` accepts optional `savedPlaceIds?: readonly string[]`. For device shelves with at least one valid saved Place ID, it sends `POST /api/public-guides/matched` with `{destinationId, cityId, placeIds}` and no query string. A missing or empty list retains the existing GET fallback request, so manual trips and existing isolated callers remain compatible. Account requests remain `GET /api/trips/:id/matched-guides`.
+- `TripIntentGuides` accepts optional `savedPlaceIds?: readonly string[]` and optional `tripIntentMode?: 'closed' | 'pilot' | 'public'`. The server derives the mode with `travellerTripIntentMode(process.env)` in `page.tsx`, passes it through `Workbench`'s `AppContext`, and `GuestPlanner` forwards it to every device shelf. Explicit `public` device GET and POST requests use `credentials: 'omit'` and omit `X-Kinnso-Intent-Actor`; explicit `pilot` device requests keep same-origin session credentials and the actor header; account shelves always keep same-origin credentials and the actor header. Closed modes remain denied by the server gates, the UI mode is not an authorization boundary, and isolated legacy fixtures without context or an explicit mode retain the prior transport.
+- For device shelves with at least one valid saved Place ID, `TripIntentGuides` sends `POST /api/public-guides/matched` with `{destinationId, cityId, placeIds}` and no query string. A missing or empty list retains the existing GET fallback request, so manual trips and existing isolated callers remain compatible. Account requests remain `GET /api/trips/:id/matched-guides`.
 - The normalized saved-Place set participates in the shelf scope, so a confirmed save that changes Places reloads while unsaved edits do not. The date-hint getter remains separate and only reads confirmed dates on committed navigation.
 - The shelf validates `match` metadata, defaults a missing legacy metadata field to destination fallback, and groups exact cards before fallback cards. When both exist it inserts `Other guides for this destination` / `此目的地的其他攻略` / `この目的地のほかのガイド` between the groups.
-- Exact cards display localized count copy derived from the intersection with distinct saved IDs. Destination cards display `Destination match · Check its stops` / `目的地相符 · 請核對站點` / `目的地の一致・立ち寄り先を確認してください`. A saved-place card whose matched set has no overlap with the supplied saved IDs displays the destination label instead of a false count.
+- Exact cards display localized count copy derived from the intersection with distinct saved IDs. Destination cards display `Destination match · Check its stops` / `目的地相符 · 請核對站點` / `目的地の一致・立ち寄り先を確認してください`. Explicit `saved_places` metadata is accepted only when every matched ID belongs to the supplied confirmed saved set; zero-overlap or mismatched exact metadata drops the card, marks a response with any dropped candidate `partial`, and never displays destination wording. If no valid cards remain, the shelf shows `partial` with retry or `unavailable`.
 - `GuestPlanner` tracks the last confirmed saved copy's Place IDs. Unsaved edits do not change the shelf prop. A confirmed save, explicit resume or deletion of the active copy updates it. `TripWorkspace` passes `tripGuideMatchPlaceIds(trip)` for the owner-bound account snapshot.
 
 - [ ] **Step 1: Write failing shelf, grouping and confirmed-ID tests**
@@ -232,7 +238,7 @@ assert.ok(text.includes('Covers 2 of your 3 saved places'));
 assert.ok(text.includes('Destination match · Check its stops'));
 ```
 
-Assert exact cards render before the `Other guides for this destination` heading and fallback cards, duplicate saved IDs count once, and saved-place metadata with no matching supplied ID uses destination wording. Add the equivalent Hong Kong Chinese and Japanese assertions. Assert a missing legacy `match` field is treated as destination fallback, malformed match metadata is rejected/partial, and a changed `savedPlaceIds` prop triggers a new POST while unchanged IDs do not. Keep the existing retry, denial, actor-change, date-hint and legacy GET tests.
+Assert exact cards render before the `Other guides for this destination` heading and fallback cards, duplicate saved IDs count once, and explicit `saved_places` metadata with zero local overlap or any matched ID outside the supplied saved set is rejected rather than shown with destination wording. Cover partially mismatched metadata with a valid fallback or exact survivor, all candidates invalid yielding `partial` with retry and no destination label, and rendered or in-flight responses from an older saved-Place set not rendering under the new set. Add the equivalent Hong Kong Chinese and Japanese assertions. Assert a missing legacy `match` field is treated as destination fallback, malformed match metadata is rejected/partial, and a changed `savedPlaceIds` prop triggers a new POST while unchanged IDs do not. Add explicit public device GET/POST and pilot device GET/POST transport assertions (credentials and actor header), confirm account shelves remain same-origin and actor-bound, cover actor changes and access denials, and keep legacy caller compatibility. Keep the existing retry, denial, actor-change, date-hint and legacy GET tests, and assert `page.tsx` → `Workbench`/`AppContext` → `GuestPlanner` mode handoff in `pilot-page-entry.test.mjs` and `guest-planner.test.mjs`.
 
 In `tests/guest-planner.test.mjs`, update the shelf helper to include `savedPlaceIds`. Add a test that changing a stop title before a confirmed save does not change the shelf prop, then after save readback it changes to the saved copy's IDs. Assert resuming another saved copy replaces the IDs and deleting the active copy clears them.
 
@@ -246,9 +252,9 @@ Expected: FAIL because `savedPlaceIds`, match labels and POST requests do not ex
 
 - [ ] **Step 3: Integrate confirmed IDs and POST matching in the shelf**
 
-In `TripIntentGuides.tsx`, add the prop and normalized place scope. Build the POST request for device shelves with at least one valid saved ID, preserving same-origin credentials, `cache: 'no-store'`, redirect error and actor headers. Keep the existing GET path for device callers without valid saved IDs and for account trips. Validate returned match metadata in `readShelf` and compute counts from the supplied saved Place set. Render exact and destination card groups using one card renderer so guide links, attribution, guarded navigation and date hints remain identical. Add the localized exact-count, fallback and separator copy for English, Hong Kong Chinese and Japanese, plus reusable label helpers.
+In `page.tsx`, derive `travellerTripIntentMode(process.env)` and pass it to both `Workbench` call sites; expose it through `AppContext` in `Workbench.tsx` and add the optional mode field to `ui.tsx`. In `TripIntentGuides.tsx`, add `savedPlaceIds` and optional `tripIntentMode` props with normalized place/mode scope. Build the POST request for device shelves with at least one valid saved ID, keeping `cache: 'no-store'` and redirect error. For device transport, explicit `public` and `closed` modes omit browser credentials (`credentials: 'omit'`) and omit the actor header, explicit `pilot` mode keeps same-origin credentials and the actor header, and legacy callers without a mode retain the previous same-origin and actor behavior. Account shelves always keep same-origin credentials and the actor header. Keep the existing GET path for device callers without valid saved IDs and for account trips. Validate returned match metadata against the supplied saved Place set in `readShelf`, rejecting explicit `saved_places` metadata with zero overlap or any ID outside the set so rejected cards surface `partial`/`unavailable` and never fallback wording, and compute counts from the supplied saved Place set. Render exact and destination card groups using one card renderer so guide links, attribution, guarded navigation and date hints remain identical. Add the localized exact-count, fallback and separator copy for English, Hong Kong Chinese and Japanese, plus reusable label helpers.
 
-In `GuestPlanner.tsx`, import `tripGuideMatchPlaceIds`, initialize confirmed IDs from `initialDraft`, and update the state only on explicit resume, confirmed readback save and deletion of the active copy. Pass the state to every device `TripIntentGuides` render. In `TripWorkspace.tsx`, pass `tripGuideMatchPlaceIds(trip)` to the account shelf.
+In `GuestPlanner.tsx`, import `tripGuideMatchPlaceIds`, initialize confirmed IDs from `initialDraft`, and update the state only on explicit resume, confirmed readback save and deletion of the active copy. Pass the state and the shell's optional `tripIntentMode` to every device `TripIntentGuides` render, omitting the mode when an isolated legacy context does not provide it. In `TripWorkspace.tsx`, pass `tripGuideMatchPlaceIds(trip)` to the account shelf.
 
 Add readable styling in `trip-intent-guides.module.css` for the match line and subgroup heading. Keep card and link sizes, wrapping and focus behavior.
 
@@ -267,7 +273,7 @@ Run: `npm run typecheck`
 Expected: PASS.
 
 ```bash
-git add apps/journeys/app/travel/TripIntentGuides.tsx apps/journeys/app/travel/trip-intent-guides.module.css apps/journeys/app/travel/GuestPlanner.tsx apps/journeys/app/travel/TripWorkspace.tsx apps/journeys/tests/trip-intent-guides.test.mjs apps/journeys/tests/guest-planner.test.mjs
+git add apps/journeys/app/travel/TripIntentGuides.tsx apps/journeys/app/travel/trip-intent-guides.module.css apps/journeys/app/travel/GuestPlanner.tsx apps/journeys/app/travel/TripWorkspace.tsx apps/journeys/app/travel/ui.tsx apps/journeys/app/travel/Workbench.tsx apps/journeys/app/[locale]/[[...route]]/page.tsx apps/journeys/tests/trip-intent-guides.test.mjs apps/journeys/tests/guest-planner.test.mjs apps/journeys/tests/pilot-page-entry.test.mjs
 git commit -m "Show saved-place and destination guide matches"
 ```
 

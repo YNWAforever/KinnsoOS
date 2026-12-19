@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useEffect, useRef, ReactNode } from "react";
 import { Adventure, Locale, Store, Stop } from "./model";
+export type TripIntentMode = "closed" | "pilot" | "public";
 export type Context = {
   locale: Locale;
   t: (en: string, zh: string) => string;
@@ -8,6 +9,7 @@ export type Context = {
   store: Store;
   ready: boolean;
   tripGuideMatchingEnabled?: boolean;
+  tripIntentMode?: TripIntentMode;
   journeyFlowEnabled?: boolean;
   open: (title: string, body: ReactNode) => void;
   close: () => void;

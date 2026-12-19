@@ -7,6 +7,7 @@ import { ReactNode, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import * as m from "./model";
 import { AppContext, Chip, Empty, Icon, Modal, useApp } from "./ui";
+import type { TripIntentMode } from "./ui";
 import { HomePage, ExplorePage, AdventurePage, TripsPage } from "./explore";
 import { ConnectedHome } from './ConnectedHome';
 import { PicksWordmark } from './PicksHero';
@@ -292,6 +293,7 @@ export function Workbench({
   starterPresentationLocale,
   journeyFlowEnabled = false,
   tripGuideMatchingEnabled = false,
+  tripIntentMode,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
@@ -315,6 +317,7 @@ export function Workbench({
   starterPresentationLocale?:'ja';
   journeyFlowEnabled?:boolean;
   tripGuideMatchingEnabled?:boolean;
+  tripIntentMode?:TripIntentMode;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
@@ -765,6 +768,7 @@ export function Workbench({
         store,
         ready,
         tripGuideMatchingEnabled,
+        tripIntentMode,
         journeyFlowEnabled,
         open,
         close,

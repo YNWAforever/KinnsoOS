@@ -3,7 +3,8 @@ create function public.kinnso_trip_guides_by_places(p_place_ids uuid[], p_limit 
 returns table (
   id uuid, title text, summary text, city text, cover_url text, saves_count integer,
   creator_id uuid, creator_handle text, published_at timestamptz, status text,
-  synthetic boolean, destination_id uuid, trip_match_visible boolean, matched_place_ids uuid[]
+  synthetic boolean, destination_id uuid, trip_match_visible boolean, matched_place_ids uuid[],
+  version integer
 )
 language sql stable security definer set search_path = '' as $$
   with requested as (
@@ -13,10 +14,10 @@ language sql stable security definer set search_path = '' as $$
   )
   select g.id, g.title, g.summary, g.city, g.cover_url, g.saves_count,
     g.creator_id, g.creator_handle, g.published_at, g.status, g.synthetic,
-    public.destination_id(g), true, hits.ids
+    public.destination_id(g), true, hits.ids, latest.version
   from public.guides g
   cross join lateral (
-    select v.content from public.guide_versions v
+    select v.content, v.version from public.guide_versions v
     where v.guide_id = g.id order by v.version desc limit 1
   ) latest
   cross join lateral (

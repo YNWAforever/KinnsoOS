@@ -27,7 +27,7 @@ function savedManualCopy(copy?:GuestTrip){
 }
 
 export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
- const {t:accountCopy,href,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp();
+ const {t:accountCopy,href,locale,tripGuideMatchingEnabled,tripIntentMode,journeyFlowEnabled=true}=useApp();
  const language=travellerLanguage(locale,initialDraft?.presentationLocale),t=travellerCopy(accountCopy,language);
  const [draft,setDraft]=useState<GuestTripEdit|null>(()=>initialDraft?beginGuestTripEdit(initialDraft):null),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
@@ -228,7 +228,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  return <section className="os-guide os-stop" ref={editorRoot} lang={language==='ja'?'ja':undefined}>
   <h2 ref={heading} tabIndex={-1}>{t('Device-only draft','只在此裝置的草稿')}</h2>
   <p role="status" aria-label={t('Device draft status','裝置草稿狀態')} data-testid="guest-save-state">{message}</p>
-  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={language} {...(language==='ja'?{presentationLocale:'ja' as const}:{})} {...(actorId?{actorId}:{})} deviceOnly
+  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={language} {...(language==='ja'?{presentationLocale:'ja' as const}:{})} {...(actorId?{actorId}:{})} {...(tripIntentMode?{tripIntentMode}:{})} deviceOnly
    savedPlaceIds={savedPlaceIds}
    savedTripDates={()=>confirmed.current && savedTripDateRange(confirmed.current)}/>}
   {draft.origin==='manual'?<div>

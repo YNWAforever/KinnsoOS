@@ -60,17 +60,30 @@ export async function readTripGuideMatches(
 
   const requested = new Set(parseGuideMatchPlaceIds(savedPlaceIds) ?? []);
   const items: MatchedCard[] = [];
+  const exactIds = new Set<string>();
   let malformed = false;
 
   const append = async (rows: unknown[], exact: boolean) => {
     if (rows.length > candidateLimit) throw new Error('guide_schema');
-    const candidates: { card: MatchedCard; creatorId: string; publishedAt: number; subMillisecond: number }[] = [];
+    const candidates: {
+      card: MatchedCard; creatorId: string; publishedAt: number; subMillisecond: number; rankedVersion: number | null;
+    }[] = [];
     for (const value of rows) {
       try {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('guide_schema');
         const row = value as Record<string, unknown>;
+        // Reserve every exact-result ID before row validation so a malformed or racing row
+        // cannot reappear as a destination fallback card.
+        if (exact && typeof row.id === 'string' && uuid(row.id)) exactIds.add(row.id.toLowerCase());
         if (typeof row.status !== 'string' || typeof row.synthetic !== 'boolean' ||
             typeof row.trip_match_visible !== 'boolean') throw new Error('guide_schema');
+        let rankedVersion: number | null = null;
+        if (exact) {
+          if (typeof row.version !== 'number' || !Number.isInteger(row.version) || row.version < 1) {
+            throw new Error('guide_schema');
+          }
+          rankedVersion = row.version;
+        }
         if (row.status !== 'published' || !row.trip_match_visible || !isNonDemoGuide(row)) continue;
         if (row.destination_id !== null && !uuid(row.destination_id)) throw new Error('guide_schema');
         if (!exact && destination !== null && row.destination_id?.toLowerCase() !== destination) continue;
@@ -89,7 +102,7 @@ export async function readTripGuideMatches(
           if (!ids?.length || ids.some(id => !requested.has(id))) throw new Error('guide_schema');
           match = { kind: 'saved_places', matchedPlaceIds: ids };
         }
-        candidates.push({ card: { ...card, match }, creatorId: row.creator_id, publishedAt, subMillisecond });
+        candidates.push({ card: { ...card, match }, creatorId: row.creator_id, publishedAt, subMillisecond, rankedVersion });
       } catch {
         malformed = true;
       }
@@ -103,7 +116,7 @@ export async function readTripGuideMatches(
     // itinerary payload or let a malformed version crowd out a valid card.
     const eligible = candidates.filter(({card,creatorId}) => {
       const id = card.id.toLowerCase();
-      if (!active.has(creatorId) || seen.has(id)) return false;
+      if (!active.has(creatorId) || seen.has(id) || (!exact && exactIds.has(id))) return false;
       seen.add(id);
       return true;
     });
@@ -112,14 +125,21 @@ export async function readTripGuideMatches(
       const results = await Promise.allSettled(batch.map(({card}) => readPublicGuide(card.id,env,transport)));
       for (const [index,result] of results.entries()) {
         if (result.status === 'rejected') { malformed = true; continue; }
-        if (!result.value) continue;
-        if (result.value.kind === 'itinerary' && Date.parse(result.value.publishedAt) > now.getTime()) continue;
-        const { card } = batch[index];
+        const candidate = batch[index];
+        const { card } = candidate;
+        const publicGuide = result.value;
+        if (!publicGuide) {
+          if (card.match.kind === 'saved_places') malformed = true;
+          continue;
+        }
+        if (publicGuide.kind === 'itinerary' && Date.parse(publicGuide.publishedAt) > now.getTime()) continue;
         if (card.match.kind === 'saved_places') {
+          if (publicGuide.kind !== 'itinerary' || publicGuide.version !== candidate.rankedVersion) {
+            malformed = true;
+            continue;
+          }
           // Publication can change between the ranking RPC and the anonymous read.
-          const current = new Set(result.value.kind === 'itinerary'
-            ? result.value.days.flatMap(day => day.stops.map(stop => stop.placeId?.toLowerCase()))
-            : []);
+          const current = new Set(publicGuide.days.flatMap(day => day.stops.map(stop => stop.placeId?.toLowerCase())));
           if (!card.match.matchedPlaceIds.every(id => current.has(id))) {
             malformed = true;
             continue;
