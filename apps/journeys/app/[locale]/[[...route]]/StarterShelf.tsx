@@ -106,8 +106,8 @@ export async function renderStarterShelf(locale: 'en' | 'zh-HK', lookup?: Starte
               {!allUnavailable && <p className={styles.status} lang={contentLanguage(locale)}>{supply.status(publishedCoverage)}</p>}
               {(publishedCoverage.status === 'partial' || publishedCoverage.status === 'covered') &&
                 <div className={styles.guide}>
-                  <p>{publishedCoverage.guide.title}</p>
-                  <p>@{publishedCoverage.guide.creatorHandle}</p>
+                  <p lang="">{publishedCoverage.guide.title}</p>
+                  <p lang="">@{publishedCoverage.guide.creatorHandle}</p>
                   <Link className={styles.source} href={'/' + locale + '/g/' + publishedCoverage.guide.id}
                     lang={contentLanguage(locale)} aria-label={supply.guideLabel(publishedCoverage.guide.title)}>{supply.viewGuide}</Link>
                 </div>}

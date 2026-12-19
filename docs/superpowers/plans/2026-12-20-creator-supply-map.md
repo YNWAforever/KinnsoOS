@@ -91,22 +91,26 @@ export type ExactPublicGuideRead = {
   items: ExactPublicGuideMatch[];
   reservedIds: ReadonlySet<string>;
   fallbackAllowed: boolean;
+  confirmedEmpty: boolean;
 };
 
 export async function readExactPublicGuides(
   placeIds: readonly string[],
   env: Environment,
   transport?: typeof fetch,
-  options?: { limit?: number; now?: Date },
+  options?: { limit?: number; now?: Date; strict?: boolean },
 ): Promise<ExactPublicGuideRead>;
 ```
 
-- `limit` defaults to 3 and accepts integers 1–3. Invalid options yield `unavailable` without a read.
+- Normal reads default to `strict: false` and `limit: 3` and accept integer limits from 1 to 3. Strict reads default to and require `limit: 1`. Invalid options yield `unavailable` without a read.
 - Canonical distinct requested IDs come from `parseGuideMatchPlaceIds`. An empty/invalid list returns `empty` without a backend call. A missing backend yields `unavailable`.
-- The helper makes one anonymous RPC call with `p_limit: 25`. Every valid UUID `row.id` is added to `reservedIds` before any row field validation.
-- It preserves existing exact validation: row shape, ranked positive integer `version`, eligible published non-demo status, `trip_match_visible`, active public creator, public handle, matched IDs requested, current public itinerary version equality, future-publication handling and matched-Place containment.
+- The helper makes one anonymous RPC call with `p_limit: 25`. Normal reads reserve every valid ranked guide UUID before validating its metadata, even after the item limit. Strict reads reserve IDs through the first malformed row and stop there.
+- Ranked status must be `draft` or `published` and version must be an integer from 1 through 2147483647. Only published, visible, non-demo guides with an active public creator, valid public handle and nonempty requested overlap qualify.
+- The current anonymous itinerary must match the ranked version and verified creator UUID. Recheck its public handle and title against the same syntax, pilot and demo exclusions before returning the current title and handle. The distinct canonical intersection of current itinerary Place IDs with requested IDs must exactly equal the ranked matched set. Repetition, order and unrelated stops do not affect the comparison.
+- Strict reads return `unavailable` on malformed ranking data before any creator or itinerary lookup. After creator filtering, stop at the first failed, missing, inconsistent or newly future-dated itinerary. Normal reads continue collecting survivors and retain the existing future-publication filter.
+- `confirmedEmpty` is true only for an `empty` result after a completed ranking of fewer than 25 rows. Empty or invalid input and an exhausted full page without eligible items still return `empty` with `confirmedEmpty: false`.
 - It returns eligible guides in database order, stops after `limit` validated items and never performs destination/city fallback. With survivors it returns `ready` or `partial` when any processed candidate was malformed. Without survivors, malformed candidates return `unavailable` with `fallbackAllowed: true`, while a successful zero-row read returns `empty` with `fallbackAllowed: true`.
-- `fallbackAllowed` is `false` only when the exact call could not be completed safely: invalid options or requested-set processing, missing backend, RPC/transport failure or an invalid RPC envelope. It lets the existing traveller shelf distinguish a successfully completed exact ranking with no usable candidate from an exact service failure. The creator supply reader treats every non-`ready`/`empty` result as `unavailable` regardless of `fallbackAllowed`.
+- `fallbackAllowed` is false for invalid options, missing backend, RPC or creator lookup failures and invalid envelopes. The traveller shelf uses this flag to decide whether to try destination fallback. Studio ignores it and requires a validated representative or confirmed absence.
 - `readTripGuideMatches` keeps its existing signature and flag/access behavior. It delegates exact rows to this helper. When the helper returns `unavailable` with `fallbackAllowed: false`, the matcher returns its existing unavailable shelf without fallback. When exact candidates were malformed but the RPC completed (`fallbackAllowed: true`), the matcher marks the shelf malformed and continues its existing destination fallback while excluding every `reservedIds` entry. A valid destination fallback can therefore survive as `partial`, and no valid fallback leaves `unavailable`, preserving all existing traveller shelf tests and metadata.
 
 - [ ] **Step 1: Write direct failing exact-reader tests**
@@ -222,7 +226,7 @@ export function publicGuideCoverageLookup(
 
 - `starterSupplyId(key, locale)` returns `key + ':' + locale`.
 - `readStarterPublishedCoverage` canonicalizes each route's Place set without mutating input. Invalid/empty sets map directly to `unavailable` without calling the lookup. Routes sharing the same sorted Place set share one lookup call and result. At most four unique lookups run concurrently. Any thrown lookup maps that unique set to `unavailable`.
-- `publicGuideCoverageLookup` captures the supplied/default `now` once and calls `readExactPublicGuides(placeIds, env, transport, {limit: 1, now})`. A `ready` result with exactly one valid item classifies that item. `empty` classifies `null` as `uncovered`. `partial`, `unavailable`, invalid item count or missing public handle maps to `unavailable`. It does not inspect `KINNSO_TRIP_GUIDE_MATCHING_ENABLED`.
+- `publicGuideCoverageLookup` captures the supplied/default `now` once and calls `readExactPublicGuides(placeIds, env, transport, {limit: 1, strict: true, now})`. A `ready` result with exactly one valid item classifies that item. Only `empty` with `confirmedEmpty: true` classifies `null` as `uncovered`. Every other result, including a missing public handle, maps to `unavailable`. It does not inspect `KINNSO_TRIP_GUIDE_MATCHING_ENABLED`.
 
 - [ ] **Step 1: Write failing pure and orchestration tests**
 

@@ -77,8 +77,9 @@ for (const [locale, draftCounts, viewGuide, statuses] of [
         const hasGuide = index === 1 || index === 2;
         assert.equal(links.length, hasGuide ? 1 : 0);
         if (hasGuide) {
-          assert.ok(text.includes(guide.title), text);
-          assert.ok(text.includes('@' + guide.creatorHandle), text);
+          for (const label of [guide.title, '@' + guide.creatorHandle]) {
+            assert.equal(h.elements(row).find(e => h.text(e) === label)?.props.lang, '', label);
+          }
           assert.equal(links[0].props.href, `/${locale}/g/${guide.id}`);
           assert.ok(links[0].props['aria-label'].includes(guide.title));
           assert.equal(h.text(links[0]), viewGuide);

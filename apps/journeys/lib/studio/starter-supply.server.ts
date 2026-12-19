@@ -59,8 +59,8 @@ export function publicGuideCoverageLookup(
   now: Date = new Date(),
 ): StarterSupplyLookup {
   return async placeIds => {
-    const result = await readExactPublicGuides(placeIds, env, transport, { limit: 1, now });
-    if (result.status === 'empty') return classifyStarterPublishedCoverage(placeIds, null);
+    const result = await readExactPublicGuides(placeIds, env, transport, { limit: 1, strict: true, now });
+    if (result.status === 'empty' && result.confirmedEmpty) return classifyStarterPublishedCoverage(placeIds, null);
     if (result.status !== 'ready' || result.items.length !== 1) return { status: 'unavailable' };
 
     const item = result.items[0];

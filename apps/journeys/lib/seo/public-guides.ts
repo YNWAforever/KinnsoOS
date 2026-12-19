@@ -3,6 +3,7 @@ import { catalogFieldReadings } from './catalogue-readings/server.ts';
 import { normalizePlannerText } from './localized-information-planner-match.ts';
 import type { PublicLanguage } from './public-language.ts';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
+import { isValidPublicCreatorHandle } from './public-creator-handle.ts';
 import { readPublicRows } from './public-http.ts';
 import { sanitizePublicTerms } from './public-terms.ts';
 
@@ -17,11 +18,6 @@ export type PublicGuideCard = {
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const handle = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
-
-export function isValidPublicCreatorHandle(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 80 && handle.test(value);
-}
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('guide_schema');

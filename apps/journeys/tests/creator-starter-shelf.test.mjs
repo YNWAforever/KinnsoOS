@@ -160,8 +160,10 @@ test('ready creators see nine editions sorted by supply within their language gr
       const text = supplyText[locale];
       assert.ok(card.includes(text[status]), status + ' status is rendered');
       if (status === 'covered' || status === 'partial') {
-        assert.ok(card.includes(guide.title));
-        assert.ok(card.includes('@' + guide.creatorHandle));
+        assert.ok(card.includes('<p lang="">' + guide.title + '</p>'));
+        assert.ok(card.includes('<p lang="">@' + guide.creatorHandle + '</p>'));
+        assert.ok(card.includes('lang="' + languages[locale] + '">' + text[status] + '</p>'));
+        assert.ok(card.includes('lang="' + languages[locale] + '" aria-label="' + text.label + '"'));
         assert.ok(card.includes('href="/' + locale + '/g/' + guideId + '"'));
         assert.ok(card.includes('aria-label="' + text.label + '"'));
         assert.ok(card.includes('>' + text.link + '<'));

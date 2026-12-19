@@ -60,6 +60,7 @@ function backend(rows, creators = [
     const {p_guide_id: key} = JSON.parse(options.body);
     currentReads.push(key);
     const row = rows.find(candidate => candidate?.id === key);
+    if (row.failed) return Response.json({message: 'offline'}, {status: 503});
     if (row.missing) return Response.json({message: 'guide_not_found'}, {status: 404});
     if (row.summaryOnly) return Response.json({
       kind: 'summary', id: key, title: row.title, summary: row.summary, destinationId: row.destination_id,
@@ -188,7 +189,11 @@ test('public coverage fails closed for outages, malformed results and failed cur
     ['RPC outage', new Response(null, {status: 503}), []],
     ['invalid envelope', {items: []}, []],
     ['malformed row', ['bad row'], []],
-    ['partial with surviving item', ['bad row', guide(1)], [id(1)]],
+    ['malformed before survivor', ['bad row', guide(1)], []],
+    ['unknown before weaker match', [guide(1, {status: 'unknown'}), guide(2, {matched_place_ids: [placeA]})], []],
+    ['out-of-range version', [guide(1, {version: 2147483648})], []],
+    ['same-version expansion', [guide(1, {matched_place_ids: [placeA], currentPlaces: saved}), guide(2)], [id(1)]],
+    ['racing version before survivor', [guide(1, {currentVersion: 2}), guide(2)], [id(1)]],
     ['mismatched version', [guide(1, {currentVersion: 2})], [id(1)]],
     ['missing ranked handle', [guide(1, {creator_handle: null})], []],
     ['missing current handle', [guide(1, {currentHandle: null})], [id(1)]],
@@ -201,6 +206,26 @@ test('public coverage fails closed for outages, malformed results and failed cur
     assert.deepEqual(db.bodies, [{p_place_ids: saved, p_limit: 25}], name);
     assert.deepEqual(db.currentReads, currentReads, name);
   }
+});
+
+test('only a short ranking confirms no coverage after every creator becomes ineligible', async () => {
+  for (const [count, expected] of [[24, uncovered], [25, unavailable]]) {
+    const db = backend(Array.from({length: count}, (_, i) => guide(i + 1)), []);
+    assert.deepEqual(await publicGuideCoverageLookup(env, db.fetch, now)(saved), expected);
+    assert.deepEqual(db.currentReads, []);
+  }
+});
+
+test('a current publication that moved into the future stops supply before a weaker match', async () => {
+  const db = backend([guide(1, {currentPublishedAt: '2026-12-21T00:00:00Z'}), guide(2, {matched_place_ids: [placeB]})]);
+  assert.deepEqual(await publicGuideCoverageLookup(env, db.fetch, now)(saved), unavailable);
+  assert.deepEqual(db.currentReads, [id(1)]);
+});
+
+test('a failed current read stops supply after one request even with 25 candidates', async () => {
+  const db = backend(Array.from({length: 25}, (_, i) => guide(i + 1, {failed: true})));
+  assert.deepEqual(await publicGuideCoverageLookup(env, db.fetch, now)(saved), unavailable);
+  assert.deepEqual(db.currentReads, [id(1)]);
 });
 
 test('public coverage respects the supplied clock and treats invalid routes as unavailable', async () => {

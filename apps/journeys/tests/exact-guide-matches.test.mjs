@@ -65,9 +65,9 @@ function backend(rows, creators = [
       kind: 'summary', id: key, title: row.title, summary: row.summary, destinationId: row.destination_id,
     });
     return Response.json({
-      kind: 'itinerary', id: key, title: row.title, destinationId: row.destination_id,
+      kind: 'itinerary', id: key, title: row.currentTitle ?? row.title, destinationId: row.destination_id,
       version: row.currentVersion ?? row.version, publishedAt: row.currentPublishedAt ?? row.published_at,
-      creator: {id: author, name: 'Author', handle: 'currentHandle' in row ? row.currentHandle : row.creator_handle},
+      creator: {id: row.currentCreatorId ?? author, name: 'Author', handle: 'currentHandle' in row ? row.currentHandle : row.creator_handle},
       days: [{id: 'day', offset: 0, title: 'Day', stops: (row.currentPlaces ?? row.matched_place_ids)
         .map((placeId, position) => ({
           id: String(position), title: 'Stop', description: '', position, placeId,
@@ -83,7 +83,7 @@ test('canonical saved Places use one anonymous ranking read without traveller ma
   const result = await readExactPublicGuides([placeB, placeA, placeA], env, db.fetch, {limit: 1, now});
   assert.deepEqual(db.bodies, [{p_place_ids: [placeA, placeB], p_limit: 25}]);
   assert.deepEqual(result, {
-    status: 'ready', fallbackAllowed: true, reservedIds: new Set([id(8), id(1)]),
+    status: 'ready', confirmedEmpty: false, fallbackAllowed: true, reservedIds: new Set([id(8), id(1)]),
     items: [{
       id: id(8), title: 'A weekend walk', city: 'Hong Kong', summary: 'Public summary',
       coverUrl: null, savesCount: 4, creatorHandle: 'weekend-walks',
@@ -116,11 +116,11 @@ test('default limit returns three distinct matches in ranked order', async () =>
 
 test('zero ranked rows and empty or invalid Place lists are empty', async () => {
   const db = backend([]);
-  const empty = {status: 'empty', items: [], reservedIds: new Set(), fallbackAllowed: true};
+  const empty = {status: 'empty', confirmedEmpty: true, items: [], reservedIds: new Set(), fallbackAllowed: true};
   assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, {now}), empty);
   assert.equal(db.calls.length, 1);
   for (const ids of [[], ['invalid'], [placeA, null]]) {
-    assert.deepEqual(await readExactPublicGuides(ids, env, db.fetch, {now}), empty);
+    assert.deepEqual(await readExactPublicGuides(ids, env, db.fetch, {now}), {...empty, confirmedEmpty: false});
   }
   assert.equal(db.calls.length, 1);
 });
@@ -147,7 +147,7 @@ test('malformed ranking rows produce partial with survivors and unavailable with
     assert.equal(result.fallbackAllowed, true, name);
     const malformed = await readExactPublicGuides(saved, env, backend([row]).fetch, {now});
     assert.deepEqual(malformed, {
-      status: 'unavailable', items: [], reservedIds: new Set(row?.id ? [row.id] : []), fallbackAllowed: true,
+      status: 'unavailable', confirmedEmpty: false, items: [], reservedIds: new Set(row?.id ? [row.id] : []), fallbackAllowed: true,
     }, name);
   }
 });
@@ -163,7 +163,7 @@ for (const [name, handle] of [
     const row = guide(10, {currentHandle: handle});
     const db = backend([row]);
     assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, {now}), {
-      status: 'unavailable', items: [], reservedIds: new Set([id(10)]), fallbackAllowed: true,
+      status: 'unavailable', confirmedEmpty: false, items: [], reservedIds: new Set([id(10)]), fallbackAllowed: true,
     });
     assert.deepEqual(db.currentReads, [id(10)]);
 
@@ -175,8 +175,48 @@ for (const [name, handle] of [
   });
 }
 
-test('a current valid handle can differ from the ranked handle', async () => {
-  const db = backend([guide(1, {currentHandle: 'weekend-walks.v2'})]);
+for (const [name, patch] of [
+  ['empty creator ID', {currentCreatorId: ''}],
+  ['invalid creator ID', {currentCreatorId: 'invalid'}],
+  ['different creator', {currentCreatorId: id(42)}],
+  ['pilot creator', {currentHandle: 'Pilot-Dadaocheng'}],
+  ['overlong current title', {currentTitle: 'a'.repeat(501)}],
+  ['demo title', {currentTitle: 'Synthetic network demo route'}],
+  ['pilot title', {currentTitle: 'Synthetic pilot route'}],
+  ['same-version expansion', {matched_place_ids: [placeA], currentPlaces: saved}],
+  ['unknown status', {status: 'withdrawn'}],
+  ['version above PostgreSQL integer range', {version: 2147483648}],
+]) {
+  test(name + ' is malformed and reserved, with traveller fallback still allowed', async () => {
+    const row = guide(1, patch);
+    const only = await readExactPublicGuides(saved, env, backend([row]).fetch, {now});
+    assert.equal(only.status, 'unavailable');
+    assert.equal(only.fallbackAllowed, true);
+    assert.deepEqual(only.reservedIds, new Set([id(1)]));
+    assert.deepEqual(only.items, []);
+    const db = backend([row, guide(2, {matched_place_ids: [placeB]})]);
+    const result = await readExactPublicGuides(saved, env, db.fetch, {now});
+    assert.equal(result.status, 'partial');
+    assert.equal(result.fallbackAllowed, true);
+    assert.deepEqual(result.items.map(item => item.id), [id(2)]);
+    assert.deepEqual(result.reservedIds, new Set([id(1), id(2)]));
+  });
+}
+
+test('current title and attribution replace ranked fields for the same creator', async () => {
+  const db = backend([guide(1, {
+    currentCreatorId: author.toUpperCase(), currentHandle: 'weekend-walks.v2', currentTitle: 'Morning walk',
+  })]);
+  const result = await readExactPublicGuides(saved, env, db.fetch, {now});
+  assert.equal(result.status, 'ready');
+  assert.equal(result.items[0].title, 'Morning walk');
+  assert.equal(result.items[0].creatorHandle, 'weekend-walks.v2');
+});
+
+test('unrelated and repeated stops do not change the reviewed intersection', async () => {
+  const db = backend([guide(1, {
+    matched_place_ids: [placeA], currentPlaces: [id(99), placeA, placeA, null], version: 2147483647,
+  })]);
   const result = await readExactPublicGuides(saved, env, db.fetch, {now});
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.items.map(item => item.id), [id(1)]);
@@ -184,7 +224,7 @@ test('a current valid handle can differ from the ranked handle', async () => {
 
 test('ineligible ranked guides and future current publications never become exact matches', async () => {
   const db = backend([
-    guide(1, {status: 'draft'}), guide(2, {status: 'withdrawn'}),
+    guide(1, {status: 'draft'}),
     guide(3, {synthetic: true}), guide(4, {creator_handle: 'pilot-dadaocheng'}),
     guide(5, {trip_match_visible: false}), guide(6, {published_at: '2026-12-21T00:00:00Z'}),
     guide(7, {currentPublishedAt: '2026-12-21T00:00:00Z'}),
@@ -196,6 +236,13 @@ test('ineligible ranked guides and future current publications never become exac
   assert.deepEqual(db.currentReads, [id(7)]);
 });
 
+test('traveller reads still skip future publications before checking stop overlap', async () => {
+  const db = backend([guide(1, {currentPublishedAt: '2026-12-21T00:00:00Z', currentPlaces: []}), guide(2)]);
+  const result = await readExactPublicGuides(saved, env, db.fetch, {now});
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(item => item.id), [id(2)]);
+});
+
 test('inactive and private-profile creators cannot supply matches', async () => {
   for (const creator of [
     {id: author, status: 'inactive', public_profile: {}},
@@ -203,10 +250,30 @@ test('inactive and private-profile creators cannot supply matches', async () => 
   ]) {
     const db = backend([guide(1)], [creator]);
     assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, {now}), {
-      status: 'empty', items: [], reservedIds: new Set([id(1)]), fallbackAllowed: true,
+      status: 'empty', confirmedEmpty: true, items: [], reservedIds: new Set([id(1)]), fallbackAllowed: true,
     });
     assert.deepEqual(db.currentReads, []);
   }
+});
+
+for (const count of [24, 25]) {
+  test(count + ' ineligible ranked guides leave traveller fallback open but only a short page confirms absence', async () => {
+    const rows = Array.from({length: count}, (_, i) => guide(i + 1));
+    const db = backend(rows, []);
+    const result = await readExactPublicGuides(saved, env, db.fetch, {now});
+    assert.equal(result.status, 'empty');
+    assert.equal(result.confirmedEmpty, count === 24);
+    assert.equal(result.fallbackAllowed, true);
+    assert.equal(result.reservedIds.size, count);
+    assert.deepEqual(db.currentReads, []);
+  });
+}
+
+test('strict reads stop before creator lookup on malformed ranking data', async () => {
+  const db = backend([guide(1, {status: 'unknown'}), guide(2)]);
+  const result = await readExactPublicGuides(saved, env, db.fetch, {limit: 1, strict: true, now});
+  assert.equal(result.status, 'unavailable');
+  assert.equal(db.calls.length, 1);
 });
 
 test('RPC outage and invalid envelopes disallow fallback', async () => {
@@ -229,11 +296,11 @@ test('RPC outage and invalid envelopes disallow fallback', async () => {
 test('creator lookup outage or unconfigured backend disallows fallback', async () => {
   const db = backend([guide(1)], new Response(null, {status: 503}));
   assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, {now}), {
-    status: 'unavailable', items: [], reservedIds: new Set([id(1)]), fallbackAllowed: false,
+    status: 'unavailable', confirmedEmpty: false, items: [], reservedIds: new Set([id(1)]), fallbackAllowed: false,
   });
   const noBackend = backend([]);
   assert.deepEqual(await readExactPublicGuides(saved, {}, noBackend.fetch, {now}), {
-    status: 'unavailable', items: [], reservedIds: new Set(), fallbackAllowed: false,
+    status: 'unavailable', confirmedEmpty: false, items: [], reservedIds: new Set(), fallbackAllowed: false,
   });
   assert.equal(noBackend.calls.length, 0);
 });
@@ -241,11 +308,12 @@ test('creator lookup outage or unconfigured backend disallows fallback', async (
 test('invalid limits and invalid clocks disallow fallback without reading', async () => {
   const db = backend([]);
   for (const options of [
+    {limit: 2, strict: true}, {strict: 'true'},
     {limit: 0}, {limit: -1}, {limit: 4}, {limit: 1.5}, {limit: NaN}, {limit: '1'}, {limit: null},
     {now: new Date(NaN)}, {now: '2026-12-20'},
   ]) {
     assert.deepEqual(await readExactPublicGuides(saved, env, db.fetch, options), {
-      status: 'unavailable', items: [], reservedIds: new Set(), fallbackAllowed: false,
+      status: 'unavailable', confirmedEmpty: false, items: [], reservedIds: new Set(), fallbackAllowed: false,
     });
   }
   assert.equal(db.calls.length, 0);

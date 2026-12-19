@@ -2,9 +2,10 @@ import { parseGuideMatchPlaceIds } from '../trips/match-place-ids.ts';
 import { uuid } from '../api/validation.ts';
 import { backendTarget, type Environment } from '../contracts/capabilities.ts';
 import {
-  isNonDemoGuide, isValidPublicCreatorHandle, projectPublicGuideCard, readActiveCreatorIds, type PublicGuideCard,
+  isNonDemoGuide, projectPublicGuideCard, readActiveCreatorIds, type PublicGuideCard,
 } from './public-guides.ts';
-import { readPublicGuide } from './public-guide.ts';
+import { isValidPublicCreatorHandle } from './public-creator-handle.ts';
+import { readPublicGuide, type PublicGuide } from './public-guide.ts';
 import { readPublicRows } from './public-http.ts';
 
 export type ExactPublicGuideMatch = PublicGuideCard & {
@@ -16,28 +17,63 @@ export type ExactPublicGuideRead = {
   items: ExactPublicGuideMatch[];
   reservedIds: ReadonlySet<string>;
   fallbackAllowed: boolean;
+  confirmedEmpty: boolean;
 };
 
 const candidateLimit = 25;
+
+type RankedCandidate = { card: ExactPublicGuideMatch; creatorId: string; rankedVersion: number };
+
+function currentMatch(
+  { card, creatorId, rankedVersion }: RankedCandidate,
+  guide: PublicGuide | null,
+  requested: ReadonlySet<string>,
+  now: Date,
+): ExactPublicGuideMatch | 'future' | null {
+  if (guide?.kind !== 'itinerary' || guide.version !== rankedVersion ||
+      !uuid(guide.creator.id) || guide.creator.id.toLowerCase() !== creatorId.toLowerCase() ||
+      !isValidPublicCreatorHandle(guide.creator.handle) || guide.title.length > 500 ||
+      !isNonDemoGuide({
+        synthetic: false, id: guide.id, creator_handle: guide.creator.handle,
+        title: guide.title, city: card.city, summary: card.summary,
+      })) return null;
+
+  if (Date.parse(guide.publishedAt) > now.getTime()) return 'future';
+
+  const intersection = new Set<string>();
+  for (const day of guide.days) {
+    for (const stop of day.stops) {
+      const id = stop.placeId?.toLowerCase();
+      if (id && requested.has(id)) intersection.add(id);
+    }
+  }
+  const ranked = card.match.matchedPlaceIds;
+  if (intersection.size !== ranked.length || !ranked.every(id => intersection.has(id))) return null;
+  return { ...card, title: guide.title, creatorHandle: guide.creator.handle };
+}
 
 /** Read ranked exact matches and revalidate their current anonymous public itineraries. */
 export async function readExactPublicGuides(
   placeIds: readonly string[],
   env: Environment,
   transport: typeof fetch = fetch,
-  options: { limit?: number; now?: Date } = {},
+  options: { limit?: number; now?: Date; strict?: boolean } = {},
 ): Promise<ExactPublicGuideRead> {
   const reservedIds = new Set<string>();
   const items: ExactPublicGuideMatch[] = [];
+  const unavailable = (fallbackAllowed: boolean): ExactPublicGuideRead => ({
+    status: 'unavailable', items: [], reservedIds, fallbackAllowed, confirmedEmpty: false,
+  });
 
   try {
-    const { limit = 3, now = new Date() } = options;
-    if (!Number.isInteger(limit) || limit < 1 || limit > 3 ||
+    const { strict = false, limit = strict ? 1 : 3, now = new Date() } = options;
+    if (typeof strict !== 'boolean' || (strict && limit !== 1) ||
+        !Number.isInteger(limit) || limit < 1 || limit > 3 ||
         !(now instanceof Date) || !Number.isFinite(now.getTime())) {
       throw new Error('guide_options');
     }
     const requested = new Set(parseGuideMatchPlaceIds(placeIds) ?? []);
-    if (!requested.size) return { status: 'empty', items, reservedIds, fallbackAllowed: true };
+    if (!requested.size) return { status: 'empty', items, reservedIds, fallbackAllowed: true, confirmedEmpty: false };
 
     const target = backendTarget(env);
     if (!target) throw new Error('guide_unconfigured');
@@ -47,7 +83,7 @@ export async function readExactPublicGuides(
     });
     if (rows.length > candidateLimit) throw new Error('guide_schema');
 
-    const candidates: { card: ExactPublicGuideMatch; creatorId: string; rankedVersion: number }[] = [];
+    const candidates: RankedCandidate[] = [];
     let malformed = false;
     for (const value of rows) {
       try {
@@ -55,9 +91,9 @@ export async function readExactPublicGuides(
         const row = value as Record<string, unknown>;
         // Reserve ranked IDs even when their metadata or current publication is invalid.
         if (uuid(row.id)) reservedIds.add(row.id.toLowerCase());
-        if (typeof row.status !== 'string' || typeof row.synthetic !== 'boolean' ||
+        if ((row.status !== 'draft' && row.status !== 'published') || typeof row.synthetic !== 'boolean' ||
             typeof row.trip_match_visible !== 'boolean') throw new Error('guide_schema');
-        if (typeof row.version !== 'number' || !Number.isInteger(row.version) || row.version < 1) {
+        if (typeof row.version !== 'number' || !Number.isInteger(row.version) || row.version < 1 || row.version > 2_147_483_647) {
           throw new Error('guide_schema');
         }
         if (row.status !== 'published' || !row.trip_match_visible || !isNonDemoGuide(row)) continue;
@@ -74,6 +110,7 @@ export async function readExactPublicGuides(
           creatorId: row.creator_id, rankedVersion: row.version,
         });
       } catch {
+        if (strict) return unavailable(true);
         malformed = true;
       }
     }
@@ -87,34 +124,30 @@ export async function readExactPublicGuides(
       return true;
     });
 
-    // Preserve database rank. Revalidate only as many candidates at a time as
-    // there are remaining slots, continuing past malformed or racing versions.
+    // Strict supply reads have one slot. Travellers can collect survivors in batches.
     for (let i = 0; i < eligible.length && items.length < limit;) {
       const batch = eligible.slice(i, i + limit - items.length);
       i += batch.length;
       const results = await Promise.allSettled(batch.map(({ card }) => readPublicGuide(card.id, env, transport)));
       for (const [index, result] of results.entries()) {
-        const { card, rankedVersion } = batch[index];
-        if (result.status === 'rejected' || result.value?.kind !== 'itinerary' ||
-            result.value.version !== rankedVersion || !isValidPublicCreatorHandle(result.value.creator.handle)) {
-          malformed = true;
+        const guide = result.status === 'fulfilled' ? result.value : null;
+        const match = currentMatch(batch[index], guide, requested, now);
+        if (match === null || match === 'future') {
+          if (strict) return unavailable(true);
+          if (match === null) malformed = true;
           continue;
         }
-        const publicGuide = result.value;
-        if (Date.parse(publicGuide.publishedAt) > now.getTime()) continue;
-        // Publication can change between the ranking RPC and the anonymous read.
-        const current = new Set(publicGuide.days.flatMap(day => day.stops.map(stop => stop.placeId?.toLowerCase())));
-        if (!card.match.matchedPlaceIds.every(id => current.has(id))) {
-          malformed = true;
-          continue;
-        }
-        items.push(card);
+        items.push(match);
       }
     }
 
-    if (items.length) return { status: malformed ? 'partial' : 'ready', items, reservedIds, fallbackAllowed: true };
-    return { status: malformed ? 'unavailable' : 'empty', items, reservedIds, fallbackAllowed: true };
+    if (items.length) {
+      return { status: malformed ? 'partial' : 'ready', items, reservedIds, fallbackAllowed: true, confirmedEmpty: false };
+    }
+    if (malformed) return unavailable(true);
+    // A full ranking can hide eligible guides beyond the candidate limit.
+    return { status: 'empty', items, reservedIds, fallbackAllowed: true, confirmedEmpty: rows.length < candidateLimit };
   } catch {
-    return { status: 'unavailable', items: [], reservedIds, fallbackAllowed: false };
+    return unavailable(false);
   }
 }

@@ -1,3 +1,4 @@
+import { isValidPublicCreatorHandle } from '../seo/public-creator-handle.ts';
 import { uuid } from '../api/validation.ts';
 import { parseGuideMatchPlaceIds } from '../trips/match-place-ids.ts';
 
@@ -23,7 +24,7 @@ export function classifyStarterPublishedCoverage(
   if (guide === null) return { status: 'uncovered', matchedStopCount: 0, totalStopCount };
 
   if (!guide || !uuid(guide.id) || typeof guide.title !== 'string' || !guide.title.trim() ||
-      typeof guide.creatorHandle !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(guide.creatorHandle)) {
+      !isValidPublicCreatorHandle(guide.creatorHandle)) {
     return { status: 'unavailable' };
   }
 

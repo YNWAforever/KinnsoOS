@@ -705,6 +705,7 @@
     "lib/seo/migration-policy.ts",
     "lib/seo/policy.ts",
     "lib/seo/public-article.ts",
+    "lib/seo/public-creator-handle.ts",
     "lib/seo/public-creator.ts",
     "lib/seo/public-destinations.ts",
     "lib/seo/public-entry.ts",

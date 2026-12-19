@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { isValidPublicCreatorHandle } from '../../lib/seo/public-creator-handle';
 import { uuid } from '../../lib/api/validation';
 import type { DraftPayload } from '../../lib/creators/contracts';
 import { contentLanguage } from '../../lib/seo/public-language';
@@ -29,7 +30,7 @@ function validatedCoverage(route: StarterCoverageRoute): StarterPublishedCoverag
   const { guide } = value;
   if (!guide || typeof guide !== 'object' || Array.isArray(guide) || !uuid(guide.id) ||
       typeof guide.title !== 'string' || !guide.title.trim() ||
-      typeof guide.creatorHandle !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,79}$/i.test(guide.creatorHandle)) return unavailable;
+      !isValidPublicCreatorHandle(guide.creatorHandle)) return unavailable;
   return value;
 }
 
@@ -58,8 +59,8 @@ export function StarterCoverage({ routes, payload }: {
           {coverage && <div>
             <div>{copy.status(coverage)}</div>
             {(coverage.status === 'partial' || coverage.status === 'covered') && <div className={styles.guide}>
-              <span>{coverage.guide.title}</span>
-              <span>{'@' + coverage.guide.creatorHandle}</span>
+              <span lang="">{coverage.guide.title}</span>
+              <span lang="">{'@' + coverage.guide.creatorHandle}</span>
               <Link href={href('g/' + coverage.guide.id)} prefetch={false}
                 aria-label={copy.guideLabel(coverage.guide.title)}>{copy.viewGuide}</Link>
             </div>}
