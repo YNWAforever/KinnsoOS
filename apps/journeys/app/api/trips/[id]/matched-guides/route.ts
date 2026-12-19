@@ -1,3 +1,4 @@
+import { tripGuideMatchPlaceIds } from '../../../../../lib/trips/match-place-ids';
 import { apiContext, backendFailure, failure, reply } from '../../../../../lib/api/server';
 import { uuid } from '../../../../../lib/api/validation';
 import { readTravellerPilotDestinationAccess } from '../../../../../lib/pilot/traveller-access';
@@ -37,7 +38,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       destinationId = current;
     }
     // Account snapshots have no trusted city label for trips without a destination.
-    const data = await readTripGuideMatches(destinationId, null, process.env);
+    const data = await readTripGuideMatches(destinationId, null, process.env, fetch, tripGuideMatchPlaceIds(trip));
     return reply({ ok: true, data });
   } catch {
     return failure('UNAVAILABLE', 503);

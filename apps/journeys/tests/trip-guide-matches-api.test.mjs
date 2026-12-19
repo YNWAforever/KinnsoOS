@@ -49,6 +49,7 @@ async function route(bundleRoute, options = {}) {
   const rpcCalls = [];
   const calls = [];
   const requests = [];
+  const matches = [];
   const timedCalls = [];
   let sessions = 0;
   let member = options.member ?? true;
@@ -83,6 +84,14 @@ async function route(bundleRoute, options = {}) {
   const fetch = async (url, init) => {
     assert.equal(init.headers.Authorization, undefined);
     requests.push(new URL(url));
+    if (url.pathname.endsWith('/kinnso_guide') && matches.length) return Response.json({
+      kind: 'itinerary', id: guide, title: 'Public guide', destinationId: destination,
+      version: 1, publishedAt: '2025-01-01T00:00:00Z', creator: {id: owner, name: 'Author', handle: 'weekend-walks'},
+      days: [{id: 'day', offset: 0, title: 'Day', stops: [{
+        id: 'stop', title: 'Stop', description: '', position: 0, placeId: otherDestination,
+        source: null, startMinuteOfDay: null, durationMinutes: null,
+      }]}],
+    });
     if (url.pathname.endsWith('/kinnso_guide')) return Response.json({kind:'summary',id:guide,title:'Public guide',summary:'',destinationId:destination});
     if (url.pathname.endsWith('/kinnso_trip_destination_approvals')) {
       const city = url.searchParams.get('city_qid');
@@ -90,9 +99,12 @@ async function route(bundleRoute, options = {}) {
       return value instanceof Response ? value : Response.json(value);
     }
     if (url.pathname === '/rest/v1/creators') return Response.json([{ id: owner }]);
-    assert.equal(url.pathname, '/rest/v1/guides');
+    const exact = url.pathname === '/rest/v1/rpc/kinnso_trip_guides_by_places';
+    if (exact) matches.push(JSON.parse(init.body));
+    else assert.equal(url.pathname, '/rest/v1/guides');
     if (options.unavailable) return new Response(null, { status: 503 });
     return Response.json([{
+      ...(exact ? {matched_place_ids: [otherDestination]} : {}),
       id: guide, destination_id: destination, creator_id: owner, creator_handle: 'weekend-walks',
       title: 'Public guide', summary: '', city: 'Hong Kong', cover_url: null, saves_count: 0,
       status: 'published', published_at: '2025-01-01T00:00:00Z', synthetic: false,
@@ -128,7 +140,7 @@ async function route(bundleRoute, options = {}) {
       headers: { Host: new URL(origin).host, Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })),
-    rpcCalls, calls, requests, timedCalls, sessions: () => sessions,
+    rpcCalls, calls, requests, matches, timedCalls, sessions: () => sessions,
     revoke: () => { member = false; },
     setApprovals: value => { approvals = value; },
   };
@@ -186,7 +198,7 @@ test('the device endpoint confirms the public city mapping before reading cards'
     ok: true,
     data: { status: 'ready', items: [{
       id: guide, title: 'Public guide', summary: '', city: 'Hong Kong', coverUrl: null,
-      creatorHandle: 'weekend-walks', savesCount: 0,
+      creatorHandle: 'weekend-walks', savesCount: 0, match: {kind: 'destination', matchedPlaceIds: []},
     }] },
   });
   assert.equal(h.sessions(), 0);
@@ -493,4 +505,45 @@ test('an ordinary direct import succeeds without granting either shelf to a nonp
   const deviceShelf = await device.get(publicPath + '?destinationId=' + destination + '&cityId=Q8646');
   assert.equal(deviceShelf.status, 403);
   assert.equal(device.requests.filter(request => request.pathname === '/rest/v1/guides').length, 0);
+});
+
+const body = {destinationId: destination, cityId: 'Q8646', placeIds: [otherDestination]};
+
+test('public POST and owner snapshot send only normalized saved IDs to the exact RPC', async () => {
+  for (const build of [publicRoute, ownerRoute]) {
+    const h = await route(build, {env: publicEnv, snapshot: {
+      id: trip, destinationId: destination, days: [{stops: [{placeId: otherDestination, travellerNote: 'private'}]}],
+    }});
+    const response = build === ownerRoute ? await h.get(ownerPath + '?placeIds=' + outsider)
+      : await h.post(publicPath, {...body, placeIds: [otherDestination.toUpperCase(), otherDestination]});
+    assert.deepEqual(h.matches, [{p_place_ids: [otherDestination], p_limit: 25}]);
+    assert.deepEqual((await response.json()).data.items[0].match, {kind: 'saved_places', matchedPlaceIds: [otherDestination]});
+  }
+});
+
+test('public POST rejects extra, missing, invalid and oversized inputs before mapping', async () => {
+  const h = await route(publicRoute, {env: publicEnv});
+  for (const patch of [{notes: 'private'}, {cityId: undefined}, {destinationId: null}, {cityId: 'Q0'},
+    {placeIds: undefined}, {placeIds: ['bad']}, {placeIds: Array(201).fill(guide)}, {title: 'x'.repeat(300000)}]) {
+    assert.equal((await h.post(publicPath, {...body, ...patch})).status, 400);
+  }
+  assert.equal(h.requests.length, 0);
+});
+
+test('POST keeps access and mapping checks ahead of exact and destination reads', async () => {
+  for (const [options, status] of [
+    [{}, 403], [{pilot: true, anonymous: true}, 401], [{pilot: true, member: false}, 403],
+    [{pilot: true, approvals: []}, 403], [{pilot: true, approvals: [{destination_id: otherDestination}]}, 200],
+    [{env: publicEnv, approvals: []}, 200], [{env: publicEnv, disabled: true}, 200],
+    [{pilot: true, approvals: () => new Response(null, {status: 503})}, 200],
+  ]) {
+    const h = await route(publicRoute, options);
+    const response = await h.post(publicPath, body);
+    assert.equal(response.status, status);
+    if (status === 200) assert.deepEqual((await response.json()).data, {status: 'unavailable', items: []});
+    assert.ok(h.requests.every(url => url.pathname.endsWith('/kinnso_trip_destination_approvals')));
+  }
+  const h = await route(publicRoute, {pilot: true, unavailable: true});
+  assert.deepEqual((await (await h.post(publicPath, body)).json()).data, {status: 'unavailable', items: []});
+  assert.equal(h.matches.length, 1);
 });
