@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { pinnedTestDockerEnvironment, verifyTestTarget } from '../../../scripts/verify-test-target.mjs';
 import { readSourceArchive } from '../../../lib/editorial/archive.ts';
@@ -22,13 +23,13 @@ type ActiveFixture = {
 };
 let activeFixture: ActiveFixture | undefined;
 
-function sqlJson(value: unknown): string {
+export function sqlJson(value: unknown): string {
   // Hex keeps the JSON data out of SQL quoting rules, including the gzip bytea prefix.
   return "convert_from(decode('" + Buffer.from(JSON.stringify(value)).toString('hex') + "','hex'),'UTF8')::jsonb";
 }
 
 export function runStarterFixtureSql(statement: string, target = verifyTestTarget()): string {
-  assert.deepEqual(verifyTestTarget(), target, 'Isolated target changed during starter fixture use');
+  assert(isDeepStrictEqual(verifyTestTarget(), target), 'Isolated target changed during starter fixture use');
   const dockerOptions = ['--host', target.dockerEndpoint];
   try {
     return execFileSync('docker', [...dockerOptions, 'exec', '-i', target.identity.dbId, 'psql',
@@ -54,7 +55,7 @@ export const starterPlaceDependencies = [
 const unreferenced = starterPlaceDependencies
   .map(([table, column]) => 'not exists (select from public.' + table + ' where ' + column + ' = p.id)').join(' and ');
 
-type PlaceSeed = {id: string; name: string; provider_place_id: string; timezone: string};
+type PlaceSeed = {id: string; name: string; provider_place_id: string; timezone: string; destination_id?: string};
 type HiddenPlace = {id: string; updatedAt?: string};
 
 const timestamp = (value: string) => '(' + sqlJson(value) + " #>> '{}')::timestamptz";
@@ -69,14 +70,16 @@ export function starterPlaceStatements(places: PlaceSeed[], createdAt: string, h
   const matches = "p.id = f.id and p.provider = f.provider and p.provider_place_id = f.provider_place_id" +
     " and p.name = f.name and p.timezone = f.timezone and p.status = 'active'";
   const pristine = 'to_jsonb(p) = to_jsonb(f)';
+  const insertAll = 'insert into public.places (id, destination_id, name, provider, provider_place_id, timezone, status, created_at, updated_at)' +
+    ' select f.id, f.destination_id, f.name, f.provider, f.provider_place_id, f.timezone, f.status, f.created_at, f.updated_at from ' + expected;
 
   function owned(ids: string[] | undefined) {
     // A missing install response can be recovered from the insert timestamp.
     return ids ? idsIn(ids, 'p.id::text') : 'p.created_at = ' + stamp;
   }
   return {
-    insert: 'with inserted as (insert into public.places (id, name, provider, provider_place_id, timezone, status, created_at, updated_at)' +
-      ' select f.id, f.name, f.provider, f.provider_place_id, f.timezone, f.status, f.created_at, f.updated_at from ' + expected +
+    insertAll: insertAll + ';',
+    insert: 'with inserted as (' + insertAll +
       " on conflict do nothing returning id) select coalesce(jsonb_agg(id), '[]'::jsonb) from inserted;",
     matches: 'select count(*) from public.places p join ' + expected + ' on ' + matches + ';',
     lock: 'do $$ begin perform p.id from public.places p join ' + expected + ' on p.id = f.id for update of p; end $$;',

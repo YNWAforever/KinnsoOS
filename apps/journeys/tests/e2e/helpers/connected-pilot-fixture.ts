@@ -4,9 +4,17 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { cleanupPilotFixture } from '../../../scripts/pilot-cleanup.mjs';
 import { loadEnvFile } from 'node:process';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../../scripts/verify-test-target.mjs';
 
+
+export async function createConnectedAccount(admin: SupabaseClient, role: string, label: string) {
+  const email = label + '-' + role + '@example.test';
+  const password = 'Local-author!' + randomUUID();
+  const result = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (result.error || !result.data.user) throw Error('Synthetic Auth bootstrap failed: ' + role);
+  return { id: result.data.user.id, email, password };
+}
 
 export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}) {
   const origin = 'http://127.0.0.1:3495';
@@ -34,15 +42,11 @@ export function connectedPilotFixture(prefix: string, { rehearsal = false } = {}
   });
 
   async function signIn(page: Page, role: string, label: string, { origin: signInOrigin = origin, next = "/en/trips" } = {}) {
-    const email = label + '-' + role + '@example.test';
-    const passphrase = 'Local-author!' + randomUUID();
-    const result = await admin.auth.admin.createUser({ email, password: passphrase, email_confirm: true });
-    if (result.error || !result.data.user) throw Error('Synthetic Auth bootstrap failed: ' + role);
-    const id = result.data.user.id;
+    const { id, email, password } = await createConnectedAccount(admin, role, label);
     users.push({ id, role });
     await page.goto(signInOrigin + '/en/sign-in?next=' + encodeURIComponent(next));
     await page.getByLabel('Email', { exact: true }).fill(email);
-    await page.getByLabel('Password', { exact: true }).fill(passphrase);
+    await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL(signInOrigin + next);
     return id;
