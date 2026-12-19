@@ -1,6 +1,9 @@
 import { expect, test as base, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
 import { createConnectedJourney, journeyOrigins, localPlannerPath } from './helpers/connected-journey';
+import {
+  runClosedControlJourney, runDesktopNaraJourney, runJapaneseKualaLumpurJourney, runMobileWestKowloonJourney,
+} from './helpers/connected-journey-browser';
 
 const test = base.extend({
   context: async ({ context }, provide) => {
@@ -156,4 +159,24 @@ test('lost seed and cleanup acknowledgements recover after real commits and perm
   await journey.cleanup();
   expect(commits).toEqual(['seed', 'cleanup', 'seed', 'cleanup']);
   journey = await createConnectedJourney();
+});
+
+test('desktop Nara traveller saves privately, returns to the edited trip, requests dates and withdraws', async ({ page }) => {
+  test.setTimeout(240_000);
+  await runDesktopNaraJourney(page, journey);
+});
+
+test('mobile West Kowloon traveller recovers one interrupted request after reload and withdraws it', async ({ page }) => {
+  test.setTimeout(240_000);
+  await runMobileWestKowloonJourney(page, journey);
+});
+
+test('Japanese Kuala Lumpur traveller edits a saved device trip beside a genuinely empty shelf', async ({ page }) => {
+  test.setTimeout(240_000);
+  await runJapaneseKualaLumpurJourney(page, journey);
+});
+
+test('closed control keeps a saved trip usable and hides matching guides without journey writes', async ({ page }) => {
+  test.setTimeout(240_000);
+  await runClosedControlJourney(page, journey);
 });

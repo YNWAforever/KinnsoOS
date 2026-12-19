@@ -1047,6 +1047,7 @@
     "tests/e2e/discovery-native.spec.ts",
     "tests/e2e/helpers/accessibility.ts",
     "tests/e2e/helpers/account-sign-out.ts",
+    "tests/e2e/helpers/connected-journey-browser.ts",
     "tests/e2e/helpers/connected-journey.ts",
     "tests/e2e/helpers/connected-pilot-fixture.ts",
     "tests/e2e/helpers/district-day.ts",

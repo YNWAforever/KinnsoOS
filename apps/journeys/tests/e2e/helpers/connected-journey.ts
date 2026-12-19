@@ -14,6 +14,56 @@ export const journeyOrigins = {
   closed: 'http://127.0.0.1:3499',
 } as const;
 
+export type ConnectedJourneyObservation = {
+  bookingRows: number;
+  bookingStatus: string | null;
+  bookingStartsOn: string | null;
+  bookingEndsOn: string | null;
+  bookingPartySize: number | null;
+  journeyFlowEvents: number;
+  pilotInterestRows: number;
+  accountTrips: number;
+};
+
+const observedIdentifier = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function observedCount(value: string) {
+  if (!/^\d+$/.test(value)) throw Error('Unexpected connected journey observation');
+  return Number(value);
+}
+
+/** Return only bounded counts and request fields, never traveller text or identities. */
+export function observeConnectedJourney(travellerId: string, guideId?: string): ConnectedJourneyObservation {
+  if (!observedIdentifier.test(travellerId) || (guideId !== undefined && !observedIdentifier.test(guideId))) {
+    throw Error('Invalid connected journey observation scope');
+  }
+  const scope = `traveler_user_id = '${travellerId}'` + (guideId === undefined ? '' : ` and guide_id = '${guideId}'`);
+  const latest = `select %s from public.booking_requests where ${scope} order by created_at desc, id desc limit 1`;
+  const statement = `select concat_ws('|',
+    (select count(*) from public.booking_requests where ${scope}),
+    coalesce((${latest.replace('%s', 'status')}), ''),
+    coalesce((${latest.replace('%s', 'starts_on::text')}), ''),
+    coalesce((${latest.replace('%s', 'ends_on::text')}), ''),
+    coalesce((${latest.replace('%s', 'party_size::text')}), ''),
+    (select count(*) from kinnso_internal.journey_flow_events),
+    (select count(*) from kinnso_internal.pilot_interest where user_id = '${travellerId}'),
+    (select count(*) from public.trips where owner_user_id = '${travellerId}'));`;
+  const fields = runStarterFixtureSql(statement).split('|');
+  if (fields.length !== 8) throw Error('Unexpected connected journey observation');
+  const [bookingRows, bookingStatus, bookingStartsOn, bookingEndsOn, bookingPartySize,
+    journeyFlowEvents, pilotInterestRows, accountTrips] = fields;
+  return {
+    bookingRows: observedCount(bookingRows),
+    bookingStatus: bookingStatus || null,
+    bookingStartsOn: bookingStartsOn || null,
+    bookingEndsOn: bookingEndsOn || null,
+    bookingPartySize: bookingPartySize === '' ? null : observedCount(bookingPartySize),
+    journeyFlowEvents: observedCount(journeyFlowEvents),
+    pilotInterestRows: observedCount(pilotInterestRows),
+    accountTrips: observedCount(accountTrips),
+  };
+}
+
 const hongKongId = '0ea80b87-4ee3-4db7-bb09-8fca93ac1e1e';
 const approvedHongKong = `exists (
   select from public.destinations d
@@ -358,3 +408,5 @@ export async function createConnectedJourney({ afterCommit }: { afterCommit?: Af
     throw Error('Connected journey setup failed during ' + stage);
   }
 }
+
+export type ConnectedJourney = Awaited<ReturnType<typeof createConnectedJourney>>;
