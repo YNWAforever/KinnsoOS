@@ -11,10 +11,10 @@ import {TripDraftHandoff} from './TripDraftHandoff';
 import type {StarterTripResult} from '../../lib/studio/starter-trip';
 
 /** Manual intake only. Persisted actions still happen in the original workflow. */
-export function TaskStarter({templateId,actorId,starterTrip}:{templateId:TemplateId;actorId:string|null;starterTrip?:StarterTripResult}){
+export function TaskStarter({templateId,actorId,starterTrip,starterPresentationLocale}:{templateId:TemplateId;actorId:string|null;starterTrip?:StarterTripResult;starterPresentationLocale?:'ja'}){
  if(templateId==='T1'&&starterTrip){
   const preview=starterTrip.status==='ready'?starterTrip.preview:undefined;
-  return <TripDraftHandoff key={preview?preview.digest:'unavailable'} actorId={actorId} initialNote="" starterPreview={preview} starterUnavailable={!preview}/>;
+  return <TripDraftHandoff key={preview?preview.digest:'unavailable-'+(starterPresentationLocale??'account')} actorId={actorId} initialNote="" starterPreview={preview} starterPresentationLocale={starterPresentationLocale} starterUnavailable={!preview}/>;
  }
  return <ManualTaskStarter templateId={templateId} actorId={actorId}/>;
 }

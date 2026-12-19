@@ -323,6 +323,7 @@ export default async function Page({ params,searchParams }: Props) {
         studioTripIntent={visibleStudioTripIntent}
         studioTripIntentActorId={pilotStudioIntent ? actor?.id ?? null : null}
         starterTrip={starterTrip}
+        starterPresentationLocale={starterRequest && publicQuery.size === 2 && typeof entryQuery.starter === 'string' && starterLanguage === 'ja' ? 'ja' : undefined}
         journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
         tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
         tripHeading={tripHeading}

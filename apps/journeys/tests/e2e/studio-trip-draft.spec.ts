@@ -533,6 +533,24 @@ singaporeNaraTest('a Nara starter keeps Asia/Tokyo on a Singapore device and kee
  await expect(zone).toHaveValue('Asia/Singapore');
 });
 
+singaporeNaraTest('an unavailable Japanese starter retains Japanese fallback controls from the first response',async({page})=>{
+ const response=await page.goto('/en/workroom/plan?starter=missing-reviewed-starter&lang=ja');
+ expect(await response?.text()).toContain('旅程を計画');
+ await expect(page.getByRole('heading',{name:'旅程を計画',exact:true})).toBeVisible();
+ await expect(page.getByText('現在このルートは利用できません。空の旅程から始められます。',{exact:true})).toBeVisible();
+ await expect(page.getByRole('textbox',{name:'タイムゾーン',exact:true})).toHaveValue('Asia/Singapore');
+ await expect(page.locator('.cs-trip-handoff')).toHaveAttribute('lang','ja');
+ await page.waitForLoadState('load');
+ await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ await page.getByRole('textbox',{name:'旅程名',exact:true}).fill('Fallback itinerary');
+ await page.getByRole('textbox',{name:'立ち寄り先（1行に1か所）',exact:true}).fill('Temple');
+ await page.getByRole('button',{name:'旅程を確認',exact:true}).click();
+ await page.getByRole('checkbox',{name:'この旅程とメモをこの端末に保存します。',exact:true}).check();
+ await page.getByRole('button',{name:'この端末に旅程を保存',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'この端末だけの下書き',exact:true})).toBeVisible();
+ expect(await stored(page)).toMatchObject([{title:'Fallback itinerary',timezone:'Asia/Singapore',presentationLocale:'ja'}]);
+});
+
 async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
  const heading=page.getByRole('heading',{name:'この端末の旅程に合うガイド',exact:true});
  const journeyPosts:string[]=[];
@@ -680,7 +698,7 @@ naraTest('saved trip dates reach the matching guide after sign-in and reload',as
  await guideLink.click();
  await expect(page).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
  const action=page.getByRole('button',{name:'Use dates from my saved trip',exact:true});
- await expect(page.getByRole('link',{name:'Sign in to request a date',exact:true})).toBeVisible();
+ await expect(page.getByRole('link',{name:'Sign in to request a date',exact:true})).toHaveAttribute('href','/en/sign-in?next='+encodeURIComponent(englishNaraGuidePath));
  await expect(action).toHaveCount(0);
  const rawHint=await bookingDateHint(page);
  const hint=JSON.parse(rawHint!);
@@ -773,7 +791,13 @@ naraTest('booking date hint is absent on an ordinary new-tab Nara starter guide 
  await expect(guideLink).toBeVisible();
  const [guide]=await Promise.all([context.waitForEvent('page'),guideLink.click({button:'middle'})]);
  await expect(guide).toHaveURL(url=>url.pathname===naraGuidePath&&!url.search&&!url.hash);
+ expect(await bookingDateHint(guide)).toBeNull();
+ expect(await bookingDateHint(page)).toBeNull();
+ // A native popup can load before Playwright attaches its route interceptor.
+ // Revisit the same URL to exercise the fixture without injecting a trip hint.
+ await guide.reload();
  await expect(guide.getByTestId('booking-request-submit')).toBeEnabled();
+ await expect(guide.getByRole('button',{name:'保存した旅行の日程を使う',exact:true})).toHaveCount(0);
  await expect(guide.getByRole('button',{name:'Use dates from my saved trip',exact:true})).toHaveCount(0);
  await expect(guide.getByTestId('booking-request-start')).not.toHaveValue(startsOn);
  await expect(guide.getByTestId('booking-request-end')).toHaveValue('');

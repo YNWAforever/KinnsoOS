@@ -288,6 +288,7 @@ export function Workbench({
   studioTripIntent = null,
   studioTripIntentActorId = null,
   starterTrip,
+  starterPresentationLocale,
   journeyFlowEnabled = false,
   tripGuideMatchingEnabled = false,
   tripHeading = null,
@@ -309,6 +310,7 @@ export function Workbench({
   studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
   studioTripIntentActorId?:string|null;
   starterTrip?:import('../../lib/studio/starter-trip').StarterTripResult;
+  starterPresentationLocale?:'ja';
   journeyFlowEnabled?:boolean;
   tripGuideMatchingEnabled?:boolean;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
@@ -707,7 +709,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip}/>}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip} starterPresentationLocale={starterPresentationLocale}/>}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
