@@ -1,0 +1,25 @@
+.panel {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.panel h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.panel p, .panel ul {
+  margin: .5rem 0 0;
+  padding: 0;
+}
+
+.panel li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  padding-block: .375rem;
+}

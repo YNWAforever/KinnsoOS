@@ -31,14 +31,17 @@ function starterFixture(recipe) {
     ...recipe,
     article: { title, url: 'https://www.kinnso.ai/' + (locale === 'zh-HK' ? 'zh-hk' : locale) + '/articles/' + id },
     href: '/' + (locale === 'zh-HK' ? 'zh-HK' : 'en') + '/studio/guides/new?starter=' + key + '&lang=' + locale,
-    stops: placeIds.map(placeId => ({ id: placeId, title: world.places.find(place => place.id === placeId).names[locale] })),
+    stops: placeIds.map(id => {
+      const place = world.places.find(item => item.id === id);
+      return { id, title: place.names[locale], city: world.cities[place.cityId].names[locale] };
+    }),
   };
 }
 
 async function server({ session = actor, settings = env, unavailable, omitted = [], userId, sentinelPlaceId } = {}) {
   const calls = [], pending = [];
   let holdInventories = false, css;
-  const shelf = await load('./app/[locale]/[[...route]]/StarterShelf.tsx', null, null, {
+  const { renderStarterShelf, readStarterCoverageRoutes } = await load('./app/[locale]/[[...route]]/StarterShelf.tsx', null, null, {
     onCss: stylesheet => { css = stylesheet; },
     readStarterInventory(locale) {
       calls.push(locale);
@@ -49,7 +52,7 @@ async function server({ session = actor, settings = env, unavailable, omitted = 
       return new Promise(resolve => pending.push(() => resolve(result)));
     },
   });
-  const { default: page } = await load(entry, session, null, { env: settings, shelf, userId });
+  const { default: page } = await load(entry, session, null, { env: settings, shelf: { renderStarterShelf, readStarterCoverageRoutes }, userId });
   const request = (locale, path) => page({ params: Promise.resolve({ locale, route: path.split('/') }) });
   async function open(locale, path) {
     holdInventories = true;
@@ -67,7 +70,8 @@ test('ready creators see nine distinct editions in language order', async () => 
     ['en', 'studio', englishHeading, 'Choose a reviewed route to open a private Studio draft. Route titles and stop names stay in their original language. Studio currently opens in English and Hong Kong Chinese.', 'Use this route'],
     ['zh-HK', 'studio/guides', chineseHeading, '選擇已核對的路線以開啟私人 Studio 草稿。路線及景點名稱保留原文。Studio 目前以英文及香港中文提供。', '使用這條路線'],
   ]) {
-    const { starterShelf } = await (await server()).open(locale, path);
+    const { starterShelf, starterCoverage } = await (await server()).open(locale, path);
+    assert.equal(starterCoverage, undefined);
     assert.ok(starterShelf, 'page passes a rendered shelf');
     const html = renderToStaticMarkup(starterShelf);
     const headingId = html.match(/<section[^>]+aria-labelledby="([^"]+)"/)?.[1];
@@ -118,15 +122,37 @@ test('the serialized starter slot keeps Place UUIDs out of element props and key
   }
 });
 
-test('only connected creators on the two exact Studio routes read the inventory', async () => {
+const editors = ['studio/guides/new', 'studio/guides/22222222-2222-4222-8222-222222222222/edit'];
+
+test('guide editors receive only the validated projection in shelf order', async () => {
+  const expected = editions.flatMap(language => recipes.filter(row => row.locale === language))
+    .map(starterFixture).map(({ key, locale, route, stops }) => ({
+      key, locale, route, city: stops[0].city, stops: stops.map(({ id, title }) => ({ placeId: id, title })),
+    }));
+  expected[0].stops[0].placeId = sentinelPlaceId;
+  for (const locale of ['en', 'zh-HK']) for (const path of editors) {
+    const props = await (await server({ sentinelPlaceId })).open(locale, path);
+    assert.equal(props.starterShelf, undefined);
+    assert.deepEqual(structuredClone(props.starterCoverage), expected);
+  }
+});
+
+test('any unavailable inventory suppresses editor coverage', async () => {
+  for (const unavailable of editions) {
+    const props = await (await server({ unavailable })).open('en', editors[0]);
+    assert.equal(props.starterCoverage, undefined);
+  }
+});
+
+test('ineligible accounts and unrelated routes never read starter inventory', async () => {
   let unauthorizedInventoryReads = 0;
   for (const [options, routes] of [
-    [{ session: null }, ['studio', 'studio/guides', 'demo/studio', 'workspace']],
-    [{ userId: 'another-account' }, ['studio', 'studio/guides']],
-    [{ session: { ...actor, roles: ['traveller'] } }, ['studio', 'studio/guides']],
-    [{ settings: { ...env, KINNSO_ENABLED_CAPABILITIES: '' } }, ['studio', 'studio/guides']],
-    [{}, ['demo/studio', 'demo/studio/guides', 'studio/adventures', 'studio/guides/new',
-      'studio/guides/22222222-2222-4222-8222-222222222222/edit']],
+    [{ session: null }, ['studio', 'studio/guides', ...editors, 'demo/studio', 'workspace']],
+    [{ userId: 'another-account' }, ['studio', 'studio/guides', ...editors]],
+    [{ session: { ...actor, roles: ['traveller'] } }, ['studio', 'studio/guides', ...editors]],
+    [{ settings: { ...env, KINNSO_ENABLED_CAPABILITIES: '' } }, ['studio', 'studio/guides', ...editors]],
+    [{}, ['demo/studio', 'demo/studio/guides', 'studio/adventures', 'studio/adventures/new',
+      ...editors.map(path => 'demo/' + path), 'studio/guides/' + '-'.repeat(36) + '/edit']],
   ]) {
     const { calls, request } = await server(options);
     for (const path of routes) {
@@ -135,6 +161,7 @@ test('only connected creators on the two exact Studio routes read the inventory'
       } else {
         const rendered = await request('en', path);
         assert.equal(rendered.props.children.props.starterShelf, undefined, path);
+        assert.equal(rendered.props.children.props.starterCoverage, undefined, path);
       }
     }
     unauthorizedInventoryReads += calls.length;
@@ -187,6 +214,14 @@ function workspace(starterShelf, { profile = async () => ok(ready), guides = ok(
     creatorMissions: { list: collaboration },
   }, { path: 'studio/guides', actorId: actor.id, starterShelf, ...props });
 }
+
+test('the new guide editor displays coverage until the session is invalidated', async () => {
+  const { starterCoverage } = await (await server()).open('en', editors[0]);
+  const h = await workspace(undefined, { path: editors[0], starterCoverage });
+  assert.match(h.text(), /Reviewed starter coverage/);
+  h.invalidate();
+  assert.doesNotMatch(h.text(), /Reviewed starter coverage/);
+});
 
 test('invalidating the session removes the shelf', async () => {
   const { starterShelf } = await (await server()).open('en', 'studio/guides');

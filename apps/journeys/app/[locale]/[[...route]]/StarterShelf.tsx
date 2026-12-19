@@ -1,5 +1,6 @@
 import 'server-only';
 import type { ReactNode } from 'react';
+import type { StarterCoverageRoute } from '../../../lib/studio/starter-coverage';
 import recipes from '../../../lib/editorial/starters.json';
 import { readStarterInventory } from '../../../lib/editorial/starters';
 import { contentLanguage } from '../../../lib/seo/public-language';
@@ -27,29 +28,42 @@ const languageLabels = {
 const groups = [['ja'], ['en'], ['zh-tw', 'zh-HK']] as const;
 const editionId = (key: string, locale: string) => `${key}:${locale}`;
 
-export async function renderStarterShelf(locale: 'en' | 'zh-HK'): Promise<ReactNode> {
+async function readStarterGroups() {
   const inventories = await Promise.all(groups.flat().map(language => readStarterInventory(language)));
   if (inventories.some(inventory => inventory.status === 'unavailable')) return;
 
   const byEdition = new Map(inventories.flatMap(inventory => inventory.items)
     .map(item => [editionId(item.key, item.locale), item]));
-  const ordered = recipes.flatMap(recipe => {
-    const item = byEdition.get(editionId(recipe.key, recipe.locale));
-    return item ? [item] : [];
-  });
-  if (!ordered.length) return;
+  return groups.map(group => recipes.flatMap(recipe => {
+    const locale = group.find(language => language === recipe.locale);
+    if (!locale) return [];
+    const item = byEdition.get(editionId(recipe.key, locale));
+    return item ? [{ ...item, locale }] : [];
+  }));
+}
+
+export async function readStarterCoverageRoutes(): Promise<StarterCoverageRoute[] | undefined> {
+  const grouped = await readStarterGroups();
+  return grouped?.flat().map(({ key, locale, route, stops }) => ({
+    key, locale, route, city: stops[0].city,
+    stops: stops.map(({ id, title }) => ({ placeId: id, title })),
+  }));
+}
+
+export async function renderStarterShelf(locale: 'en' | 'zh-HK'): Promise<ReactNode> {
+  const grouped = await readStarterGroups();
+  if (!grouped?.some(items => items.length)) return;
 
   const { heading, note, action } = copy[locale];
   return <section className={`k-page ${styles.shelf}`} lang={contentLanguage(locale)} aria-labelledby="starter-shelf-heading">
     <h2 id="starter-shelf-heading">{heading}</h2>
     <p>{note}</p>
-    {groups.map(group => {
-      const items = ordered.filter(item => group.some(language => language === item.locale));
+    {grouped.map((items, index) => {
       if (!items.length) return null;
-      return <ul key={group[0]} className={styles.group} role="list">
+      return <ul key={groups[index][0]} className={styles.group} role="list">
         {items.map(({ key, locale: language, route, stops, article, href }) => {
           const id = `starter-${key}-${language}`;
-          const label = languageLabels[language as keyof typeof languageLabels];
+          const label = languageLabels[language];
           return <li key={editionId(key, language)}>
             <article className={styles.card} lang={contentLanguage(language)}>
               <p id={id + '-language'} className={styles.language}>{label}</p>

@@ -101,6 +101,7 @@ function editor({actorId=null,sessionStorage,starterQuery,starter,path='studio/g
    if(name==='../../lib/creators/editor-operations')return operations;
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation(fn){invalidate=fn;return()=>{invalidate=null;};}};
+   if(name==='./StarterCoverage')return{StarterCoverage(){throw Error('Coverage requires server inventory');}};
    if(name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
     if(name==='./WorldStopPicker')return{suggestedPlace:()=>null};

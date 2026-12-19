@@ -33,6 +33,7 @@ async function editor(payload,locale='en',profilePublished=true,guide={status:'d
   if(name==='../../lib/creators/editor-operations')return ops;
   if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
   if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
+  if(name==='./StarterCoverage')return{StarterCoverage(){throw Error('Coverage requires server inventory');}};
   if(name==='./WorkspaceServiceState')return{WorkspaceServiceState(){throw Error('Editor must not render the entry service state');}};
   if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
   if(name==='../../lib/walks/field-directions')return fieldDirections;
