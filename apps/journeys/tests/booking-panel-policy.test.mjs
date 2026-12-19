@@ -36,10 +36,11 @@ function runtime(){
  return{react,jsx,mount};
 }
 
-function panelEnvironment({fetch,invalidations,recoveryCalls,bookingDateHint={},recovery={}}){
+function panelEnvironment({fetch,invalidations,recoveryCalls,bookingDateHint={},recovery={},recoveryStorage,date=Date}){
  const rt=runtime(),module={exports:{}};
+ const realRecovery=recoveryStorage&&recoveryEnvironment([],recoveryStorage,rt).hook;
  const context=createContext({
-  module,exports:module.exports,Error,URL,URLSearchParams,AbortController,crypto,fetch,
+  module,exports:module.exports,Error,URL,URLSearchParams,AbortController,crypto,fetch,Date:date,
   require:name=>{
    if(name==='react')return rt.react;
    if(name==='react/jsx-runtime')return{jsx:rt.jsx,jsxs:rt.jsx};
@@ -49,7 +50,7 @@ function panelEnvironment({fetch,invalidations,recoveryCalls,bookingDateHint={},
    if(name==='../../lib/seo/public-language.ts')return publicLanguageModule;
    if(name==='../../lib/trips/booking-date-hint')return{readBookingDateHint:()=>null,clearBookingDateHint:()=>{},...bookingDateHint};
    if(name==='../../lib/trips/local-drafts')return{invalidateAccountViews:(...args)=>invalidations.push(args),subscribeAccountInvalidation:()=>()=>{}};
-   if(name==='./useWorkspaceRecovery')return{useWorkspaceRecovery:args=>{recoveryCalls.push(args);return{ready:true,saved:false,error:'',retain:async()=>{},clear:async()=>{},release:async()=>{},complete:async()=>{},...recovery};}};
+   if(name==='./useWorkspaceRecovery')return{useWorkspaceRecovery:realRecovery??(args=>{recoveryCalls.push(args);return{ready:true,saved:false,error:'',retain:async()=>{},clear:async()=>{},release:async()=>{},complete:async()=>{},...recovery};})};
    if(name==='./ui')return{useApp:()=>({t:(en)=>en,href:path=>'/en/'+path,locale:'en',journeyFlowEnabled:false})};
    throw Error('unexpected dependency '+name);
   },
@@ -58,8 +59,8 @@ function panelEnvironment({fetch,invalidations,recoveryCalls,bookingDateHint={},
  return{module,mount:rt.mount};
 }
 
-function recoveryEnvironment(sync){
- const rt=runtime(),module={exports:{}};
+function recoveryEnvironment(sync,storage={},rt=runtime()){
+ const module={exports:{}};
  const context=createContext({
   module,exports:module.exports,
   window:{addEventListener(){},removeEventListener(){}},
@@ -72,6 +73,7 @@ function recoveryEnvironment(sync){
     clearLocalWorkspaceRecovery:async()=>{},
     releaseLocalWorkspaceRecovery:async()=>{},
     completeLocalWorkspaceRecovery:async()=>{},
+    ...storage,
    };
    throw Error('unexpected dependency '+name);
   },
@@ -154,6 +156,21 @@ function hintFixture(range=multiDay){
   clearBookingDateHint(id){fixture.clears.push(id);if(fixture.record?.guideId===id)fixture.record=null;},
  };
  return fixture;
+}
+
+function recoveryStorageFixture(){
+ const records=new Map(),saves=[];
+ const key=(actor,scope)=>JSON.stringify([actor,scope]);
+ const storage={
+  async readLocalWorkspaceRecovery(actor,scope){return JSON.parse(records.get(key(actor,scope))??'null');},
+  async saveLocalWorkspaceRecovery(actor,scope,value){
+   const serialized=JSON.stringify(value);
+   records.set(key(actor,scope),serialized);
+   saves.push([actor,scope,JSON.parse(serialized)]);
+  },
+  async clearLocalWorkspaceRecovery(actor,scope){records.delete(key(actor,scope));},
+ };
+ return{storage,saves};
 }
 
 function hintAction(tree,copy=englishHintCopy.useSavedTripDates){
@@ -272,6 +289,67 @@ test('applying the hint to a pristine form marks its recovery draft dirty',async
  assert.equal(recoveryCalls.at(-1).dirty,true);
  assert.deepEqual({...recoveryCalls.at(-1).draft},formValues(tree));
  mounted.unmount();
+});
+
+test('real recovery hook persists an unchanged draft when dirty becomes true and restores it on reopening',async()=>{
+ const {storage,saves}=recoveryStorageFixture();
+ const scope=`booking-request:${guideId}`;
+ const draft={startsOn:'2030-05-08',endsOn:'',partySize:2,note:''};
+ const {hook,mount}=recoveryEnvironment([],storage);
+ const props={actorId,scope,authorized:true,draft,pending:null,dirty:false,restore(){}};
+ const mounted=await mount(hook,props);
+ assert.equal(mounted.tree().ready,true);
+ assert.deepEqual(saves,[]);
+ assert.equal(await storage.readLocalWorkspaceRecovery(actorId,scope),null);
+
+ props.dirty=true;
+ mounted.render();
+ await tick();
+ assert.equal(mounted.render().saved,true);
+ const expected={version:1,draft,pending:null};
+ assert.deepEqual(saves,[[actorId,scope,expected]]);
+ mounted.unmount();
+
+ const restored=[];
+ const reopenedEnvironment=recoveryEnvironment([],storage);
+ const reopenedProps={...props,dirty:false,restore(value){restored.push(value);reopenedProps.draft=value.draft;reopenedProps.dirty=true;}};
+ const reopened=await reopenedEnvironment.mount(reopenedEnvironment.hook,reopenedProps);
+ assert.equal(reopened.tree().ready,true);
+ assert.deepEqual(restored,[expected]);
+ assert.deepEqual(await storage.readLocalWorkspaceRecovery(actorId,scope),expected);
+ reopened.unmount();
+});
+
+test('booking form persists an applied hint identical to default dates and restores the selection on a later day',async()=>{
+ const {storage,saves}=recoveryStorageFixture();
+ const hint=hintFixture({startsOn:'2030-05-08',endsOn:null});
+ let now=Date.parse('2030-05-01T12:00:00Z');
+ class BookingDate extends Date{static now(){return now;}}
+ const props={actorId,guideId,unavailable:[],onExpired(){},onSent(){},labels:bookingLabelsModule.bookingLabels.en,measurementEnabled:false};
+ const environment=()=>panelEnvironment({invalidations:[],recoveryCalls:[],bookingDateHint:hint.module,
+  recoveryStorage:storage,date:BookingDate,fetch:async()=>{throw Error('no booking fetch expected');},
+ });
+ const initial=environment();
+ const mounted=await initial.mount(initial.module.exports.BookingForm,props);
+ const before={startsOn:'2030-05-08',endsOn:'',partySize:2,note:''};
+ assert.deepEqual(formValues(mounted.tree()),before);
+ assert.deepEqual(saves,[]);
+ const action=hintAction(mounted.tree());
+ assert.ok(action);
+ action.props.onClick();
+ assert.deepEqual(formValues(mounted.render()),before);
+ await tick();
+ assert.deepEqual(hint.clears,[guideId]);
+ assert.equal(hint.record,null);
+ assert.deepEqual(saves,[[actorId,`booking-request:${guideId}`,{version:1,draft:before,pending:null}]]);
+ mounted.unmount();
+
+ now=Date.parse('2030-05-02T12:00:00Z');
+ const next=environment();
+ const reopened=await next.mount(next.module.exports.BookingForm,props);
+ assert.deepEqual(formValues(reopened.tree()),before);
+ assert.equal(hintAction(reopened.tree()),undefined);
+ reopened.unmount();
 });
 
 test('an expired or replaced hint disappears on selection without editing the draft',async()=>{
