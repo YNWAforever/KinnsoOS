@@ -10,6 +10,8 @@ import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {prepareManualTripDraft} from '../../lib/studio/manual-trip';
 import {reviewStarterTripSave} from '../../lib/studio/starter-trip-save';
 import type {StarterTripPreview} from '../../lib/studio/starter-trip';
+import {plannerTimezone} from '../../lib/studio/planner-timezone';
+import {tripScheduleIssue} from '../../lib/trips/input-validation';
 import {sameValue} from '../../lib/studio/contracts';
 import type {TripIntentContext} from '../../lib/journey-flow/contracts';
 
@@ -46,12 +48,17 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,
 function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:Props&{onSaved:(trip:GuestTrip)=>void}){
  const {t,journeyFlowEnabled=true}=useApp();
  const [identity]=useState(()=>({id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()}));
- const [title,setTitle]=useState(starterPreview?.title??''),[timezone,setTimezone]=useState('UTC'),[date,setDate]=useState(''),[note,setNote]=useState(initialNote);
+ const destinationTimezone=starterPreview?.timezone??'';
+ const [title,setTitle]=useState(starterPreview?.title??''),[timezone,setTimezone]=useState(()=>plannerTimezone(destinationTimezone,'UTC')),[date,setDate]=useState(''),[note,setNote]=useState(initialNote);
  const [days,setDays]=useState<FormDay[]>(()=>[{key:crypto.randomUUID(),title:starterPreview?.dayTitle??t('Day 1','第 1 天'),stops:starterPreview?.stops.map(stop=>stop.title).join('\n')??''}]);
  const [removeKey,setRemoveKey]=useState<string|null>(null);
  const [preview,setPreview]=useState<GuestTrip|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[edited,setEdited]=useState(false);
  const controller=useRef<AbortController|null>(null),locked=useRef(false);
- useEffect(()=>{setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');},[]);
+ const timezoneEdited=useRef(false);
+ useEffect(()=>{
+  if(timezoneEdited.current||tripScheduleIssue(destinationTimezone,null)===null)return;
+  setTimezone(plannerTimezone('',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'));
+ },[destinationTimezone]);
  useEffect(()=>{
   const off=subscribeAccountInvalidation(next=>{if(next!==actorId)controller.current?.abort();});
   return()=>{controller.current?.abort();off();};
@@ -140,7 +147,7 @@ function TripDraftForm({actorId,initialNote,tripIntent,starterPreview,onSaved}:P
     <div className="cs-trip-fields">
      <label>{t('Trip title','行程標題')}<input value={title} maxLength={200} onChange={event=>{setTitle(event.target.value);change();}}/></label>
      <label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={date} onChange={event=>{setDate(event.target.value);change();}}/></label>
-     <label>{t('Time zone','時區')}<input value={timezone} maxLength={80} onChange={event=>{setTimezone(event.target.value);change();}}/></label>
+     <label>{t('Time zone','時區')}<input value={timezone} maxLength={80} onChange={event=>{timezoneEdited.current=true;setTimezone(event.target.value);change();}}/></label>
     </div>
     <p className="cs-note">{starterPreview?t('Use up to 20 stops for the first day.','首天最多可填寫二十個站點。'):t('Up to 30 days, 20 stops per day and 200 stops in total.','最多三十天，每天二十個站點，整份行程合共二百個站點。')}</p>
     {days.map((day,index)=><fieldset className="cs-trip-day" key={day.key}>

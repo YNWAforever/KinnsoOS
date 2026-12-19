@@ -66,6 +66,8 @@ test('all nine reviewed recipes produce localized previews with ordered attracti
       assert.equal(preview.cityId, 'Q169134');
       assert.deepEqual(preview.stops.map(stop => stop.title), ['興福寺', '薬師寺']);
     }
+    const expectedZone = preview.cityId === 'Q169134' ? 'Asia/Tokyo' : preview.cityId === 'Q8646' ? 'Asia/Hong_Kong' : preview.cityId === 'Q1865' ? 'Asia/Kuala_Lumpur' : world.cities[preview.cityId].timezone;
+    assert.equal(preview.timezone, expectedZone, key+'/'+locale);
   }
 });
 

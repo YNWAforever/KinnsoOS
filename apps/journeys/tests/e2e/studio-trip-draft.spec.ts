@@ -503,6 +503,7 @@ test('invalid input stays editable without a device write',async({page})=>{
 
 const naraTimeZone='Asia/Tokyo';
 const naraTest=test.extend({timezoneId:naraTimeZone});
+const singaporeNaraTest=test.extend({timezoneId:'Asia/Singapore'});
 const naraGuideContext={cityId:'Q169134',destinationId:'22222222-2222-4222-8222-222222222222'};
 const naraGuide={
  id:'33333333-3333-4333-8333-333333333333',title:'Nara temple walk',city:'Nara',
@@ -514,6 +515,18 @@ async function openNaraStarter(page:Page,locale:string){
  await page.goto(`/${locale}/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja`);
  await expect(page.getByRole('textbox',{name:locale==='en'?'Time zone':'時區',exact:true})).toHaveValue(naraTimeZone);
 }
+
+singaporeNaraTest('a Nara starter keeps Asia/Tokyo on a Singapore device and keeps a typed zone',async({page})=>{
+ await page.goto('/en/workroom/plan?starter=nara-kofukuji-yakushiji-rail&lang=ja');
+ await expect(page.getByRole('region',{name:'Reviewed route',exact:true})).toBeVisible();
+ await page.waitForLoadState('load');
+ await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ const zone=page.getByRole('textbox',{name:'Time zone',exact:true});
+ await expect(zone).toHaveValue('Asia/Tokyo');
+ await zone.fill('Asia/Singapore');
+ await expect(page.getByRole('heading',{name:'Plan my trip',exact:true})).toBeVisible();
+ await expect(zone).toHaveValue('Asia/Singapore');
+});
 
 async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
  const en=locale==='en';
