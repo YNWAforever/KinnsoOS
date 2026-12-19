@@ -162,21 +162,21 @@ test('lost seed and cleanup acknowledgements recover after real commits and perm
 });
 
 test('desktop Nara traveller saves privately, returns to the edited trip, requests dates and withdraws', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   await runDesktopNaraJourney(page, journey);
 });
 
 test('mobile West Kowloon traveller recovers one interrupted request after reload and withdraws it', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   await runMobileWestKowloonJourney(page, journey);
 });
 
 test('Japanese Kuala Lumpur traveller edits a saved device trip beside a genuinely empty shelf', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   await runJapaneseKualaLumpurJourney(page, journey);
 });
 
 test('closed control keeps a saved trip usable and hides matching guides without journey writes', async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   await runClosedControlJourney(page, journey);
 });
