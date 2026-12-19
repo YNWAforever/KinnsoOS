@@ -32,7 +32,7 @@ This phase makes the guide shelf explain what overlaps the traveller's saved sto
 ## Constraints and safeguards
 
 - Matching remains unavailable unless the existing matching flag is on and the existing traveller trip-intent access mode permits the request. A closed mode still refuses the request. A missing or unapproved city-to-destination mapping still produces no shelf.
-- The traveller's account trip is read through its existing owner-bound snapshot. The device-trip endpoint receives only bounded public matching inputs from the local draft. It never receives the trip title, notes, dates, owner or account identity.
+- The traveller's account trip is read through its existing owner-bound snapshot. In public mode, the device-trip endpoint receives only bounded public matching inputs from the local draft and never receives the trip title, notes, dates, owner or account identity. In pilot mode, same-origin session credentials and the actor header authenticate and authorize access and are not used as matching inputs. No trip title, notes, dates or owner trip binding enters the body.
 - A guide is eligible only when its existing public visibility checks pass, including current published version, creator status and public profile, non-demo status, source visibility, locale eligibility and withdrawal checks.
 - Exact overlap uses the current visible published version. Editing a draft does not change its match result before publication. Withdrawing or replacing a version immediately changes which Place identities the guide covers.
 - The shelf stays absent until the trip has an existing valid destination or city context. Stop identities add precision inside the existing eligible context. They do not create a new way around a closed mapping or access mode.

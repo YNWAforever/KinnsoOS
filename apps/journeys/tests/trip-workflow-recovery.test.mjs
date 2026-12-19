@@ -49,7 +49,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/api/validation')return validation;
   if(path==='../../lib/auth/session-client')return{readConfirmedSession:()=>sessionClient.readConfirmedSession(vmContext.fetch)};
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
-  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled})};
+  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled,tripIntentMode:ports.tripIntentMode})};
   if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};
   if(path==='../../lib/journey-flow/client')return {creationJourney:()=>null,readTripFlow:()=>null,recordTripReturn:async()=>{}};
   if(path==='../../lib/trips/repository')return{trips:tripPorts,request:ports.request??(async(...args)=>{writes.push(clone(args));return{ok:false,code:'UNAVAILABLE',retryable:true};})};
@@ -301,6 +301,28 @@ test('Load current version refreshes the shelf for the same actor, trip and dest
  assert.deepEqual(shelf().savedPlaceIds, [guideId]);
  assert.equal(h.field('Trip title').props.value, 'Unsaved title');
  assert.deepEqual(h.navigation, []);
+});
+
+test('the account shelf receives shell trip-intent mode changes while staying owner-bound', async () => {
+  const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const destinationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const ports = {
+    tripGuideMatchingEnabled: true,
+    tripIntentMode: 'public',
+    trips: {get: async () => ({ok: true, data: {...snapshot(), destinationId}})},
+  };
+  const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports});
+  const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
+  assert.equal(shelf().tripIntentMode, 'public');
+  assert.equal(shelf().deviceOnly, false);
+  assert.equal(shelf().tripId, tripId);
+  assert.equal(shelf().actorId, actorId);
+  ports.tripIntentMode = 'pilot';
+  h.render();
+  await h.settle();
+  assert.equal(shelf().tripIntentMode, 'pilot');
+  assert.equal(shelf().deviceOnly, false);
+  assert.equal(shelf().actorId, actorId);
 });
 
 for(const locale of ['en','zh-HK']){

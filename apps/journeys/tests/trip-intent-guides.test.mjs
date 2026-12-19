@@ -531,6 +531,42 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     assert.equal(publicAccount.requests[0].init.headers['X-Kinnso-Intent-Actor'], memberId);
   });
 
+  test(locale + ' account shelf invalidates cards when the shell mode changes and keeps account transport', async () => {
+    const memberId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const exact = {...guides[0], match: {kind: 'saved_places', matchedPlaceIds: [placeA]}};
+    const {view, calls, requests} = await mount([
+      {status: 'ready', items: [exact]},
+      {status: 'empty', items: []},
+      new Response(null, {status: 403}),
+    ], false, destinationId, {actorId: memberId, tripIntentMode: 'public', savedPlaceIds: [placeA]});
+    assert.ok(view.find('a', open));
+    assert.equal(calls.length, 1);
+    view.render();
+    assert.equal(calls.length, 1);
+    view.props.tripIntentMode = 'pilot';
+    view.render();
+    assert.equal(calls.length, 2);
+    assert.equal(view.find('a', open), undefined);
+    await tick();
+    view.render();
+    assert.ok(view.find('p', empty));
+    view.props.tripIntentMode = 'closed';
+    view.render();
+    assert.equal(calls.length, 3);
+    assert.equal(view.find('a', open), undefined);
+    await tick();
+    view.render();
+    assert.deepEqual(view.elements(), []);
+    for (const request of requests) {
+      assert.equal(request.url, '/api/trips/' + tripId + '/matched-guides');
+      assert.equal(request.init.method, undefined);
+      assert.equal(request.init.credentials, 'same-origin');
+      assert.equal(request.init.mode, 'same-origin');
+      assert.equal(request.init.cache, 'no-store');
+      assert.equal(request.init.headers['X-Kinnso-Intent-Actor'], memberId);
+    }
+  });
+
   test(locale + ' access denial hides the entire shelf for device and account trips', async () => {
     for (const [deviceOnly, status, tripIntentMode] of [
       [true, 401, undefined], [true, 403, undefined], [true, 403, 'public'], [true, 401, 'pilot'], [true, 403, 'closed'],

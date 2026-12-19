@@ -53,7 +53,8 @@ function backend(rows, creators = [{ id: author }], exact = []) {
         const ids = row.currentPlaces ?? row.matched_place_ids;
         return Response.json({
           kind: 'itinerary', id: key, title: row.title, destinationId: row.destination_id,
-          version: row.currentVersion ?? row.version ?? 1, publishedAt: row.published_at,
+          version: row.currentVersion ?? row.version ?? 1,
+          publishedAt: row.currentPublishedAt ?? row.published_at,
           creator: {id: author, name: 'Author', handle: row.creator_handle},
           days: [{id: 'day', offset: 0, title: 'Day', stops: ids.map((placeId, position) => ({
             id: String(position), title: 'Stop', description: '', position, placeId,
@@ -287,6 +288,22 @@ test('a newly published version that expands overlap rejects the ranked exact ma
     [id(4), {kind: 'destination', matchedPlaceIds: []}],
   ]);
   assert.deepEqual(await match(backend([], undefined, [expanded])), {status: 'unavailable', items: []});
+});
+
+test('an intervening future-published version rejects an exact candidate before future filtering', async () => {
+  const future = exactGuide(1, [saved[0]], {
+    currentVersion: 2,
+    currentPublishedAt: '2999-01-01T00:00:00Z',
+    currentPlaces: [saved[0], saved[1]],
+  });
+  assert.deepEqual(await match(backend([], undefined, [future])), {
+    status: 'unavailable', items: [],
+  });
+  const withFallback = await match(backend([guide(4)], undefined, [future]));
+  assert.equal(withFallback.status, 'partial');
+  assert.deepEqual(withFallback.items.map(({id, match}) => [id, match]), [
+    [id(4), {kind: 'destination', matchedPlaceIds: []}],
+  ]);
 });
 
 test('exact rows require a valid ranked version', async () => {

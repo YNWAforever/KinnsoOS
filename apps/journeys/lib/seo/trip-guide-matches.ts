@@ -132,18 +132,20 @@ export async function readTripGuideMatches(
           if (card.match.kind === 'saved_places') malformed = true;
           continue;
         }
-        if (publicGuide.kind === 'itinerary' && Date.parse(publicGuide.publishedAt) > now.getTime()) continue;
         if (card.match.kind === 'saved_places') {
           if (publicGuide.kind !== 'itinerary' || publicGuide.version !== candidate.rankedVersion) {
             malformed = true;
             continue;
           }
+          if (Date.parse(publicGuide.publishedAt) > now.getTime()) continue;
           // Publication can change between the ranking RPC and the anonymous read.
           const current = new Set(publicGuide.days.flatMap(day => day.stops.map(stop => stop.placeId?.toLowerCase())));
           if (!card.match.matchedPlaceIds.every(id => current.has(id))) {
             malformed = true;
             continue;
           }
+        } else if (publicGuide.kind === 'itinerary' && Date.parse(publicGuide.publishedAt) > now.getTime()) {
+          continue;
         }
         items.push(card);
         if (items.length === shelfLimit) break;

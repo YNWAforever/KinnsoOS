@@ -92,7 +92,7 @@ export function TripIntentGuides(props: Props) {
     ? '/api/public-guides/matched?destinationId=' + encodeURIComponent(destinationId!) + '&cityId=' + cityId
     : '/api/trips/' + encodeURIComponent(tripId) + '/matched-guides';
   const scope = [endpoint, tripId, actorId, cityId, destinationId, placeIds.join(','),
-    deviceOnly ? tripIntentMode ?? 'legacy' : 'account'].join(':');
+    deviceOnly ? 'device' : 'account', tripIntentMode ?? 'legacy'].join(':');
   return <GuideShelf key={scope} {...props} savedPlaceIds={placeIds} body={body} endpoint={endpoint} scope={scope}/>;
 }
 

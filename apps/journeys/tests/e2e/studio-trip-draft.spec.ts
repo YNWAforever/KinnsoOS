@@ -714,6 +714,30 @@ singaporeNaraTest('an unavailable Japanese starter retains Japanese fallback con
  expect(await stored(page)).toMatchObject([{title:'Fallback itinerary',timezone:'Asia/Singapore',presentationLocale:'ja'}]);
 });
 
+function confirmedNaraMatchedResponse(matched:{status:number;json:unknown},placeIds:readonly string[]){
+ if(matched.status!==200)return matched;
+ const body=matched.json;
+ if(!body||typeof body!=='object'||Array.isArray(body))return matched;
+ const payload=body as {ok?:unknown;data?:unknown};
+ if(payload.ok!==true||!payload.data||typeof payload.data!=='object'||Array.isArray(payload.data))return matched;
+ const data=payload.data as {items?:unknown};
+ if(!Array.isArray(data.items))return matched;
+ const requested=new Set(placeIds);
+ const items=data.items.map((item):unknown=>{
+  if(!item||typeof item!=='object'||Array.isArray(item))return item;
+  const record=item as Record<string,unknown>,match=record.match;
+  if(!match||typeof match!=='object'||Array.isArray(match))return item;
+  const matchRecord=match as Record<string,unknown>;
+  if(matchRecord.kind!=='saved_places'||!Array.isArray(matchRecord.matchedPlaceIds))return item;
+  const matchedPlaceIds=[...new Set(matchRecord.matchedPlaceIds.filter(
+   (id):id is string=>typeof id==='string'&&requested.has(id),
+  ))];
+  if(!matchedPlaceIds.length)throw new Error('Nara saved-place fixture must overlap the confirmed request');
+  return {...record,match:{...matchRecord,matchedPlaceIds}};
+ });
+ return {...matched,json:{...(body as Record<string,unknown>),data:{...(data as Record<string,unknown>),items}}};
+}
+
 async function saveNaraStarter(page:Page,locale:string,matched:{status:number;json:unknown},startDate?:string){
  const heading=page.getByRole('heading',{name:'この端末の旅程に合うガイド',exact:true});
  const journeyPosts:string[]=[];
@@ -754,8 +778,9 @@ async function saveNaraStarter(page:Page,locale:string,matched:{status:number;js
     return Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]));
    },{keys:journeyTrackingKeys,bindings});
   }
-  lookups.push(route.request().postDataJSON());
-  await route.fulfill(matched);
+  const request=route.request().postDataJSON() as typeof naraLookup;
+  lookups.push(request);
+  await route.fulfill(confirmedNaraMatchedResponse(matched,request.placeIds));
  });
  await openNaraStarter(page,locale);
  await expect(page.getByRole('region',{name:'確認済みのルート',exact:true})).toBeVisible();
@@ -846,7 +871,14 @@ naraTest('Nara refreshes the shelf only after saving a removed stop',async({page
  await expect(page.getByRole('button',remove)).toHaveCount(1);
  await expect(full).toBeVisible();
  expect(lookups).toEqual(Array(before).fill(naraLookup));
- await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
+ const [refreshResponse]=await Promise.all([
+  page.waitForResponse(matchedGuidesPath,{timeout:5000}),
+  page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click(),
+ ]);
+ expect(refreshResponse.request().method()).toBe('POST');
+ expect((await refreshResponse.json()).data.items[0].match).toEqual({
+  kind:'saved_places',matchedPlaceIds:naraIds.slice(0,1),
+ });
  await expect(page.getByText('保存した場所を掲載',{exact:true})).toBeVisible();
  // Development remounts can replay the effect. Every request must use the new snapshot.
  const refreshed=lookups.slice(before);
