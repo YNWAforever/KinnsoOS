@@ -1,3 +1,4 @@
+import * as matchIds from '../lib/trips/match-place-ids.ts';
 import * as travellerCopyModule from '../lib/studio/traveller-copy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,6 +38,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation:()=>()=>{}};
    if(name==='../../lib/studio/manual-trip')return manual;
    if(name==='../../lib/studio/contracts')return{sameValue};
+   if(name==='../../lib/trips/match-place-ids')return matchIds;
    if(name==='../../lib/trips/device-trip-editor')return editor;
    if(name==='../../lib/trips/booking-date-hint')return{savedTripDateRange};
    if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
@@ -62,7 +64,7 @@ const shelf=view=>view.elements().find(node=>node.type===TripIntentGuides)?.prop
 function assertShelf(view,expected){
  const {savedTripDates,...props}=shelf(view);
  assert.equal(typeof savedTripDates,'function');
- assert.deepEqual(props,expected);
+ assert.deepEqual(props,{savedPlaceIds:[],...expected});
 }
 test('a confirmed device draft supplies its city to the guide shelf without sending the itinerary',()=>{
  const copy={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',
@@ -138,15 +140,34 @@ test('failed and invalidated readbacks retain the last confirmed shelf dates',as
  assert.deepEqual(shelf(view).savedTripDates(),originalDates);
 });
 
+test('shelf Places follow confirmed readback, not title edits, removal or write acknowledgement',async()=>{
+ const copy=datedCopy(),placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ copy.days[0].stops[0].placeId=placeId;
+ const view=planner(null,copy,()=>{},'en',undefined,true);
+ view.field('Draft stop title').props.onChange({target:{value:'Pier'}});view.render();
+ assert.deepEqual(shelf(view).savedPlaceIds,[placeId]);
+ view.button('Remove stop').props.onClick();view.render();
+ const dialog=view.elements().find(node=>node.type==='dialog'&&node.props.title==='Remove this stop?');
+ view.elements(dialog).find(node=>node.type==='button'&&node.props.children==='Remove stop').props.onClick();view.render();
+ view.button('Save device draft').props.onClick();view.render();
+ await view.settle(0,undefined,false);
+ assert.deepEqual(shelf(view).savedPlaceIds,[placeId]);
+ await view.settleRead(0,[view.writes[0].trip]);
+ assert.deepEqual(shelf(view).savedPlaceIds,[]);
+});
+
 test('resuming a different saved manual copy replaces shelf dates and deleting it clears them',async()=>{
  const first=datedCopy();
- const second={...first,id:'33333333-3333-4333-8333-333333333333',startDate:'2099-07-01'};
+ const second={...datedCopy(),id:'33333333-3333-4333-8333-333333333333',startDate:'2099-07-01'};
+ first.days[0].stops[0].placeId=first.id;
+ second.days[0].stops[0].placeId=second.id;
  const view=planner(null,null,undefined,'en',undefined,true,true,restorableDeviceDrafts);
  view.button('Find saved device drafts').props.onClick();
  await view.settleRead(0,[first,second]);
  view.elements().find(node=>node.props['data-draft-id']===second.id).props.onClick();
  view.render();
  const {savedTripDates}=shelf(view);
+ assert.deepEqual(shelf(view).savedPlaceIds,[second.id]);
  assert.deepEqual(savedTripDates(),{startsOn:'2099-07-01',endsOn:'2099-07-02'});
  view.button('Delete this device draft').props.onClick();
  view.render();
@@ -154,10 +175,12 @@ test('resuming a different saved manual copy replaces shelf dates and deleting i
  await new Promise(resolve=>setImmediate(resolve));
  view.render();
  assert.equal(savedTripDates(),null);
+ assert.equal(shelf(view),undefined);
  view.button('Find saved device drafts').props.onClick();
  await view.settleRead(1,[first]);
  view.elements().find(node=>node.props['data-draft-id']===first.id).props.onClick();
  view.render();
+ assert.deepEqual(shelf(view).savedPlaceIds,[first.id]);
  assert.deepEqual(shelf(view).savedTripDates(),originalDates);
 });
 

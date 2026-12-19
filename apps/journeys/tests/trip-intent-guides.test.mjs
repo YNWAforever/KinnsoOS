@@ -251,6 +251,71 @@ for (const [locale, account, device, open, empty, partial, unavailable, retry] o
     return {view, calls, requests};
   }
 
+  const [placeA, placeB, placeC, other] = guides.map(guide => guide.id);
+  const exact = {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: [placeA, placeA, placeB, other]}};
+  const fallback = {...guides[0], match: {kind: 'destination', matchedPlaceIds: []}};
+  test(locale + ' applies the request limit to distinct saved Places and labels a single match', async () => {
+    const {view, requests} = await mount([{status: 'ready', items: [exact]}], true, destinationId,
+      {savedPlaceIds: ['invalid', ...Array(200).fill(placeA), placeA.toUpperCase()]});
+    assert.equal(requests[0].init.method, 'POST');
+    assert.deepEqual(JSON.parse(requests[0].init.body).placeIds, [placeA]);
+    assert.ok(view.find('p', locale === 'en' ? 'Covers your saved place' : '涵蓋你已儲存的地點'));
+  });
+
+  test(locale + ' posts only normalized Places and city context and refreshes on set changes', async () => {
+    const emptyShelf = {status: 'empty', items: []};
+    const {view, calls, requests} = await mount([emptyShelf, emptyShelf, emptyShelf], true, destinationId,
+      {actorId, savedPlaceIds: [placeB, placeA, placeA]});
+    assert.deepEqual(calls, ['/api/public-guides/matched']);
+    const {init} = requests[0];
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.mode, 'same-origin');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    assert.deepEqual(JSON.parse(init.body), {destinationId, cityId: 'Q1490', placeIds: [placeA, placeB]});
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    assert.equal(init.headers['X-Kinnso-Intent-Actor'], actorId);
+    view.props.savedPlaceIds = [placeA.toUpperCase(), placeB];
+    view.render();
+    assert.equal(calls.length, 1);
+    view.props.savedPlaceIds = [placeC];
+    view.render();
+    assert.equal(requests[1].init.method, 'POST');
+    assert.deepEqual(JSON.parse(requests[1].init.body).placeIds, [placeC]);
+    view.props.savedPlaceIds = [];
+    view.render();
+    assert.equal(calls[2], '/api/public-guides/matched?destinationId=' + destinationId + '&cityId=Q1490');
+  });
+
+  for (const [language, count, destinationLabel, separator] of [
+    ['en', 'Covers 2 of your 3 saved places', 'Destination match · Check its stops', 'Other guides for this destination'],
+    ['zh-HK', '涵蓋你已儲存的 3 個地點中的 2 個', '目的地相符 · 請核對站點', '此目的地的其他攻略'],
+    ['ja', '保存した3か所のうち2か所を掲載', '目的地の一致・立ち寄り先を確認してください', 'この目的地のほかのガイド'],
+  ]) if (locale === language || (locale === 'en' && language === 'ja')) {
+    test(language + ' groups by distinct saved overlap and downgrades unrelated matches', async () => {
+      const unrelated = {...guides[2], match: {kind: 'saved_places', matchedPlaceIds: [other]}};
+      const {view} = await mount([{status: 'ready', items: [fallback, exact, unrelated]}], true, destinationId,
+        {locale: language, presentationLocale: language === 'ja' ? 'ja' : undefined, savedPlaceIds: [placeA, placeB, placeC, placeC]});
+      const text = view.text();
+      assert.ok(text.includes(count));
+      assert.equal(text.split(destinationLabel).length, 3);
+      assert.ok(text.indexOf(count) < text.indexOf(separator));
+      assert.ok(text.indexOf(separator) < text.indexOf(fallback.title));
+      assert.ok(text.indexOf(separator) < text.indexOf(unrelated.title));
+    });
+  }
+
+  test(locale + ' account GET labels legacy cards as destination and rejects invalid metadata', async () => {
+    const {view, requests} = await mount([{status: 'ready', items: [guides[0],
+      {...guides[1], match: {kind: 'saved_places', matchedPlaceIds: ['bad']}},
+      {...guides[2], match: {kind: 'destination', matchedPlaceIds: [placeA]}}]}], false, destinationId, {savedPlaceIds: [placeA]});
+    assert.equal(requests[0].init.body, undefined);
+    assert.ok(view.find('p', partial));
+    assert.ok(view.find('p', locale === 'en' ? 'Destination match · Check its stops' : '目的地相符 · 請核對站點'));
+    assert.equal(view.elements().filter(node => node.type === 'a').length, 1);
+  });
+
   test(locale + ' presents at most three canonical guide links with original attribution', async () => {
     const {view, calls} = await mount([{status: 'ready', items: guides}]);
     assert.ok(view.find('h2', account));

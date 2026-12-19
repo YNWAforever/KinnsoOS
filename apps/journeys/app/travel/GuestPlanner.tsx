@@ -12,6 +12,7 @@ import {manualTripDetailsIssue} from '../../lib/studio/manual-trip';
 import {sameValue} from '../../lib/studio/contracts';
 import {beginGuestTripEdit,guestTripEditSnapshot,changeManualTripStructure,changeManualStopSchedule,stopScheduleInput,stopScheduleIssue,manualTripStopScheduleIssue,type GuestTripEdit,type ManualTripStructureCommand,type StopScheduleInput} from '../../lib/trips/device-trip-editor';
 
+import {tripGuideMatchPlaceIds} from '../../lib/trips/match-place-ids';
 import {TripIntentGuides} from './TripIntentGuides';
 
 const scheduleErrors:Record<'STOP_TIME'|'STOP_DURATION',readonly[string,string]>={STOP_TIME:['Use a 24-hour time from 00:00 to 23:59, or leave it blank.','請填寫 00:00 至 23:59 的二十四小時制時間，或留空。'],STOP_DURATION:['Use a whole number of minutes from 1 to 1440, or leave it blank.','請填寫 1 至 1440 的整數分鐘，或留空。']};
@@ -46,6 +47,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  const editorRoot=useRef<HTMLElement|null>(null),transferFocus=useRef<{stopKey:string;actorId:string|null;generation:number}|null>(null);
  const currentDraft=useRef(draft);
  const confirmed=useRef(savedManualCopy(initialDraft));
+ const [savedPlaceIds,setSavedPlaceIds]=useState(()=>tripGuideMatchPlaceIds(initialDraft));
  useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,presentationLocale:language==='ja'?'ja':undefined,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
@@ -100,6 +102,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   if(lock.current)return;
   const editing=beginGuestTripEdit(copy);
   confirmed.current=savedManualCopy(copy);
+  setSavedPlaceIds(tripGuideMatchPlaceIds(copy));
   editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
   setMessage(t('Device draft restored. It is not synced to an account.','裝置草稿已恢復，尚未同步至帳戶。'));
  }
@@ -174,6 +177,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
     const stored=rows.find(row=>row.id===next.id&&row.ownerId===next.ownerId);
     if(!stored||!sameValue(stored,snapshot))throw Error('READBACK');
     confirmed.current=savedManualCopy(stored);
+    setSavedPlaceIds(tripGuideMatchPlaceIds(stored));
     setDirty(false);
     setMessage(t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'));
     if(notifyParent)onSaved?.(stored);
@@ -193,6 +197,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
    setDeleteTarget(null);setCopies(rows=>rows.filter(row=>row.id!==copy.id||row.ownerId!==copy.ownerId));
    if(currentDraft.current?.id===copy.id&&currentDraft.current.ownerId===copy.ownerId){
     confirmed.current=null;
+    setSavedPlaceIds([]);
     editRevision.current++;currentDraft.current=null;setDraft(null);setDirty(false);
    }
    setMessage(t('This device copy was deleted. Other copies and account trips are kept.','此裝置副本已刪除，其他副本及帳戶行程保留。'));onDeleted?.(guestTripEditSnapshot(copy));
@@ -224,6 +229,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   <h2 ref={heading} tabIndex={-1}>{t('Device-only draft','只在此裝置的草稿')}</h2>
   <p role="status" aria-label={t('Device draft status','裝置草稿狀態')} data-testid="guest-save-state">{message}</p>
   {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={language} {...(language==='ja'?{presentationLocale:'ja' as const}:{})} {...(actorId?{actorId}:{})} deviceOnly
+   savedPlaceIds={savedPlaceIds}
    savedTripDates={()=>confirmed.current && savedTripDateRange(confirmed.current)}/>}
   {draft.origin==='manual'?<div>
    <label>{t('Draft trip title','草稿行程標題')}<input value={draft.title} maxLength={200} onChange={event=>editDetails({title:event.target.value})}/></label>
