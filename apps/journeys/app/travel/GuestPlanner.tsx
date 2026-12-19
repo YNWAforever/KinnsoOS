@@ -2,6 +2,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import type {GuideSnapshot} from '../../lib/contracts/trips';
+import {savedTripDateRange} from '../../lib/trips/booking-date-hint';
 import {deleteGuestTrip,guideContextFields,guideDraft,readGuestTrips,restorableGuideDrafts,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest-drafts';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {useApp,Modal} from './ui';
@@ -19,6 +20,10 @@ type GuestPlannerProps={actorId?:string|null;onDeleted?:(copy:GuestTrip)=>void}&
  {guide?:never;initialDraft:GuestTrip;onSaved:(copy:GuestTrip)=>void}
 );
 
+function savedManualCopy(copy?:GuestTrip){
+ return copy?.origin==='manual'?copy:null;
+}
+
 export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
  const {t,href,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp();
  const [draft,setDraft]=useState<GuestTripEdit|null>(()=>initialDraft?beginGuestTripEdit(initialDraft):null),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
@@ -32,6 +37,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const saveController=useRef<AbortController|null>(null),currentActor=useRef(actorId);
  const editorRoot=useRef<HTMLElement|null>(null),transferFocus=useRef<{stopKey:string;actorId:string|null;generation:number}|null>(null);
  const currentDraft=useRef(draft);
+ const confirmed=useRef(savedManualCopy(initialDraft));
  useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
@@ -84,7 +90,9 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
 
  function resume(copy:GuestTrip){
   if(lock.current)return;
-  const editing=beginGuestTripEdit(copy);editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
+  const editing=beginGuestTripEdit(copy);
+  confirmed.current=savedManualCopy(copy);
+  editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
   setMessage(t('Device draft restored. It is not synced to an account.','裝置草稿已恢復，尚未同步至帳戶。'));
  }
 
@@ -157,6 +165,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    if(editRevision.current===savingRevision){
     const stored=rows.find(row=>row.id===next.id&&row.ownerId===next.ownerId);
     if(!stored||!sameValue(stored,snapshot))throw Error('READBACK');
+    confirmed.current=savedManualCopy(stored);
     setDirty(false);
     setMessage(t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'));
     if(notifyParent)onSaved?.(stored);
@@ -174,7 +183,10 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
   if(lock.current)return;const generation=readEpoch.current;lock.current=true;setBusy(true);
   try{await deleteGuestTrip(copy.id,copy.ownerId);if(generation!==readEpoch.current)return;
    setDeleteTarget(null);setCopies(rows=>rows.filter(row=>row.id!==copy.id||row.ownerId!==copy.ownerId));
-   if(currentDraft.current?.id===copy.id&&currentDraft.current.ownerId===copy.ownerId){editRevision.current++;currentDraft.current=null;setDraft(null);setDirty(false);}
+   if(currentDraft.current?.id===copy.id&&currentDraft.current.ownerId===copy.ownerId){
+    confirmed.current=null;
+    editRevision.current++;currentDraft.current=null;setDraft(null);setDirty(false);
+   }
    setMessage(t('This device copy was deleted. Other copies and account trips are kept.','此裝置副本已刪除，其他副本及帳戶行程保留。'));onDeleted?.(guestTripEditSnapshot(copy));
   }catch{if(generation===readEpoch.current)setMessage(t('Device deletion was not confirmed. Original copies are kept; retry.','未確認裝置副本刪除，原副本已保留，請重試。'));}
   finally{if(generation===readEpoch.current){lock.current=false;setBusy(false);}}
@@ -202,7 +214,8 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
   : guideContext&&{...guideContext,measurementEnabled:false};
  return <section className="os-guide os-stop" ref={editorRoot}>
   <h2>{t('Device-only draft','只在此裝置的草稿')}</h2>
-  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={locale} {...(actorId?{actorId}:{})} deviceOnly/>}
+  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={locale} {...(actorId?{actorId}:{})} deviceOnly
+   savedTripDates={()=>confirmed.current && savedTripDateRange(confirmed.current)}/>}
   {draft.origin==='manual'?<div>
    <label>{t('Draft trip title','草稿行程標題')}<input value={draft.title} maxLength={200} onChange={event=>editDetails({title:event.target.value})}/></label>
    <label>{t('Draft start date (optional)','草稿開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>editDetails({startDate:event.target.value||null})}/></label>

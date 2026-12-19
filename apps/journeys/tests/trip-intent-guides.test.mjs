@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createContext, runInContext} from 'node:vm';
+import {build} from 'esbuild';
+import {BOOKING_DATE_HINT_KEY} from '../lib/trips/booking-date-hint.ts';
 import {tick, workspaceHarness} from './helpers/workspace-harness.mjs';
 
 const tripId = '11111111-1111-4111-8111-111111111111';
@@ -19,6 +22,211 @@ const locales = [
     '暫時沒有已發布的攻略符合此目的地。', '部分相符攻略未能載入。',
     '暫時未能載入相符攻略。', '重試載入相符攻略'],
 ];
+
+const navigationBundle = await build({
+  stdin: {resolveDir: process.cwd(), contents: `
+    export {TripIntentGuides} from './app/travel/TripIntentGuides';
+    export {UnsavedDraftNavigationProvider} from './app/travel/UnsavedDraftGuard';
+  `},
+  bundle: true, write: false, format: 'cjs', jsx: 'automatic', loader: {'.module.css': 'empty'},
+  external: ['react', 'next/navigation', './ui', '../../lib/journey-flow/client'],
+});
+const dates = {startsOn: '2099-04-30', endsOn: '2099-05-01'};
+const fragment = '#guide-match-33333333-3333-4333-8333-333333333333';
+const now = Date.UTC(2026, 11, 18);
+
+async function navigationShelf(props, guard) {
+  const entries = new Map(), changes = [], requests = [], pushes = [], opened = [];
+  const sessionStorage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem(key, value) { changes.push(key); entries.set(key, value); },
+    removeItem(key) { changes.push(key); entries.delete(key); },
+  };
+  const hooks = [], links = [], buttons = new Map();
+  let cursor = 0, navigation;
+  const react = {
+    createContext: () => ({Provider: 'provider'}),
+    useContext: () => ({requestNavigation(destination, prepareDestination) {
+      requests.push({destination, prepareDestination});
+      if (guard) navigation.requestNavigation(destination, prepareDestination);
+    }}),
+    useId: () => 'shelf', useCallback: callback => callback, useMemo: create => create(),
+    useRef(initial) { return hooks[cursor++] ??= {current: initial}; },
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in hooks)) hooks[index] = initial;
+      return [hooks[index], value => {
+        hooks[index] = typeof value === 'function' ? value(hooks[index]) : value;
+      }];
+    },
+    useInsertionEffect() {},
+    useEffect(work, deps) {
+      const index = cursor++;
+      const previous = hooks[index];
+      if (!previous || deps.some((value, position) => value !== previous[position])) work();
+      hooks[index] = deps;
+    },
+  };
+  function jsx(type, props) {
+    if (typeof type === 'function') return type(props);
+    if (type === 'a') links.push(props);
+    if (type === 'button') buttons.set(props.children, props);
+    return {type, props};
+  }
+  const module = {exports: {}};
+  runInContext(navigationBundle.outputFiles[0].text, createContext({
+    module, exports: module.exports, URL, AbortController, Date: class extends Date { static now() { return now; } },
+    window: {sessionStorage, addEventListener() {}}, document: {addEventListener() {}},
+    fetch: async () => Response.json({ok: true, data: {status: 'ready', items: guides}}),
+    require(name) {
+      if (name === 'react') return react;
+      if (name === 'react/jsx-runtime') return {jsx, jsxs: jsx};
+      if (name === 'next/navigation') return {usePathname: () => '/en/trips', useRouter: () => ({push: path => pushes.push(path)})};
+      if (name.endsWith('/ui')) return {Modal: 'dialog'};
+      if (name.endsWith('/journey-flow/client')) return {
+        recordShelf() {},
+        recordMatchedGuideOpened(trip, guide, enabled) {
+          opened.push([trip, guide, enabled]);
+          return enabled ? fragment : '';
+        },
+      };
+      throw Error('Unexpected dependency ' + name);
+    },
+  }));
+  function render() {
+    cursor = 0;
+    links.length = 0;
+    buttons.clear();
+    navigation = module.exports.UnsavedDraftNavigationProvider({children: null}).props.value;
+    module.exports.TripIntentGuides({tripId, actorId, destinationId, cityId: 'Q1490', locale: 'en',
+      deviceOnly: true, measurementEnabled: false, ...props});
+  }
+  render();
+  if (guard) navigation.register(Symbol('draft'), () => guard);
+  await tick();
+  render();
+  const link = links[1];
+  function click(event = {}) {
+    let prevented = false;
+    link.onClick({button: 0, preventDefault() { prevented = true; }, ...event});
+    return prevented;
+  }
+  function choose(label) {
+    render();
+    const button = buttons.get(label);
+    assert.ok(button && !button.disabled, label);
+    button.onClick();
+  }
+  const hint = () => JSON.parse(sessionStorage.getItem(BOOKING_DATE_HINT_KEY));
+  return {click, choose, link, requests, pushes, opened, entries, changes, hint, sessionStorage};
+}
+
+for (const [locale, measurementEnabled] of [['en', false], ['zh-HK', true]]) {
+  test(locale + ' writes one hint for the selected device guide only when navigation commits', async context => {
+    const savedTripDates = context.mock.fn(() => dates);
+    const view = await navigationShelf({locale, measurementEnabled, savedTripDates});
+    const href = '/' + locale + '/g/' + guides[1].id;
+    assert.equal(view.link.href, href);
+    assert.deepEqual(view.changes, []);
+    assert.equal(view.click(), true);
+    assert.equal(view.requests.length, 1);
+    assert.equal(savedTripDates.mock.callCount(), 0);
+    assert.deepEqual(view.changes, []);
+    assert.deepEqual(view.opened, []);
+    const {destination, prepareDestination} = view.requests[0];
+    assert.equal(destination, href);
+    assert.equal(prepareDestination(destination), href + (measurementEnabled ? fragment : ''));
+    assert.equal(savedTripDates.mock.callCount(), 1);
+    assert.deepEqual(view.changes, [BOOKING_DATE_HINT_KEY]);
+    assert.deepEqual(view.hint(), {version: 1, guideId: guides[1].id, ...dates, expiresAt: now + 1800000});
+    assert.deepEqual(view.opened, [[tripId, guides[1].id, measurementEnabled]]);
+  });
+}
+
+test('a device trip without saved dates clears the previous guide hint only on commit', async () => {
+  const view = await navigationShelf({savedTripDates: () => null});
+  const prior = {version: 1, guideId: guides[0].id, ...dates, expiresAt: now + 1800000};
+  view.entries.set(BOOKING_DATE_HINT_KEY, JSON.stringify(prior));
+  view.click();
+  assert.deepEqual(view.hint(), prior);
+  const {destination, prepareDestination} = view.requests[0];
+  assert.equal(prepareDestination(destination), view.link.href);
+  assert.equal(view.hint(), null);
+});
+
+test('account shelves and device shelves without a getter leave hints alone', async () => {
+  for (const props of [{deviceOnly: false, savedTripDates: () => assert.fail('account read device dates')}, {}]) {
+    const view = await navigationShelf(props);
+    view.click();
+    const {destination, prepareDestination} = view.requests[0];
+    assert.equal(prepareDestination(destination), view.link.href);
+    assert.deepEqual(view.changes, []);
+  }
+});
+
+test('plain locale links, modified clicks and prevented clicks bypass guarded navigation', async () => {
+  const savedTripDates = () => assert.fail('plain link read device dates');
+  const plain = await navigationShelf({locale: 'ja', savedTripDates});
+  assert.equal(plain.link.href, '/ja/g/' + guides[1].id);
+  assert.equal(plain.click(), false);
+  assert.deepEqual(plain.requests, []);
+  assert.deepEqual(plain.changes, []);
+  const view = await navigationShelf({savedTripDates});
+  for (const event of [{button: 1}, {metaKey: true}, {ctrlKey: true}, {shiftKey: true}, {altKey: true}, {defaultPrevented: true}]) {
+    assert.equal(view.click(event), false);
+  }
+  assert.deepEqual(view.requests, []);
+  assert.deepEqual(view.changes, []);
+});
+
+test('Continue editing cancels the callback and Save and leave waits for the new saved dates', async context => {
+  const save = Promise.withResolvers();
+  let confirmed = dates;
+  const savedTripDates = context.mock.fn(() => confirmed);
+  const view = await navigationShelf({savedTripDates}, {
+    dirty: true, busy: false, scopeKey: tripId,
+    async saveLatest() { confirmed = await save.promise; return true; },
+  });
+  view.click();
+  view.choose('Continue editing');
+  assert.equal(savedTripDates.mock.callCount(), 0);
+  assert.deepEqual(view.changes, []);
+  assert.deepEqual(view.opened, []);
+  assert.deepEqual(view.pushes, []);
+  view.click();
+  view.choose('Save and leave');
+  assert.equal(savedTripDates.mock.callCount(), 0);
+  assert.deepEqual(view.changes, []);
+  const updated = {startsOn: '2099-06-10', endsOn: '2099-06-12'};
+  save.resolve(updated);
+  await tick();
+  assert.equal(savedTripDates.mock.callCount(), 1);
+  assert.deepEqual(view.hint(), {version: 1, guideId: guides[1].id, ...updated, expiresAt: now + 1800000});
+  assert.deepEqual(view.pushes, [view.link.href]);
+});
+
+test('discard after a failed guard save uses the previously confirmed dates', async () => {
+  const view = await navigationShelf({savedTripDates: () => dates}, {
+    dirty: true, busy: false, scopeKey: tripId, saveLatest: async () => false,
+  });
+  view.click();
+  view.choose('Save and leave');
+  await tick();
+  assert.deepEqual(view.changes, []);
+  assert.deepEqual(view.pushes, []);
+  view.choose('Discard unsaved edits');
+  await tick();
+  assert.deepEqual(view.hint(), {version: 1, guideId: guides[1].id, ...dates, expiresAt: now + 1800000});
+  assert.deepEqual(view.pushes, [view.link.href]);
+});
+
+test('unavailable hint storage still lets the router push the tracked destination', async () => {
+  const view = await navigationShelf({measurementEnabled: true, savedTripDates: () => dates},
+    {dirty: false, busy: false, scopeKey: tripId});
+  view.sessionStorage.setItem = () => { throw Error('storage unavailable'); };
+  view.click();
+  assert.deepEqual(view.pushes, [view.link.href + fragment]);
+});
 
 for (const [locale, account, device, open, empty, partial, unavailable, retry] of locales) {
   async function mount(responses, deviceOnly = false, destination = destinationId, props = {}) {
