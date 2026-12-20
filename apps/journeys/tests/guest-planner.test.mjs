@@ -18,7 +18,8 @@ const source=await readFile(new URL('../app/travel/GuestPlanner.tsx',import.meta
 const compiled=await transform(source,{loader:'tsx',format:'cjs',jsx:'automatic',target:'es2022'});
 const guide={id:'guide-one',version:2,title:'Kyoto walk',days:[{offset:0,title:'Morning',stops:[{title:'Temple',startMinuteOfDay:540,durationMinutes:60}]}]};
 const TripIntentGuides=()=>null;
-function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true,selectDrafts=restorableGuideDrafts,tripIntentMode=undefined){
+const unexpectedFetch=async()=>{throw Error('Unexpected fetch');};
+function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',onDeleted=undefined,tripGuideMatchingEnabled=false,journeyFlowEnabled=true,selectDrafts=restorableGuideDrafts,tripIntentMode=undefined,fetchImpl=undefined){
  const states=[],refs=[],effects=[],writes=[],reads=[],deletes=[],listeners=new Map();let cursor=0,tree,guard;
  const react={
   useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
@@ -27,7 +28,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
  };
  react.useLayoutEffect=react.useEffect;
  const jsx=(type,props)=>({type,props});const module={exports:{}};
- runInContext(compiled.code,createContext({module,exports:module.exports,crypto,Intl,AbortController,
+ runInContext(compiled.code,createContext({module,exports:module.exports,crypto,Intl,AbortController,setTimeout,clearTimeout,URLSearchParams,fetch:(...args)=>(fetchImpl??unexpectedFetch)(...args),
   window:{addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);}},
   require:name=>{
    if(name==='react')return react;
@@ -634,4 +635,104 @@ test('removing a Place from a saved proposal trip drops it from guide matching w
  assert.equal(Object.hasOwn(p.writes[0].trip.days[0].stops[0],'placeId'),false);
  assert.equal(p.writes[0].trip.days[0].stops[0].proposalSourceUrl,sourceUrl);
  assert.deepEqual(matchIds.tripGuideMatchPlaceIds(p.writes[0].trip),[]);
+});
+
+function placeSearchHarness(){
+ const calls=[];
+ const fetchImpl=(url,options={})=>{
+  const call={url:String(url),options,aborted:false};
+  options.signal?.addEventListener('abort',()=>{call.aborted=true;});
+  call.response=new Promise(resolve=>{call.resolve=resolve;});
+  calls.push(call);
+  return call.response;
+ };
+ return{calls,fetchImpl};
+}
+const placesResponse=(items,status='ready')=>({ok:true,status:200,json:async()=>({status,items,page:1,total:items.length,hasMore:false})});
+const textOfNode=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(textOfNode).join(''):node&&typeof node==='object'?textOfNode(node.props?.children):'';
+const flushTasks=async()=>{await new Promise(resolve=>setImmediate(resolve));};
+
+test('saved planner Place search aborts older queries, ignores late responses, clears candidates on edit and shows title, city and country',async()=>{
+ const placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const oldId='11111111-1111-4111-8111-111111111111';
+ const newId='22222222-2222-4222-8222-222222222222';
+ const original={...manualCopy(),days:[{offset:0,title:'First day',stops:[{title:'Harbour',placeId,travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null}]}]};
+ const {calls,fetchImpl}=placeSearchHarness();
+ const p=planner(null,original,()=>{},'en',undefined,false,true,restorableGuideDrafts,undefined,fetchImpl);
+ const inputs=()=>p.fields('Search a public Place');
+ const candidate=id=>p.elements().find(el=>el.type==='button'&&el.props['data-testid']==='saved-place-candidate-'+id);
+ inputs()[0].props.onChange({target:{value:'old query'}});p.render();
+ p.buttons('Search Places')[0].props.onClick();p.render();
+ assert.equal(calls.length,1);
+ const firstUrl=new URL(calls[0].url,'https://kinnso.test');
+ assert.equal(firstUrl.pathname,'/api/places');
+ assert.deepEqual([...firstUrl.searchParams.keys()].sort(),['limit','locale','page','q']);
+ assert.equal(firstUrl.searchParams.get('q'),'old query');
+ assert.equal(p.elements().filter(el=>el.props?.role==='status'&&textOfNode(el).includes('Searching Places')).length,1);
+ inputs()[0].props.onChange({target:{value:'new query'}});p.render();
+ assert.equal(calls[0].aborted,true,'editing the query aborts the older request');
+ p.buttons('Search Places')[0].props.onClick();p.render();
+ assert.equal(calls.length,2);
+ calls[1].resolve(placesResponse([{id:newId,title:'New Place',city:'Osaka',country:'Japan',cityId:'osaka'}]));
+ await flushTasks();p.render();
+ const current=candidate(newId);
+ assert.ok(current);
+ assert.match(textOfNode(current),/New Place/);
+ assert.match(textOfNode(current),/Osaka/);
+ assert.match(textOfNode(current),/Japan/);
+ calls[0].resolve(placesResponse([{id:oldId,title:'Old Place',city:'Tokyo',country:'Japan',cityId:'tokyo'}]));
+ await flushTasks();p.render();
+ assert.equal(candidate(oldId),undefined,'a late older response cannot replace newer candidates');
+ assert.ok(candidate(newId));
+ inputs()[0].props.onChange({target:{value:'third query'}});p.render();
+ assert.equal(candidate(newId),undefined,'editing the query clears previous candidates');
+ assert.equal(p.elements().some(el=>el.props?.role==='status'&&textOfNode(el).includes('Choose a returned Place')),false);
+});
+
+test('saved planner Place status is keyed per stop and confirmation links only the searched stop',async()=>{
+ const newId='22222222-2222-4222-8222-222222222222';
+ const original={...manualCopy(),days:[{offset:0,title:'First day',stops:[
+  {title:'Harbour',travellerNote:'Harbour note',startMinuteOfDay:null,durationMinutes:null},
+  {title:'Tea',travellerNote:'Tea note',startMinuteOfDay:null,durationMinutes:null},
+ ]}]};
+ const {calls,fetchImpl}=placeSearchHarness();
+ const p=planner(null,original,()=>{},'en',undefined,false,true,restorableGuideDrafts,undefined,fetchImpl);
+ const inputs=()=>p.fields('Search a public Place');
+ const countStatus=text=>p.elements().filter(el=>(el.props?.role==='status'||el.props?.role==='alert')&&textOfNode(el).includes(text)).length;
+ const place={id:newId,title:'Tea House',city:'Kyoto',country:'Japan',cityId:'kyoto'};
+ inputs()[0].props.onChange({target:{value:'harbour'}});p.render();
+ p.buttons('Search Places')[0].props.onClick();p.render();
+ assert.equal(calls.length,1);
+ assert.equal(countStatus('Searching Places'),1,'only the searched stop shows its searching status');
+ calls[0].resolve({ok:false,status:503,json:async()=>({status:'unavailable'})});
+ await flushTasks();p.render();
+ assert.equal(countStatus('Places unavailable'),1,'a failure is shown only under its own stop');
+ inputs()[1].props.onChange({target:{value:'tea'}});p.render();
+ p.buttons('Search Places')[1].props.onClick();p.render();
+ assert.equal(calls.length,2);
+ assert.equal(countStatus('Searching Places'),1);
+ assert.equal(countStatus('Places unavailable'),1);
+ calls[1].resolve(placesResponse([place]));
+ await flushTasks();p.render();
+ assert.equal(countStatus('Choose a returned Place'),1);
+ assert.equal(countStatus('Places unavailable'),1,'another stop lookup does not overwrite this stop status');
+ const button=p.elements().find(el=>el.type==='button'&&el.props['data-testid']==='saved-place-candidate-'+newId);
+ assert.ok(button);
+ assert.match(textOfNode(button),/Tea House/);
+ assert.match(textOfNode(button),/Kyoto/);
+ assert.match(textOfNode(button),/Japan/);
+ button.props.onClick();p.render();
+ assert.equal(calls.length,3);
+ const confirmUrl=new URL(calls[2].url,'https://kinnso.test');
+ assert.equal(confirmUrl.searchParams.get('id'),newId);
+ assert.equal(confirmUrl.searchParams.has('q'),false);
+ assert.equal(countStatus('Confirming that active Place'),1);
+ calls[2].resolve(placesResponse([place]));
+ await flushTasks();p.render();
+ assert.equal(p.elements().some(el=>el.props?.['data-testid']==='saved-place-candidate-'+newId),false);
+ assert.equal(countStatus('Confirming that active Place'),0);
+ assert.match(textOfNode(p.render()),new RegExp('Linked Place: '+newId));
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(p.writes[0].trip.days[0].stops[0].placeId,undefined);
+ assert.equal(p.writes[0].trip.days[0].stops[1].placeId,newId);
 });

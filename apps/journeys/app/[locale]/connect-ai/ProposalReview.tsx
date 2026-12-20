@@ -2,7 +2,7 @@
 
 import {useEffect, useId, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {stageProposalHandoff} from '../../../lib/agent-connect/proposal-handoff';
+import {proposalPlanHref,stageProposalHandoff} from '../../../lib/agent-connect/proposal-handoff';
 import {
   proposalReviewDigest,
   type ProposalPlaceChoice,
@@ -54,8 +54,13 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
     });
   }
 
-  function continueTrip() {
-    if (review.draft.kind !== 'trip' || !confirmed) return;
+  function continueTrip(event?: {button?: number; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; defaultPrevented?: boolean; preventDefault: () => void}) {
+    if (review.draft.kind !== 'trip' || !confirmed) {
+      event?.preventDefault();
+      return;
+    }
+    if (event && (event.defaultPrevented || (event.button ?? 0) !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+    event?.preventDefault();
     const next = {
       draft: review.draft,
       associations: review.associations.map(choice => ({...choice})),
@@ -63,7 +68,7 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
     };
     stageProposalHandoff(next, {actorId, kind: 'trip'});
     onContinueTrip?.(next);
-    router.push('/' + locale + '/workroom/plan');
+    router.push(proposalPlanHref(locale));
   }
 
   return <section className={styles.proposalReview} data-testid="agent-preview" aria-labelledby={headingId}>
@@ -99,11 +104,11 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
           onChange={event => setConfirmedDigest(event.target.checked ? digest : null)}/>
         <span>{t('I reviewed this version.','我已審閱這個版本。')}</span>
       </label>
-      {review.draft.kind === 'trip' && <button type="button" className={styles.primary}
-        data-testid="agent-handoff" disabled={!confirmed} onClick={continueTrip}>
+      {review.draft.kind === 'trip' && <a href={proposalPlanHref(locale)} className={styles.primary}
+        data-testid="agent-handoff" aria-disabled={!confirmed} tabIndex={confirmed ? undefined : -1} onClick={continueTrip}>
         {t('Continue to trip planner','繼續前往行程規劃')}
         <Icon name="arrow" size={17}/>
-      </button>}
+      </a>}
     </div>
   </section>;
 }

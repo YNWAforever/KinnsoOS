@@ -16,7 +16,7 @@ import {tripScheduleIssue} from '../../lib/trips/input-validation';
 import {sameValue} from '../../lib/studio/contracts';
 import type {TripIntentContext} from '../../lib/journey-flow/contracts';
 
-type Props={actorId:string|null;initialNote:string;tripIntent?:TripIntentContext;starterPreview?:StarterTripPreview;starterPresentationLocale?:'ja';starterUnavailable?:boolean;proposalDraft?:GuestTrip;proposalMissing?:boolean;onOpenStudio?:()=>void};
+type Props={actorId:string|null;initialNote:string;tripIntent?:TripIntentContext;starterPreview?:StarterTripPreview;starterPresentationLocale?:'ja';starterUnavailable?:boolean;proposalDraft?:GuestTrip;proposalMissing?:boolean};
 type FormDay={key:string;title:string;stops:string};
 const errors:Record<string,readonly[string,string]>={
  TITLE:['Enter a trip title of up to 200 characters.','請填寫二百字以內的行程標題。'],
@@ -32,7 +32,7 @@ const errors:Record<string,readonly[string,string]>={
 export function TripDraftHandoff(props:Props){
  return <AccountTripDraftHandoff key={props.actorId??'guest'} {...props}/>;
 }
-function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,starterPresentationLocale,starterUnavailable,proposalDraft,proposalMissing,onOpenStudio}:Props){
+function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,starterPresentationLocale,starterUnavailable,proposalDraft,proposalMissing}:Props){
  const {t:accountCopy,href,locale}=useApp(),[saved,setSaved]=useState<GuestTrip|null>(null),[valid,setValid]=useState(true);
  const language=travellerLanguage(locale,(starterPreview?.locale??starterPresentationLocale)==='ja'?'ja':undefined),t=travellerCopy(accountCopy,language);
  useEffect(()=>subscribeAccountInvalidation(next=>{if(next!==actorId){setSaved(null);setValid(false);}}),[actorId]);
@@ -41,7 +41,7 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,
   <h1>{t('Plan my trip','規劃我的行程')}</h1>
   <p role="status">{t('Reopen the proposal from Connect your AI or the private inbox.','請從「連接你的 AI 助手」或私人收件箱重新開啟這份提案。')}</p>
   <p><Link href={href('connect-ai')}>{t('Connect your AI','連接你的 AI 助手')}</Link></p>
-  {onOpenStudio&&<p><button className="k-btn" type="button" onClick={onOpenStudio}>{t('Open Plan with Studio','開啟 Studio 規劃')}</button></p>}
+  <p><Link className="k-btn" href={href('workroom/plan')}>{t('Open Plan with Studio','開啟 Studio 規劃')}</Link></p>
  </section>;
  const returnLink=<Link className="k-btn" href={href('trips')}>{t('View saved device trips','查看已保存的裝置行程')}</Link>;
  return <section className="cs-card cs-trip-handoff" lang={language==='ja'?'ja':undefined}>

@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import {test, mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
@@ -9,7 +9,7 @@ import {guestTripFromProposal} from '../lib/agent-connect/proposal-review.ts';
 import {tripGuideMatchPlaceIds} from '../lib/trips/match-place-ids.ts';
 
 const handoffPath = new URL('../lib/agent-connect/proposal-handoff.ts', import.meta.url);
-async function loadHandoff() {
+async function loadHandoff(fragment = '') {
   if (!existsSync(handoffPath)) return {};
   const result = await build({
     entryPoints: [handoffPath.pathname.replace(/^\/([A-Za-z]:)/, '$1')],
@@ -18,7 +18,7 @@ async function loadHandoff() {
     platform: 'node',
     format: 'esm',
   });
-  return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
+  return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64') + fragment);
 }
 const handoff = await loadHandoff();
 
@@ -134,6 +134,58 @@ test('a trip handoff stays scoped to the current identity and allowed routes', (
   const consumed = handoff.consumeProposalHandoff({actorId: null, kind: 'trip'});
   assert.equal(consumed.draft.title, 'Tokyo walk');
   handoff.clearProposalHandoff();
+});
+
+test('an ordinary bare workroom/plan entry opens Studio and discards a staged handoff instead of delivering it later', () => {
+  handoff.clearProposalHandoff();
+  handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: ''}), {kind: 'studio'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+  handoff.stageProposalHandoff(tripReview(), {actorId: 'actor-A', kind: 'trip'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'explore', actorId: 'actor-A', search: ''}), {kind: 'studio'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: 'actor-A', search: '?proposal=1'}), {kind: 'missing'});
+  handoff.clearProposalHandoff();
+});
+
+test('the marked workroom/plan route consumes the staged review once and lost refreshes or new tabs show the reopen instruction', async () => {
+  handoff.clearProposalHandoff();
+  assert.equal(handoff.proposalPlanHref('en'), '/en/workroom/plan?proposal=1');
+  const fresh = await loadHandoff('#new-tab');
+  handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
+  const newTab = fresh.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
+  assert.deepEqual(newTab, {kind: 'missing'}, 'a new tab has no staged handoff and must show the reopen instruction');
+  const first = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
+  assert.equal(first.kind, 'review');
+  assert.equal(first.review.draft.title, 'Tokyo walk');
+  assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}).kind, 'review');
+  handoff.retainProposalHandoffForRoute('explore', null);
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+  handoff.clearProposalHandoff();
+  const reloaded = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
+  assert.deepEqual(reloaded, {kind: 'missing'}, 'a hard refresh loses memory and never reconstructs the trip from the URL');
+  handoff.clearProposalHandoff();
+});
+
+test('an unconsumed staged handoff expires when the destination never loads', () => {
+  mock.timers.enable({apis: ['setTimeout']});
+  try {
+    handoff.clearProposalHandoff();
+    handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
+    mock.timers.tick(handoff.PROPOSAL_HANDOFF_TTL_MS - 1);
+    assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: ''}).kind, 'studio');
+    handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
+    mock.timers.tick(handoff.PROPOSAL_HANDOFF_TTL_MS);
+    assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+  } finally {
+    mock.timers.reset();
+    handoff.clearProposalHandoff();
+  }
+});
+
+test('Workbench derives proposal missing state from the route marker rather than the document reload type', async () => {
+  const source = await readFile(new URL('../app/travel/Workbench.tsx', import.meta.url), 'utf8');
+  assert.match(source, /enterProposalPlanRoute/);
+  assert.doesNotMatch(source, /getEntriesByType\('navigation'\)/);
 });
 
 const handoffSource = await readFile(new URL('../app/workroom/TripDraftHandoff.tsx', import.meta.url), 'utf8');
@@ -287,5 +339,6 @@ test('a missing proposal handoff asks the traveller to reopen it and does not re
   const missing = view.text();
   assert.match(missing, /Reopen the proposal from Connect your AI or the private inbox/);
   assert.doesNotMatch(missing, /Tokyo walk/);
+  assert.equal(view.elements().some(node => node.type === 'a' && node.props.href === '/en/workroom/plan'), true);
   assert.equal(view.writes.length, 0);
 });

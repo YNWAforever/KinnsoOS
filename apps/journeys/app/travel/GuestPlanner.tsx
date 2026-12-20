@@ -18,6 +18,36 @@ import {tripGuideMatchPlaceIds} from '../../lib/trips/match-place-ids';
 import {TripIntentGuides} from './TripIntentGuides';
 
 const scheduleErrors:Record<'STOP_TIME'|'STOP_DURATION',readonly[string,string]>={STOP_TIME:['Use a 24-hour time from 00:00 to 23:59, or leave it blank.','請填寫 00:00 至 23:59 的二十四小時制時間，或留空。'],STOP_DURATION:['Use a whole number of minutes from 1 to 1440, or leave it blank.','請填寫 1 至 1440 的整數分鐘，或留空。']};
+type PlannerPlaceCandidate={id:string;title:string;city:string;country:string;cityId:string};
+type PlannerPlaceLookup={query:string;candidates:PlannerPlaceCandidate[];mode:'idle'|'searching'|'ready'|'empty'|'unavailable'|'confirming'|'confirmFailed'};
+const emptyPlaceLookup:PlannerPlaceLookup={query:'',candidates:[],mode:'idle'};
+
+function validPlannerPlace(value:unknown):value is PlannerPlaceCandidate{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const place=value as Record<string,unknown>;
+ return uuid(place.id)&&typeof place.title==='string'&&!!place.title.trim()&&typeof place.city==='string'&&!!place.city.trim()&&typeof place.country==='string'&&!!place.country.trim()&&typeof place.cityId==='string'&&!!place.cityId.trim();
+}
+
+async function readPlannerPlaces(url:string,signal:AbortSignal):Promise<PlannerPlaceCandidate[]|null>{
+ const controller=new AbortController(),abort=()=>controller.abort();
+ if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});
+ const timer=setTimeout(abort,8000);
+ try{
+  const response=await fetch(url,{signal:controller.signal,cache:'no-store',redirect:'error',mode:'same-origin'});
+  if(!response.ok)return null;
+  const data:unknown=await response.json();
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const page=data as Record<string,unknown>;
+  if(page.status!=='ready'||!Array.isArray(page.items)||!Number.isSafeInteger(page.page)||!Number.isSafeInteger(page.total)||typeof page.hasMore!=='boolean')return null;
+  const places:PlannerPlaceCandidate[]=[];
+  for(const item of page.items){
+   if(!validPlannerPlace(item))return null;
+   places.push({id:item.id.toLowerCase(),title:item.title,city:item.city,country:item.country,cityId:item.cityId});
+  }
+  return places;
+ }catch{return null;}
+ finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
+}
 
 type GuestPlannerProps={focusHeading?:boolean;actorId?:string|null;onDeleted?:(copy:GuestTrip)=>void}&(
  {guide:GuideSnapshot;initialDraft?:never;onSaved?:never}|
@@ -50,9 +80,13 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  const currentDraft=useRef(draft);
  const confirmed=useRef(savedManualCopy(initialDraft));
  const [savedPlaceIds,setSavedPlaceIds]=useState(()=>tripGuideMatchPlaceIds(initialDraft));
- const [placeQuery,setPlaceQuery]=useState<Record<string,string>>({});
- const [placeCandidates,setPlaceCandidates]=useState<Record<string,{id:string;title:string;city:string;country:string}[]>>({});
- const [placeStatus,setPlaceStatus]=useState('');
+ const [placeLookups,setPlaceLookups]=useState<Record<string,PlannerPlaceLookup>>({});
+ const placeRequests=useRef<Record<string,{generation:number;controller:AbortController}>>({});
+ const placeRequestSequence=useRef(0);
+ function abortPlaceRequests(){
+  for(const request of Object.values(placeRequests.current))request.controller.abort();
+  placeRequests.current={};
+ }
  useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,presentationLocale:language==='ja'?'ja':undefined,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
@@ -64,12 +98,15 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  useEffect(()=>{
   const cancelPending=()=>{
    readEpoch.current++;
+   placeRequestSequence.current++;
+   abortPlaceRequests();
    saveController.current?.abort();saveController.current=null;transferFocus.current=null;
   };
   readEpoch.current++;setScheduleGeneration(readEpoch.current);lock.current=false;setBusy(false);
   const invalidate=()=>{
    cancelPending();setScheduleGeneration(readEpoch.current);
    lock.current=false;setBusy(false);setCopies([]);setDeleteTarget(null);setStructureRemoval(null);setStopDestinations({});
+   setPlaceLookups({});
    if(currentDraft.current)setDirty(true);
    setMessage(accountNotice);
   };
@@ -163,45 +200,68 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   if(lock.current||currentActor.current!==actorId||!currentDraft.current)return;
   const next=removeManualStopPlace(currentDraft.current,stopKey);
   if(next===currentDraft.current)return;
+  const request=placeRequests.current[stopKey];
+  if(request){request.controller.abort();delete placeRequests.current[stopKey];}
+  placeRequestSequence.current++;
+  setPlaceLookups(current=>{const next={...current};delete next[stopKey];return next;});
   editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
   setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
+ }
+
+ function changePlaceQuery(stopKey:string,value:string){
+  const request=placeRequests.current[stopKey];
+  if(request){request.controller.abort();delete placeRequests.current[stopKey];}
+  placeRequestSequence.current++;
+  setPlaceLookups(current=>({...current,[stopKey]:{query:value,candidates:[],mode:'idle'}}));
  }
 
  async function searchPlace(stopKey:string,query:string){
   const q=query.trim();
   if(lock.current||currentActor.current!==actorId||!q||currentDraft.current?.origin!=='manual')return;
-  setPlaceStatus(t('Searching Places…','正在搜尋地點…'));
+  const previous=placeRequests.current[stopKey];
+  previous?.controller.abort();
+  const generation=++placeRequestSequence.current;
+  const controller=new AbortController();
+  placeRequests.current={...placeRequests.current,[stopKey]:{generation,controller}};
+  setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),candidates:[],mode:'searching'}}));
   try{
    const params=new URLSearchParams({locale:language==='zh-HK'?'zh-HK':'en',q,page:'1',limit:'12'});
-   const response=await fetch('/api/places?'+params.toString(),{cache:'no-store',redirect:'error',mode:'same-origin'});
-   const data=response.ok?await response.json():null;
-   const items=data?.status==='ready'&&Array.isArray(data.items)?data.items.filter((item:{id?:unknown;title?:unknown;city?:unknown;country?:unknown})=>uuid(item?.id)&&typeof item.title==='string'&&typeof item.city==='string'&&typeof item.country==='string'):null;
-   if(!items){setPlaceCandidates(current=>({...current,[stopKey]:[]}));setPlaceStatus(t('Places unavailable. Retry or continue with this stop unlinked.','暫無法載入地點。你可重試，或讓此站保持未連結。'));return;}
-   setPlaceCandidates(current=>({...current,[stopKey]:items.map((item:{id:string;title:string;city:string;country:string})=>({id:item.id.toLowerCase(),title:item.title,city:item.city,country:item.country}))}));
-   setPlaceStatus(items.length?t('Choose a returned Place to confirm it.','請選擇搜尋結果中的地點以確認。'):t('No matching Places. You can continue with this stop unlinked.','找不到地點。你仍可讓此站保持未連結。'));
+   const places=await readPlannerPlaces('/api/places?'+params.toString(),controller.signal);
+   if(placeRequests.current[stopKey]?.generation!==generation||controller.signal.aborted)return;
+   const active=placeRequests.current[stopKey];if(active?.generation===generation)delete placeRequests.current[stopKey];
+   if(places===null){setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),candidates:[],mode:'unavailable'}}));return;}
+   setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),candidates:places,mode:places.length?'ready':'empty'}}));
   }catch{
-   setPlaceCandidates(current=>({...current,[stopKey]:[]}));
-   setPlaceStatus(t('Places unavailable. Retry or continue with this stop unlinked.','暫無法載入地點。你可重試，或讓此站保持未連結。'));
+   if(placeRequests.current[stopKey]?.generation!==generation||controller.signal.aborted)return;
+   delete placeRequests.current[stopKey];
+   setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),candidates:[],mode:'unavailable'}}));
   }
  }
 
  async function confirmPlace(stopKey:string,placeId:string){
   if(lock.current||currentActor.current!==actorId||currentDraft.current?.origin!=='manual')return;
-  setPlaceStatus(t('Confirming that active Place…','正在確認該有效地點…'));
+  const previous=placeRequests.current[stopKey];
+  previous?.controller.abort();
+  const generation=++placeRequestSequence.current;
+  const controller=new AbortController();
+  placeRequests.current={...placeRequests.current,[stopKey]:{generation,controller}};
+  setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),mode:'confirming'}}));
   try{
    const params=new URLSearchParams({locale:language==='zh-HK'?'zh-HK':'en',id:placeId});
-   const response=await fetch('/api/places?'+params.toString(),{cache:'no-store',redirect:'error',mode:'same-origin'});
-   const data=response.ok?await response.json():null;
-   const item=data?.status==='ready'&&Array.isArray(data.items)&&data.items.length===1?data.items[0]:null;
-   if(!item||!uuid(item.id)||item.id.toLowerCase()!==placeId){setPlaceStatus(t('Could not confirm that active Place. No change was made.','未能確認該有效地點，未作任何更改。'));return;}
+   const places=await readPlannerPlaces('/api/places?'+params.toString(),controller.signal);
+   if(placeRequests.current[stopKey]?.generation!==generation||controller.signal.aborted)return;
+   const active=placeRequests.current[stopKey];if(active?.generation===generation)delete placeRequests.current[stopKey];
+   const confirmed=places&&places.length===1&&places[0].id===placeId?places[0]:null;
+   if(!confirmed){setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),mode:'confirmFailed'}}));return;}
    const current=currentDraft.current;if(!current)return;
-   const next={...current,days:current.days.map(day=>({...day,stops:day.stops.map(stop=>stop.editorKey===stopKey?{...stop,placeId}:stop)}))};
+   const next={...current,days:current.days.map(day=>({...day,stops:day.stops.map(stop=>stop.editorKey===stopKey?{...stop,placeId:confirmed.id}:stop)}))};
    editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
-   setPlaceCandidates(candidates=>({...candidates,[stopKey]:[]}));
-   setPlaceStatus('');
+   setPlaceLookups(current=>({...current,[stopKey]:emptyPlaceLookup}));
    setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
   }catch{
-   setPlaceStatus(t('Could not confirm that active Place. No change was made.','未能確認該有效地點，未作任何更改。'));
+   if(placeRequests.current[stopKey]?.generation!==generation||controller.signal.aborted)return;
+   delete placeRequests.current[stopKey];
+   setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),mode:'confirmFailed'}}));
   }
  }
 
@@ -307,6 +367,15 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
     const target=stopDestinations[stop.editorKey];
     const destination=target?.generation===readEpoch.current?draft.days.find(candidate=>candidate.editorKey===target.dayKey&&candidate.editorKey!==day.editorKey):undefined;
     const schedule=draft.origin==='manual'?stopScheduleInput(stop):null,issue=stopScheduleIssue(stop),errorId=stop.editorKey+'-schedule-error';
+    const lookup=placeLookups[stop.editorKey]??emptyPlaceLookup;
+    const lookupBusy=lookup.mode==='searching'||lookup.mode==='confirming';
+    const placeStatus=lookup.mode==='searching'?t('Searching Places…','正在搜尋地點…'):
+     lookup.mode==='confirming'?t('Confirming that active Place…','正在確認該有效地點…'):
+     lookup.mode==='ready'?t('Choose a returned Place to confirm it.','請選擇搜尋結果中的地點以確認。'):
+     lookup.mode==='empty'?t('No matching Places. You can continue with this stop unlinked.','找不到地點。你仍可讓此站保持未連結。'):
+     lookup.mode==='unavailable'?t('Places unavailable. Retry or continue with this stop unlinked.','暫無法載入地點。你可重試，或讓此站保持未連結。'):
+     lookup.mode==='confirmFailed'?t('Could not confirm that active Place. No change was made.','未能確認該有效地點，未作任何更改。'):'';
+    const placeFailed=lookup.mode==='unavailable'||lookup.mode==='confirmFailed';
     return <div key={stop.editorKey} role="group" aria-label={t(`Stop ${position+1}`,`站點 ${position+1}`,`立ち寄り先 ${position+1}`)}>
     <label>{t('Draft stop title','草稿站點名稱')}<input data-editor-stop={stop.editorKey} value={stop.title} maxLength={200} onChange={e=>editStop(index,position,'title',e.target.value)}/></label>
     <label>{t('Draft private note','草稿私人筆記')}<textarea value={stop.travellerNote} maxLength={4000} onChange={e=>editStop(index,position,'travellerNote',e.target.value)}/></label>
@@ -314,10 +383,10 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
     {draft.origin==='manual'&&<div>
      <p>{stop.placeId?t('Linked Place','已連結地點'):t('No linked Place','未連結地點')}{stop.placeId?': '+stop.placeId:''}</p>
      {stop.placeId&&<button className="k-btn" type="button" disabled={busy} onClick={()=>removePlace(stop.editorKey)}>{t('Remove Place','移除地點')}</button>}
-     <label>{t('Search a public Place','搜尋公開地點')}<input type="search" value={placeQuery[stop.editorKey]??''} maxLength={120} disabled={busy} onChange={event=>setPlaceQuery(current=>({...current,[stop.editorKey]:event.target.value}))}/></label>
-     <button className="k-btn" type="button" disabled={busy||!(placeQuery[stop.editorKey]??'').trim()} onClick={()=>void searchPlace(stop.editorKey,placeQuery[stop.editorKey]??'')}>{t('Search Places','搜尋地點')}</button>
-     {(placeCandidates[stop.editorKey]??[]).map(place=><button className="k-btn" type="button" key={place.id} disabled={busy} onClick={()=>void confirmPlace(stop.editorKey,place.id)}>{place.title} · {place.city}</button>)}
-     {placeStatus&&<p role="status">{placeStatus}</p>}
+     <label>{t('Search a public Place','搜尋公開地點')}<input type="search" value={lookup.query} maxLength={120} autoComplete="off" disabled={busy} onChange={event=>changePlaceQuery(stop.editorKey,event.target.value)}/></label>
+     <button className="k-btn" type="button" disabled={busy||lookupBusy||!lookup.query.trim()} onClick={()=>void searchPlace(stop.editorKey,lookup.query)}>{t('Search Places','搜尋地點')}</button>
+     {lookup.candidates.map(place=><button className="k-btn" type="button" key={place.id} data-testid={'saved-place-candidate-'+place.id} disabled={busy||lookup.mode==='confirming'} onClick={()=>void confirmPlace(stop.editorKey,place.id)}><bdi dir="auto">{place.title}</bdi> · <bdi dir="auto">{place.city}</bdi> · <bdi dir="auto">{place.country}</bdi></button>)}
+     {placeStatus&&<p role={placeFailed?'alert':'status'} aria-live="polite">{placeStatus}</p>}
     </div>}
     {schedule&&<div>
      <label>{t('Start time (HH:mm, optional)','開始時間（HH:mm，可選）')}<input type="text" placeholder="HH:mm" value={schedule.startTime} disabled={busy} aria-invalid={issue==='STOP_TIME'} aria-describedby={issue==='STOP_TIME'?errorId:undefined} onChange={event=>editSchedule(stop.editorKey,'startTime',event.target.value)}/></label>

@@ -3,7 +3,7 @@ import type { StarterCoverageRoute } from '../../lib/studio/starter-coverage';
 import { isPublicEntryPath } from "../integration/public-entry-registry";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import * as m from "./model";
 import { AppContext, Chip, Empty, Icon, Modal, useApp } from "./ui";
@@ -15,7 +15,7 @@ import { AccountMenu } from './AccountMenu';
 import { AccountCenter } from './AccountCenter';
 import {isStudioRoute} from '../../lib/studio/navigation';
 import {retainGuestQuestionForRoute} from '../../lib/studio/guest-draft';
-import {consumeProposalHandoff,readConsumedProposalHandoff,retainProposalHandoffForRoute} from '../../lib/agent-connect/proposal-handoff';
+import {clearConsumedProposalHandoff,enterProposalPlanRoute,retainProposalHandoffForRoute,type ProposalPlanEntry} from '../../lib/agent-connect/proposal-handoff';
 import {guestTripFromProposal} from '../../lib/agent-connect/proposal-review';
 import {plannerTimezone} from '../../lib/studio/planner-timezone';
 import { TripWorkspace } from './TripWorkspace';
@@ -80,6 +80,23 @@ const CreatorWorkspace = dynamic(
 const StudioPlanner = dynamic(() => import('../workroom/ConversationHome').then(mod => mod.ConversationHome), {loading: RoleWorkspaceLoading});
 const StudioTaskStarter = dynamic(() => import('../workroom/TaskStarter').then(mod => mod.TaskStarter), {loading: RoleWorkspaceLoading});
 const ProposalTripHandoff = dynamic(() => import('../workroom/TripDraftHandoff').then(mod => mod.TripDraftHandoff), {loading: RoleWorkspaceLoading});
+
+type ProposalPlanView = {kind: 'studio'} | {kind: 'missing'} | {kind: 'review'; draft: import('../../lib/trips/guest-drafts').GuestTrip};
+
+function proposalPlanView(entry: ProposalPlanEntry, locale: m.Locale): ProposalPlanView {
+  if (entry.kind !== 'review') return entry;
+  return {
+    kind: 'review',
+    draft: guestTripFromProposal(
+      entry.review.draft,
+      entry.review.associations,
+      {id: crypto.randomUUID(), ownerId: 'guest-' + crypto.randomUUID()},
+      locale === 'zh-HK' ? 'zh-HK' : 'en',
+      plannerTimezone('', typeof Intl === 'undefined' ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    ),
+  };
+}
+
 const WorkroomShell = dynamic(() => import('../workroom/WorkroomShell').then(mod => mod.WorkroomShell), {loading: RoleWorkspaceLoading});
 const SpacesApp = dynamic(() => import('../workroom/SpacesApp').then(mod => mod.SpacesApp), {loading: RoleWorkspaceLoading});
 const CreatorMissionsWorkspace = dynamic(() => import('./CreatorMissionsWorkspace').then(mod => mod.CreatorMissionsWorkspace), {loading: RoleWorkspaceLoading});
@@ -356,26 +373,16 @@ export function Workbench({
     : workspaceActor?.id === studioTripIntentActorId ? studioTripIntent : null;
   useEffect(()=>retainGuestQuestionForRoute(path,workspaceActor?.id??null),[path,workspaceActor?.id]);
   useEffect(()=>retainProposalHandoffForRoute(path,workspaceActor?.id??null),[path,workspaceActor?.id]);
-  const proposalScope={actorId:workspaceActor?.id??null,kind:'trip' as const};
-  const [proposalReview,setProposalReview]=useState(()=>path==='workroom/plan'?consumeProposalHandoff(proposalScope)??readConsumedProposalHandoff(proposalScope):null);
-  const [proposalDraft,setProposalDraft]=useState(()=>proposalReview?guestTripFromProposal(proposalReview.draft,proposalReview.associations,{id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()},locale==='zh-HK'?'zh-HK':'en',plannerTimezone('',typeof Intl==='undefined'?'UTC':Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')):null);
-  const [proposalMissing,setProposalMissing]=useState(false);
-  const [studioOverride,setStudioOverride]=useState(false);
+  const proposalSearch=query.toString();
+  const proposalRouteKey=[path,workspaceActor?.id??'guest',proposalSearch].join('|');
+  const [proposalPlan,setProposalPlan]=useState<ProposalPlanView>(()=>proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null,search:proposalSearch}),locale));
+  const proposalHandledKey=useRef(proposalRouteKey);
   useEffect(()=>{
-    if(path!=='workroom/plan'){setProposalReview(null);setProposalDraft(null);setProposalMissing(false);setStudioOverride(false);return;}
-    const scope={actorId:workspaceActor?.id??null,kind:'trip' as const};
-    const review=consumeProposalHandoff(scope)??readConsumedProposalHandoff(scope);
-    if(review){
-      setProposalReview(review);
-      setProposalDraft(current=>current??guestTripFromProposal(review.draft,review.associations,{id:crypto.randomUUID(),ownerId:'guest-'+crypto.randomUUID()},locale==='zh-HK'?'zh-HK':'en',plannerTimezone('',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC')));
-      setProposalMissing(false);
-      return;
-    }
-    setProposalReview(null);
-    setProposalDraft(null);
-    const navigation=typeof performance==='undefined'?undefined:performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined;
-    setProposalMissing(!studioOverride&&navigation?.type==='reload'&&!query.toString()&&!starterTrip);
-  },[path,workspaceActor?.id,locale,query,starterTrip,studioOverride]);
+    if(proposalHandledKey.current===proposalRouteKey)return;
+    proposalHandledKey.current=proposalRouteKey;
+    setProposalPlan(proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null,search:proposalSearch}),locale));
+  },[proposalRouteKey,path,workspaceActor?.id,proposalSearch,locale]);
+  useEffect(()=>()=>{clearConsumedProposalHandoff();},[]);
   useEffect(() => subscribeAccountInvalidation(next => {
     if (actor && next !== actor.id) setInvalidatedActor(actor);
   }), [actor]);
@@ -740,8 +747,8 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan'&&proposalReview&&proposalDraft) content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalDraft={proposalDraft}/>;
-    else if(path==='workroom/plan'&&proposalMissing) content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalMissing onOpenStudio={()=>setStudioOverride(true)}/>;
+    else if(path==='workroom/plan'&&proposalPlan.kind==='review') content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalDraft={proposalPlan.draft}/>;
+    else if(path==='workroom/plan'&&proposalPlan.kind==='missing') content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalMissing/>;
     else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip} starterPresentationLocale={starterPresentationLocale}/>}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;

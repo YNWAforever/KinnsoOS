@@ -35,6 +35,7 @@ function reviewHarness(source, props, fetchImpl) {
   let tree=null;
   let nextId=0;
   const writes={url:0,history:0,storage:0};
+  const staged=[];
   const href='https://kinnso.test/en/connect-ai';
   const storage={getItem(){return null;},setItem(){writes.storage++;},removeItem(){writes.storage++;}};
   const history={state:null,pushState(){writes.history++;},replaceState(){writes.history++;}};
@@ -198,8 +199,14 @@ function reviewHarness(source, props, fetchImpl) {
     require(name) {
       if(name==='react') return react;
       if(name==='react/jsx-runtime') return runtime;
-      if(name==='next/navigation') return {useRouter:()=>({push(href){writes.history++; location.pathname=href;}})};
-      if(name==='../../../lib/agent-connect/proposal-handoff') return {stageProposalHandoff(){}};
+      if(name==='next/navigation') return {useRouter:()=>({push(href){
+        const target=new URL(href,'https://kinnso.test');
+        writes.history++;location.pathname=target.pathname;location.search=target.search;
+      }})};
+      if(name==='../../../lib/agent-connect/proposal-handoff') return {
+        proposalPlanHref:locale=>'/'+locale+'/workroom/plan?proposal=1',
+        stageProposalHandoff(review,scope){staged.push({review,scope});},
+      };
       throw Error('Unexpected bundle dependency '+name);
     },
     console,URL,URLSearchParams,AbortController,AbortSignal,TextEncoder,
@@ -227,6 +234,7 @@ function reviewHarness(source, props, fetchImpl) {
     text:()=>renderedText(),
     writes,
     location,
+    staged,
   };
   render();
   return api;
@@ -384,7 +392,7 @@ for (const locale of ['en', 'zh-HK']) {
 
     view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
     view.render();
-    assert.equal(view.byTestId('agent-handoff').props.disabled, false);
+    assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], false);
     await view.byTestId('agent-handoff').props.onClick();
     view.render();
     assert.equal(fake.requests.length, 3);
@@ -393,7 +401,7 @@ for (const locale of ['en', 'zh-HK']) {
     assert.equal(view.writes.url, 0);
     assert.equal(view.writes.storage, 0);
     assert.equal(view.location.pathname, '/' + locale + '/workroom/plan');
-    assert.equal(view.location.search, '');
+    assert.equal(view.location.search, '?proposal=1');
     view.unmount();
   });
 }
@@ -456,7 +464,7 @@ test('exact active confirmation links duplicate stop names independently and dig
 
   view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
   view.render();
-  assert.equal(view.byTestId('agent-handoff').props.disabled, false);
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], false);
   await view.byTestId('agent-handoff').props.onClick();
   view.render();
   let review = produced.at(-1);
@@ -472,7 +480,7 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.byTestId('place-remove-0').props.onClick();
   view.render();
   assert.equal(view.byTestId('agent-confirm').props.checked, false);
-  assert.equal(view.byTestId('agent-handoff').props.disabled, true);
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], true);
   assert.equal(view.hasTestId('place-linked-0'), false);
   assert.equal(view.hasTestId('place-linked-1'), true);
   assert.ok(view.text().includes('First note'));
@@ -494,13 +502,13 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.render();
   assert.equal(view.hasTestId('place-linked-0'), true);
   assert.equal(view.byTestId('agent-confirm').props.checked, false);
-  assert.equal(view.byTestId('agent-handoff').props.disabled, true);
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], true);
 
   view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
   view.render();
   view.setProps({preview:proposalPreview({...draft, title:'Changed proposal'}, 'en')});
   assert.equal(view.byTestId('agent-confirm').props.checked, false);
-  assert.equal(view.byTestId('agent-handoff').props.disabled, true);
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], true);
   assert.equal(view.hasTestId('place-linked-0'), false);
   assert.equal(view.hasTestId('place-linked-1'), false);
   view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
@@ -554,6 +562,49 @@ test('a pending confirmation cannot attach after the proposal changes', async ()
   assert.equal(view.writes.url, 0);
   assert.equal(view.writes.storage, 0);
   assert.equal(view.location.pathname, '/en/workroom/plan');
+  view.unmount();
+});
+
+test('the trip continuation is a real link whose plain click stages the handoff while modified clicks open it in a new tab', async () => {
+  const draft = parseImport(JSON.stringify({
+    version:1, kind:'trip', title:'PRIVATE_TITLE', city:'Taipei', summary:'PRIVATE_SUMMARY',
+    stops:[{name:'PRIVATE_STOP', note:'PRIVATE_NOTE'}],
+  }));
+  const view = await reviewView({locale:'en', preview:proposalPreview(draft, 'en')});
+  const handoffLink = view.byTestId('agent-handoff');
+  assert.equal(handoffLink.type, 'a');
+  assert.equal(handoffLink.props.href, '/en/workroom/plan?proposal=1');
+  assert.equal(handoffLink.props.href.includes('PRIVATE_'), false);
+  assert.equal(handoffLink.props['aria-disabled'], true);
+  let prevented = false;
+  handoffLink.props.onClick({button:0, preventDefault(){prevented=true;}});
+  assert.equal(prevented, true);
+  assert.equal(view.staged.length, 0);
+
+  view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
+  view.render();
+  prevented = false;
+  view.byTestId('agent-handoff').props.onClick({
+    button:0, metaKey:false, ctrlKey:true, shiftKey:false, altKey:false, defaultPrevented:false,
+    preventDefault(){prevented=true;},
+  });
+  assert.equal(prevented, false, 'a modified click keeps the browser default for a new tab');
+  assert.equal(view.staged.length, 0, 'a new tab must not consume the current tab handoff');
+  assert.equal(view.writes.history, 0);
+
+  prevented = false;
+  view.byTestId('agent-handoff').props.onClick({
+    button:0, metaKey:false, ctrlKey:false, shiftKey:false, altKey:false, defaultPrevented:false,
+    preventDefault(){prevented=true;},
+  });
+  assert.equal(prevented, true);
+  assert.equal(view.staged.length, 1);
+  assert.deepEqual(plain(view.staged[0].scope), {actorId:null, kind:'trip'});
+  assert.equal(view.staged[0].review.draft.title, 'PRIVATE_TITLE');
+  assert.equal(view.writes.history, 1);
+  assert.equal(view.location.pathname, '/en/workroom/plan');
+  assert.equal(view.location.search, '?proposal=1');
+  assert.equal(view.location.href.includes('PRIVATE_'), false);
   view.unmount();
 });
 
