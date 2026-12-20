@@ -98,6 +98,7 @@
     "app/api/creator/guide-proposals/route.ts",
     "app/api/creator/guide-starter/route.ts",
     "app/api/creator/guides/[id]/attest/route.ts",
+    "app/api/creator/guides/[id]/completion/route.ts",
     "app/api/creator/guides/[id]/discard/route.ts",
     "app/api/creator/guides/[id]/draft-attest/route.ts",
     "app/api/creator/guides/[id]/honesty/route.ts",
@@ -576,6 +577,7 @@
     "lib/finance/repository.ts",
     "lib/guide-completion/checklist.ts",
     "lib/guide-completion/contracts.ts",
+    "lib/guide-completion/server.ts",
     "lib/guides/adoption-intent.ts",
     "lib/guides/adoption-preview.ts",
     "lib/guides/repository.ts",
@@ -1177,6 +1179,7 @@
     "tests/guest-draft-recovery.test.mjs",
     "tests/guest-draft.test.mjs",
     "tests/guest-planner.test.mjs",
+    "tests/guide-completion-api.test.mjs",
     "tests/guide-completion.test.mjs",
     "tests/guide-proposal-api.test.mjs",
     "tests/guide-publication.test.mjs",
@@ -1701,7 +1704,8 @@
     "tests/contracts/20261215170000_kinnso_traveller_schema_compatibility.sql": "supabase/migrations/20261215170000_kinnso_traveller_schema_compatibility.sql",
     "tests/contracts/20261216090000_kinnso_traveller_pilot_cities.sql": "supabase/migrations/20261216090000_kinnso_traveller_pilot_cities.sql",
     "tests/contracts/20261216100000_kinnso_traveller_snapshot_compatibility.sql": "supabase/migrations/20261216100000_kinnso_traveller_snapshot_compatibility.sql",
-    "tests/contracts/20261220090000_agent_guide_proposal_import.sql": "supabase/migrations/20261220090000_agent_guide_proposal_import.sql"
+    "tests/contracts/20261220090000_agent_guide_proposal_import.sql": "supabase/migrations/20261220090000_agent_guide_proposal_import.sql",
+    "tests/contracts/20261220120000_guide_completion_evidence.sql": "supabase/migrations/20261220120000_guide_completion_evidence.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",
