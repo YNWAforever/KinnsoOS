@@ -2,11 +2,28 @@ import type {GuideSnapshot} from '../contracts/trips';
 import {tripScheduleIssue} from './input-validation.ts';
 import {readTripIntentContext, type TripIntentContext} from '../journey-flow/contracts.ts';
 import {uuid} from '../api/validation.ts';
+import {parseAgentDraft} from '../agent-connect/draft.ts';
 type DraftSource={guideId:string;version:number};
 export type GuideContext={cityId:string;destinationId:string};
-export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';presentationLocale?:'ja';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;days:{offset:number;title:string;stops:{title:string;placeId?:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource}[]}[];pendingPhotos:[]};
+export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';presentationLocale?:'ja';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;proposal?:{origin:'assistant-proposal';summary:string;city:string};days:{offset:number;title:string;stops:{title:string;placeId?:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource;proposalSourceUrl?:string}[]}[];pendingPhotos:[]};
 function placeFields(value:unknown):{placeId?:string}{
  return uuid(value)?{placeId:value.toLowerCase()}:{};
+}
+function proposalFields(value:unknown):Pick<GuestTrip,'proposal'>{
+ if(!value||typeof value!=='object'||Array.isArray(value))return{};
+ const row=value as {origin?:unknown;summary?:unknown;city?:unknown};
+ if(row.origin!=='assistant-proposal')return{};
+ try{
+  const parsed=parseAgentDraft({version:1,kind:'trip',title:'Proposal',city:row.city,summary:row.summary,stops:[{name:'Stop',note:'Note'}]});
+  return{proposal:{origin:'assistant-proposal',summary:parsed.summary,city:parsed.city}};
+ }catch{return{}}
+}
+function proposalSourceUrlFields(value:unknown):{proposalSourceUrl?:string}{
+ if(typeof value!=='string')return{};
+ try{
+  const sourceUrl=parseAgentDraft({version:1,kind:'trip',title:'Proposal',city:'City',summary:'Summary',stops:[{name:'Stop',note:'Note',sourceUrl:value}]}).stops[0].sourceUrl;
+  return sourceUrl?{proposalSourceUrl:sourceUrl}:{};
+ }catch{return{}}
 }
 export function guideDraft(guide:GuideSnapshot,id:string,ownerId:string,timezone:string):GuestTrip{return{id,ownerId,purpose:'personal',title:guide.title,timezone,startDate:null,source:{guideId:guide.id,version:guide.version},pendingPhotos:[],days:guide.days.map(day=>({offset:day.offset,title:day.title,stops:day.stops.map(stop=>({title:stop.title,...placeFields(stop.placeId),travellerNote:'',startMinuteOfDay:stop.startMinuteOfDay,durationMinutes:stop.durationMinutes,source:{guideId:guide.id,version:guide.version}}))}))}}
 
@@ -64,11 +81,11 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
      if(tag&&(tag.guideId!==root?.guideId||tag.version!==root?.version))throw new Error('mixed_source');
      const start=stop.startMinuteOfDay,duration=stop.durationMinutes;
      if(start!==null&&(!Number.isInteger(start)||start<0||start>1439)||duration!==null&&(!Number.isInteger(duration)||duration<1||duration>1440))throw new Error('time');
-     return{title:text(stop.title,200),...placeFields(stop.placeId),travellerNote:text(stop.travellerNote,4000),startMinuteOfDay:start,durationMinutes:duration,...tag?{source:tag}:{}};
+     return{title:text(stop.title,200),...placeFields(stop.placeId),travellerNote:text(stop.travellerNote,4000),startMinuteOfDay:start,durationMinutes:duration,...tag?{source:tag}:{},...manual?proposalSourceUrlFields(stop.proposalSourceUrl):{}};
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields,...presentationLocaleFields(row.presentationLocale)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields,...presentationLocaleFields(row.presentationLocale),...proposalFields(row.proposal)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }

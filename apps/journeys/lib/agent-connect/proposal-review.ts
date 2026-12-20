@@ -1,0 +1,147 @@
+import type {DraftPayload} from '../creators/contracts';
+import {uuid} from '../api/validation.ts';
+import world from '../places/world-data.json' with {type: 'json'};
+import {tripScheduleIssue} from '../trips/input-validation.ts';
+import type {GuestTrip} from '../trips/guest-drafts.ts';
+import {parseAgentDraft, type AgentDraft} from './draft.ts';
+
+export type ProposalPlaceChoice = {
+  stopIndex: number;
+  placeId: string;
+  title: string;
+  city: string;
+  country: string;
+  cityId: string;
+};
+
+export type ProposalReview = {
+  draft: AgentDraft;
+  associations: ProposalPlaceChoice[];
+  revision: number;
+};
+
+const cities = world.cities as Record<string, {timezone: string}>;
+
+function invalidAssociation(): never {
+  throw new Error('invalid_proposal_association');
+}
+
+function reviewedAssociations(draft: AgentDraft, associations: readonly ProposalPlaceChoice[]) {
+  const byIndex = new Map<number, ProposalPlaceChoice>();
+  for (const choice of associations) {
+    if (!choice || !Number.isInteger(choice.stopIndex) || choice.stopIndex < 0 || choice.stopIndex >= draft.stops.length) {
+      invalidAssociation();
+    }
+    if (byIndex.has(choice.stopIndex) || !uuid(choice.placeId)) invalidAssociation();
+    byIndex.set(choice.stopIndex, {...choice, placeId: choice.placeId.toLowerCase()});
+  }
+  return byIndex;
+}
+
+function proposalTimezone(associations: readonly ProposalPlaceChoice[], fallbackTimezone: string) {
+  if (tripScheduleIssue(fallbackTimezone, null)) throw new Error('TIMEZONE');
+  if (!associations.length) return fallbackTimezone;
+  const cityId = associations[0]?.cityId;
+  if (typeof cityId !== 'string' || !associations.every(choice => choice.cityId === cityId)) return fallbackTimezone;
+  const timezone = cities[cityId]?.timezone ?? '';
+  return tripScheduleIssue(timezone, null) === null ? timezone : fallbackTimezone;
+}
+
+function parsedProposal(draft: AgentDraft, kind: AgentDraft['kind']) {
+  const parsed = parseAgentDraft(draft);
+  if (parsed.kind !== kind) throw new Error('invalid_agent_draft');
+  return parsed;
+}
+
+export function proposalReviewDigest(review: {draft: AgentDraft; associations: readonly ProposalPlaceChoice[]}): string {
+  const associations = [...review.associations]
+    .sort((left, right) => left.stopIndex - right.stopIndex)
+    .map(choice => ({
+      stopIndex: choice.stopIndex,
+      placeId: choice.placeId,
+      title: choice.title,
+      city: choice.city,
+      country: choice.country,
+      cityId: choice.cityId,
+    }));
+  return JSON.stringify({
+    draft: {
+      version: review.draft.version,
+      kind: review.draft.kind,
+      title: review.draft.title,
+      city: review.draft.city,
+      summary: review.draft.summary,
+      stops: review.draft.stops.map(stop => stop.sourceUrl
+        ? {name: stop.name, note: stop.note, sourceUrl: stop.sourceUrl}
+        : {name: stop.name, note: stop.note}),
+    },
+    associations,
+  });
+}
+
+export function guestTripFromProposal(
+  draft: AgentDraft,
+  associations: readonly ProposalPlaceChoice[],
+  identity: {id: string; ownerId: string},
+  locale: 'en' | 'zh-HK',
+  fallbackTimezone: string,
+): GuestTrip {
+  if (!identity || typeof identity.id !== 'string' || typeof identity.ownerId !== 'string' ||
+      !/^[\w-]{1,100}$/.test(identity.id) || !/^guest-[\w-]{1,94}$/.test(identity.ownerId)) {
+    throw new Error('IDENTITY');
+  }
+  const parsed = parsedProposal(draft, 'trip');
+  const choices = reviewedAssociations(parsed, associations);
+  return {
+    id: identity.id,
+    ownerId: identity.ownerId,
+    origin: 'manual',
+    purpose: 'personal',
+    title: parsed.title,
+    timezone: proposalTimezone([...choices.values()], fallbackTimezone),
+    startDate: null,
+    pendingPhotos: [],
+    proposal: {origin: 'assistant-proposal', summary: parsed.summary, city: parsed.city},
+    days: [{
+      offset: 0,
+      title: locale === 'zh-HK' ? '第 1 天' : 'Day 1',
+      stops: parsed.stops.map((stop, stopIndex) => {
+        const choice = choices.get(stopIndex);
+        return {
+          title: stop.name,
+          ...(choice ? {placeId: choice.placeId} : {}),
+          travellerNote: stop.note,
+          startMinuteOfDay: null,
+          durationMinutes: null,
+          ...(stop.sourceUrl ? {proposalSourceUrl: stop.sourceUrl} : {}),
+        };
+      }),
+    }],
+  };
+}
+
+export function guideDraftFromProposal(
+  draft: AgentDraft,
+  associations: readonly ProposalPlaceChoice[],
+): DraftPayload {
+  const parsed = parsedProposal(draft, 'guide');
+  const choices = reviewedAssociations(parsed, associations);
+  return {
+    title: parsed.title,
+    city: parsed.city,
+    summary: parsed.summary,
+    content: {
+      days: [{
+        offset: 0,
+        title: '',
+        stops: parsed.stops.map((stop, stopIndex) => ({
+          title: stop.name,
+          description: stop.note,
+          placeId: choices.get(stopIndex)?.placeId ?? null,
+          startMinuteOfDay: null,
+          durationMinutes: null,
+        })),
+      }],
+    },
+  };
+}
