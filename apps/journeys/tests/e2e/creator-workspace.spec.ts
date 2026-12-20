@@ -599,6 +599,9 @@ test('private starter coverage follows local edits and permits saving without Pl
   const requests: string[] = [];
   page.on('request', request => {
    if (['fetch', 'xhr'].includes(request.resourceType())) {
+    // Next.js may prefetch visible links as the layout changes; that is not draft traffic.
+    const headers = request.headers();
+    if (headers['next-router-prefetch'] || headers['next-router-segment-prefetch']) return;
     const url = new URL(request.url());
     requests.push(request.method() + ' ' + (url.origin === new URL(page.url()).origin ? '' : url.origin) + url.pathname);
    }
