@@ -603,12 +603,19 @@ test('private starter coverage follows local edits and permits saving without Pl
     requests.push(request.method() + ' ' + (url.origin === new URL(page.url()).origin ? '' : url.origin) + url.pathname);
    }
   });
+  const initialRead = (suffix: string) => page.waitForResponse(response => {
+   const url = new URL(response.url());
+   return response.request().method() === 'GET' && url.origin === new URL(page.url()).origin &&
+    /^\/api\/creator\/guides\/[0-9a-f-]{36}\//.test(url.pathname) && url.pathname.endsWith(suffix);
+  });
+  const initialPrice = initialRead('/price'), initialHonesty = initialRead('/honesty');
   await startDraft(page).click();
   const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
   const row = panel.getByRole('listitem').filter({hasText: nara.route});
   await expect(row).toContainText('2 of 2 stops');
   await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
   await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
+  await Promise.all([initialPrice, initialHonesty]);
   const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
   const detach = page.getByTestId('world-stop-detach');
   await expect(detach).toHaveCount(2);
@@ -620,7 +627,8 @@ test('private starter coverage follows local edits and permits saving without Pl
   const beforeEdits = requests.length;
   // Setup can include Next.js navigation fetches. Check every path once editing starts.
   const setupApi = requests.slice(0, beforeEdits).filter(request => request.includes('/api/'));
-  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path, 'PUT ' + path];
+  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path,
+   'PUT ' + path, 'GET ' + path + '/price', 'GET ' + path + '/honesty'];
   expect(setupApi.filter(request => !allowed.includes(request))).toEqual([]);
   await detach.first().click();
   await page.clock.runFor(400);
