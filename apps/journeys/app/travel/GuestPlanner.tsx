@@ -20,7 +20,40 @@ import {TripIntentGuides} from './TripIntentGuides';
 const scheduleErrors:Record<'STOP_TIME'|'STOP_DURATION',readonly[string,string]>={STOP_TIME:['Use a 24-hour time from 00:00 to 23:59, or leave it blank.','請填寫 00:00 至 23:59 的二十四小時制時間，或留空。'],STOP_DURATION:['Use a whole number of minutes from 1 to 1440, or leave it blank.','請填寫 1 至 1440 的整數分鐘，或留空。']};
 type PlannerPlaceCandidate={id:string;title:string;city:string;country:string;cityId:string;destinationId?:string};
 type PlannerPlaceLookup={query:string;candidates:PlannerPlaceCandidate[];mode:'idle'|'searching'|'ready'|'empty'|'unavailable'|'confirming'|'confirmFailed'};
+type PlannerPlaceMapping={cityId:string;destinationId:string|null};
 const emptyPlaceLookup:PlannerPlaceLookup={query:'',candidates:[],mode:'idle'};
+
+function seedPlaceMappings(edit:GuestTripEdit):Record<string,PlannerPlaceMapping>{
+ const mappings:Record<string,PlannerPlaceMapping>={};
+ const context=guideContextFields(edit.guideContext).guideContext;
+ if(!context)return mappings;
+ for(const day of edit.days)for(const stop of day.stops){
+  if(stop.placeId)mappings[stop.editorKey]={cityId:context.cityId,destinationId:context.destinationId};
+ }
+ return mappings;
+}
+
+function guideContextFromMappings(edit:GuestTripEdit,mappings:Record<string,PlannerPlaceMapping>){
+ const linked=edit.days.flatMap(day=>day.stops).filter(stop=>stop.placeId);
+ if(!linked.length)return undefined;
+ const resolved=linked.map(stop=>mappings[stop.editorKey]);
+ if(resolved.some(mapping=>!mapping))return undefined;
+ const cityId=resolved[0]!.cityId,destinationId=resolved[0]!.destinationId;
+ if(!destinationId||resolved.some(mapping=>mapping!.cityId!==cityId||mapping!.destinationId!==destinationId))return undefined;
+ return guideContextFields({cityId,destinationId}).guideContext;
+}
+
+function withGuideContext<T extends GuestTripEdit>(edit:T,guideContext:GuestTrip['guideContext']):T{
+ const {guideContext:_previous,...rest}=edit;
+ return (guideContext?{...rest,guideContext}:rest) as T;
+}
+
+function refreshedGuideContext(previous:GuestTripEdit,next:GuestTripEdit,mappings:Record<string,PlannerPlaceMapping>){
+ const hadPlace=previous.days.some(day=>day.stops.some(stop=>stop.placeId));
+ const hasPlace=next.days.some(day=>day.stops.some(stop=>stop.placeId));
+ if(!hasPlace)return hadPlace?undefined:guideContextFields(previous.guideContext).guideContext;
+ return guideContextFromMappings(next,mappings);
+}
 
 function validPlannerPlace(value:unknown):value is PlannerPlaceCandidate{
  if(!value||typeof value!=='object'||Array.isArray(value))return false;
@@ -64,7 +97,12 @@ function savedManualCopy(copy?:GuestTrip){
 export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
  const {t:accountCopy,href,locale,tripGuideMatchingEnabled,tripIntentMode,journeyFlowEnabled=true}=useApp();
  const language=travellerLanguage(locale,initialDraft?.presentationLocale),t=travellerCopy(accountCopy,language);
- const [draft,setDraft]=useState<GuestTripEdit|null>(()=>initialDraft?beginGuestTripEdit(initialDraft):null),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
+ const boot=useRef<{edit:GuestTripEdit|null;mappings:Record<string,PlannerPlaceMapping>}|null>(null);
+ if(!boot.current){
+  const edit=initialDraft?beginGuestTripEdit(initialDraft):null;
+  boot.current={edit,mappings:edit?seedPlaceMappings(edit):{}};
+ }
+ const [draft,setDraft]=useState<GuestTripEdit|null>(boot.current.edit),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
  const [copies,setCopies]=useState<GuestTrip[]>([]);
  const [deleteTarget,setDeleteTarget]=useState<GuestTrip|null>(null);
@@ -83,6 +121,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  const currentDraft=useRef(draft);
  const confirmed=useRef(savedManualCopy(initialDraft));
  const [placeLookups,setPlaceLookups]=useState<Record<string,PlannerPlaceLookup>>({});
+ const placeMappings=useRef(boot.current.mappings);
  const placeRequests=useRef<Record<string,{generation:number;controller:AbortController}>>({});
  const confirmingPlaces=useRef<Set<string>>(new Set());
  const placeRequestSequence=useRef(0);
@@ -147,6 +186,7 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  function resume(copy:GuestTrip){
   if(lock.current)return;
   const editing=beginGuestTripEdit(copy);
+  placeMappings.current=seedPlaceMappings(editing);
   confirmed.current=savedManualCopy(copy);
   editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
   setMessage(t('Device draft restored. It is not synced to an account.','裝置草稿已恢復，尚未同步至帳戶。'));
@@ -188,13 +228,16 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   try{
    const current=currentDraft.current,next=changeManualTripStructure(current,command);
    if(next===current)return;
+   const live=new Set(next.days.flatMap(day=>day.stops.map(stop=>stop.editorKey)));
+   placeMappings.current=Object.fromEntries(Object.entries(placeMappings.current).filter(([key])=>live.has(key)));
+   const refreshed=withGuideContext(next,refreshedGuideContext(current,next,placeMappings.current));
    transferFocus.current=command.type==='transferStop'?{stopKey:command.stopKey,actorId,generation:readEpoch.current}:null;
    setStopDestinations(current=>{
     const choices:typeof current={};
-    for(const day of next.days)for(const stop of day.stops){const choice=current[stop.editorKey];if(choice&&choice.generation===readEpoch.current&&choice.dayKey!==day.editorKey&&next.days.some(destination=>destination.editorKey===choice.dayKey))choices[stop.editorKey]=choice;}
+    for(const day of refreshed.days)for(const stop of day.stops){const choice=current[stop.editorKey];if(choice&&choice.generation===readEpoch.current&&choice.dayKey!==day.editorKey&&refreshed.days.some(destination=>destination.editorKey===choice.dayKey))choices[stop.editorKey]=choice;}
     return choices;
    });
-   editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
+   editRevision.current++;currentDraft.current=refreshed;setDraft(refreshed);setDirty(true);
    setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
   }catch(error){
    const code=error instanceof Error?error.message:'';
@@ -211,9 +254,9 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   confirmingPlaces.current.delete(stopKey);
   placeRequestSequence.current++;
   setPlaceLookups(current=>{const next={...current};delete next[stopKey];return next;});
-  const withLinkedPlaces=next.days.some(day=>day.stops.some(stop=>stop.placeId));
-  const {guideContext:_staleContext,...withoutStaleContext}=next;
-  const cleaned=withLinkedPlaces?next:withoutStaleContext;
+  const {[stopKey]:_removed,...remainingMappings}=placeMappings.current;
+  placeMappings.current=remainingMappings;
+  const cleaned=withGuideContext(next,refreshedGuideContext(currentDraft.current,next,placeMappings.current));
   editRevision.current++;currentDraft.current=cleaned;setDraft(cleaned);setDirty(true);
   setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
  }
@@ -268,14 +311,9 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
    const confirmed=places&&places.length===1&&places[0].id===placeId?places[0]:null;
    if(!confirmed){setPlaceLookups(current=>({...current,[stopKey]:{...(current[stopKey]??emptyPlaceLookup),mode:'confirmFailed'}}));return;}
    const current=currentDraft.current;if(!current)return;
-   const previousContext=guideContextFields(current.guideContext).guideContext;
-   const freshContext=confirmed.destinationId
-    ?guideContextFields({cityId:confirmed.cityId,destinationId:confirmed.destinationId}).guideContext
-    :undefined;
-   const guideContext=freshContext??previousContext;
-   const {guideContext:_previousContext,...withoutContext}=current;
-   const next={...withoutContext,...(guideContext?{guideContext}:{}),
-    days:current.days.map(day=>({...day,stops:day.stops.map(stop=>stop.editorKey===stopKey?{...stop,placeId:confirmed.id}:stop)}))};
+   placeMappings.current={...placeMappings.current,[stopKey]:{cityId:confirmed.cityId,destinationId:confirmed.destinationId??null}};
+   const linked={...current,days:current.days.map(day=>({...day,stops:day.stops.map(stop=>stop.editorKey===stopKey?{...stop,placeId:confirmed.id}:stop)}))};
+   const next=withGuideContext(linked,guideContextFromMappings(linked,placeMappings.current));
    editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
    setPlaceLookups(current=>({...current,[stopKey]:emptyPlaceLookup}));
    setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));

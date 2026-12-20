@@ -791,6 +791,63 @@ test('restored proposal matching uses confirmed destination context through repl
  assert.equal(Object.hasOwn(p.writes[2].trip,'guideContext'),false);
 });
 
+test('replacing or leaving an unmapped Place clears stale destination context',async()=>{
+ const cityId='Q1490',destinationId='22222222-2222-4222-8222-222222222222';
+ const firstId='11111111-1111-4111-8111-111111111111';
+ const secondId='33333333-3333-4333-8333-333333333333';
+ const unmappedId='55555555-5555-4555-8555-555555555555';
+ const original={...manualCopy(),id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  guideContext:{cityId,destinationId},days:[{offset:0,title:'Day 1',stops:[
+   {title:'Tower',placeId:firstId,travellerNote:'First',startMinuteOfDay:null,durationMinutes:null},
+   {title:'Temple',placeId:secondId,travellerNote:'Second',startMinuteOfDay:null,durationMinutes:null},
+  ]}]};
+ const unmapped={id:unmappedId,title:'Unmapped Place',city:'Tokyo',country:'Japan',cityId};
+ const {calls,fetchImpl}=placeSearchHarness();
+ const p=planner(null,original,()=>{},'en',undefined,true,false,restorableDeviceDrafts,undefined,fetchImpl);
+ p.render();
+ assertShelf(p,{tripId:original.id,cityId,destinationId,locale:'en',measurementEnabled:false,deviceOnly:true,
+  savedPlaceIds:[firstId,secondId].sort()});
+
+ const inputs=()=>p.fields('Search a public Place');
+ inputs()[0].props.onChange({target:{value:'unmapped'}});p.render();
+ p.buttons('Search Places')[0].props.onClick();p.render();
+ calls[0].resolve(placesResponse([unmapped]));await flushTasks();p.render();
+ const candidate=p.elements().find(el=>el.props?.['data-testid']==='saved-place-candidate-'+unmappedId);
+ assert.ok(candidate);
+ candidate.props.onClick();p.render();
+ calls[1].resolve(placesResponse([unmapped]));await flushTasks();p.render();
+ assert.equal(shelf(p),undefined,'an unmapped replacement cannot keep the previous destination');
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(p.writes[0].trip.days[0].stops[0].placeId,unmappedId);
+ assert.equal(p.writes[0].trip.days[0].stops[1].placeId,secondId);
+ assert.equal(Object.hasOwn(p.writes[0].trip,'guideContext'),false);
+
+ const removal={...manualCopy(),id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  guideContext:{cityId,destinationId},days:[{offset:0,title:'Day 1',stops:[
+   {title:'Tower',placeId:firstId,travellerNote:'First',startMinuteOfDay:null,durationMinutes:null},
+   {title:'Open stop',travellerNote:'Second',startMinuteOfDay:null,durationMinutes:null},
+  ]}]};
+ const removalHarness=placeSearchHarness();
+ const removalPlanner=planner(null,removal,()=>{},'en',undefined,true,false,restorableDeviceDrafts,undefined,removalHarness.fetchImpl);
+ removalPlanner.render();
+ assert.ok(shelf(removalPlanner));
+ removalPlanner.fields('Search a public Place')[1].props.onChange({target:{value:'unmapped'}});removalPlanner.render();
+ removalPlanner.buttons('Search Places')[1].props.onClick();removalPlanner.render();
+ removalHarness.calls[0].resolve(placesResponse([unmapped]));await flushTasks();removalPlanner.render();
+ const unmappedChoice=removalPlanner.elements().find(el=>el.props?.['data-testid']==='saved-place-candidate-'+unmappedId);
+ assert.ok(unmappedChoice);
+ unmappedChoice.props.onClick();removalPlanner.render();
+ removalHarness.calls[1].resolve(placesResponse([unmapped]));await flushTasks();removalPlanner.render();
+ assert.equal(shelf(removalPlanner),undefined,'linking an unmapped Place clears destination fallback');
+ removalPlanner.button('Remove Place').props.onClick();removalPlanner.render();
+ assert.equal(shelf(removalPlanner),undefined,'removing the last mapped Place does not restore a stale destination');
+ assert.deepEqual(removalPlanner.elements().filter(el=>el.type==='p'&&textOfNode(el).includes('Linked Place')).map(textOfNode).length>0,true);
+ removalPlanner.button('Save device draft').props.onClick();removalPlanner.render();await removalPlanner.settle(0);
+ assert.equal(Object.hasOwn(removalPlanner.writes[0].trip.days[0].stops[0],'placeId'),false);
+ assert.equal(removalPlanner.writes[0].trip.days[0].stops[1].placeId,unmappedId);
+ assert.equal(Object.hasOwn(removalPlanner.writes[0].trip,'guideContext'),false);
+});
+
 test('supplementary-character proposal titles and stop names survive editor save without truncation',async()=>{
  const title='🌸'.repeat(101),stopName='🗼'.repeat(101),note='🧭'.repeat(360);
  const original={...manualCopy(),title,days:[{offset:0,title:'Day 1',stops:[
