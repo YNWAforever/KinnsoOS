@@ -27,11 +27,21 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
   const headingId = useId();
   const [review, setReview] = useState<ProposalReviewState>(preview.review);
   const [confirmedDigest, setConfirmedDigest] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const creation = useRef<{guideId: string; requestId: string; pending: boolean} | null>(null);
   const lastDraft = useRef(preview.review.draft);
   const draft = preview.review.draft;
   const digest = proposalReviewDigest(review);
-  const confirmed = confirmedDigest === digest;
-  const guideLocked = draft.kind === 'guide' && locked;
+  const confirmed = review.draft === draft && confirmedDigest === digest;
+  const guideLocked = draft.kind === 'guide' && (locked || !actorId || creating);
+
+  useEffect(() => {
+    setCreating(false);
+    setCreateError('');
+    setConfirmedDigest(null);
+    return () => { creation.current = null; };
+  }, [draft, actorId]);
 
   useEffect(() => {
     if (lastDraft.current === draft) return;
@@ -41,10 +51,11 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
       associations: [],
       revision: Math.max(current.revision + 1, preview.review.revision),
     }));
-    setConfirmedDigest(null);
   }, [draft, preview.review.revision]);
 
   function changeAssociation(stopIndex: number, choice: ProposalPlaceChoice | null) {
+    if (creation.current?.pending) return;
+    setCreateError('');
     setConfirmedDigest(null);
     setReview(current => {
       const associations = current.associations.filter(item => item.stopIndex !== stopIndex);
@@ -52,6 +63,49 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
       associations.sort((left, right) => left.stopIndex - right.stopIndex);
       return {draft: current.draft, associations, revision: current.revision + 1};
     });
+  }
+
+  async function createGuide() {
+    if (draft.kind !== 'guide' || !actorId || guideLocked || !confirmed || creation.current?.pending) return;
+    const intent = creation.current ??= {guideId: crypto.randomUUID(), requestId: crypto.randomUUID(), pending: false};
+    intent.pending = true;
+    setCreating(true);
+    setCreateError('');
+    try {
+      const response = await fetch('/api/creator/guide-proposals', {
+        method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: {'Content-Type': 'application/json', 'Accept-Language': locale, 'X-Kinnso-Intent-Actor': actorId},
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          guideId: intent.guideId, requestId: intent.requestId, draft,
+          associations: review.associations.map(({stopIndex, placeId}) => ({stopIndex, placeId})),
+        }),
+      });
+      const result = await response.json();
+      if (creation.current !== intent) return;
+      if (response.ok && result?.ok === true && result.data?.id === intent.guideId) {
+        router.push('/' + locale + '/studio/guides/' + intent.guideId + '/edit');
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        setCreateError(t('Sign in with the same active creator account and reopen this proposal.',
+          '請使用原本的有效創作者帳戶登入，然後重新開啟此提案。'));
+      } else if (response.status === 400) {
+        setCreateError(t('Check the proposal and remove or reselect unavailable Places.',
+          '請核對提案，並移除或重新選擇已失效的地點。'));
+      } else if (response.status === 409) {
+        setCreateError(t('Check your guides for an earlier save before continuing.',
+          '請先到你的攻略查看之前儲存的草稿。'));
+      } else {
+        throw Error('unconfirmed');
+      }
+    } catch {
+      if (creation.current !== intent) return;
+      setCreateError(t('Could not confirm the save. Retry here to check the same draft.',
+        '未能確認儲存結果。請在此重試，核對同一份草稿。'));
+    }
+    intent.pending = false;
+    setCreating(false);
   }
 
   function continueTrip(event?: {button?: number; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; defaultPrevented?: boolean; preventDefault: () => void}) {
@@ -109,6 +163,12 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
         {t('Continue to trip planner','繼續前往行程規劃')}
         <Icon name="arrow" size={17}/>
       </a>}
+      {draft.kind === 'guide' && actorId && <button type="button" className={styles.primary}
+        data-testid="agent-create-guide" disabled={guideLocked || !confirmed} onClick={createGuide}>
+        {creating ? t('Creating private draft…','正在建立私人草稿…') :
+          t('Create private guide draft','建立私人攻略草稿')}
+      </button>}
+      {createError && <p role="alert">{createError}</p>}
     </div>
   </section>;
 }

@@ -177,6 +177,7 @@ jobs:
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/pilot_interest.sql
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/discovery_metrics.sql
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_pilot_access.sql
+          docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/agent_guide_proposal_import.sql
       - run: node scripts/ci-evidence.mjs integration
       - run: npm run build
       - name: Install Chromium and required system dependencies

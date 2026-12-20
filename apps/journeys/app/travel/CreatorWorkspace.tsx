@@ -1,5 +1,7 @@
 'use client';
 import type { StarterCoverageRoute } from '../../lib/studio/starter-coverage';
+import type { AgentDraft } from '../../lib/agent-connect/draft';
+import type { ProposalPlaceChoice } from '../../lib/agent-connect/proposal-review';
 import { StarterCoverage } from './StarterCoverage';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -225,6 +227,58 @@ function WalkDraftPreview({ draft, stopKeys }: { draft: DraftPayload; stopKeys: 
       </li>)}</ol>
     </article>
   </section>;
+}
+
+type ProposalImport = {origin: 'assistant-proposal'; proposal: AgentDraft; associations: ProposalPlaceChoice[]};
+
+function ImportedProposalReferences({guideId, actorId}: {guideId: string; actorId: string}) {
+  const {t} = useApp();
+  const [record, setRecord] = useState<ProposalImport | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const response = await fetch('/api/creator/guides/' + encodeURIComponent(guideId) + '/proposal-import', {
+          headers: {'X-Kinnso-Intent-Actor': actorId}, cache: 'no-store', mode: 'same-origin', redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+        });
+        const result = await response.json();
+        if (!response.ok || !result?.ok) throw Error('unavailable');
+        if (active) setRecord(result.data);
+      } catch {
+        if (active) setFailed(true);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [guideId, actorId, attempt]);
+  if (failed) return <div className="k-actions">
+    <p role="status">{t('Could not check for imported references.', '未能核對匯入的參考資料。')}</p>
+    <button type="button" className="k-btn" onClick={() => {setFailed(false); setAttempt(value => value + 1);}}>
+      {t('Retry', '重試')}
+    </button>
+  </div>;
+  if (record?.origin !== 'assistant-proposal') return null;
+  return <details className="k-card" data-testid="guide-proposal-import">
+    <summary>{t('Imported proposal references', '匯入提案的參考資料')}</summary>
+    <p>{t('Private assistant proposal. Check each reference and confirm reuse rights separately.',
+      '這是助手提供的私人提案。請逐一核對參考資料，並另行確認使用權。')}</p>
+    <p><bdi dir="auto">{record.proposal.summary}</bdi></p>
+    <ol>{record.proposal.stops.map((stop, index) => {
+      const place = record.associations.find(choice => choice.stopIndex === index);
+      return <li key={index}>
+        <strong><bdi dir="auto">{stop.name}</bdi></strong>
+        <p>{t('Kinnso Place', 'Kinnso 地點')} · {place
+          ? <><bdi dir="auto">{place.title}</bdi> · <bdi dir="auto">{place.city}</bdi> · <bdi dir="auto">{place.country}</bdi></>
+          : t('Not linked', '未連結')}</p>
+        {stop.sourceUrl && <a href={stop.sourceUrl} target="_blank" rel="noopener noreferrer" style={{textDecoration: 'underline'}}>
+          {t('Unverified assistant reference', '未經核實的助手參考')}
+        </a>}
+      </li>;
+    })}</ol>
+  </details>;
 }
 
 function identifyDraftStops(payload: DraftPayload, hints: GuideDraft['walkStopIds']): DraftPayload {
@@ -617,6 +671,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true, starterQuery
  if(discarded) return <section className="k-page" data-testid="creator-editor"><h1>{t('Draft discarded', '草稿已刪除')}</h1><p>{message}</p><Link className="k-btn" href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link></section>;
  return <section className="k-page os-editor" data-testid="creator-editor"><Link href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link><h1>{t('Author your route', '創作你的路線')}</h1><p>{t('Write only itinerary content you have rights to publish. Summary text is never converted into stops.', '只填寫你有權公開的行程內容，摘要不會自動變成站點。')}</p>
   {loaded && starterCoverage && <StarterCoverage routes={starterCoverage} payload={payload}/>}
+  {loaded && !isNew && actorId && id && <ImportedProposalReferences key={actorId+':'+id} guideId={id} actorId={actorId}/>}
   {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <WorldStopDirectory key={locale} content={manualGuide ? payload.content : undefined}>
    {starterSearch && (!starter ? <p role="status">{t('Checking the article and places…','正在核對文章及地點…')}</p> :
     !starter.ok ? <WorkspaceServiceState locale={locale} code={starter.code} retryState="read"
