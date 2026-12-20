@@ -158,12 +158,16 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
     setEditing(item);
   }
 
+  useEffect(() => {
+    if (editing) return;
+    opener.current?.focus();
+    opener.current = null;
+  }, [editing]);
+
   function close() {
     setEditing(null);
     setDirty(false);
     pending.current = null;
-    const target = opener.current;
-    requestAnimationFrame(() => target?.focus());
   }
 
   async function send(write: CompletionWrite) {
