@@ -1,11 +1,9 @@
 'use client';
 
-import Link from 'next/link';
-import {useRouter} from 'next/navigation';
 import {useLayoutEffect, useRef, useState} from 'react';
-import {Icon} from '../../travel/ui';
-import {stageGuestQuestion} from '../../../lib/studio/guest-draft';
-import {translate, type Locale, type Owner, type Preview} from './preview';
+import type {ProposalReview as ProposalReviewState} from '../../../lib/agent-connect/proposal-review';
+import {ProposalReview} from './ProposalReview';
+import {translate, type Locale, type Owner, type ProposalPreview} from './preview';
 import styles from './connect.module.css';
 
 export type ReviewProps = {
@@ -38,47 +36,18 @@ export function message(error: unknown, locale: Locale) {
   }
 }
 
-export function Review({locale, owner, verify, preview, signIn, locked}: ReviewProps & {preview:Preview; signIn?:string}) {
+export function Review({locale, preview, locked, onContinueTrip}: ReviewProps & {
+  preview: ProposalPreview;
+  onContinueTrip?: (review: ProposalReviewState) => void;
+}) {
   const t = translate(locale);
-  const router = useRouter();
-  const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
-  const current = useRef(false);
   useLayoutEffect(() => {
-    current.current = true;
     heading.current?.focus();
-    return () => { current.current = false; };
   }, [preview]);
-
-  async function handoff() {
-    if (!owner || !confirmed || busy || locked || preview.tooLong) return;
-    setBusy(true);
-    try {
-      if (!await verify(preview.templateId === 'C1') || !current.current) return;
-      stageGuestQuestion(preview.text, {actorId:owner.id,templateId:preview.templateId});
-      router.push('/' + locale + '/workroom?template=' + preview.templateId);
-    } catch (reason) {
-      setError(message(reason instanceof Error && reason.message === 'creator' ? reason : Error('session'), locale));
-    } finally { setBusy(false); }
-  }
 
   return <div className={styles.review}>
     <h3 tabIndex={-1} ref={heading}>{t('Review your draft','審閱草稿')}</h3>
-    <pre data-testid="agent-preview">{preview.text}</pre>
-    {preview.tooLong ? <p role="status">{t(
-      'This draft exceeds Studio’s 8,000-character limit. Ask your assistant to send a shorter replacement with fewer stops or shorter notes.',
-      '這份草稿超過 Studio 的 8,000 個字元上限。請要求助手減少行程站數或縮短備註，再傳送較短的版本。')}</p> : <>
-      <p>{t('Check each place and source. Studio opens with this text. Saving or publishing requires another step.',
-        '請核對每個地點及來源。Studio 會填入以上文字，你仍須另行確認才會儲存或發佈。')}</p>
-      {owner ? <>
-        <label className={styles.check}><input type="checkbox" data-testid="agent-confirm" checked={confirmed} disabled={busy || locked}
-          onChange={e=>setConfirmed(e.target.checked)}/>{t('I reviewed this version.','我已審閱這個版本。')}</label>
-        <button className={styles.primary} data-testid="agent-handoff" disabled={!confirmed || busy || locked}
-          onClick={handoff}>{t('Open in Studio','在 Studio 開啟')}<Icon name="arrow" size={17}/></button>
-      </> : signIn && <Link className={styles.primary} href={signIn}>{t('Sign in and re-open your draft','登入後重新開啟草稿')}</Link>}
-    </>}
-    {error && <p role="alert">{error}</p>}
+    <ProposalReview locale={locale} preview={preview} locked={locked} onContinueTrip={onContinueTrip}/>
   </div>;
 }

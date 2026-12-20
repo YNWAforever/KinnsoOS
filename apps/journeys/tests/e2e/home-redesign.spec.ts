@@ -59,6 +59,8 @@ for(const locale of ['en','zh-HK'] as const){
     await expect(page.getByTestId('agent-import')).toBeDisabled();
     await example.click();
     await expect(preview).toContainText(zh?'台北夜市散步':'An evening in Taipei');
+    await expect(preview.getByRole('heading',{name:zh?'台北夜市散步':'An evening in Taipei'})).toBeVisible();
+    await expect(preview.locator('pre')).toHaveCount(0);
 
     const draft={...JSON.parse(await json.inputValue()),title:'First file import'};
     const chooser=page.waitForEvent('filechooser');

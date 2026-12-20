@@ -7,7 +7,7 @@ import {Icon} from '../../travel/ui';
 import {subscribeAccountInvalidation} from '../../../lib/trips/local-drafts';
 import {Copy, Review, message, type ReviewProps} from './Review';
 import {Delivery} from './Delivery';
-import {exampleDraft, importLimit, parseImport, previewDraft, translate, type Locale, type Owner, type Preview} from './preview';
+import {exampleDraft, importLimit, parseImport, proposalPreview, translate, type Locale, type Owner, type ProposalPreview} from './preview';
 import styles from './connect.module.css';
 
 type Props = {locale: Locale; origin: string; owner: Owner | null};
@@ -95,8 +95,8 @@ export function ConnectAI({locale, origin, owner}: Props) {
     <main className={styles.wrap}>
       <div className={styles.intro}>
         <h1>{t('Connect your AI','連接你的 AI 助手')}</h1>
-        <p>{t('Let your assistant find Kinnso picks. Bring a trip or guide back as a private draft and decide what goes into Studio.',
-          '讓 AI 助手搜尋 Kinnso 精選，再把行程或攻略帶回來。先私下審閱草稿，再決定是否交給 Studio。')}</p>
+        <p>{t('Let your assistant find Kinnso picks. Bring a trip or guide back as a private draft and review it before deciding what to do next.',
+          '讓 AI 助手搜尋 Kinnso 精選，再把行程或攻略帶回為私人草稿，先逐項審閱，再決定下一步。')}</p>
       </div>
       {expired && <p role="alert">{t('Your session ended or your account changed. Sign in again to continue.',
         '登入已逾時或帳戶已更改。請重新登入以繼續。')}</p>}
@@ -110,7 +110,7 @@ export function ConnectAI({locale, origin, owner}: Props) {
       <fieldset key={account?.id ?? 'guest'} className={styles.controls} disabled={!hydrated} aria-busy={!hydrated}>
         <div className={styles.columns}>
           <Setup origin={origin} locale={locale}/>
-          <ImportDraft {...review} signIn={signIn}/>
+          <ImportDraft {...review}/>
         </div>
         {account ? (session === 'ready' || session === 'checkingInbox') &&
           <Delivery {...review} owner={account} origin={origin} checkInbox={checkInbox}/> :
@@ -152,12 +152,12 @@ function Setup({locale, origin}: Omit<Props, 'owner'>) {
   </section>;
 }
 
-function ImportDraft({signIn, ...review}: ReviewProps & {signIn:string}) {
+function ImportDraft(review: ReviewProps) {
   const {locale,owner,verify} = review;
   const t = translate(locale);
   const [json, setJson] = useState('');
   const [error, setError] = useState('');
-  const [preview, setPreview] = useState<(Preview & {version:number}) | null>(null);
+  const [preview, setPreview] = useState<(ProposalPreview & {version:number}) | null>(null);
   const revision = useRef(0);
   function change(value: string) {
     ++revision.current;
@@ -182,7 +182,7 @@ function ImportDraft({signIn, ...review}: ReviewProps & {signIn:string}) {
       }
       if (version !== revision.current) return;
       setJson(raw);
-      setPreview({...previewDraft(draft, locale), version});
+      setPreview({...proposalPreview(draft, locale), version});
     } catch (error) {
       if (version === revision.current) setError(message(error, locale));
     }
@@ -190,8 +190,7 @@ function ImportDraft({signIn, ...review}: ReviewProps & {signIn:string}) {
   return <section className={styles.panel}>
     <h2><Icon name="note"/>{t('Bring a draft','匯入草稿')}</h2>
     <p>{t('Open a JSON file or paste its contents. The preview stays in this tab.',
-      '開啟 JSON 檔案或貼上內容。預覽只保留在此分頁。')}
-      {!owner && t(' Sign in before continuing to Studio.','登入後才可帶到 Studio。')}</p>
+      '開啟 JSON 檔案或貼上內容。預覽只保留在此分頁。')}</p>
     <div className={styles.row}>
       <label className={styles.file}>
         <input type="file" data-testid="agent-file" accept=".json,application/json" onChange={event => {
@@ -214,6 +213,6 @@ function ImportDraft({signIn, ...review}: ReviewProps & {signIn:string}) {
       {json && <button data-testid="agent-clear" className={styles.link} onClick={() => change('')}>{t('Clear draft','清除草稿')}</button>}
     </div>
     {error && <p role="alert">{error}</p>}
-    {preview && <Review {...review} key={preview.version} preview={preview} signIn={signIn}/>}
+    {preview && <Review {...review} key={preview.version} preview={preview}/>}
   </section>;
 }

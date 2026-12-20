@@ -3,7 +3,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Icon} from '../../travel/ui';
 import {Copy, Review, message, type ReviewProps} from './Review';
-import {previewDraft, translate, type Owner, type Preview} from './preview';
+import {proposalPreview, translate, type Owner, type ProposalPreview} from './preview';
 import styles from './connect.module.css';
 
 type Kind = 'trip' | 'guide';
@@ -39,7 +39,7 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
   const [kind, setKind] = useState<Kind>('trip');
   const [consent, setConsent] = useState(false);
   const [discard, setDiscard] = useState('');
-  const [selected, setSelected] = useState<{id:string; preview:Preview} | null>(null);
+  const [selected, setSelected] = useState<{id:string; preview:ProposalPreview} | null>(null);
   const [expires, setExpires] = useState('');
   const [copying, setCopying] = useState(false);
   const secret = useRef('');
@@ -196,8 +196,8 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
     setError('');
     setBusy(true);
     try {
-      const preview = previewDraft(item.draft, locale, 'inbox');
-      if (!await verify(preview.templateId === 'C1') || version !== generation.current) return;
+      const preview = proposalPreview(item.draft, locale);
+      if (!await verify(preview.review.draft.kind === 'guide') || version !== generation.current) return;
       setSelected({id:item.id,preview});
     } catch (reason) {
       if (version === generation.current) setError(message(reason,locale));

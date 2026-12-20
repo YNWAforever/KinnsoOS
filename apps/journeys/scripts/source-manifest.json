@@ -16,6 +16,8 @@
     "app/[locale]/auth/sign-out/route.ts",
     "app/[locale]/connect-ai/ConnectAI.tsx",
     "app/[locale]/connect-ai/Delivery.tsx",
+    "app/[locale]/connect-ai/PlaceChoice.tsx",
+    "app/[locale]/connect-ai/ProposalReview.tsx",
     "app/[locale]/connect-ai/Review.tsx",
     "app/[locale]/connect-ai/connect.module.css",
     "app/[locale]/connect-ai/page.tsx",

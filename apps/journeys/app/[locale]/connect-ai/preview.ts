@@ -1,4 +1,5 @@
 import {assertAgentDraftPreviewLength, parseAgentDraft, type AgentDraft} from '../../../lib/agent-connect/draft.ts';
+import type {ProposalReview} from '../../../lib/agent-connect/proposal-review.ts';
 
 export type Locale = 'en' | 'zh-HK';
 export type Owner = {id: string; name: string; creator: boolean};
@@ -23,6 +24,40 @@ export function exampleDraft(locale: Locale): AgentDraft {
 export function parseImport(input: string) {
   if (input.length > importLimit || new TextEncoder().encode(input).length > importLimit) throw Error('too_large');
   return parseAgentDraft(JSON.parse(input));
+}
+
+export type ProposalPreviewStop = {
+  index: number;
+  number: number;
+  name: string;
+  note: string;
+  sourceUrl?: string;
+};
+
+export type ProposalPreview = {
+  templateId: 'T1' | 'C1';
+  kind: AgentDraft['kind'];
+  kindLabel: string;
+  title: string;
+  city: string;
+  summary: string;
+  stops: ProposalPreviewStop[];
+  review: ProposalReview;
+};
+
+export function proposalPreview(input: unknown, locale: Locale): ProposalPreview {
+  const draft = parseAgentDraft(input);
+  const t = translate(locale);
+  return {
+    templateId: draft.kind === 'trip' ? 'T1' : 'C1',
+    kind: draft.kind,
+    kindLabel: draft.kind === 'trip' ? t('Trip', '行程') : t('Guide', '攻略'),
+    title: draft.title,
+    city: draft.city,
+    summary: draft.summary,
+    stops: draft.stops.map((stop, index) => ({index, number: index + 1, ...stop})),
+    review: {draft, associations: [], revision: 1},
+  };
 }
 
 export function previewDraft(input: unknown, locale: Locale, source: 'local' | 'inbox' = 'local') {
