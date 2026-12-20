@@ -127,6 +127,7 @@ begin
   select jsonb_build_object('guideId',guide.id,'revision',coalesce(stored.revision,0),
     'items',coalesce(stored.items,'[]'::jsonb),'dismissedImportStops',coalesce(stored.dismissed_import_stops,'[]'::jsonb))
     into sheet from public.guides guide
+    join kinnso_internal.guide_drafts draft on draft.guide_id=guide.id
     left join kinnso_internal.guide_completion_sheets stored on stored.guide_id=guide.id and stored.owner_id=actor
     where guide.id=p_guide_id and guide.creator_id=actor;
   if not found then raise exception 'guide_not_found'; end if;
@@ -144,6 +145,7 @@ declare
   receipt jsonb;
   operation_digest text;
   import_stops jsonb;
+  draft_content jsonb;
   saved_stop_ids jsonb;
 begin
   if p_guide_id is null or p_request_id is null or p_expected_revision is null or p_expected_revision<0
@@ -151,6 +153,11 @@ begin
   perform pg_advisory_xact_lock(hashtextextended(actor::text||p_request_id::text,0));
   perform 1 from public.guides where id=p_guide_id and creator_id=actor for update;
   if not kinnso_internal.agent_inbox_eligible(actor,'guide') then raise exception 'creator_required'; end if;
+  if not found then raise exception 'guide_not_found'; end if;
+  -- Require a saved draft even for receipt replay. A legacy draft may have
+  -- no stop identities, which still permits whole-guide evidence.
+  select payload->'content' into draft_content from kinnso_internal.guide_drafts
+    where guide_id=p_guide_id for share;
   if not found then raise exception 'guide_not_found'; end if;
   select * into previous from kinnso_internal.guide_completion_sheets where guide_id=p_guide_id;
   if found and previous.owner_id is distinct from actor then raise exception 'guide_not_found'; end if;
@@ -181,9 +188,8 @@ begin
   ) then raise exception 'invalid_completion'; end if;
 
   select coalesce(jsonb_agg(saved.stop->'walkStopId'),'[]'::jsonb) into saved_stop_ids
-    from kinnso_internal.guide_drafts draft
-    cross join lateral kinnso_internal.walk_stops(draft.payload->'content') saved
-    where draft.guide_id=p_guide_id and saved.stop ? 'walkStopId';
+    from kinnso_internal.walk_stops(draft_content) saved
+    where saved.stop ? 'walkStopId';
   if exists(
     select from jsonb_array_elements(contents->'items') proposed
     left join jsonb_array_elements(previous.items) existing on existing.value->>'id'=proposed.value->>'id'

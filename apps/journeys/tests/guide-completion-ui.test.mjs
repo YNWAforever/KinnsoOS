@@ -5,7 +5,7 @@ import {after, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {chromium, expect} from '@playwright/test';
 import {build} from 'esbuild';
-import {readCompletion, readProposalImport, saveCompletion} from '../lib/guide-completion/client.ts';
+import {readCompletion, readDraftAttestation, readProposalImport, saveCompletion} from '../lib/guide-completion/client.ts';
 
 const actorId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const guideId = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
@@ -73,6 +73,27 @@ test('only owner reads and canonical, matching revision and content confirm a sa
   }
 });
 
+test('rights guidance ignores published badges and rejects stale or malformed owner projections', async context => {
+  const attestation = {draftRevision: 2, rightsBasis: 'original', attestedAt: '2026-12-18T12:00:00Z'};
+  const owner = {id: guideId, status: 'verified', draftRevision: 2, draftAttestation: null};
+  let data = owner;
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, base + '/honesty');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(new Headers(init.headers).get('x-kinnso-intent-actor'), actorId);
+    return Response.json({ok: true, data});
+  });
+  const read = () => readDraftAttestation(guideId, actorId, 2);
+  assert.deepEqual(await read(), {kind: 'ready', data: false});
+  for (data of [{...owner, id: actorId}, {...owner, draftRevision: 3}, {...owner, draftAttestation: {}},
+    {...owner, draftAttestation: {...attestation, draftRevision: 3}},
+    {...owner, draftAttestation: {...attestation, attestedAt: 'invalid'}}]) {
+    assert.equal((await read()).kind, 'unavailable');
+  }
+  data = {...owner, status: 'unverified', draftAttestation: attestation};
+  assert.deepEqual(await read(), {kind: 'ready', data: true});
+});
+
 const channel = existsSync(chromium.executablePath()) ? 'chromium'
   : existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe') ? 'chrome' : null;
 const browserTest = (name, run) => test(name, {skip: channel ? false : 'Requires Playwright Chromium or Chrome'}, run);
@@ -123,7 +144,7 @@ async function mount(context, {sheet = empty, record = imported, locale = 'en', 
   const calls = [], writes = [], responses = [];
   const draft = structuredClone(payload);
   delete draft.content.days[0].stops[2].walkStopId;
-  const state = {sheet, record, draft};
+  const state = {sheet, record, draft, readError: 0};
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -140,7 +161,9 @@ async function mount(context, {sheet = empty, record = imported, locale = 'en', 
     if (path.endsWith('/completion') || path.endsWith('/proposal-import')) {
       if (!request.headers()['x-kinnso-intent-actor']) errors.push('missing actor');
       if (path.endsWith('/proposal-import')) return ok(state.record);
-      if (request.method() === 'GET') return ok(state.sheet);
+      if (request.method() === 'GET') return state.readError
+        ? route.fulfill({status: state.readError, json: {ok: false, code: state.readError === 404 ? 'NOT_FOUND' : 'UNAVAILABLE'}})
+        : ok(state.sheet);
       const body = request.postDataJSON();
       writes.push(body);
       const result = await responses.shift()?.();
@@ -156,7 +179,7 @@ async function mount(context, {sheet = empty, record = imported, locale = 'en', 
       return ok({id: guideId, revision: saved ? 3 : 2, payload: state.draft, status: 'draft', walkSupport: 'available',
         walkStopIds: {'0:2': hint}, publishedVersion: 0, sourceChanged: false});
     }
-    if (editor && path.endsWith('/honesty')) return ok({status: 'unverified', published: false, sources: [], sourceCount: 0});
+    if (path.endsWith('/honesty')) return ok({id: guideId, draftRevision: 2, draftAttestation: null, status: 'unverified', published: false, sources: [], sourceCount: 0});
     if (editor && path.endsWith('/destinations')) return ok({destinations: []});
     return route.fulfill({status: 404, json: {ok: false, code: 'NOT_FOUND'}});
   });
@@ -200,7 +223,7 @@ browserTest('opening stops, imported links and forms is read-only, keyboard reac
   await expect(field('Evidence title')).toBeFocused();
   await expect(panel.getByRole('checkbox')).toHaveCount(2);
   await expect(panel).toContainText('Save the draft first');
-  assert.deepEqual(calls.sort(), [`GET ${base}/completion`, `GET ${base}/proposal-import`]);
+  assert.deepEqual(calls.sort(), [`GET ${base}/completion`, `GET ${base}/honesty`, `GET ${base}/proposal-import`]);
   await field('Private note').fill('Private edits');
   page.once('dialog', dialog => dialog.dismiss());
   await button('Cancel').click();
@@ -208,7 +231,7 @@ browserTest('opening stops, imported links and forms is read-only, keyboard reac
   page.once('dialog', dialog => dialog.accept());
   await button('Cancel').click();
   await expect(button('Add evidence')).toBeFocused();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 browserTest('malformed owner data stays unknown until an explicit retry, with localized errors', async context => {
@@ -266,7 +289,7 @@ browserTest('canonical own, licensed and reference notes stay private and safe o
   await revision(3);
   assert.equal(writes[2].items[2].basis, 'reference');
   await expect(panel).toContainText(/Reference only.*reuse/i);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 });
 
@@ -301,7 +324,7 @@ browserTest('a conflict preserves the form, and reloading never submits or overw
   await button('Save evidence').click();
   await expect(panel.getByRole('alert')).toContainText(/conflict/i);
   await expect(field('Private note')).toHaveValue('Unsubmitted work');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   state.sheet = stored;
   await button('Reload evidence').click();
   await revision(1);
@@ -314,6 +337,49 @@ browserTest('a conflict preserves the form, and reloading never submits or overw
   assert.equal(writes[1].expectedRevision, 1);
   assert.deepEqual(writes[1].items, [note, writes[0].items[0]]);
 });
+
+for (const failure of ['missing on save', 'missing on reload', 'outage']) {
+  browserTest(`${failure} keeps dirty text selectable and cancellation safe`, async context => {
+    const {page, panel, button, field, fill, writes, responses, state, form} = await mount(context);
+    responses.push(() => failure === 'missing on save' ? 404 : failure === 'outage' ? 503 : 409);
+    await button('Add evidence').click();
+    await fill('Local title', 'Copy this note', 'licensed');
+    await field('Rights note').fill('Local permission');
+    await field('HTTPS URL (optional)').fill('https://example.invalid/');
+    await button('Save evidence').click();
+    if (failure !== 'missing on save') {
+      state.readError = failure === 'outage' ? 503 : 404;
+      await button('Reload evidence').click();
+    }
+    await expect(panel.getByRole('alert')).toContainText(failure === 'outage' ? /unknown/i : /draft was not found/i);
+    for (const name of ['Evidence title', 'Private note', 'Rights note', 'HTTPS URL (optional)']) {
+      const input = field(name);
+      await expect(input).toBeEnabled();
+      await expect(input).not.toBeEditable();
+      await input.press('Control+a');
+      assert.equal(await input.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), await input.inputValue());
+    }
+    await expect(button('Save evidence')).toBeDisabled();
+    if (failure === 'outage') {
+      responses.push(() => 503);
+      await button('Retry save').click();
+      await expect(panel.getByRole('alert')).toContainText(/unconfirmed/i);
+      assert.deepEqual(writes, [writes[0], writes[0]]);
+    } else {
+      await expect(button('Retry save')).toHaveCount(0);
+      assert.equal(writes.length, 1);
+    }
+    page.once('dialog', dialog => dialog.dismiss());
+    await button('Cancel').press('Enter');
+    await expect(field('Private note')).toHaveValue('Copy this note');
+    page.once('dialog', dialog => dialog.accept());
+    await button('Cancel').press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(button('Retry save')).toHaveCount(0);
+    await expect(button('Add evidence')).toBeDisabled();
+    assert.equal(await page.evaluate(() => dispatchEvent(new Event('beforeunload', {cancelable: true}))), true);
+  });
+}
 
 browserTest('rejected input keeps its request until corrected and expired access clears private content', async context => {
   const {panel, button, field, fill, responses, writes, revision} = await mount(context, {sheet: stored});

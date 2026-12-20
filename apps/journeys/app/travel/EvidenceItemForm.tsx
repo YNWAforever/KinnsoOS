@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import type {CompletionStop} from '../../lib/guide-completion/checklist';
 import {isValidEvidenceUrl, parseCompletionSheet, type GuideEvidenceItem} from '../../lib/guide-completion/contracts';
+import {sameValue} from '../../lib/studio/contracts';
 import {useApp} from './ui';
 
 export type EvidenceDraft = Omit<GuideEvidenceItem, 'basis'> & {basis: GuideEvidenceItem['basis'] | ''};
@@ -22,13 +23,14 @@ export function useEvidenceLabels() {
   };
 }
 
-export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedItem, locked, onDirty, onSave, onClose}: {
+export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedItem, locked: recovering, saving, onDirty, onSave, onClose}: {
   initial: EvidenceDraft;
   originalUrl?: string;
   stops: CompletionStop[];
   stopLabel: (stop: CompletionStop) => string;
   savedItem?: GuideEvidenceItem;
   locked: boolean;
+  saving: boolean;
   onDirty: (dirty: boolean) => void;
   onSave: (item: GuideEvidenceItem) => void;
   onClose: () => void;
@@ -40,7 +42,12 @@ export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedI
   const [error, setError] = useState('');
   const savedStops = stops.filter(stop => stop.stopId !== null);
   const missing = draft.stopIds.filter(id => !savedStops.some(stop => stop.stopId === id));
-  const dirty = JSON.stringify(initial) !== JSON.stringify(draft);
+  // Keep the version the editor started from until the creator explicitly
+  // accepts the new baseline. Reloading another item needs no resolution.
+  const [baseline, setBaseline] = useState(savedItem);
+  const changed = !sameValue(baseline, savedItem);
+  const locked = recovering || changed;
+  const dirty = !sameValue(baseline ?? initial, draft) || (!!initial.basis && !baseline);
   useEffect(() => { titleInput.current?.focus(); }, []);
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
 
@@ -81,19 +88,29 @@ export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedI
 
   return <form id="guide-evidence-form" aria-label={t('Private evidence', '私人資料')}
     onSubmit={submit} noValidate autoComplete="off">
-    <fieldset className="k-form" disabled={locked} style={{minWidth: 0, margin: 0, padding: 0, border: 0}}>
+    <fieldset className="k-form" disabled={saving} style={{minWidth: 0, margin: 0, padding: 0, border: 0}}>
       <legend>{savedItem ? t('Edit evidence', '編輯私人資料') : t('Add evidence', '新增私人資料')}</legend>
+      {changed && !recovering && <div>
+        <p role="alert">{savedItem
+          ? t('This item changed elsewhere. Saving your version will replace all its fields. Cancel to keep the saved version.',
+            '此項資料已在別處更改。儲存你的版本會取代所有欄位。取消即可保留已儲存的版本。')
+          : t('This item was deleted elsewhere. Cancel to leave it deleted.', '此項資料已在別處刪除。取消即可保留刪除狀態。')}</p>
+        {savedItem && <a href={`#evidence-${savedItem.id}`}>{t('Review saved version', '查看已儲存的版本')}</a>}
+        <button type="button" className="k-btn" onClick={() => setBaseline(savedItem)}>
+          {savedItem ? t('Keep my version for editing', '保留我的版本繼續編輯') : t('Restore for editing', '還原並繼續編輯')}
+        </button>
+      </div>}
       {originalUrl && <p><EvidenceLink url={originalUrl} assistant/></p>}
       <div>
         <label>{t('Evidence title', '資料標題')}
-          <input ref={titleInput} required dir="auto" value={draft.title} maxLength={400} aria-describedby="evidence-title-limit"
+          <input ref={titleInput} readOnly={locked} required dir="auto" value={draft.title} maxLength={400} aria-describedby="evidence-title-limit"
             onChange={event => update({title: event.target.value})}/>
         </label>
         <small id="evidence-title-limit">{Array.from(draft.title.trim()).length} / 200</small>
       </div>
       <div>
         <label htmlFor="evidence-basis">{t('Basis', '資料依據')}</label>
-        <select id="evidence-basis" required value={draft.basis} onChange={event => update({basis: event.target.value as EvidenceDraft['basis']})}>
+        <select id="evidence-basis" disabled={locked} required value={draft.basis} onChange={event => update({basis: event.target.value as EvidenceDraft['basis']})}>
           <option disabled value="">{t('Choose a basis', '選擇資料依據')}</option>
           {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -102,24 +119,24 @@ export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedI
         '只供查閱背景資料。如要重用，須另行取得許可。')}</p>}
       <div>
         <label htmlFor="evidence-note">{t('Private note', '私人筆記')}</label>
-        <textarea id="evidence-note" required dir="auto" rows={4} maxLength={8000} value={draft.note} aria-describedby="evidence-note-limit"
+        <textarea id="evidence-note" readOnly={locked} required dir="auto" rows={4} maxLength={8000} value={draft.note} aria-describedby="evidence-note-limit"
           onChange={event => update({note: event.target.value})}/>
         <small id="evidence-note-limit">{Array.from(draft.note.trim()).length} / 4,000</small>
       </div>
       {draft.basis === 'licensed' && <div>
         <label htmlFor="evidence-rights">{t('Rights note', '權利說明')}</label>
-        <textarea id="evidence-rights" required dir="auto" rows={3} maxLength={2000} value={draft.rightsNote ?? ''} aria-describedby="evidence-rights-limit"
+        <textarea id="evidence-rights" readOnly={locked} required dir="auto" rows={3} maxLength={2000} value={draft.rightsNote ?? ''} aria-describedby="evidence-rights-limit"
           onChange={event => update({rightsNote: event.target.value})}/>
         <small id="evidence-rights-limit">{Array.from(draft.rightsNote?.trim() ?? '').length} / 1,000</small>
       </div>}
       <div>
         <label>{t('HTTPS URL (optional)', 'HTTPS 網址（選填）')}
-          <input inputMode="url" dir="ltr" maxLength={1000} value={draft.url ?? ''} aria-describedby="evidence-url-limit"
+          <input inputMode="url" readOnly={locked} dir="ltr" maxLength={1000} value={draft.url ?? ''} aria-describedby="evidence-url-limit"
             onChange={event => update({url: event.target.value})}/>
         </label>
         <small id="evidence-url-limit">{Array.from(draft.url ?? '').length} / 500</small>
       </div>
-      <fieldset style={{minWidth: 0}}>
+      <fieldset style={{minWidth: 0}} disabled={locked}>
         <legend>{t('Attach to saved stops', '連結至已儲存的站點')}</legend>
         <p>{t('Leave all unchecked for a whole-guide note.', '全部留空即可將筆記套用於整份攻略。')}</p>
         {savedStops.length < stops.length && <p>{t('Save the draft first to include stops without a saved ID.',
@@ -139,9 +156,9 @@ export function EvidenceItemForm({initial, originalUrl, stops, stopLabel, savedI
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <div className="k-actions">
-        <button type="submit" className="k-btn primary">{t('Save evidence', '儲存私人資料')}</button>
+        <button type="submit" disabled={locked} className="k-btn primary">{t('Save evidence', '儲存私人資料')}</button>
         <button type="button" className="k-btn" onClick={() => {
-          if (!dirty || window.confirm(t('Discard your unsaved evidence edits?', '放棄未儲存的私人資料修改？'))) onClose();
+          if ((!dirty && !locked) || window.confirm(t('Discard your unsaved evidence edits?', '放棄未儲存的私人資料修改？'))) onClose();
         }}>{t('Cancel', '取消')}</button>
       </div>
     </fieldset>

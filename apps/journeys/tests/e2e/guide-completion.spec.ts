@@ -80,6 +80,7 @@ base.beforeAll(async () => {
       export {GET as draft, PUT as saveDraft} from './app/api/creator/guides/[id]/route';
       export {GET as completion, PUT as saveCompletion} from './app/api/creator/guides/[id]/completion/route';
       export {GET as proposal} from './app/api/creator/guides/[id]/proposal-import/route';
+      export {POST as attest} from './app/api/creator/guides/[id]/draft-attest/route';
       export {GET as ownerHonesty} from './app/api/creator/guides/[id]/honesty/route';
       export {GET as publicGuide} from './app/api/guides/[id]/route';
       export {GET as publicHonesty} from './app/api/guides/[id]/honesty/route';
@@ -109,7 +110,7 @@ function createStore() {
   return {
     draft, snapshot, sheet, writes: [] as CompletionWrite[], mutations: [] as string[],
     unexpected: [] as string[], commands: [] as unknown[], loseResponse: null as Promise<void> | null,
-    malformedRead: false, revoked: false,
+    malformedRead: false, revoked: false, honestyOffline: false, attestedRevision: null as number | null,
   };
 }
 
@@ -123,6 +124,14 @@ function isolatedRoutes(store: Store, anonymous: boolean) {
   const receipts = new Map<string, {args: RpcArgs; sheet: GuideCompletionSheet}>();
   const client = {
     auth: {getUser: async () => ({data: {user: anonymous ? null : {id: actor}}})},
+    from(table: string) {
+      const query = {
+        select: () => query, eq: () => query,
+        maybeSingle: () => ({data: table === 'guides' && !anonymous
+          ? {id: guideId, status: store.draft.status, published_at: store.draft.publishedVersion ? publishedAt : null} : null}),
+      };
+      return query;
+    },
     async rpc(name: string, args: RpcArgs) {
       if (name === 'kinnso_guide_honesty') return {data: honesty};
       if (anonymous) store.unexpected.push('anonymous private RPC');
@@ -130,7 +139,16 @@ function isolatedRoutes(store: Store, anonymous: boolean) {
       if (name === 'get_kinnso_guide_draft') return {data: store.draft};
       if (name === 'get_kinnso_walk_intent') return {data: {destinationSlug: null}};
       if (name === 'kinnso_creator_guide_honesty') {
-        return {data: {...honesty, published: store.draft.status === 'published', sources: [], draftAttestation: null}};
+        if (store.honestyOffline) return {error: {message: 'unavailable'}};
+        return {data: {...honesty, published: store.draft.status === 'published', sources: [],
+          draftRevision: store.draft.revision, draftAttestation: store.attestedRevision === null ? null : {
+            draftRevision: store.attestedRevision, rightsBasis: 'original', attestedAt: publishedAt,
+          }}};
+      }
+      if (name === 'attest_kinnso_guide_draft') {
+        if (args.p_expected_revision !== store.draft.revision) return {error: {message: 'revision_conflict'}};
+        store.attestedRevision = args.p_expected_revision;
+        return {data: {draftRevision: store.attestedRevision, rightsBasis: 'original', attestedAt: publishedAt}};
       }
       if (name === 'get_kinnso_agent_guide_import') {
         return {data: store.draft.studio ? null : {
@@ -221,6 +239,7 @@ const test = base.extend<{store: Store}>({
     const guest = isolatedRoutes(store, true);
     const handlers = new Map([
       [`GET ${ownerPath}`, owner.draft], [`PUT ${ownerPath}`, owner.saveDraft],
+      [`POST ${ownerPath}/draft-attest`, owner.attest],
       [`GET ${ownerPath}/honesty`, owner.ownerHonesty], [`GET ${ownerPath}/proposal-import`, owner.proposal],
       [`GET ${ownerPath}/completion`, owner.completion], [`PUT ${ownerPath}/completion`, owner.saveCompletion],
       [`GET ${publicPath}`, guest.publicGuide], [`GET ${publicPath}/honesty`, guest.publicHonesty],
@@ -630,6 +649,107 @@ for (const locale of ['en', 'zh-HK']) {
     await expect(notes.getByRole('article')).toHaveCount(2);
     await expect(notes.getByRole('article')).toContainText([first, local]);
     expect(store.mutations).toEqual(Array(5).fill(`PUT ${ownerPath}/completion`));
+  });
+
+  for (const deleted of [false, true]) {
+    test(`reloading a ${deleted ? 'deleted' : 'changed'} item requires an explicit choice (${locale})`, async ({page, store}) => {
+      const original = {id: crypto.randomUUID(), basis: 'licensed' as const, title: 'Original', note: privateMarker,
+        rightsNote: 'First permission', stopIds: []};
+      store.sheet = {revision: 1, items: [original], dismissedImportStops: []};
+      const second = await page.context().newPage();
+      const first = editor(page), other = editor(second);
+      await Promise.all([page.goto(editUrl), second.goto(editUrl)]);
+      await Promise.all([first.revision(1), other.revision(1)]);
+      const edit = text('Edit evidence', '編輯私人資料');
+      const rights = text('Rights note', '權利說明');
+      await other.button(edit).click();
+      await other.field(evidenceTitle).fill('Local title');
+      if (deleted) {
+        page.once('dialog', dialog => dialog.accept());
+        await first.button(text('Remove evidence', '移除私人資料')).click();
+      } else {
+        await first.button(edit).click();
+        await first.field(rights).fill('New permission');
+        await first.button(saveEvidence).click();
+      }
+      await first.saved(2);
+      await other.button(saveEvidence).click();
+      await other.button(text('Reload evidence', '重新載入私人資料')).click();
+      await other.revision(2);
+      await expect(other.field(evidenceTitle)).toHaveValue('Local title');
+      await expect(other.field(rights)).toHaveValue('First permission');
+      await expect(other.form.getByRole('alert')).toContainText(deleted
+        ? text('deleted elsewhere', '在別處刪除') : text('changed elsewhere', '在別處更改'));
+      await expect(other.button(saveEvidence)).toBeDisabled();
+      await other.form.evaluate(form => (form as HTMLFormElement).requestSubmit());
+      expect(store.writes).toHaveLength(2);
+      expect(store.sheet.items).toEqual(deleted ? [] : [{...original, rightsNote: 'New permission'}]);
+      if (!deleted) {
+        await expect(other.notes.getByRole('article')).toContainText('New permission');
+        await other.button(text('Keep my version for editing', '保留我的版本繼續編輯')).click();
+        await other.field(rights).fill('New permission');
+        await other.button(saveEvidence).click();
+        await other.saved(3);
+        expect(store.sheet.items).toEqual([{...original, title: 'Local title', rightsNote: 'New permission'}]);
+      } else {
+        await expect(other.button(text('Restore for editing', '還原並繼續編輯'))).toBeVisible();
+        second.once('dialog', dialog => dialog.accept());
+        await other.button(text('Cancel', '取消')).click();
+        await expect(other.form).toHaveCount(0);
+        expect(store.sheet.items).toEqual([]);
+        expect(store.writes).toHaveLength(2);
+      }
+    });
+  }
+
+  test(`saved revision rights refresh independently of publication (${locale})`, async ({page, store}) => {
+    const {panel, button, checkStatus} = editor(page);
+    const saved = text('Saved draft revision 2', '已儲存草稿第 2 版');
+    const missing = text('Rights attestation missing', '尚未記錄權利聲明');
+    const recorded = text('Rights attestation recorded', '已記錄權利聲明');
+    store.honestyOffline = true;
+    await page.goto(editUrl);
+    await expect(panel.getByRole('heading', {name: text('Before publishing', '發布前檢查')})).toBeVisible();
+    await expect(panel).toContainText(text('Rights attestation unknown', '權利聲明狀態未知'));
+    await expect(button(publish)).toBeEnabled();
+    store.honestyOffline = false;
+    store.attestedRevision = 1;
+    await button(text('Retry rights check', '重新核對權利聲明')).click();
+    await expect(panel).toContainText(`${saved} · ${missing}`);
+    store.attestedRevision = null;
+    await page.reload();
+    await expect(panel).toContainText(`${saved} · ${missing}`);
+    await button(publish).click();
+    await page.getByTestId('draft-attestation-rights').selectOption('original');
+    await page.getByTestId('draft-attestation-statement').fill('I wrote the descriptions and itinerary for both stops in this guide.');
+    await page.getByTestId('draft-attestation-submit').click();
+    await expect(page.getByTestId('draft-attestation-recorded')).toBeVisible();
+    await expect(panel).toContainText(`${saved} · ${recorded}`);
+    await expect(button(text('Confirm publication now', '確認現在發布'))).toBeDisabled();
+    expect(store.mutations).toEqual([`POST ${ownerPath}/draft-attest`]);
+    await checkStatus();
+    await button(text('Cancel', '取消')).click();
+    await page.getByLabel(text('Guide title', '攻略名稱'), {exact: true}).fill('Revised itinerary');
+    await expect(panel).toContainText(text('Unsaved guide edits are outside this attestation', '不在此聲明範圍內'));
+    await expect(panel).toContainText(`${saved} · ${recorded}`);
+    await button(saveDraft).click();
+    await expect(panel).toContainText(text('Saved draft revision 3', '已儲存草稿第 3 版') + ' · ' + missing);
+    await expect(panel).not.toContainText(text('Unsaved guide edits', '攻略有未儲存的修改'));
+  });
+
+  test(`discard warning covers saved and unsaved private evidence (${locale})`, async ({page, store}) => {
+    store.draft = {...store.draft, status: 'draft', publishedVersion: 0};
+    const {add, fill, button, field} = editor(page);
+    await page.goto(editUrl);
+    await add.click();
+    await fill('Open note', privateMarker);
+    await button(text('Discard draft', '刪除草稿')).click();
+    const confirmation = page.getByRole('region', {name: text('Confirm discard', '確認刪除草稿')});
+    await expect(confirmation).toContainText(text('private completion sheet', '私人攻略完成檢查表'));
+    await expect(confirmation).toContainText(text('unsaved evidence edits will be lost', '未儲存的私人資料修改亦會遺失'));
+    await confirmation.getByRole('button', {name: text('Cancel', '取消')}).click();
+    await expect(field(privateNote)).toHaveValue(privateMarker);
+    expect(store.mutations).toEqual([]);
   });
 
   test(`unknown evidence, unsaved form protection and revoked creator access (${locale})`, async ({page, store}) => {

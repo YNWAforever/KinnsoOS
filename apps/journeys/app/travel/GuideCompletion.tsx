@@ -4,7 +4,7 @@ import type {DraftPayload, GuideDraft} from '../../lib/creators/contracts';
 import type {publicationReadiness} from '../../lib/creators/editor-operations';
 import {buildPrivatePreparation, type CompletionStop, type PrivatePreparation} from '../../lib/guide-completion/checklist';
 import {
-  readCompletion, readProposalImport, saveCompletion, type CompletionWrite, type ProposalImport,
+  readCompletion, readDraftAttestation, readProposalImport, saveCompletion, type CompletionWrite, type ProposalImport,
 } from '../../lib/guide-completion/client';
 import {
   isValidEvidenceUrl, parseCompletionWrite, type GuideCompletionSheet, type GuideEvidenceItem,
@@ -18,6 +18,7 @@ export type GuideCompletionProps = {
   guideId: string;
   actorId: string;
   revision: number;
+  attestationRefresh?: number;
   dirty: boolean;
   guideStatus: GuideDraft['status'];
   payload: DraftPayload;
@@ -54,7 +55,33 @@ export function GuideCompletion(props: GuideCompletionProps) {
   return <CompletionWorkspace key={props.actorId + ':' + props.guideId} {...props}/>;
 }
 
-function CompletionWorkspace({guideId, actorId, revision, dirty, guideStatus, payload, savedStopIds, fieldPrefix,
+function SavedRights({guideId, actorId, revision, onDenied}: Pick<GuideCompletionProps, 'guideId' | 'actorId' | 'revision'> &
+  {onDenied: () => void}) {
+  const {t} = useApp();
+  const [status, setStatus] = useState<'loading' | 'recorded' | 'missing' | 'unknown'>('loading');
+  useEffect(() => {
+    if (status !== 'loading') return;
+    let active = true;
+    void readDraftAttestation(guideId, actorId, revision).then(result => {
+      if (!active) return;
+      if (result.kind === 'denied') return onDenied();
+      setStatus(result.kind !== 'ready' ? 'unknown' : result.data ? 'recorded' : 'missing');
+    });
+    return () => { active = false; };
+  }, [guideId, actorId, revision, status, onDenied]);
+  return <p aria-live="polite">
+    {t(`Saved draft revision ${revision}`, `已儲存草稿第 ${revision} 版`)} · {
+      status === 'loading' ? t('Checking rights attestation…', '正在核對權利聲明…')
+      : status === 'recorded' ? t('Rights attestation recorded', '已記錄權利聲明')
+      : status === 'missing' ? t('Rights attestation missing', '尚未記錄權利聲明')
+      : t('Rights attestation unknown', '權利聲明狀態未知')}
+    {status === 'unknown' && <button type="button" className="k-btn" onClick={() => setStatus('loading')}>
+      {t('Retry rights check', '重新核對權利聲明')}
+    </button>}
+  </p>;
+}
+
+function CompletionWorkspace({guideId, actorId, revision, attestationRefresh, dirty, guideStatus, payload, savedStopIds, fieldPrefix,
   readiness, requirements, verification, onUnsavedChange}: GuideCompletionProps) {
   const {t} = useApp();
   const [denied, setDenied] = useState(false);
@@ -74,8 +101,9 @@ function CompletionWorkspace({guideId, actorId, revision, dirty, guideStatus, pa
     <p>{guideStatus === 'published' ? t('Published guide', '已發布攻略') : t('Draft', '草稿')} · {t(
       `${readiness.dayCount} authored days · ${readiness.stopCount} stops`, `${readiness.dayCount} 個創作日期 · ${readiness.stopCount} 個站點`)}</p>
     {requirements}
-    <p>{dirty ? t('Unsaved guide edits', '攻略有未儲存的修改') : t(`Saved draft revision ${revision}`, `已儲存草稿第 ${revision} 版`)}
-      {' · '}<a href={`#${fieldPrefix}-save`}>{t('Review draft controls', '查看草稿操作')}</a></p>
+    <SavedRights key={revision + ':' + attestationRefresh} guideId={guideId} actorId={actorId} revision={revision} onDenied={invalidate}/>
+    <p>{dirty && t('Unsaved guide edits are outside this attestation. ', '攻略有未儲存的修改，不在此聲明範圍內。')}
+      <a href={`#${fieldPrefix}-save`}>{t('Review draft controls', '查看草稿操作')}</a></p>
     <p><a href={`#${fieldPrefix}-publish`}>{t('Review rights and confirm publication', '核對權利並確認發布')}</a>
       {' '}{t('Publication requires a rights attestation for the saved revision. The normal publish confirmation and server checks decide whether it can go live.',
         '發布前須為已儲存的版本作出權利聲明。能否發布以原有發布確認及伺服器檢查為準。')}</p>
@@ -85,7 +113,7 @@ function CompletionWorkspace({guideId, actorId, revision, dirty, guideStatus, pa
   </section>;
 }
 
-type Phase = 'loading' | 'unavailable' | 'ready' | 'saving' | 'unconfirmed' | 'conflict' | 'invalid' | 'saved';
+type Phase = 'missing' | 'retryable' | 'loading' | 'unavailable' | 'ready' | 'saving' | 'unconfirmed' | 'conflict' | 'invalid' | 'saved';
 
 type NotesProps = Pick<GuideCompletionProps, 'guideId' | 'actorId' | 'payload' | 'savedStopIds' | 'fieldPrefix' | 'onUnsavedChange'>;
 
@@ -102,7 +130,7 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
   const generation = useRef(0);
   const pending = useRef<CompletionWrite | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const unsaved = dirty || phase === 'saving' || phase === 'unconfirmed';
+  const unsaved = dirty || phase === 'saving' || phase === 'unconfirmed' || phase === 'retryable';
   useEffect(() => {
     if (!unsaved) return;
     onUnsavedChange?.(true);
@@ -123,9 +151,15 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
       const [evidence, record] = await Promise.all([readCompletion(guideId, actorId), readProposalImport(guideId, actorId)]);
       if (active !== generation.current) return;
       if (evidence.kind === 'denied' || record.kind === 'denied') return onDenied();
-      if (record.kind === 'ready') setImported(record.data);
-      if (evidence.kind === 'ready') setSheet(evidence.data);
-      if (evidence.kind !== 'ready' || record.kind !== 'ready') return setPhase('unavailable');
+      if (evidence.kind === 'missing') {
+        pending.current = null;
+        return setPhase('missing');
+      }
+      if (evidence.kind !== 'ready' || record.kind !== 'ready') {
+        return setPhase(pending.current ? 'retryable' : 'unavailable');
+      }
+      setImported(record.data);
+      setSheet(evidence.data);
       if (pending.current?.expectedRevision !== evidence.data.revision) pending.current = null;
       setPhase('ready');
     }
@@ -170,6 +204,12 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
     pending.current = null;
   }
 
+  function cancel() {
+    close();
+    // Discarding local edits cannot undo a write whose response was lost.
+    if (phase === 'unconfirmed' || phase === 'retryable') setPhase('unavailable');
+  }
+
   async function send(write: CompletionWrite) {
     const active = generation.current;
     pending.current = write;
@@ -178,11 +218,16 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
     if (active !== generation.current) return;
     if (result.kind === 'denied') return onDenied();
     if (result.kind === 'unavailable') return setPhase('unconfirmed');
+    if (result.kind === 'conflict' || result.kind === 'missing') pending.current = null;
     if (result.kind !== 'ready') return setPhase(result.kind);
     pending.current = null;
     setSheet(result.data);
     setPhase('saved');
     if (editing) close();
+  }
+
+  function retrySave() {
+    if (pending.current) void send(pending.current);
   }
 
   function save(items: GuideEvidenceItem[], dismissedImportStops: number[]) {
@@ -219,11 +264,18 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
       '以下提示只供參考。發布時仍須另行處理「來源」及權利聲明。')}</p>
     {sheet && <p>{t(`Evidence revision ${sheet.revision}`, `私人資料版本 ${sheet.revision}`)} · {sheet.items.length} / 20</p>}
     {phase === 'loading' && <p role="status">{t('Checking private evidence and references…', '正在核對私人資料及參考連結…')}</p>}
-    {phase === 'unavailable' && <div className="k-actions">
-      <p role="alert">{t('Could not check private evidence or imported references. Review status is unknown.',
-        '未能核對私人資料或匯入的參考連結，審閱狀態未知。')}</p>
+    {phase === 'missing' && <p role="alert">{t('The saved draft was not found. Saving is unavailable.',
+      '找不到已儲存的草稿，無法儲存。')}{editing && t(' You can copy your input and cancel.', '你可以複製輸入的內容，然後取消。')}</p>}
+    {(phase === 'unavailable' || phase === 'retryable') && <div className="k-actions">
+      <p role="alert">{phase === 'retryable'
+        ? t('Save unconfirmed. Reload failed and the saved revision is unknown.', '儲存結果未確認。重新載入失敗，已儲存的版本未知。')
+        : t('Could not check private evidence or imported references. Review status is unknown.',
+          '未能核對私人資料或匯入的參考連結，審閱狀態未知。')}</p>
       <button type="button" className="k-btn" onClick={reload}>{t('Retry', '重試')}</button>
     </div>}
+    {phase === 'retryable' && <button type="button" className="k-btn" onClick={retrySave}>
+      {t('Retry save', '重試儲存')}
+    </button>}
     {prepared && <>
       {prepared.stops.map(stop => <details key={stop.stopId ?? `pending-${stop.dayIndex}-${stop.stopIndex}`}
         style={{paddingBlock: 10, borderBlockStart: '1px solid var(--k-line)'}}>
@@ -267,7 +319,7 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
       </button>
       {full && <p>{t('Remove an item to add another. The limit is 20.', '最多可儲存 20 項，請先移除一項再新增。')}</p>}
       {editing && <EvidenceItemForm initial={editing} stops={stops} stopLabel={stopLabel} originalUrl={originalUrl(editing)}
-        savedItem={byId.get(editing.id)} locked={locked} onDirty={setDirty} onSave={saveItem} onClose={close}/>}
+        savedItem={byId.get(editing.id)} locked={locked} saving={phase === 'saving'} onDirty={setDirty} onSave={saveItem} onClose={cancel}/>}
       {phase === 'saving' && <p role="status">{t('Saving private evidence…', '正在儲存私人資料…')}</p>}
       {phase === 'saved' && <p role="status">{t('Private evidence saved.', '私人資料已儲存。')}</p>}
       {phase === 'invalid' && <p role="alert">{t('Check the evidence limits and stop links before saving again.',
@@ -278,7 +330,7 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
             '儲存版本有衝突。請重新載入最新資料，核對輸入後再儲存。')
           : t('Save unconfirmed. Your input is kept. Retry the same request or reload to review the saved evidence.',
             '儲存結果未確認，已保留輸入。請重試同一請求或重新載入以核對已儲存的資料。')}</p>
-        {phase === 'unconfirmed' && <button type="button" className="k-btn" onClick={() => void send(pending.current!)}>
+        {phase === 'unconfirmed' && <button type="button" className="k-btn" onClick={retrySave}>
           {t('Retry save', '重試儲存')}
         </button>}
         <button type="button" className="k-btn" onClick={reload}>{t('Reload evidence', '重新載入私人資料')}</button>

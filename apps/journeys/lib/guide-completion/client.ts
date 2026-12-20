@@ -5,7 +5,7 @@ import {sameValue} from '../studio/contracts.ts';
 import {parseCompletionSheet, parseCompletionWrite, type GuideCompletionSheet} from './contracts.ts';
 
 export type CompletionWrite = NonNullable<ReturnType<typeof parseCompletionWrite>>;
-type Result<Value> = {kind: 'ready'; data: Value} | {kind: 'unavailable' | 'conflict' | 'invalid' | 'denied'};
+type Result<Value> = {kind: 'ready'; data: Value} | {kind: 'unavailable' | 'conflict' | 'invalid' | 'denied' | 'missing'};
 
 function parseSheet(value: unknown, guideId: string) {
   const {guideId: returnedId, ...fields} = object(value, ['guideId', 'revision', 'items', 'dismissedImportStops']);
@@ -47,7 +47,7 @@ function parseImport(value: unknown) {
 export type ProposalImport = NonNullable<ReturnType<typeof parseImport>>;
 
 async function ownerRequest<Value>(
-  guideId: string, actorId: string, resource: 'completion' | 'proposal-import',
+  guideId: string, actorId: string, resource: 'completion' | 'proposal-import' | 'honesty',
   parse: (value: unknown) => Value, write?: CompletionWrite,
 ): Promise<Result<Value>> {
   if (!uuid(guideId) || !uuid(actorId)) return {kind: 'denied'};
@@ -58,6 +58,7 @@ async function ownerRequest<Value>(
       body: write ? JSON.stringify(write) : undefined, signal: AbortSignal.timeout(10000),
     });
     if (response.status === 401 || response.status === 403) return {kind: 'denied'};
+    if (response.status === 404 && resource === 'completion') return {kind: 'missing'};
     if (write && response.status === 409) return {kind: 'conflict'};
     if (write && response.status === 400) return {kind: 'invalid'};
     if (response.status !== 200) return {kind: 'unavailable'};
@@ -67,6 +68,21 @@ async function ownerRequest<Value>(
   } catch {
     return {kind: 'unavailable'};
   }
+}
+
+export function readDraftAttestation(guideId: string, actorId: string, revision: number) {
+  return ownerRequest(guideId, actorId, 'honesty', value => {
+    if (!value || typeof value !== 'object' || !('id' in value) || value.id !== guideId.toLowerCase() ||
+        !('draftRevision' in value) || value.draftRevision !== revision || !('draftAttestation' in value)) {
+      throw Error('INVALID');
+    }
+    if (value.draftAttestation === null) return false;
+    const {draftRevision, rightsBasis, attestedAt} = object(value.draftAttestation, ['draftRevision', 'rightsBasis', 'attestedAt']);
+    if (typeof draftRevision !== 'number' || !Number.isSafeInteger(draftRevision) || draftRevision < 1 ||
+        draftRevision > revision || (rightsBasis !== 'original' && rightsBasis !== 'licensed') ||
+        typeof attestedAt !== 'string' || !Number.isFinite(Date.parse(attestedAt))) throw Error('INVALID');
+    return draftRevision === revision;
+  });
 }
 
 export function readCompletion(guideId: string, actorId: string) {

@@ -10,6 +10,8 @@ declare
   owner_claims text := jsonb_build_object('sub',owner_fixture,'role','authenticated','session_id',owner_session)::text;
   other_claims text := jsonb_build_object('sub',other_fixture,'role','authenticated','session_id',other_session)::text;
   guide uuid := gen_random_uuid();
+  legacy uuid := gen_random_uuid();
+  legacy_key uuid := gen_random_uuid();
   ordinary uuid := gen_random_uuid();
   malformed uuid := gen_random_uuid();
   draft_key uuid := gen_random_uuid();
@@ -76,8 +78,34 @@ begin
     values(owner_fixture,'active','completion-owner','Sheet Owner','{"languages":["en"]}')
     on conflict(id) do update set status='active',handle=excluded.handle,display_name=excluded.display_name;
 
+  -- An owned legacy guide exists before the creator's first draft save.
+  insert into public.guides(id,creator_id,creator_name,creator_handle,slug,title,city,summary,cover_url,status)
+    values(legacy,owner_fixture,'Sheet Owner','completion-owner','guide-'||legacy,'Walk','Tokyo','','','draft');
   perform set_config('request.jwt.claims',owner_claims,true);
   set local role authenticated;
+  begin
+    perform public.get_kinnso_guide_completion(legacy);
+    raise exception 'completion read before first draft save';
+  exception when raise_exception then if sqlerrm <> 'guide_not_found' then raise; end if; end;
+  begin
+    perform public.save_kinnso_guide_completion(legacy,0,legacy_key,jsonb_build_array(own_note),'[]');
+    raise exception 'completion write before first draft save';
+  exception when raise_exception then if sqlerrm <> 'guide_not_found' then raise; end if; end;
+  perform public.save_kinnso_guide_draft(legacy,0,gen_random_uuid(),
+    payload #- '{content,days,0,stops,0,walkStopId}' #- '{content,days,0,stops,1,walkStopId}');
+  if public.get_kinnso_guide_completion(legacy) is distinct from (empty_sheet||jsonb_build_object('guideId',legacy))
+    then raise exception 'first draft save did not expose empty revision zero'; end if;
+  if public.save_kinnso_guide_completion(legacy,0,legacy_key,jsonb_build_array(own_note),'[]') is distinct from
+    (empty_sheet||jsonb_build_object('guideId',legacy,'revision',1,'items',jsonb_build_array(own_note)))
+    then raise exception 'whole-guide note rejected for saved stops without identities'; end if;
+  reset role;
+  -- Keep a real sheet and matching receipt while removing just the draft.
+  delete from kinnso_internal.guide_drafts where guide_id=legacy;
+  set local role authenticated;
+  begin
+    perform public.save_kinnso_guide_completion(legacy,0,legacy_key,jsonb_build_array(own_note),'[]');
+    raise exception 'completion replay without a persisted draft';
+  exception when raise_exception then if sqlerrm <> 'guide_not_found' then raise; end if; end;
   perform public.save_kinnso_guide_draft(guide,0,draft_key,payload);
   perform public.save_kinnso_guide_draft(ordinary,0,gen_random_uuid(),blank);
   perform public.save_kinnso_guide_draft(malformed,0,gen_random_uuid(),blank);

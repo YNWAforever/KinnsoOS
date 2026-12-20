@@ -299,6 +299,16 @@ begin
     perform public.resolve_kinnso_agent_guide_proposal_receipt(ordinary,legacy_key,proposal,links,proposed_legacy_ids);
     raise exception 'legacy receipt confirmed unrecorded identities';
   exception when raise_exception then if sqlerrm <> 'idempotency_conflict' then raise; end if; end;
+  -- Lost reply across the signature cutover. Neither new RPC may retrofit
+  -- generated identities. Recover by opening the original guide as its owner.
+  begin
+    perform public.create_kinnso_agent_guide_draft(ordinary,legacy_key,
+      jsonb_set(jsonb_set(legacy_payload,'{content,days,0,stops,0,walkStopId}',proposed_legacy_ids->0),
+        '{content,days,0,stops,1,walkStopId}',proposed_legacy_ids->1),proposal,choices,proposed_legacy_ids);
+    raise exception 'legacy create replay confirmed unrecorded identities';
+  exception when raise_exception then if sqlerrm <> 'idempotency_conflict' then raise; end if; end;
+  if public.get_kinnso_guide_draft(ordinary)->'revision' is distinct from '1'::jsonb
+    then raise exception 'legacy retry changed the existing draft revision'; end if;
   if public.get_kinnso_agent_guide_import(ordinary) is distinct from jsonb_build_object(
     'guideId',ordinary,'ownerId',owner_id_fixture,'origin','assistant-proposal',
     'proposal',proposal,'associations',choices,'stopIds','[]'::jsonb)

@@ -102,6 +102,23 @@ test('GET returns a private canonical empty sheet without writing or observing t
   assert.deepEqual(api.sideEffects, []);
 });
 
+test('an absent draft denies GET, whole-guide PUT and replay, including disappearance during confirmation', async () => {
+  const absent = {error: {message: 'guide_not_found'}};
+  const whole = {id: item.id, title: item.title, basis: 'own', note: item.note, stopIds: []};
+  const intent = {expectedRevision: 0, requestId, items: [whole], dismissedImportStops: []};
+  const receipt = {data: {...empty, revision: 1, items: [whole]}};
+  const api = setup({results: [absent, absent, {data: empty}, receipt, absent, absent]});
+  await expectFailure(await api.get(), 404, 'NOT_FOUND');
+  await expectFailure(await api.put(intent), 404, 'NOT_FOUND');
+  assert.deepEqual(await (await api.get()).json(), {ok: true, data: empty});
+  await expectFailure(await api.put(intent), 404, 'NOT_FOUND');
+  await expectFailure(await api.put(intent), 404, 'NOT_FOUND');
+  const save = {name: saveCall.name, args: {...saveCall.args, p_expected_revision: 0,
+    p_items: [whole], p_dismissed_import_stops: []}};
+  assert.deepEqual(api.calls, [getCall, save, getCall, save, getCall, save]);
+  assert.deepEqual(api.sideEffects, []);
+});
+
 test('GET fails closed on a missing, malformed or wrong-guide response', async () => {
   for (const data of [
     null, {...sheet, guideId: actor}, {...sheet, ownerId: actor}, {...sheet, revision: 0},

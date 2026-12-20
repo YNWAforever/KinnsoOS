@@ -10,7 +10,7 @@ function rpcFailure(status: number, error: {message: string; code: string}, conf
   if (status === 401) return failure('AUTH_REQUIRED', 401);
   if (status === 403) return failure('FORBIDDEN', 403);
   const response = backendFailure(error);
-  if (confirming && response.status !== 401 && response.status !== 403) return failure('UNAVAILABLE', 503);
+  if (confirming && ![401, 403, 404].includes(response.status)) return failure('UNAVAILABLE', 503);
   return response;
 }
 

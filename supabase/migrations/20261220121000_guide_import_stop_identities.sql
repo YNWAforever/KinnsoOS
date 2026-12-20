@@ -1,3 +1,14 @@
+-- Coordinated cutover required. Pause proposal imports, drain in-flight requests
+-- and retire old application instances before replacing these RPC signatures.
+-- Apply this migration, refresh the PostgREST schema cache, then start only the
+-- application that sends p_stop_ids to both RPCs. Mixed versions are unsupported.
+-- Before rollout, rehearse on an approved disposable target with a pre-upgrade
+-- import and lost reply. Run tests/agent_guide_proposal_import.sql after upgrade.
+-- A retry for an unmapped receipt returns idempotency_conflict (HTTP 409).
+-- Open the existing draft from My guides and check its private proposal record.
+-- Do not resubmit with new IDs or backfill stop_ids. Empty means no known match.
+-- An ordinary draft save can persist current stop IDs without changing history.
+
 create function kinnso_internal.agent_guide_proposal_stop_ids(p_guide_id uuid,p_stop_count integer)
 returns jsonb language sql immutable strict set search_path='' as $$
   select jsonb_agg(left(p_guide_id::text,32)||lpad(to_hex(position),4,'0') order by position)
