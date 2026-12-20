@@ -25,6 +25,20 @@ function proposalSourceUrlFields(value:unknown):{proposalSourceUrl?:string}{
   return sourceUrl?{proposalSourceUrl:sourceUrl}:{};
  }catch{return{}}
 }
+function sanitizedProposalDays(days:unknown,manual:boolean):unknown{
+ if(!Array.isArray(days))return days;
+ return days.map(day=>{
+  if(!day||typeof day!=='object'||Array.isArray(day))return day;
+  const record=day as Record<string,unknown>;
+  if(!Array.isArray(record.stops))return day;
+  const stops=record.stops.map(stop=>{
+   if(!stop||typeof stop!=='object'||Array.isArray(stop))return stop;
+   const {proposalSourceUrl,...rest}=stop as Record<string,unknown>;
+   return manual?{...rest,...proposalSourceUrlFields(proposalSourceUrl)}:rest;
+  });
+  return{...record,stops};
+ });
+}
 export function guideDraft(guide:GuideSnapshot,id:string,ownerId:string,timezone:string):GuestTrip{return{id,ownerId,purpose:'personal',title:guide.title,timezone,startDate:null,source:{guideId:guide.id,version:guide.version},pendingPhotos:[],days:guide.days.map(day=>({offset:day.offset,title:day.title,stops:day.stops.map(stop=>({title:stop.title,...placeFields(stop.placeId),travellerNote:'',startMinuteOfDay:stop.startMinuteOfDay,durationMinutes:stop.durationMinutes,source:{guideId:guide.id,version:guide.version}}))}))}}
 
 export function presentationLocaleFields(value:unknown):Pick<GuestTrip,'presentationLocale'>{
@@ -57,12 +71,13 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
    if(!value||typeof value!=='object')return[];
    const row=value as GuestTrip;
    const guideFields=guideContextFields(row.guideContext);
-   const deviceRecord={...row,guideContext:guideFields.guideContext,presentationLocale:presentationLocaleFields(row.presentationLocale).presentationLocale};
+   const manual=row.origin==='manual';
+   const proposal=manual?proposalFields(row.proposal):{};
+   const deviceRecord={...row,proposal:proposal.proposal,days:sanitizedProposalDays(row.days,manual),guideContext:guideFields.guideContext,presentationLocale:presentationLocaleFields(row.presentationLocale).presentationLocale};
    // Up to 200 notes of 4,000 characters (including Unicode) may exceed the
    // account import limit. Bound device records separately, including extras.
    if(new TextEncoder().encode(JSON.stringify(deviceRecord)).length>4*1024*1024)return[];
    if(typeof row.id!=='string'||! /^[\w-]{1,100}$/.test(row.id)||typeof row.ownerId!=='string'||! /^guest-[\w-]{1,94}$/.test(row.ownerId)||row.purpose!=='personal'||!Array.isArray(row.pendingPhotos)||row.pendingPhotos.length)return[];
-   const manual=row.origin==='manual';
    if(row.origin!==undefined&&!manual||!manual&&row.startDate!==null)return[];
    if(manual&&(row.source!==undefined||row.startDate!==null&&typeof row.startDate!=='string'||tripScheduleIssue(row.timezone,row.startDate)))return[];
    const text=(value:unknown,max:number,required=false)=>{if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new Error('text');return value;};
@@ -85,7 +100,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
     })};
    });
    if(!manual&&!root)return[];
-   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields,...presentationLocaleFields(row.presentationLocale),...proposalFields(row.proposal)}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
+   return[{id:row.id,ownerId:row.ownerId,purpose:'personal' as const,...manual?{origin:'manual' as const,...tripIntentDraftFields(row.tripIntent,row.destinationId),...guideFields,...presentationLocaleFields(row.presentationLocale),...proposal}:{},title:text(row.title,200,true),timezone:text(row.timezone,80,true),startDate:manual?(row.startDate||null):null,...root?{source:root}:{},days,pendingPhotos:[] as []}];
   }catch{return[]}
  });
 }

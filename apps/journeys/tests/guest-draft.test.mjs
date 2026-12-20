@@ -39,6 +39,37 @@ test('device restore keeps valid proposal metadata and drops malformed metadata 
  assert.equal(withoutUrl.days[0].stops[1].travellerNote,'Second note');
 });
 
+test('oversized proposal metadata cannot discard an otherwise valid trip',()=>{
+ const huge='x'.repeat(5*1024*1024);
+ const saved=proposalTrip();
+ const malformed=proposalTrip({proposal:{origin:'assistant-proposal',summary:huge,city:'Paris'}});
+ const [kept]=restorableDeviceDrafts([malformed]);
+ assert.ok(kept);
+ assert.equal(kept.title,saved.title);
+ assert.equal(kept.timezone,saved.timezone);
+ assert.equal(kept.proposal,undefined);
+ assert.equal(kept.days[0].title,saved.days[0].title);
+ assert.equal(kept.days[0].stops[0].title,'Same');
+ assert.equal(kept.days[0].stops[0].travellerNote,'First note');
+ assert.equal(kept.days[0].stops[0].placeId,placeId);
+ assert.equal(kept.days[0].stops[0].proposalSourceUrl,sourceUrl);
+ assert.equal(kept.days[0].stops[1].travellerNote,'Second note');
+
+ const badUrl=proposalTrip();
+ badUrl.days[0].stops[0].proposalSourceUrl=huge;
+ const [withBadUrl]=restorableDeviceDrafts([badUrl]);
+ assert.ok(withBadUrl);
+ assert.deepEqual(withBadUrl.proposal,saved.proposal);
+ assert.equal(withBadUrl.days[0].stops[0].proposalSourceUrl,undefined);
+ assert.equal(withBadUrl.days[0].stops[0].travellerNote,'First note');
+
+ const extraField=proposalTrip({proposal:{...saved.proposal,extra:huge}});
+ const [withExtra]=restorableDeviceDrafts([extraField]);
+ assert.ok(withExtra);
+ assert.deepEqual(withExtra.proposal,saved.proposal);
+ assert.equal(withExtra.days[0].stops[1].travellerNote,'Second note');
+});
+
 test('account import copies supported trip fields and omits proposal metadata, references and Place identifiers',()=>{
  const saved=proposalTrip();
  const preview=previewLocalImport(saved,saved.ownerId);
