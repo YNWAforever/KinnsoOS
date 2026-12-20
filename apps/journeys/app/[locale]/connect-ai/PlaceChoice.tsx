@@ -3,6 +3,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {uuid} from '../../../lib/api/validation';
 import type {ProposalPlaceChoice} from '../../../lib/agent-connect/proposal-review';
+import {tripScheduleIssue} from '../../../lib/trips/input-validation';
 import {translate, type Locale} from './preview';
 import styles from './connect.module.css';
 
@@ -12,6 +13,7 @@ type ActivePlace = {
   city: string;
   country: string;
   cityId: string;
+  timezone?: string;
 };
 
 type Mode = 'idle' | 'searching' | 'ready' | 'empty' | 'unavailable' | 'confirming' | 'confirmFailed';
@@ -65,6 +67,9 @@ async function readPlaces(url: string, signal: AbortSignal): Promise<ActivePlace
         city: item.city,
         country: item.country,
         cityId: item.cityId,
+        ...(typeof item.timezone === 'string' && tripScheduleIssue(item.timezone, null) === null
+          ? {timezone: item.timezone}
+          : {}),
       });
     }
     return places;
@@ -165,6 +170,7 @@ export function PlaceChoice({
       city: placeChoice.city,
       country: placeChoice.country,
       cityId: placeChoice.cityId,
+      ...(placeChoice.timezone ? {timezone: placeChoice.timezone} : {}),
     });
   }
 

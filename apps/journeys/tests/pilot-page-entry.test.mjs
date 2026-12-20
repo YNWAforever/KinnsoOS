@@ -216,6 +216,11 @@ async function integration({locale='en', route, query='', flags='trips,ops,pilot
     './UnsavedDraftGuard':{useDraftNavigation:()=>()=>{}},
     '../../lib/trips/local-drafts':{subscribeAccountInvalidation:subscribe},
     '../../../lib/trips/local-drafts':{subscribeAccountInvalidation:subscribe},
+    '../../lib/agent-connect/proposal-handoff':{
+      clearConsumedProposalHandoff(){}, retainProposalHandoffForRoute(){},
+      enterProposalPlanRoute:()=>({kind:'studio'}),
+    },
+    '../../lib/agent-connect/proposal-review':{guestTripFromProposal(){throw Error('Unexpected proposal mapping')}},
     '../../lib/ops/repository':{ops}, '../../../lib/ops/repository':{ops},
     '../../lib/ops/queue-filters':{readQueueFilter:()=>({}),queueFilterPath:()=>'/'+locale+'/ops'},
     '../../../lib/pilot/repository':{pilot,opsPilot},

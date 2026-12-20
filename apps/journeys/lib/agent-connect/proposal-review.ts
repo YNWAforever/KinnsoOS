@@ -1,6 +1,5 @@
 import type {DraftPayload} from '../creators/contracts';
 import {uuid} from '../api/validation.ts';
-import world from '../places/world-data.json' with {type: 'json'};
 import {tripScheduleIssue} from '../trips/input-validation.ts';
 import type {GuestTrip} from '../trips/guest-drafts.ts';
 import {parseAgentDraft, type AgentDraft} from './draft.ts';
@@ -12,6 +11,7 @@ export type ProposalPlaceChoice = {
   city: string;
   country: string;
   cityId: string;
+  timezone?: string;
 };
 
 export type ProposalReview = {
@@ -19,8 +19,6 @@ export type ProposalReview = {
   associations: ProposalPlaceChoice[];
   revision: number;
 };
-
-const cities = world.cities as Record<string, {timezone: string}>;
 
 function invalidAssociation(): never {
   throw new Error('invalid_proposal_association');
@@ -43,8 +41,10 @@ function proposalTimezone(associations: readonly ProposalPlaceChoice[], fallback
   if (!associations.length) return fallbackTimezone;
   const cityId = associations[0]?.cityId;
   if (typeof cityId !== 'string' || !associations.every(choice => choice.cityId === cityId)) return fallbackTimezone;
-  const timezone = cities[cityId]?.timezone ?? '';
-  return tripScheduleIssue(timezone, null) === null ? timezone : fallbackTimezone;
+  const timezone = associations[0]?.timezone;
+  if (typeof timezone !== 'string' || !associations.every(choice => choice.timezone === timezone) ||
+      tripScheduleIssue(timezone, null) !== null) return fallbackTimezone;
+  return timezone;
 }
 
 function parsedProposal(draft: AgentDraft, kind: AgentDraft['kind']) {
@@ -63,6 +63,7 @@ export function proposalReviewDigest(review: {draft: AgentDraft; associations: r
       city: choice.city,
       country: choice.country,
       cityId: choice.cityId,
+      timezone: choice.timezone,
     }));
   return JSON.stringify({
     draft: {

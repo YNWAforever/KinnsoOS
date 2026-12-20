@@ -469,8 +469,8 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.render();
   let review = produced.at(-1);
   assert.deepEqual(plain(review.associations), [
-    {stopIndex:0, placeId:firstId, title:'First Place', city:'Taipei', country:'Taiwan', cityId:'taipei'},
-    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung'},
+    {stopIndex:0, placeId:firstId, title:'First Place', city:'Taipei', country:'Taiwan', cityId:'taipei', timezone:'Asia/Taipei'},
+    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei'},
   ]);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
   assert.equal(view.writes.url, 0);
@@ -492,7 +492,7 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.render();
   review = produced.at(-1);
   assert.deepEqual(plain(review.associations), [
-    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung'},
+    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei'},
   ]);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
 

@@ -36,6 +36,7 @@ function tokyoChoice(stopIndex, id, title) {
     city: 'Tokyo',
     country: 'Japan',
     cityId: 'Q1490',
+    timezone: 'Asia/Tokyo',
   };
 }
 
@@ -155,6 +156,7 @@ test('confirmed Places in different cities keep the fallback timezone', () => {
       city: 'Hong Kong',
       country: 'Hong Kong',
       cityId: 'Q8646',
+      timezone: 'Asia/Hong_Kong',
     },
   ], identity, 'en', 'UTC');
   assert.equal(trip.timezone, 'UTC');
