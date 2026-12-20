@@ -161,6 +161,30 @@ test('PUT sends only normalized fields and confirms the complete normalized read
   assert.deepEqual(api.sideEffects, []);
 });
 
+test('equivalent HTTPS host spellings use identical RPC arguments and canonical readback on retry', async () => {
+  const canonical = {...item, url: 'https://example.org/reference'};
+  const stored = {...sheet, items: [canonical]};
+  const expected = {...saveCall, args: {...saveCall.args, p_items: [canonical]}};
+  const api = setup({results: [{data: stored}, {data: stored}, {data: stored}, {data: stored}]});
+  for (const url of ['https://%65xample.org/reference', 'https://example。org/reference']) {
+    const response = await api.put({...write, items: [{...item, url}]});
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {ok: true, data: stored});
+  }
+  assert.deepEqual(api.calls, [expected, getCall, expected, getCall]);
+  assert.deepEqual(api.sideEffects, []);
+});
+
+test('PUT normalizes raw JSON negative zero before saving and confirming import index zero', async () => {
+  const api = setup({results: [{data: sheet}, {data: sheet}]});
+  const raw = JSON.stringify(write).replace('"importedStopIndex":0', '"importedStopIndex":-0');
+  assert.match(raw, /"importedStopIndex":-0/);
+  const response = await api.put(raw);
+  assert.equal(response.status, 200);
+  assert.deepEqual(api.calls, [saveCall, getCall]);
+  assert.deepEqual(await response.json(), {ok: true, data: sheet});
+});
+
 test('PUT never reports success for a different write, partial receipt or mismatched readback', async () => {
   for (const different of [
     null, {guideId, revision: 3}, {...sheet, guideId: actor}, {...sheet, revision: 4},

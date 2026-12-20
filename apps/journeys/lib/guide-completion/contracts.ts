@@ -40,9 +40,18 @@ function text(value: unknown, limit: number): string | null {
   return trimmed;
 }
 
+function parseEvidenceUrl(value: unknown): string | null {
+  const limit = 500;
+  if (typeof value !== 'string' || !text(value, limit) || /[\s\\]/u.test(value)) return null;
+  const authority = /^https:\/\/[^/?#@]+(?=[/?#]|$)/i.exec(value);
+  if (!authority) return null;
+  const parsed = URL.parse(value);
+  if (!parsed) return null;
+  return text(parsed.origin + value.slice(authority[0].length), limit);
+}
+
 export function isValidEvidenceUrl(value: string): boolean {
-  if (!text(value, 500) || /[\s\\]/u.test(value)) return false;
-  return /^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) && URL.canParse(value);
+  return parseEvidenceUrl(value) !== null;
 }
 
 function isRevision(value: unknown): value is number {
@@ -78,8 +87,9 @@ function parseItem(value: unknown): GuideEvidenceItem | null {
 
   const item: GuideEvidenceItem = {id: id.toLowerCase(), basis, title, note, stopIds};
   if (Object.hasOwn(value, 'url')) {
-    if (typeof value.url !== 'string' || !isValidEvidenceUrl(value.url)) return null;
-    item.url = value.url;
+    const url = parseEvidenceUrl(value.url);
+    if (!url) return null;
+    item.url = url;
   }
   if (Object.hasOwn(value, 'rightsNote')) {
     const rightsNote = text(value.rightsNote, 1000);
@@ -90,7 +100,7 @@ function parseItem(value: unknown): GuideEvidenceItem | null {
   }
   if (Object.hasOwn(value, 'importedStopIndex')) {
     if (!isImportIndex(value.importedStopIndex)) return null;
-    item.importedStopIndex = value.importedStopIndex;
+    item.importedStopIndex = Object.is(value.importedStopIndex, -0) ? 0 : value.importedStopIndex;
   }
   return item;
 }

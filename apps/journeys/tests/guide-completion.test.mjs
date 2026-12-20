@@ -98,6 +98,32 @@ test('only parseable HTTPS links without whitespace or credentials fit the 500 c
   }
 });
 
+test('reads and writes canonicalize HTTPS hosts while preserving the reference path, query and fragment', () => {
+  for (const [input, canonical] of [
+    ['https://%65xample.org/reference', 'https://example.org/reference'],
+    ['https://example。org/reference', 'https://example.org/reference'],
+    ['HTTPS://EXAMPLE%2EORG:443/資料?by=a@b#map', 'https://example.org/資料?by=a@b#map'],
+    ['https://example．org:8443/%65#資料', 'https://example.org:8443/%65#資料'],
+    ['https://example｡org?link=%65', 'https://example.org?link=%65'],
+    ['https://%C3%A9xample.org', 'https://xn--xample-9ua.org'],
+  ]) {
+    const items = [{...reference, url: input}];
+    const expected = [{...reference, url: canonical}];
+    assert.equal(isValidEvidenceUrl(input), true);
+    assert.deepEqual(parseCompletionWrite({...write, items}).items, expected);
+    assert.deepEqual(parseCompletionSheet({...empty, items}).items, expected);
+    assert.deepEqual(parseCompletionSheet({...empty, items: expected}).items, expected);
+  }
+  for (const invalid of [
+    'http://%65xample.org', 'https://user@%65xample.org', 'https://@example。org',
+    'https://user%40example.org', 'https://example%2Forg', 'https://%ZZexample.org',
+    'https://éxample.org/' + 'a'.repeat(480),
+  ]) {
+    assert.equal(isValidEvidenceUrl(invalid), false);
+    assert.equal(parseCompletionWrite({...write, items: [{...reference, url: invalid}]}), null);
+  }
+});
+
 test('reads and writes reject malformed evidence and incompatible basis fields', () => {
   for (const [reason, invalid] of [
     ['extra field', {...item, verified: true}],
@@ -127,6 +153,9 @@ test('import decisions use proposal indexes 0 through 9 and cannot overlap', () 
   const derived = [{...item, importedStopIndex: 0}, {...reference, importedStopIndex: 0}];
   const sheet = {...empty, items: derived};
   assert.deepEqual(parseCompletionSheet(sheet), sheet);
+  const signedZero = [{...item, importedStopIndex: -0}];
+  assert.equal(parseCompletionSheet({...empty, items: signedZero}).items[0].importedStopIndex, 0);
+  assert.equal(parseCompletionWrite({...write, items: signedZero}).items[0].importedStopIndex, 0);
   const conflict = {items: derived, dismissedImportStops: [0]};
   assert.equal(parseCompletionSheet({...empty, ...conflict}), null);
   assert.equal(parseCompletionWrite({...write, ...conflict}), null);

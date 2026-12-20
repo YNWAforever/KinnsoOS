@@ -15,6 +15,7 @@ declare
   draft_key uuid := gen_random_uuid();
   save_key uuid := gen_random_uuid();
   empty_key uuid := gen_random_uuid();
+  reference_key uuid := gen_random_uuid();
   first_stop uuid := 'aaaaaaaa-0000-4000-8000-000000000001';
   second_stop uuid := 'bbbbbbbb-0000-4000-8000-000000000002';
   payload jsonb := jsonb_build_object('title','Walk','city','Tokyo','summary','Draft',
@@ -40,6 +41,9 @@ declare
   items jsonb := jsonb_build_array(own_note,licensed,reference_item);
   expected jsonb := jsonb_build_object('guideId',guide,'revision',1,'items',items,'dismissedImportStops','[2,3]'::jsonb);
   empty_sheet jsonb := jsonb_build_object('guideId',guide,'revision',0,'items','[]'::jsonb,'dismissedImportStops','[]'::jsonb);
+  canonical_sheet jsonb := jsonb_build_object('guideId',ordinary,'revision',2,'dismissedImportStops','[]'::jsonb,
+    'items',jsonb_build_array(own_note||'{"url":"https://example.org/reference"}'));
+  reference_url text;
   original_import jsonb;
   original_draft jsonb;
   original_guide jsonb;
@@ -95,8 +99,14 @@ begin
   if public.save_kinnso_guide_completion(ordinary,0,empty_key,'[]','[]') is distinct from
     (empty_sheet||jsonb_build_object('guideId',ordinary,'revision',1))
     then raise exception 'empty write without a proposal failed'; end if;
-  if public.save_kinnso_guide_completion(ordinary,1,gen_random_uuid(),jsonb_build_array(own_note),'[]')->'revision'
-    is distinct from '2'::jsonb then raise exception 'guide-level note without a proposal failed'; end if;
+  foreach reference_url in array array['https://%65xample.org/reference','https://example。org/reference',
+    'https://example.org/reference','HTTPS://EXAMPLE%2EORG:443/reference'] loop
+    if public.save_kinnso_guide_completion(ordinary,1,reference_key,
+      jsonb_build_array(own_note||jsonb_build_object('url',reference_url)),'[]') is distinct from canonical_sheet
+      then raise exception 'equivalent host changed the completion receipt'; end if;
+    if public.get_kinnso_guide_completion(ordinary) is distinct from canonical_sheet
+      then raise exception 'canonical URL or revision changed on replay'; end if;
+  end loop;
   if public.save_kinnso_guide_completion(guide,0,save_key,
     jsonb_build_array(own_note||'{"title":"  View　"}',
       licensed||jsonb_build_object('stopIds',jsonb_build_array(second_stop,upper(first_stop::text),first_stop)),
@@ -146,6 +156,9 @@ begin
     ('bad URL type',guide,1,jsonb_build_array(own_note||'{"url":null}'),'[]'),
     ('scheme',guide,1,jsonb_build_array(own_note||'{"url":"http://example.org"}'),'[]'),
     ('credentials',guide,1,jsonb_build_array(own_note||'{"url":"https://user@example.org"}'),'[]'),
+    ('encoded credentials',guide,1,jsonb_build_array(own_note||'{"url":"https://user%40example.org"}'),'[]'),
+    ('encoded host delimiter',guide,1,jsonb_build_array(own_note||'{"url":"https://example%2Forg"}'),'[]'),
+    ('invalid host escape',guide,1,jsonb_build_array(own_note||'{"url":"https://%ZZexample.org"}'),'[]'),
     ('URL space',guide,1,jsonb_build_array(own_note||'{"url":"https://example.org/a　b"}'),'[]'),
     ('URL backslash',guide,1,jsonb_build_array(own_note||'{"url":"https://example.org\\path"}'),'[]'),
     ('bad port',guide,1,jsonb_build_array(own_note||'{"url":"https://example.org:99999"}'),'[]'),

@@ -11,26 +11,40 @@ alter table kinnso_internal.guide_completion_sheets enable row level security;
 revoke all on kinnso_internal.guide_completion_sheets from public,anon,authenticated,service_role;
 
 create function kinnso_internal.guide_completion_url(p_url jsonb)
-returns boolean language plpgsql immutable set search_path='' as $$
+returns jsonb language plpgsql immutable set search_path='' as $$
 declare
   url text := p_url#>>'{}';
-  authority text[];
+  parts text[];
   host_name text;
+  port_number numeric;
 begin
   if not kinnso_internal.agent_inbox_text(p_url,500) or strpos(url,chr(92))>0
     or url ~ U&'[[:space:]\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]'
-    then return false; end if;
-  authority := regexp_match(url,
-    '^https://(\[[0-9a-f:.]+\]|[[:alnum:]_-]+(?:\.[[:alnum:]_-]+)*\.?)(?::([0-9]+))?(?:[/?#]|$)','i');
-  if authority is null or authority[2]::numeric>65535 then return false; end if;
-  host_name := authority[1];
+    then raise exception 'invalid_completion'; end if;
+  parts := regexp_match(url,'^https://(\[[0-9a-f:.]+\]|[^:/?#@]+)(?::([0-9]+))?([/?#].*)?$','i');
+  if parts is null then raise exception 'invalid_completion'; end if;
+  host_name := parts[1];
+  port_number := parts[2]::numeric;
+  if port_number>65535 then raise exception 'invalid_completion'; end if;
   if left(host_name,1)='[' then
-    return strpos(host_name,':')>0 and pg_input_is_valid(btrim(host_name,'[]'),'inet');
+    if strpos(host_name,':')=0 or not pg_input_is_valid(btrim(host_name,'[]'),'inet')
+      then raise exception 'invalid_completion'; end if;
+  else
+    if strpos(host_name,'%')>0 then
+      select convert_from(string_agg(
+        case when char_length(token[1])=3 then decode(substr(token[1],2),'hex')
+          else convert_to(token[1],'UTF8') end,''::bytea order by ordinal),'UTF8')
+        into host_name from regexp_matches(host_name,'(%[0-9a-fA-F]{2}|.)','g') with ordinality as labels(token,ordinal);
+    end if;
+    host_name := translate(host_name,U&'\3002\FF0E\FF61','...');
+    if host_name !~ '^[[:alnum:]_-]+(?:\.[[:alnum:]_-]+)*\.?$'
+      or (host_name ~* '(^|\.)([0-9]+|0x[0-9a-f]*)\.?$' and not pg_input_is_valid(rtrim(host_name,'.'),'inet'))
+      then raise exception 'invalid_completion'; end if;
   end if;
-  if host_name ~* '(^|\.)([0-9]+|0x[0-9a-f]*)\.?$' then
-    return pg_input_is_valid(rtrim(host_name,'.'),'inet');
-  end if;
-  return true;
+  return to_jsonb('https://'||lower(host_name)||
+    case when port_number is null or port_number=443 then '' else ':'||port_number::text end||coalesce(parts[3],''));
+exception when character_not_in_repertoire or untranslatable_character then
+  raise exception 'invalid_completion';
 end $$;
 
 create function kinnso_internal.guide_completion_contents(p_items jsonb,p_dismissed_import_stops jsonb)
@@ -67,8 +81,10 @@ begin
       or jsonb_typeof(item->'basis') is distinct from 'string' or item->>'basis' not in ('own','licensed','reference')
       or (item ? 'rightsNote') <> (item->>'basis'='licensed')
       or jsonb_typeof(item->'stopIds') is distinct from 'array'
-      or (item ? 'url' and not kinnso_internal.guide_completion_url(item->'url'))
       then raise exception 'invalid_completion'; end if;
+    if item ? 'url' then
+      item := jsonb_set(item,'{url}',kinnso_internal.guide_completion_url(item->'url'));
+    end if;
     item_id := (item->>'id')::uuid;
     if item_id=any(item_ids) then raise exception 'invalid_completion'; end if;
     item_ids := array_append(item_ids,item_id);
