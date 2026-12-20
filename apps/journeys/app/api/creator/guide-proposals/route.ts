@@ -15,15 +15,31 @@ export async function POST(request: Request) {
   }
 
   try {
-    const locale = request.headers.get('Accept-Language') === 'zh-HK' ? 'zh-HK' : 'en';
-    const prepared = await prepareGuideRequest(input, locale);
-    if (prepared.status === 'invalid') return failure('INVALID', 400);
-    if (prepared.status !== 'ready') return failure('UNAVAILABLE', 503);
-    const result = await ctx.client.rpc('create_kinnso_agent_guide_draft', prepared.args);
-    if (result.error) return backendFailure(result.error);
-    const receipt = result.data;
-    if (receipt?.id !== input.guideId || receipt.revision !== 1 || receipt.status !== 'draft' ||
-        !sameValue(receipt.payload, prepared.args.p_payload)) return failure('UNAVAILABLE', 503);
+    // A committed creation is confirmed by request identity, never by repeating
+    // a live Place lookup that can fail or return a renamed translated label.
+    const resolved = await ctx.client.rpc('resolve_kinnso_agent_guide_proposal_receipt', {
+      p_guide_id: input.guideId, p_request_id: input.requestId,
+      p_proposal: input.draft, p_associations: input.associations,
+    });
+    if (resolved.error) return backendFailure(resolved.error);
+    if (resolved.data === undefined) return failure('UNAVAILABLE', 503);
+    let receipt = resolved.data;
+    let expectedPayload: unknown;
+    if (receipt === null) {
+      const locale = request.headers.get('Accept-Language') === 'zh-HK' ? 'zh-HK' : 'en';
+      const prepared = await prepareGuideRequest(input, locale);
+      if (prepared.status === 'invalid') return failure('INVALID', 400);
+      if (prepared.status !== 'ready') return failure('UNAVAILABLE', 503);
+      const result = await ctx.client.rpc('create_kinnso_agent_guide_draft', prepared.args);
+      if (result.error) return backendFailure(result.error);
+      receipt = result.data;
+      expectedPayload = prepared.args.p_payload;
+    }
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.id !== input.guideId ||
+        receipt.revision !== 1 || receipt.status !== 'draft' || !receipt.payload ||
+        typeof receipt.payload !== 'object' || Array.isArray(receipt.payload) ||
+        (expectedPayload !== undefined && !sameValue(receipt.payload, expectedPayload)))
+      return failure('UNAVAILABLE', 503);
 
     const current = await ctx.client.rpc('get_kinnso_guide_draft', {p_draft_id: input.guideId});
     if (current.error) return backendFailure(current.error);

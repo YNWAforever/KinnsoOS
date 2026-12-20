@@ -14,6 +14,10 @@ test('place inventory uses stable identities and additive SQL only',()=>{
   assert.equal(sql.match(/on conflict(?:\(place_id\))? do nothing/g).length,3);
   assert.match(sql,/insert into public\.kinnso_world_place_cities\(place_id,place_qid,city_qid\)/);
   assert.match(sql,/world_place_city_conflict/);
+  assert.match(sql,/insert into kinnso_internal\.world_place_titles\(place_id,locale,title\)/);
+  assert.match(sql,/insert into kinnso_internal\.world_city_displays\(city_qid,locale,city,country_code,country\)/);
+  assert.match(sql,/world_place_title_conflict/);
+  assert.match(sql,/world_place_city_display_conflict/);
   assert(!/\b(delete|update|truncate)\b/i.test(sql.replace(/\$places\$.*?\$places\$/s,'')));
   assert.match(sql,/p\.status='active'/);
   assert.match(sql,/p\.created_by_user_id is null/);
@@ -129,7 +133,7 @@ test('city translations require explicit English fallback and valid source revis
 
 test('CLI validates by default and only emits batches behind explicit valid switches',()=>{
   const run=(...args)=>spawnSync(process.execPath,['--experimental-strip-types',
-    fileURLToPath(new URL('./world-place-import.mjs',import.meta.url)),...args],{encoding:'utf8',maxBuffer:8_000_000});
+    fileURLToPath(new URL('./world-place-import.mjs',import.meta.url)),...args],{encoding:'utf8',maxBuffer:16*1024*1024});
   const cities=Object.values(data.cities);
   assert.deepEqual(JSON.parse(run().stdout),{places:data.places.length,cities:cities.length,
     countriesAndTerritories:new Set(cities.map(c=>c.countryCode)).size});

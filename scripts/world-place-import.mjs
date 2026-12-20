@@ -11,6 +11,7 @@ import {regions,categories,maxWorldPlaces,maxWorldCities} from '../apps/journeys
 
 const batchSize=150;
 const cityLocales=['zh-HK','zh-tw','zh-cn'];
+const regionNames=new Map(publicLanguages.map(locale=>[locale,new Intl.DisplayNames([locale],{type:'region',style:'short'})]));
 
 // The release package may extend the established inventory, never reorder or replace it.
 function checkRelease(data) {
@@ -39,7 +40,7 @@ function validateReference(entry){
   assert(entry.aliases===undefined || (Array.isArray(entry.aliases) && entry.aliases.length<=64));
   for (const label of [...Object.values(names),...(entry.aliases??[])]){
     assert(typeof label==='string' && label.trim()===label && label.length>0 && label.length<=160);
-    assert(!label.includes('$import$') && !label.includes('$places$'));
+    assert(!label.includes('$import$') && !label.includes('$places$') && !label.includes('$cities$'));
     assert(!/[<>\p{Cc}\p{Cf}\p{Cs}]/u.test(label));
   }
 }
@@ -100,18 +101,32 @@ function renderSql(data,batch){
   const selected=batched ? data.places.slice((batch-1)*batchSize,batch*batchSize) : data.places;
   const records=selected.map(({id,qid,names,cityId,lat,lng})=>{
     const {countryCode,timezone}=data.cities[cityId];
-    return {id,name:names.en,lat,lng,timezone,country:countryCode,external:'wikidata:'+qid,source:source(qid),city_id:cityId};
+    const titles=Object.fromEntries(publicLanguages.map(locale=>[locale,names[locale]??names.en]));
+    return {id,name:names.en,lat,lng,timezone,country:countryCode,external:'wikidata:'+qid,source:source(qid),city_id:cityId,titles};
+  });
+  const cities=[...new Set(selected.map(({cityId})=>cityId))].map(cityId=>{
+    const city=data.cities[cityId];
+    return {
+      city_id:cityId,country_code:city.countryCode,
+      names:Object.fromEntries(publicLanguages.map(locale=>[locale,city.names[locale]??city.names.en])),
+      countries:Object.fromEntries(publicLanguages.map(locale=>[locale,regionNames.get(locale).of(city.countryCode)??city.countryCode])),
+    };
   });
   // SQL input is a static, reviewed local file. Dollar-quote the JSON with a checked delimiter.
   const body=JSON.stringify(records);
-  assert(!body.includes('$places$') && !body.includes('$import$'));
+  const citiesBody=JSON.stringify(cities);
+  assert(!body.includes('$places$') && !body.includes('$import$') && !body.includes('$cities$'));
+  assert(!citiesBody.includes('$places$') && !citiesBody.includes('$import$') && !citiesBody.includes('$cities$'));
   const statement=`do $import$
 declare expected constant int := ${records.length}; verified int;
 begin
   perform pg_advisory_xact_lock(hashtextextended('kinnso:curated-places:v1',0));
   create temporary table kinnso_selected_world_places on commit drop as
     select * from jsonb_to_recordset($places$${body}$places$::jsonb)
-      as t(id uuid, name text, lat numeric(9,6), lng numeric(9,6), timezone text, country char(2), external text, source text, city_id text);
+      as t(id uuid, name text, lat numeric(9,6), lng numeric(9,6), timezone text, country char(2), external text, source text, city_id text, titles jsonb);
+  create temporary table kinnso_selected_world_cities on commit drop as
+    select * from jsonb_to_recordset($cities$${citiesBody}$cities$::jsonb)
+      as t(city_id text, country_code char(2), names jsonb, countries jsonb);
   insert into public.places(id,name,country_code,lat,lng,timezone,provider,provider_place_id,status)
     select id,name,country,lat,lng,timezone,'manual',external,'active' from pg_temp.kinnso_selected_world_places
     on conflict do nothing;
@@ -126,6 +141,28 @@ begin
   if exists(select from pg_temp.kinnso_selected_world_places s join public.kinnso_world_place_cities c on c.place_id=s.id
     where c.place_qid is distinct from substr(s.external,10) or c.city_qid is distinct from s.city_id)
     then raise exception 'world_place_city_conflict'; end if;
+  insert into kinnso_internal.world_place_titles(place_id,locale,title)
+    select s.id,label.key,label.value from pg_temp.kinnso_selected_world_places s
+    cross join lateral jsonb_each_text(s.titles) label
+    on conflict(place_id,locale) do nothing;
+  if exists(select from pg_temp.kinnso_selected_world_places s
+    cross join lateral jsonb_each_text(s.titles) label
+    left join kinnso_internal.world_place_titles t on t.place_id=s.id and t.locale=label.key
+    where t.place_id is null or t.title is distinct from label.value)
+    then raise exception 'world_place_title_conflict'; end if;
+  insert into kinnso_internal.world_city_displays(city_qid,locale,city,country_code,country)
+    select c.city_id,label.key,label.value,c.country_code,country.value
+    from pg_temp.kinnso_selected_world_cities c
+    cross join lateral jsonb_each_text(c.names) label
+    join lateral jsonb_each_text(c.countries) country on country.key=label.key
+    on conflict(city_qid,locale) do nothing;
+  if exists(select from pg_temp.kinnso_selected_world_cities c
+    cross join lateral jsonb_each_text(c.names) label
+    join lateral jsonb_each_text(c.countries) country on country.key=label.key
+    left join kinnso_internal.world_city_displays d on d.city_qid=c.city_id and d.locale=label.key
+    where d.city_qid is null or d.city is distinct from label.value
+      or d.country_code is distinct from c.country_code or d.country is distinct from country.value)
+    then raise exception 'world_place_city_display_conflict'; end if;
   insert into public.kinnso_place_facts(place_id,timezone,source_url,published)
     select s.id,s.timezone,s.source,true from pg_temp.kinnso_selected_world_places s
     join public.places p on p.id=s.id and p.status='active'

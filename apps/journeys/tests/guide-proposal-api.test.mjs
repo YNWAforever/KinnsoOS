@@ -31,6 +31,22 @@ const associations = [
 ];
 const command = {requestId, guideId, draft, associations};
 const record = {guideId, ownerId: actor, origin: 'assistant-proposal', proposal: draft, associations};
+const localizedAssociations = [
+  {stopIndex: 0, placeId: tokyo, title: '東京鐵塔', city: '東京', cityId: 'Q1490', country: '日本'},
+  {stopIndex: 1, placeId: paris, title: '艾菲爾鐵塔', city: '巴黎', cityId: 'Q90', country: '法國'},
+];
+const payload = {
+  title: 'Towers', city: '東京', summary: 'Private overview',
+  content: {days: [{offset: 0, title: '', stops: [
+    {title: 'Tower', description: 'First note', placeId: tokyo, startMinuteOfDay: null, durationMinutes: null},
+    {title: 'Tower', description: 'Second note', placeId: paris, startMinuteOfDay: null, durationMinutes: null},
+  ]}]},
+};
+const savedReceipt = {id: guideId, revision: 1, status: 'draft', payload};
+const resolved = {name: 'resolve_kinnso_agent_guide_proposal_receipt', args: {
+  p_guide_id: guideId, p_request_id: requestId, p_proposal: draft,
+  p_associations: [{stopIndex: 0, placeId: tokyo}, {stopIndex: 1, placeId: paris}],
+}};
 
 async function bundle(path) {
   const result = await build({
@@ -45,6 +61,11 @@ const read = await bundle('guides/[id]/proposal-import');
 
 function setup(options = {}) {
   const calls = [], lookups = [];
+  const state = {
+    committed: options.committed ?? null, replayOnCreate: options.replayOnCreate ?? null,
+    loseCreateResponse: options.loseCreateResponse === true, offline: options.offline === true,
+    rows: options.rows ?? rows,
+  };
   const client = {
     auth: {getUser: async () => ({data: {user: options.signedOut ? null : {id: actor}}})},
     async rpc(name, args) {
@@ -52,13 +73,20 @@ function setup(options = {}) {
         ? {error: {message: 'unauthenticated'}}
         : {data: {id: actor, roles: options.roles ?? ['creator']}};
       calls.push({name, args});
+      if (name === 'resolve_kinnso_agent_guide_proposal_receipt') {
+        if (options.resolveError) return {error: {message: options.resolveError}};
+        return {data: state.committed};
+      }
       if (name === 'create_kinnso_agent_guide_draft') {
         if (options.error) return {error: {message: options.error}};
-        return {data: {id: guideId, revision: 1, status: 'draft', payload: args.p_payload}};
+        const receipt = state.replayOnCreate ?? {id: guideId, revision: 1, status: 'draft', payload: args.p_payload};
+        state.committed = receipt;
+        state.replayOnCreate = null;
+        if (state.loseCreateResponse) {state.loseCreateResponse = false; throw Error('lost response');}
+        return {data: receipt};
       }
       if (name === 'get_kinnso_guide_draft') {
-        const payload = calls.find(call => call.name === 'create_kinnso_agent_guide_draft').args.p_payload;
-        return {data: {id: guideId, revision: 1, status: 'draft', payload, ...options.head}};
+        return {data: {id: guideId, revision: 1, status: 'draft', payload: state.committed?.payload, ...options.head}};
       }
       if (name === 'get_kinnso_agent_guide_import') {
         return {data: Object.hasOwn(options, 'record') ? options.record : record};
@@ -68,8 +96,8 @@ function setup(options = {}) {
   };
   const transport = async (url, init) => {
     lookups.push({url: new URL(url), init});
-    if (options.offline) throw Error('offline');
-    return Response.json(options.rows ?? rows);
+    if (state.offline) throw Error('offline');
+    return Response.json(state.rows);
   };
   function load(compiled) {
     const module = {exports: {}};
@@ -82,9 +110,9 @@ function setup(options = {}) {
   const {GET} = load(read);
   const headers = {origin, host: 'journeys.example', 'X-Kinnso-Intent-Actor': actor, ...options.headers};
   return {
-    calls, lookups,
-    post: (body = command) => POST(new Request(origin + '/api/creator/guide-proposals', {
-      method: 'POST', headers, body: JSON.stringify(body),
+    calls, lookups, state,
+    post: (body = command, extraHeaders = {}) => POST(new Request(origin + '/api/creator/guide-proposals', {
+      method: 'POST', headers: {...headers, ...extraHeaders}, body: JSON.stringify(body),
     })),
     get: () => GET(new Request(origin + '/api/creator/guides/' + guideId + '/proposal-import',
       {headers}), {params: Promise.resolve({id: guideId})}),
@@ -131,25 +159,25 @@ test('one hidden, unknown, replaced or unavailable Place prevents the whole writ
   ]) {
     const api = setup(options);
     assert.equal((await api.post()).status, status);
-    assert.deepEqual(api.calls, []);
+    assert.deepEqual(api.calls, [resolved]);
+    assert.equal(api.lookups.length, 1);
   }
-  const api = setup();
-  assert.equal((await api.post({...command, associations: [{stopIndex: 1, placeId: guideId}]})).status, 400);
-  assert.deepEqual(api.calls, []);
+  const unknown = setup();
+  assert.equal((await unknown.post({...command, associations: [{stopIndex: 1, placeId: guideId}]})).status, 400);
+  assert.deepEqual(unknown.calls.map(call => call.name), ['resolve_kinnso_agent_guide_proposal_receipt']);
+  assert.equal(unknown.lookups.length, 0);
 });
 
-test('rebuilds normalized content and public snapshots, then confirms the same private guide on retry', async () => {
+test('a new write requires Places and rebuilds normalized content and public snapshots', async () => {
   const api = setup();
   const body = {...command, draft: {...draft, title: ' Towers '}, associations: [
     {stopIndex: 1, placeId: paris}, {...associations[0], title: 'Invented', cityId: 'Q1'},
   ]};
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await api.post(body);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {ok: true, data: {id: guideId}});
-    assert.match(response.headers.get('cache-control'), /no-store/);
-  }
-  assert.equal(api.lookups.length, 2);
+  const response = await api.post(body);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {ok: true, data: {id: guideId}});
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  assert.equal(api.lookups.length, 1);
   for (const {url, init} of api.lookups) {
     assert.equal(url.origin + url.pathname, backend + '/rest/v1/places');
     assert.equal(url.searchParams.get('id'), `in.(${tokyo},${paris})`);
@@ -157,37 +185,71 @@ test('rebuilds normalized content and public snapshots, then confirms the same p
     assert.equal(init.body, undefined);
     assert.doesNotMatch(url.href, /Tower|note|overview/);
   }
-  const payload = {
-    title: 'Towers', city: '東京', summary: 'Private overview',
-    content: {days: [{offset: 0, title: '', stops: [
-      {title: 'Tower', description: 'First note', placeId: tokyo, startMinuteOfDay: null, durationMinutes: null},
-      {title: 'Tower', description: 'Second note', placeId: paris, startMinuteOfDay: null, durationMinutes: null},
-    ]}]},
-  };
   const write = {name: 'create_kinnso_agent_guide_draft', args: {
     p_guide_id: guideId, p_request_id: requestId, p_payload: payload, p_proposal: draft, p_associations: associations,
   }};
   const readback = {name: 'get_kinnso_guide_draft', args: {p_draft_id: guideId}};
-  assert.deepEqual(api.calls, [write, readback, write, readback]);
+  assert.deepEqual(api.calls, [resolved, write, readback]);
+});
+
+test('a lost-response retry confirms the original receipt without another lookup, even with changed labels and Places offline', async () => {
+  const api = setup({loseCreateResponse: true});
+  assert.equal((await api.post()).status, 503);
+  assert.equal(api.lookups.length, 1);
+  assert.deepEqual(api.calls.map(call => call.name), [
+    'resolve_kinnso_agent_guide_proposal_receipt', 'create_kinnso_agent_guide_draft',
+  ]);
+  api.state.offline = true;
+  const retryBody = {...command, associations: localizedAssociations};
+  const retry = await api.post(retryBody, {'Accept-Language': 'zh-HK'});
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), {ok: true, data: {id: guideId}});
+  assert.equal(api.lookups.length, 1);
+  const write = {name: 'create_kinnso_agent_guide_draft', args: {
+    p_guide_id: guideId, p_request_id: requestId, p_payload: payload, p_proposal: draft, p_associations: associations,
+  }};
+  assert.deepEqual(api.calls, [resolved, write, resolved,
+    {name: 'get_kinnso_guide_draft', args: {p_draft_id: guideId}}]);
+});
+
+test('a concurrent commit found during lookup returns the original receipt without a second write', async () => {
+  const api = setup({replayOnCreate: savedReceipt});
+  const response = await api.post({...command, associations: localizedAssociations}, {'Accept-Language': 'zh-HK'});
+  assert.equal(response.status, 200);
+  assert.equal(api.lookups.length, 1);
+  const writes = api.calls.filter(call => call.name === 'create_kinnso_agent_guide_draft');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].args.p_associations, localizedAssociations);
+  assert.deepEqual(writes[0].args.p_payload, payload);
+  assert.equal(api.calls.filter(call => call.name === 'get_kinnso_guide_draft').length, 1);
+});
+
+test('receipt conflicts stop before any public Places lookup or new write', async () => {
+  const api = setup({resolveError: 'idempotency_conflict'});
+  const response = await api.post();
+  assert.equal(response.status, 409);
+  assert.deepEqual(api.calls, [resolved]);
+  assert.deepEqual(api.lookups, []);
 });
 
 test('unlinked stops skip lookup and revisits keep both original positions', async () => {
   const api = setup();
   assert.equal((await api.post({...command, associations: []})).status, 200);
   assert.deepEqual(api.lookups, []);
-  assert.equal(api.calls[0].args.p_payload.content.days[0].stops[0].placeId, null);
+  assert.equal(api.calls[1].args.p_payload.content.days[0].stops[0].placeId, null);
   const revisit = setup({rows: [rows[0]]});
   const revisits = [associations[0], {...associations[0], stopIndex: 1}];
   assert.equal((await revisit.post({...command, associations: revisits})).status, 200);
-  assert.deepEqual(revisit.calls[0].args.p_associations, revisits);
+  assert.deepEqual(revisit.calls[1].args.p_associations, revisits);
   assert.equal(revisit.lookups[0].url.searchParams.get('id'), `in.(${tokyo})`);
 });
 
 test('a retry can open a newer saved revision without writing over those edits', async () => {
-  const api = setup({head: {revision: 2, payload: {title: 'Edited later'}}});
+  const api = setup({committed: savedReceipt, head: {revision: 2, payload: {title: 'Edited later'}}});
   const response = await api.post();
   assert.deepEqual(await response.json(), {ok: true, data: {id: guideId}});
-  assert.deepEqual(api.calls.map(call => call.name), ['create_kinnso_agent_guide_draft', 'get_kinnso_guide_draft']);
+  assert.deepEqual(api.calls.map(call => call.name), ['resolve_kinnso_agent_guide_proposal_receipt', 'get_kinnso_guide_draft']);
+  assert.deepEqual(api.lookups, []);
 });
 
 test('losing authority at commit, conflicts and unconfirmed readback cannot report success', async () => {
