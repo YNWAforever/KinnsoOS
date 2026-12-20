@@ -1,0 +1,44 @@
+.panel {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.panel h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.panel p, .panel ul {
+  margin: .5rem 0 0;
+  padding: 0;
+}
+
+.panel li {
+  display: block;
+  padding-block: .375rem;
+}
+
+.panel li > strong, .panel li > div {
+  display: block;
+  margin-top: .25rem;
+}
+
+.guide {
+  margin-top: .25rem;
+}
+
+.guide > span {
+  display: block;
+}
+
+.guide a {
+  text-decoration: underline;
+}
+
+.guide a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

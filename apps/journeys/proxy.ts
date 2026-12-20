@@ -39,7 +39,8 @@ export async function proxy(request: NextRequest) {
   requestHeaders.set('x-kinnso-locale', locale ?? 'zh-HK');
   let response = NextResponse.next({ request: { headers: requestHeaders } });
   const target = backendTarget(process.env);
-  if (target) {
+  // The public starter recheck does not use an account session.
+  if (target && !/^\/api\/starter-trip\/?$/.test(path)) {
     const client = createServerClient(target.origin, target.key, { cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (values) => {

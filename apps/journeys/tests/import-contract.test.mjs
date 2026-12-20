@@ -7,8 +7,9 @@ import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
 const importer=await import('../lib/trips/import.ts').catch(()=>({}));
 test('import preview scopes to selected owner and strips demo trust and business fields',()=>{
  assert.equal(typeof importer.previewLocalImport,'function');
- const input={ownerId:'local-owner',title:'Route',timezone:'Asia/Tokyo',startDate:null,days:[{offset:0,title:'Day',stops:[{title:'Place',travellerNote:'Private',source:{creatorId:'fake'},role:'ops'}]}],payout:{amount:100}};
+ const input={ownerId:'local-owner',title:'Route',timezone:'Asia/Tokyo',startDate:null,days:[{offset:0,title:'Day',stops:[{title:'Place',placeId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',travellerNote:'Private',source:{creatorId:'fake'},role:'ops'}]}],payout:{amount:100}};
  const preview=importer.previewLocalImport(input,'local-owner');assert.equal(preview.ok,true);assert.equal(preview.payload.days[0].stops[0].source,undefined);assert.equal(preview.payload.payout,undefined);
+ assert.equal(Object.hasOwn(preview.payload.days[0].stops[0],'placeId'),false);
  assert.equal(importer.previewLocalImport(input,'other').ok,false);
  assert.equal(importer.previewLocalImport({...input,days:Array(31).fill(input.days[0])},'local-owner').ok,false);
 });
@@ -63,4 +64,10 @@ test('a recovered device trip carries its bounded selection through the account 
    topic:'osaka-castle-approaches',destinationId:null}})).status,400);
   assert.equal(calls.length,1);
  }finally{delete globalThis.__tripImportRpc;}
+});
+
+test('Japanese device display preference is excluded from the account import payload',()=>{
+ const draft=prepareManualTripDraft({title:'Route',timezone:'Asia/Tokyo',startDate:'',note:'',days:[{title:'Day 1',stops:['Temple']}]},{id:'ja-copy',ownerId:'guest-owner'});
+ const result=importer.previewLocalImport({...draft,presentationLocale:'ja'},draft.ownerId);
+ assert.equal(result.ok,true);assert.equal(Object.hasOwn(result.payload,'presentationLocale'),false);
 });

@@ -467,8 +467,8 @@ test.describe('whole-flow local release fixture', () => {
 
   async function importDeviceTrip(page: Page, retry = false) {
     await page.getByRole('link', {name: 'Review import to your account', exact: true}).click();
-    await page.getByRole('button', {name: 'Preview device-only drafts', exact: true}).click();
-    await page.getByRole('button', {name: 'Owned fixture itinerary', exact: true}).click();
+    await page.getByRole('button', {name: 'Show saved trips', exact: true}).click();
+    await page.getByRole('button', {name: 'Review for account import · Owned fixture itinerary', exact: true}).click();
     const confirm = page.getByRole('button', {name: 'Confirm import to this account', exact: true});
     if (retry) {
       await confirm.evaluate(button => { if (button instanceof HTMLButtonElement) {button.click(); button.click();} });

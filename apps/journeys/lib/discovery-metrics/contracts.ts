@@ -10,7 +10,7 @@ export const sources = [
 ] as const;
 export const surfaces = [
   'home','places','city','place','readings','guide','explore','connect',
-  'robots','sitemap','guides','articles','catalog',
+  'robots','sitemap','guides','articles','catalog','starters',
 ] as const;
 export const locales = ['en','zh-HK','zh-tw','zh-cn','ja','ko','th','none'] as const;
 export const outcomes = ['ok','empty','partial','unavailable','invalid'] as const;
@@ -19,6 +19,7 @@ export type Source = typeof sources[number];
 export type Surface = typeof surfaces[number];
 export type Locale = typeof locales[number];
 export type Outcome = typeof outcomes[number];
+export const starterSearchOutcomes: readonly Outcome[] = ['ok','empty','unavailable'];
 export type DiscoveryEvent = {
   event: EventName; source: Source; surface: Surface; locale: Locale;
   outcome: Outcome; content: string;

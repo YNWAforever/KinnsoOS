@@ -1,3 +1,4 @@
+import * as travellerCopyModule from '../lib/studio/traveller-copy.ts';
 import * as fieldDirections from '../lib/walks/field-directions.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,6 +29,7 @@ function providerHistory(initial){
     if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};if(name==='./CreatorBookingInbox')return{CreatorBookingInbox:()=>null};if(name==='next/navigation')return{usePathname:()=>location.pathname,useRouter:()=>({push(){}})};
    if(name==='./ui')return{Modal:'modal'};
    if(name==='../../lib/trips/draft-navigation')return{safeAppDestination};
+   if(name==='../../lib/studio/traveller-copy')return travellerCopyModule;
    throw Error('Unexpected guard dependency '+name);
   }}));
  module.exports.UnsavedDraftNavigationProvider({children:null});
@@ -99,6 +101,7 @@ function editor({actorId=null,sessionStorage,starterQuery,starter,path='studio/g
    if(name==='../../lib/creators/editor-operations')return operations;
    if(name==='../../lib/creators/handles')return{PLATFORMS:[]};
    if(name==='../../lib/trips/local-drafts')return{subscribeAccountInvalidation(fn){invalidate=fn;return()=>{invalidate=null;};}};
+   if(name==='./StarterCoverage')return{StarterCoverage(){throw Error('Coverage requires server inventory');}};
    if(name==='./WorkspaceServiceState'||name==='./CreatorCollaborationTasks')return{};
     if(name==='../../lib/walks/field-directions')return fieldDirections;
     if(name==='./WorldStopPicker')return{suggestedPlace:()=>null};
@@ -107,6 +110,7 @@ function editor({actorId=null,sessionStorage,starterQuery,starter,path='studio/g
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};if(name==='./GuidePricePanel')return{GuidePricePanel:()=>null};
     if(name==='../../lib/creators/profile-draft')return{clearProfileDraft(){},cleanProfile:profile=>profile,profileByteLength:()=>0,profileWithinLimits:()=>true,readProfileDraft:()=>null,writeProfileDraft:()=>({savedAt:''}),draftSavedLabel:()=>''};
     if(name==='../../lib/creators/identity')return{checkIdentity:()=>({ok:true,displayName:'',handle:''}),identityMessage:()=>'',normalizeHandle:value=>value};
+    if(name==='../../lib/studio/traveller-copy')return travellerCopyModule;
     throw Error('Unexpected dependency '+name);
   }}));
  function render(){cursor=0;tree=module.exports.CreatorEditor({path,actorId,starterQuery});for(const effect of effects)if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.work();}}

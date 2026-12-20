@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useRouter,useSearchParams} from 'next/navigation';
 import {useApp} from '../travel/ui';
 import {suggestTemplates,templateById} from '../../lib/studio/templates';
@@ -16,7 +16,7 @@ import './workroom.css';
 import './discovery.css';
 const roleIcons:Record<string,string>={compass:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M16 8l-3 5-5 3 3-5Z',note:'M5 3h14v18H5Z M8 8h8M8 12h8M8 16h5',pin:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0 M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0'};
 function RoleIcon({name}:{name:string}){return <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={roleIcons[name]??roleIcons.compass}/></svg>;}
-type HomeProps={discoveryEnabled?:boolean;actorId?:string|null;tripIntent?:StudioTripIntent|null;tripIntentActorId?:string|null;journeyFlowEnabled?:boolean};
+type HomeProps={discoveryEnabled?:boolean;actorId?:string|null;tripIntent?:StudioTripIntent|null;tripIntentActorId?:string|null;journeyFlowEnabled?:boolean;starterTripContent?:ReactNode};
 export function ConversationHome(props:HomeProps={}){
  const actorId=props.actorId??null,verifiedActor=useRef<string|null>(actorId);
  const [invalidatedActor,setInvalidatedActor]=useState<string|null>(null);
@@ -29,6 +29,7 @@ export function ConversationHome(props:HomeProps={}){
  const invalidated=actorId!==null&&invalidatedActor===actorId;
  const allowed=boundActor===null||(!invalidated&&actorId!==null&&boundActor===actorId);
  const tripIntent=allowed?props.tripIntent:null;
+ if(props.starterTripContent)return <>{props.starterTripContent}</>;
  return <AccountConversationHome key={(actorId??'guest')+':'+(boundActor??'public')} {...props} tripIntent={tripIntent} tripIntentActorId={boundActor}/>;
 }
 function AccountConversationHome({discoveryEnabled=false,actorId=null,tripIntent=null,tripIntentActorId=null,journeyFlowEnabled=false}:HomeProps){

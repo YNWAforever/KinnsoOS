@@ -273,5 +273,7 @@ test('later guide withdrawal or outage changes the shelf without revoking access
   assert.equal(await reviewTravellerPilotCandidate(client, env, placeQuery, 'en', outage.transport), null);
   const disabled = { ...env, KINNSO_TRIP_GUIDE_MATCHING_ENABLED: 'false' };
   assert.deepEqual(await getTravellerPilotAccess(client, disabled, transport), new Set(['Q8646']));
-  assert.deepEqual(await readTripGuideMatches(destination, null, disabled, transport), { status: 'unavailable', items: [] });
+  const before = paths.length;
+  assert.deepEqual(await readTripGuideMatches(destination, null, disabled, transport, [peak.id]), { status: 'unavailable', items: [] });
+  assert.equal(paths.length, before);
 });

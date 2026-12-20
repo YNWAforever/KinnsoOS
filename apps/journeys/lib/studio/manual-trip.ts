@@ -1,8 +1,8 @@
-import {tripIntentDraftFields, type GuestTrip} from '../trips/guest-drafts.ts';
+import {guideContextFields, tripIntentDraftFields, type GuideContext, type GuestTrip} from '../trips/guest-drafts.ts';
 import type {TripIntentContext} from '../journey-flow/contracts.ts';
 import {tripScheduleIssue} from '../trips/input-validation.ts';
 
-export type ManualTripInput={title:string;timezone:string;startDate:string;days:{title:string;stops:string[]}[];note:string;destinationId?:string|null;tripIntent?:TripIntentContext};
+export type ManualTripInput={title:string;timezone:string;startDate:string;days:{title:string;stops:string[]}[];note:string;destinationId?:string|null;tripIntent?:TripIntentContext;guideContext?:GuideContext};
 export type DeviceTripIdentity={id:string;ownerId:string};
 function text(value:unknown,max:number,code:string,required=false):asserts value is string{
  if(typeof value!=='string'||value.length>max||value.includes('\0')||(required&&!value.trim()))throw Error(code);
@@ -36,5 +36,5 @@ export function prepareManualTripDraft(input:ManualTripInput,identity:DeviceTrip
   return{offset,title:day.title.trim(),stops};
  });
  days[0].stops[0].travellerNote=input.note;
- return{id:identity.id,ownerId:identity.ownerId,origin:'manual',purpose:'personal',title:input.title.trim(),timezone:input.timezone,startDate:input.startDate||null,pendingPhotos:[],days,...tripIntentDraftFields(input.tripIntent,input.destinationId)};
+ return{id:identity.id,ownerId:identity.ownerId,origin:'manual',purpose:'personal',title:input.title.trim(),timezone:input.timezone,startDate:input.startDate||null,pendingPhotos:[],days,...tripIntentDraftFields(input.tripIntent,input.destinationId),...guideContextFields(input.guideContext)};
 }

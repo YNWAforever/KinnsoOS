@@ -11,6 +11,8 @@ import * as presentation from '../lib/seo/article-presentation.ts';
 import * as categories from '../lib/seo/article-labels.ts';
 import {readArchive} from '../lib/editorial/archive.ts';
 import {publicStarters} from '../lib/editorial/starters.ts';
+import {starterTripHref} from '../lib/studio/starter-trip.ts';
+import {travellerTripIntentMode} from '../lib/pilot/traveller-request.ts';
 import recipes from '../lib/editorial/starters.json' with {type:'json'};
 import inventory from '../lib/places/world-data.json' with {type:'json'};
 import {discoveryCopy} from '../app/[locale]/places/discovery-copy.ts';
@@ -34,7 +36,8 @@ function load(path, mocks = {}) {
 
 const icons = load('places/presentation');
 function reader(discovery, starters = {publicStarters: () => []}) {
-  const routes = load('places/ArticleRoutes', {'./presentation': icons, '../../../lib/editorial/starters': starters});
+  const routes = load('places/ArticleRoutes', {'./presentation': icons, '../../../lib/editorial/starters': starters,
+    '../../../lib/studio/starter-trip': {starterTripHref}});
   const suggestions = load('[[...route]]/ArticleSuggestions', {
     '../places/ArticleRoutes': routes, '../places/discovery': discovery, '../places/presentation': icons,
   });
@@ -144,6 +147,7 @@ test('the detail branch shares one read with metadata, bypasses listings and kee
       '../../../lib/walks/DestinationWalk': {resolvedWalk: () => { calls.push('walk'); return null; }},
       '../../../lib/walks/district-day': {readDistrictDay: async () => { calls.push('district'); return null; }},
       '../../../lib/seo/PublicArticleContent': {PublicArticleContent: () => 'Legacy reader'},
+      '../../../lib/pilot/traveller-request': {travellerTripIntentMode},
       './NativeArticle': reader({archiveRows: async () => []}),
     });
     const props = {params: Promise.resolve({locale: 'zh-HK', route: ['articles', 'destinations', 'walk']})};
@@ -189,14 +193,25 @@ test('all nine curated editions render localized private starter cards on their 
     assert.equal(html.match(/studio\/guides\/new/g)?.length, 1);
     assert.ok(html.includes('/' + language.publicAccountLanguage(locale) + '/studio/guides/new?starter=' + key + '&amp;lang=' + locale));
     const routeSection = html.match(/<section aria-labelledby="route-heading".*?<\/section>/s)[0];
+    const actions = [...routeSection.matchAll(/<a\b[^>]*data-starter-action="([^"]+)"[^>]*>/g)];
+    assert.deepEqual(actions.map(match => match[1]), ['plan', 'creator']);
+    const [plan, creator] = actions;
+    const source = routeSection.indexOf('href="' + row.url + '"');
+    assert.ok(source >= 0 && plan.index > source && plan.index > routeSection.lastIndexOf('</ol>'));
+    assert.match(plan[0], /aria-describedby="route-trip-note"/);
+    assert.match(creator[0], /aria-describedby="route-creator-note"/);
+    const tripLabel = {
+      en: 'Plan my trip', 'zh-HK': '規劃我的行程', 'zh-tw': '規劃我的行程', ja: '旅のプランを作る',
+    }[locale];
+    assert.ok(plan[0].includes('aria-label="' + tripLabel + ' · ' + recipe.route + '"'));
     const orderedStops = [...routeSection.matchAll(/<li><a href="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(orderedStops, placeIds.map(id => '/' + locale + '/places/' +
       inventory.places.find(p => p.id === id).qid.toLowerCase()));
     assert.ok(html.includes('href="' + row.url + '" rel="external noreferrer"'));
     if (locale === 'ja') {
       assert.match(html, /記事から旅のルートを組み立てる/);
-      assert.match(html, /id="route-note">Kinnso アカウントが必要です。編集画面は英語で開きます。スポット名とルートは日本語のまま引き継がれます。<\/p>/);
-      assert.ok(html.includes('aria-describedby="route-note" aria-label="非公開ガイドを作成 · ' + recipe.route + '"'));
+      assert.match(html, /id="route-creator-note"[^>]*>Kinnso アカウントが必要です。編集画面は英語で開きます。スポット名とルートは日本語のまま引き継がれます。<\/p>/);
+      assert.ok(creator[0].includes('aria-label="非公開ガイドを作成 · ' + recipe.route + '"'));
       assert.match(html, /非公開ガイドを作成<\/a>/);
     }
     assert.doesNotMatch(html, /<form|<button/);

@@ -4,6 +4,21 @@ import * as storage from '../lib/trips/guest-drafts.ts';
 import {previewLocalImport} from '../lib/trips/import.ts';
 
 const draft=()=>({id:'device-original',ownerId:'guest-local-owner',purpose:'personal',title:'Saved Kyoto walk',timezone:'Asia/Tokyo',startDate:null,pendingPhotos:[],days:[{offset:0,title:'Saved first day',stops:[{title:'My edited temple',travellerNote:'My saved private note',startMinuteOfDay:600,durationMinutes:30,source:{guideId:'guide-one',version:1}}]}]});
+test('guide copies and recovered stops normalize valid Places and tolerate invalid or missing IDs',()=>{
+ const placeId='aaAAaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const copy=draft(),day=copy.days[0],original=day.stops[0];
+ day.stops=[{...original,placeId},{...original,placeId:'bad'},{...original,placeId:null},original];
+ const guide=storage.guideDraft({...copy,id:'guide-one',version:1},copy.id,copy.ownerId,copy.timezone);
+ const [restored]=storage.restorableDeviceDrafts([copy]);
+ for(const row of [guide,restored]){
+  const stops=row.days[0].stops;
+  assert.equal(stops.length,4);
+  assert.equal(stops[0].placeId,placeId.toLowerCase());
+  for(const stop of stops.slice(1))assert.equal(Object.hasOwn(stop,'placeId'),false);
+ }
+ assert.deepEqual(restored.days[0].stops.slice(1),[original,original,original]);
+});
+
 test('single-copy deletion requires a bounded local identity before opening storage',async()=>{
  assert.equal(typeof storage.deleteGuestTrip,'function');
  for(const [id,owner] of [['','guest-local'],['valid','account-A'],['x'.repeat(101),'guest-local']])await assert.rejects(()=>storage.deleteGuestTrip(id,owner),/identity/i);

@@ -5368,3 +5368,18 @@ body:has(.k-app) {
     gap: 10px;
   }
 }
+
+.os-device-shelf {min-width:0;overflow-wrap:anywhere}
+.os-device-shelf > h2 {margin-block:0 12px;font-size:1.5rem}
+.os-device-shelf > p {line-height:1.55}
+.os-device-shelf > .k-btn,.os-device-actions .k-btn {min-height:44px;max-width:100%;white-space:normal}
+.os-device-shelf > .k-btn {margin:0 8px 8px 0}
+.os-device-list {display:grid;gap:12px;padding:0;list-style:none}
+.os-device-list > li {min-width:0;padding:16px;border:1px solid #ccd6d4;border-radius:12px}
+.os-device-list > li > p {margin:4px 0 12px;font-size:.9375rem}
+.os-device-actions {display:flex;flex-wrap:wrap;gap:8px}
+@media (max-width:600px) {
+ .os-device-actions {flex-direction:column}
+ .os-device-actions .k-btn {width:100%}
+ .os-device-shelf > .k-btn {margin-inline-end:0;display:flex}
+}

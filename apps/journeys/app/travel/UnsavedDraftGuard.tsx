@@ -1,14 +1,16 @@
 'use client';
 import {createContext,useCallback,useContext,useInsertionEffect,useLayoutEffect,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {usePathname,useRouter} from 'next/navigation';import {Modal} from './ui';
+import {travellerCopy} from '../../lib/studio/traveller-copy';
 import {safeAppDestination} from '../../lib/trips/draft-navigation';
-type Guard={dirty:boolean;busy:boolean;saveLatest:()=>Promise<boolean>;discard?:()=>Promise<void>|void;scopeKey:string;enabled?:boolean;kind?:'creator'|'account-trip';onContinueEditing?:()=>void};
+type Guard={dirty:boolean;busy:boolean;saveLatest:()=>Promise<boolean>;discard?:()=>Promise<void>|void;scopeKey:string;enabled?:boolean;kind?:'creator'|'account-trip';presentationLocale?:'ja';onContinueEditing?:()=>void};
 type Registered={id:symbol;get:()=>Guard};type Pending={owner:symbol;scopeKey:string;run:()=>void};
 type API={register:(id:symbol,get:()=>Guard)=>()=>void;changed:()=>void;isNavigationPending:(id:symbol)=>boolean;requestNavigation:(destination:string,prepareDestination?:(destination:string)=>string)=>void};
 const NavigationContext=createContext<API|null>(null);
 export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
- const router=useRouter(),pathname=usePathname(),zh=pathname?.startsWith('/zh-HK');const t=(en:string,cn:string)=>zh?cn:en;
+ const router=useRouter(),pathname=usePathname(),zh=pathname?.startsWith('/zh-HK');const accountCopy=(en:string,cn:string)=>zh?cn:en;
  const registered=useRef<Registered|null>(null),pending=useRef<Pending|null>(null),restoringOwner=useRef<symbol|null>(null),sequence=useRef(0);
+ const t=(en:string,cn:string)=>travellerCopy(accountCopy,registered.current?.get().presentationLocale)(en,cn);
  const [shown,setShown]=useState(false),[saving,setSaving]=useState(false),[discarding,setDiscarding]=useState(false),[message,setMessage]=useState(''),[,refresh]=useState(0);
  const cancel=useCallback(()=>{sequence.current++;pending.current=null;setShown(false);setSaving(false);setDiscarding(false);setMessage('');},[]);
  const register=useCallback((id:symbol,get:()=>Guard)=>{registered.current={id,get};return()=>{if(registered.current?.id===id){registered.current=null;if(pending.current?.owner===id)cancel();}};},[cancel]);
@@ -136,7 +138,7 @@ export function UnsavedDraftNavigationProvider({children}:{children:ReactNode}){
  }
  const active=registered.current?.get(),creator=active?.kind==='creator',accountTrip=active?.kind==='account-trip';
  const title=creator?t('Unsaved guide draft','未保存的攻略草稿'):accountTrip?t('Unsaved account trip edits','未保存的帳戶行程修改'):t('Unsaved device draft','未保存的裝置草稿');
- return <NavigationContext.Provider value={api}>{children}{shown&&<div className="k-app"><Modal title={title} onClose={continueEditing}><div className="k-modal-body">
+ return <NavigationContext.Provider value={api}>{children}{shown&&<div className="k-app" lang={active?.presentationLocale}><Modal lang={active?.presentationLocale} title={title} onClose={continueEditing}><div className="k-modal-body">
   <p>{creator?t('Save your latest guide edits before leaving, or discard unsaved changes. The last confirmed server draft is kept.','離開前請保存最新攻略修改，或放棄未保存的修改。上次伺服器已確認的草稿會保留。'):accountTrip?t('Save your latest trip edits before leaving, or discard unsaved changes. The last confirmed account version is kept.','離開前請保存最新行程修改，或放棄未保存的修改。上次確認的帳戶版本會保留。'):t('Save before leaving, or discard only unsaved edits. The last saved device copy is kept.','離開前請保存，或只放棄尚未保存的修改。上次已保存的裝置副本會保留。')}</p>
   <div className="k-actions"><button className="k-btn primary" disabled={saving||discarding||active?.busy} onClick={()=>void saveAndLeave()}>{t('Save and leave','保存後離開')}</button><button className="k-btn" disabled={saving||discarding||active?.busy} onClick={()=>void discardAndLeave()}>{t('Discard unsaved edits','放棄未保存修改')}</button><button className="k-btn" onClick={continueEditing}>{t('Continue editing','繼續編輯')}</button></div>
   <p role="status">{discarding?t('Discarding unsaved edits…','正在放棄未保存修改…'):saving?creator?t('Saving latest guide edits…','正在保存最新攻略修改…'):accountTrip?t('Saving latest trip edits…','正在保存最新行程修改…'):t('Saving latest device edits…','正在保存最新裝置修改…'):message}</p>

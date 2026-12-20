@@ -53,8 +53,9 @@ const copy = {
     saveDevice: 'Save itinerary on this device',
     deviceSaved: 'Device draft saved. It is not synced to an account.',
     deviceShelf: 'Guides for this device trip',
-    previewDrafts: 'Preview device-only drafts',
-    editDraft: 'Edit this saved device draft',
+    previewDrafts: 'Show saved trips',
+    editDraft: 'Continue editing',
+    reviewDraft: 'Review for account import',
     draftTitle: 'Draft trip title',
     draftStop: 'Draft stop title',
     confirmImport: 'Confirm import to this account',
@@ -88,8 +89,9 @@ const copy = {
     saveDevice: '保存行程至此裝置',
     deviceSaved: '裝置草稿已保存，尚未同步至帳戶。',
     deviceShelf: '此裝置行程的攻略',
-    previewDrafts: '預覽裝置草稿',
-    editDraft: '編輯此已保存的裝置草稿',
+    previewDrafts: '顯示已儲存的行程',
+    editDraft: '繼續編輯',
+    reviewDraft: '核對匯入帳戶',
     draftTitle: '草稿行程標題',
     draftStop: '草稿站點名稱',
     confirmImport: '確認匯入此帳戶',
@@ -482,10 +484,31 @@ export function travellerPilotFixture(prefix: string) {
     await expect(page.getByRole('textbox', { name: words.tripTitle, exact: true })).toBeVisible();
   }
 
+  async function deviceShelfResponse(page: Page, cityKey: CityKey, expectedPlaceIds: readonly string[]) {
+    const response = await page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/public-guides/matched');
+    const lookup = response.request();
+    const url = new URL(lookup.url());
+    expect(url.origin).toBe(origin);
+    const context = { destinationId: city(cityKey).destinationId, cityId: cityKey };
+    if (expectedPlaceIds.length) {
+      expect(lookup.method()).toBe('POST');
+      expect(url.search).toBe('');
+      expect(lookup.postDataJSON()).toEqual({ ...context, placeIds: [...expectedPlaceIds].sort() });
+    } else {
+      expect(lookup.method()).toBe('GET');
+      expect(lookup.postData()).toBeNull();
+      expect(url.searchParams.size).toBe(2);
+      expect(Object.fromEntries(url.searchParams)).toEqual(context);
+    }
+    return response;
+  }
+
   async function saveDeviceDraft(page: Page, options: {
     locale: Locale;
     title: string;
     stop: string;
+    expectedPlaceIds: readonly string[];
     note: string;
     cityKey?: CityKey;
   }) {
@@ -499,12 +522,7 @@ export function travellerPilotFixture(prefix: string) {
     await page.getByRole('textbox', { name: words.tripNote, exact: true }).fill(note);
     await page.getByRole('button', { name: words.reviewItinerary, exact: true }).click();
     await page.getByRole('checkbox', { name: words.deviceConfirm, exact: true }).check();
-    const deviceShelf = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.pathname === '/api/public-guides/matched' &&
-        url.searchParams.get('destinationId') === targetCity.destinationId &&
-        url.searchParams.get('cityId') === cityKey && response.request().method() === 'GET';
-    });
+    const deviceShelf = deviceShelfResponse(page, cityKey, options.expectedPlaceIds);
     await page.getByRole('button', { name: words.saveDevice, exact: true }).focus();
     await page.keyboard.press('Enter');
     const deviceResponse = await deviceShelf;
@@ -512,7 +530,9 @@ export function travellerPilotFixture(prefix: string) {
     expect(deviceResponse.headers()['cache-control'] ?? '').toContain('no-store');
     const deviceBody = await deviceResponse.json();
     expect(deviceBody.data.status).toBe('ready');
-    expect(deviceBody.data.items.map((item: { id: string }) => item.id)).toContain(guide.id);
+    expect(deviceBody.data.items).toContainEqual(expect.objectContaining({
+      id: guide.id, match: { kind: 'destination', matchedPlaceIds: [] },
+    }));
     await expect(page.getByRole('heading', { name: words.deviceShelf, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: words.openGuide, exact: true })).toBeVisible();
     await expect(page.getByText(words.deviceSaved, { exact: true }).first()).toBeVisible();
@@ -542,19 +562,18 @@ export function travellerPilotFixture(prefix: string) {
     try {
       await openDraftEditor(page, { locale, entry, mobile, cityKey: journeyCityKey });
       expect(observed.filter(isAutomaticAiRequest)).toEqual([]);
-      await saveDeviceDraft(page, { locale, title, stop, note, cityKey: journeyCityKey });
+      await saveDeviceDraft(page, { locale, title, stop, note, cityKey: journeyCityKey, expectedPlaceIds: [] });
       if (mobile) await noOverflow(page);
 
       await page.goto('/' + locale + '/trips');
       await page.getByRole('button', { name: words.previewDrafts, exact: true }).click();
-      await page.getByRole('button', { name: title, exact: true }).click();
-      await page.getByRole('button', { name: words.editDraft, exact: true }).click();
+      await page.getByRole('button', { name: words.editDraft + ' · ' + title, exact: true }).click();
       await expect(page.getByRole('textbox', { name: words.draftTitle, exact: true })).toHaveValue(title);
       await expect(page.getByRole('textbox', { name: words.draftStop, exact: true })).toHaveValue(stop);
 
       await page.goto('/' + locale + '/trips');
       await page.getByRole('button', { name: words.previewDrafts, exact: true }).click();
-      await page.getByRole('button', { name: title, exact: true }).click();
+      await page.getByRole('button', { name: words.reviewDraft + ' · ' + title, exact: true }).click();
       await expect(page.getByRole('button', { name: words.confirmImport, exact: true })).toBeVisible();
       const importRequestIds: string[] = [];
       let loseImportAcknowledgement = true;
@@ -732,7 +751,7 @@ export function travellerPilotFixture(prefix: string) {
       await openDraftEditor(page, { locale: 'en', entry: 'place', cityKey: partnerCity });
       await saveDeviceDraft(page, {
         locale: 'en', cityKey: partnerCity, title,
-        stop: 'Warm bridge walk', note: 'Warm private note',
+        stop: 'Warm bridge walk', expectedPlaceIds: [], note: 'Warm private note',
       });
       await page.getByRole('link', { name: copy.en.openGuide, exact: true }).click();
       await page.waitForURL(url => url.pathname === '/en/g/' + target.guide.id);
@@ -835,9 +854,8 @@ export function travellerPilotFixture(prefix: string) {
     await page.getByRole('button', { name: 'Save itinerary on this device', exact: true }).click();
     await expect(page.getByText('Device draft saved. It is not synced to an account.', { exact: true }).first()).toBeVisible();
     await page.goto('/en/trips');
-    await page.getByRole('button', { name: 'Preview device-only drafts', exact: true }).click();
-    await page.getByRole('button', { name: title, exact: true }).click();
-    await page.getByRole('button', { name: 'Edit this saved device draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Show saved trips', exact: true }).click();
+    await page.getByRole('button', { name: 'Continue editing · ' + title, exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Draft trip title', exact: true })).toHaveValue(title);
   }
 
@@ -886,6 +904,7 @@ export function travellerPilotFixture(prefix: string) {
     noOverflow,
     openDraftEditor,
     saveDeviceDraft,
+    deviceShelfResponse,
     runLanguageJourney,
     runWarmMeasurementExercise,
     assertMeasurementBoundaries,

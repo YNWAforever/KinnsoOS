@@ -18,6 +18,7 @@ import {readPublicCreator,creatorPageMetadata} from '../../../lib/seo/public-cre
 import {PublicCreatorContent} from '../../../lib/seo/PublicCreatorContent';
 import {readPublicArticle} from '../../../lib/seo/public-article';
 import {publicLanguage} from '../../../lib/seo/public-language';
+import {readStarterTrip, type StarterTripResult} from '../../../lib/studio/starter-trip';
 import {withGuideReadings, withPublishedReadings} from '../../../lib/seo/catalogue-readings/boundary';
 import {localizedMetadataFields} from '../../../lib/seo/catalogue-readings/server';
 import {shopNotesEnabled} from '../../../lib/walks/shop-notes';
@@ -51,6 +52,7 @@ import{readPrivateCreatorMissionEntry}from '../../../lib/creators/private-missio
 import {parseAuthIntent,authPath} from '../../../lib/auth/auth-intent';
 import {demoModeEnabled} from '../../../lib/demo-mode';
 import {travellerPilotConfigured} from '../../../lib/pilot/traveller-config';
+import {travellerTripIntentMode} from '../../../lib/pilot/traveller-request';
 type Props = { params: Promise<{ locale: string; route?: string[] }>;searchParams?:Promise<Record<string,string|string[]|undefined>> };
 const publishedGuide=cache(async(reference:string)=>{
  const id=isGuideSlug(reference)?await resolvePublishedGuideId(reference,process.env):reference;
@@ -132,6 +134,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 export default async function Page({ params,searchParams }: Props) {
   const { locale, route = [] } = await params;
+  const tripIntentMode = travellerTripIntentMode(process.env);
   function reading(content: React.ReactNode) {
     const language = publicLanguage(locale);
     if (!language) notFound();
@@ -236,7 +239,7 @@ export default async function Page({ params,searchParams }: Props) {
     if(isGuideSlug(publicRoute.reference))redirect(`/${locale}/g/${guide.id}`);
     if(guide.kind==='itinerary'&&['en','zh-HK'].includes(locale)){
       const actor=await currentActor();
-      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} journeyFlowEnabled={journeyEnabled} tripGuideMatchingEnabled={tripGuideMatchingEnabled} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
+      return withGuideReadings(locale, guide, <Suspense fallback={<main className="k-page">{locale === 'en' ? 'Loading Kinnso…' : '正在載入 Kinnso…'}</main>}><Workbench key={locale+'g/'+guide.id} locale={locale as 'en'|'zh-HK'} path={'g/'+guide.id} mode={capabilities(process.env).trips.mode} actor={actor} publicGuide={guide} journeyFlowEnabled={journeyEnabled} tripGuideMatchingEnabled={tripGuideMatchingEnabled} tripIntentMode={tripIntentMode} features={{catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}/></Suspense>);
     }
     return reading(await withGuideReadings(locale, guide, <main><ContentHonestyBadge guideId={guide.id} locale={locale}/><PublicGuideContent guide={guide} locale={locale} journeyMeasurementEnabled={journeyEnabled}/><BookingRequestPanel guideId={guide.id} locale={locale} matchingHandoff={tripGuideMatchingEnabled} measurementEnabled={journeyEnabled}/></main>));
   }
@@ -257,6 +260,14 @@ export default async function Page({ params,searchParams }: Props) {
   if (!demoModeEnabled(process.env) && (path === "demo-lab" || path === "offers/demo-offer-hk")) notFound();
   const catalogTarget = connectedCatalogRedirect(locale, path, demo, entryQuery);
   if (catalogTarget) redirect(catalogTarget);
+  const starterRequest = path === 'workroom/plan' && publicQuery.has('starter') &&
+    [...publicQuery.keys()].every(key => key === 'starter' || key === 'lang');
+  const starterLanguage = starterRequest && typeof entryQuery.lang === 'string' ? publicLanguage(entryQuery.lang) : null;
+  const starterTrip: StarterTripResult | undefined = starterRequest
+    ? publicQuery.size === 2 && typeof entryQuery.starter === 'string' && starterLanguage
+      ? await readStarterTrip(entryQuery.starter, starterLanguage, process.env)
+      : {status:'absent'}
+    : undefined;
   // Render the first public listing with the document. Filtered searches and
   // pagination stay client-driven so an in-progress search remains responsive.
   const [actor, initialCatalog, studioTripIntent] = await Promise.all([
@@ -264,7 +275,7 @@ export default async function Page({ params,searchParams }: Props) {
     !demo && path === 'explore' && !publicQuery.size
       ? import('../../../lib/catalog').then(({localizedCatalog}) => localizedCatalog(publicQuery, process.env, publicLanguage(locale)))
       : undefined,
-    path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
+    !starterRequest && path === 'workroom/plan' && publicQuery.size > 0 && process.env.KINNSO_TRIP_INTENT_LOOP_ENABLED === 'true'
       ? import('../../../lib/pilot/traveller-request').then(({readTravellerPilotStudioIntent}) =>
         readTravellerPilotStudioIntent(publicQuery, locale as 'en'|'zh-HK', process.env))
       : null,
@@ -281,10 +292,16 @@ export default async function Page({ params,searchParams }: Props) {
     const next = `/${locale}/${path}${publicQuery.size?'?'+publicQuery:''}`;
     redirect(authPath(parseAuthIntent(new URLSearchParams({next}),locale),'sign-in'));
   }
-  const starterShelf = !demo && (path === 'studio' || path === 'studio/guides') &&
+  const canReadStarters = !demo &&
     (locale === 'en' || locale === 'zh-HK') &&
-    actor?.roles.includes('creator') && capabilities(process.env).creator.mode === 'connected'
+    actor?.roles.includes('creator') && capabilities(process.env).creator.mode === 'connected';
+  const starterShelf = canReadStarters && (path === 'studio' || path === 'studio/guides')
     ? await import('./'.concat('StarterShelf')).then(({ renderStarterShelf }: typeof import('./StarterShelf')) => renderStarterShelf(locale))
+    : undefined;
+  const guideEditor = path === 'studio/guides/new' ||
+    /^studio\/guides\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit$/.test(path);
+  const starterCoverage = canReadStarters && guideEditor
+    ? await import('./'.concat('StarterShelf')).then(({ readStarterCoverageRoutes }: typeof import('./StarterShelf')) => readStarterCoverageRoutes())
     : undefined;
   const requestedCompany=typeof entryQuery?.company==='string'?entryQuery.company:null;
   const merchantEntry=!demo&&actor&&path==='merchant'&&capabilities(process.env).merchant.mode==='connected'
@@ -313,12 +330,16 @@ export default async function Page({ params,searchParams }: Props) {
           ? <LocalizedEntryContent locale={locale as 'en'|'zh-HK'} path={entry} query={entryQuery} embedded/> : undefined}
         studioTripIntent={visibleStudioTripIntent}
         studioTripIntentActorId={pilotStudioIntent ? actor?.id ?? null : null}
+        starterTrip={starterTrip}
+        starterPresentationLocale={starterRequest && publicQuery.size === 2 && typeof entryQuery.starter === 'string' && starterLanguage === 'ja' ? 'ja' : undefined}
         journeyFlowEnabled={journeyMeasurementEnabled(process.env)}
         tripGuideMatchingEnabled={process.env.KINNSO_TRIP_GUIDE_MATCHING_ENABLED === 'true'}
+        tripIntentMode={tripIntentMode}
         tripHeading={tripHeading}
         merchantEntry={merchantEntry}
         creatorMissionEntry={creatorMissionEntry}
         starterShelf={starterShelf}
+        {...(starterCoverage && { starterCoverage })}
         features={{demo:demoModeEnabled(process.env),walkNotes:shopNotesEnabled(process.env),conversation:capabilities(process.env).conversation.mode==='connected',creatorBriefHandoff:capabilities(process.env).creatorBriefHandoff.mode==='connected',catalog:capabilities(process.env).catalog.mode==='connected',trips:capabilities(process.env).trips.mode==='connected',media:capabilities(process.env).mediaUpload.mode==='connected',sharing:capabilities(process.env).sharing.mode==='connected',shareRecovery:capabilities(process.env).shareRecovery.mode==='connected',creator:capabilities(process.env).creator.mode==='connected',ops:capabilities(process.env).ops.mode==='connected',pilot:capabilities(process.env).pilot.mode==='connected',pilotInterest:capabilities(process.env).pilotInterest.mode==='connected',merchant:capabilities(process.env).merchant.mode==='connected',notifications:capabilities(process.env).notifications.mode==='connected',agent:capabilities(process.env).agent.mode==='connected',telemetry:capabilities(process.env).telemetry.mode==='connected',fieldMetrics:process.env.KINNSO_ENVIRONMENT!=='local'&&process.env.KINNSO_SYNTHETIC_RUN!=='true'&&!actor?.roles.includes('ops')}}
       />
     </Suspense>

@@ -1,4 +1,5 @@
 import * as validation from '../lib/api/validation.ts';
+import * as matchIds from '../lib/trips/match-place-ids.ts';
 import * as tripContracts from '../lib/contracts/trips.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,7 +49,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/api/validation')return validation;
   if(path==='../../lib/auth/session-client')return{readConfirmedSession:()=>sessionClient.readConfirmedSession(vmContext.fetch)};
   if(path==='react')return react;if(path==='react/jsx-runtime')return{jsx,jsxs:jsx};if(path==='next/link')return{__esModule:true,default:'a'};
-  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled})};
+  if(path==='next/navigation')return{useRouter:()=>router,useSearchParams:()=>query};if(path==='./ui')return{useApp:()=>({ready:true,locale,t:(en,zh)=>locale==='en'?en:zh,href:p=>'/'+locale+'/'+p,tripGuideMatchingEnabled:ports.tripGuideMatchingEnabled,tripIntentMode:ports.tripIntentMode})};
   if(path==='./UnsavedDraftGuard')return{useDraftNavigation:()=>p=>navigation.push(p),useUnsavedDraftGuard:state=>{ports.observeGuard?.(state);return()=>false;}};
   if(path==='../../lib/journey-flow/client')return {creationJourney:()=>null,readTripFlow:()=>null,recordTripReturn:async()=>{}};
   if(path==='../../lib/trips/repository')return{trips:tripPorts,request:ports.request??(async(...args)=>{writes.push(clone(args));return{ok:false,code:'UNAVAILABLE',retryable:true};})};
@@ -62,6 +63,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
   if(path==='../../lib/guides/adoption-intent')return adoptionIntent;
   if(path==='../../lib/guides/repository')return{guides:ports.guides??{get:async()=>({ok:false,code:'NOT_FOUND',retryable:false})}};
   if(path==='./TripIntentGuides')return{TripIntentGuides:()=>null};
+  if(path==='../../lib/trips/match-place-ids')return matchIds;
   if(['./ImportPreview','./RecordCapture','./SharePreview','./TripWarnings','./TodayItinerary','./PendingAdoptionRecovery','./TripIndexShareHolds','../../lib/trips/export'].includes(path))return{};
   throw Error(path);
  }});
@@ -71,7 +73,7 @@ async function component(name='TripWorkspace',{locale='en',props={},ports={},sea
  function nodes(node){if(arguments.length===0)node=tree;return!node||typeof node!=='object'?[]:[node,...[node.props?.children].flat(Infinity).flatMap(n=>nodes(n))];}
  const text=n=>typeof n==='string'||typeof n==='number'?String(n):n&&typeof n==='object'?[n.props?.children].flat(Infinity).map(text).join(' '):'';
  function field(label){const l=nodes().find(n=>n.type==='label'&&text(n).startsWith(label));return l&&nodes(l).find(n=>['input','textarea','select'].includes(n.type))||nodes().find(n=>n.props?.id===l?.props.htmlFor);}
- const button=label=>nodes().find(n=>n.type==='button'&&text(n)===label);
+ const button=label=>nodes().find(n=>n.type==='button'&&(n.props['aria-label']??text(n))===label);
  async function edit(label,value){const f=field(label);assert.ok(f,'field '+label);f.props.onChange({target:{value}});render();await settle();}
  async function submit(index=0){await nodes().filter(n=>n.type==='form')[index].props.onSubmit({preventDefault(){}});await settle();render();await settle();}
  render();await settle();
@@ -278,10 +280,15 @@ test('Load current version refreshes the shelf for the same actor, trip and dest
  let reads = 0;
  const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports: {
   tripGuideMatchingEnabled: true,
-  trips: {get: async () => { reads++; return {ok: true, data: {...snapshot(), destinationId}}; }},
+  trips: {get: async () => {
+   const data = {...snapshot(), destinationId};
+   if (++reads === 2) data.days[0].stops[0].placeId = guideId;
+   return {ok: true, data};
+  }},
  }});
  const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
  const before = shelf();
+ assert.deepEqual(before.savedPlaceIds, []);
  await h.edit('Trip title', 'Unsaved title');
  h.button('Load current version').props.onClick();
  h.render();
@@ -291,8 +298,31 @@ test('Load current version refreshes the shelf for the same actor, trip and dest
  assert.equal(shelf().actorId, actorId);
  assert.equal(shelf().tripId, tripId);
  assert.equal(shelf().destinationId, destinationId);
+ assert.deepEqual(shelf().savedPlaceIds, [guideId]);
  assert.equal(h.field('Trip title').props.value, 'Unsaved title');
  assert.deepEqual(h.navigation, []);
+});
+
+test('the account shelf receives shell trip-intent mode changes while staying owner-bound', async () => {
+  const actorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const destinationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const ports = {
+    tripGuideMatchingEnabled: true,
+    tripIntentMode: 'public',
+    trips: {get: async () => ({ok: true, data: {...snapshot(), destinationId}})},
+  };
+  const h = await component('TripWorkspace', {props: {id: tripId, actorId}, ports});
+  const shelf = () => h.nodes().find(node => node.type?.name === 'TripIntentGuides').props;
+  assert.equal(shelf().tripIntentMode, 'public');
+  assert.equal(shelf().deviceOnly, false);
+  assert.equal(shelf().tripId, tripId);
+  assert.equal(shelf().actorId, actorId);
+  ports.tripIntentMode = 'pilot';
+  h.render();
+  await h.settle();
+  assert.equal(shelf().tripIntentMode, 'pilot');
+  assert.equal(shelf().deviceOnly, false);
+  assert.equal(shelf().actorId, actorId);
 });
 
 for(const locale of ['en','zh-HK']){
@@ -409,7 +439,7 @@ test('TC01 import pins original source and request while the result is unknown',
 });
 test('TC02 failed device reread cannot unlock import of an older preview',async()=>{
  let broken=false;const h=await component('ImportPreview',{ports:{demoTrips:[{id:'demo',ownerId:'local',purpose:'personal',title:'Draft',timezone:'UTC',days:[{stops:[{title:'A'}]}]}],readGuestTrips:async()=>{if(broken)throw Error('LOCAL_STORAGE_UNAVAILABLE');return[];}}});
- h.button('Preview this device’s current demo account').props.onClick();h.render();h.button('Draft').props.onClick();h.render();broken=true;await h.button('Preview device-only drafts').props.onClick();h.render();
+ h.button('Preview this device’s current demo account').props.onClick();h.render();h.button('Draft').props.onClick();h.render();broken=true;await h.button('Show saved trips').props.onClick();h.render();
  const confirm=h.button('Confirm import to this account');assert.ok(!confirm||confirm.props.disabled);assert.equal(h.writes.length,0);
 });
 test('TC02 deleting cannot bypass failed recovery read',async()=>{
@@ -445,12 +475,12 @@ test('TC02 failed current-version read does not authorize conflict reapply',asyn
 
 test('TC02 account change releases only the old device read lease',async()=>{
  const reads=[];const h=await component('ImportPreview',{ports:{readGuestTrips:()=>new Promise(resolve=>reads.push(resolve))}});
- h.button('Preview device-only drafts').props.onClick();h.render();assert.equal(reads.length,1);
+ h.button('Show saved trips').props.onClick();h.render();assert.equal(reads.length,1);
  await h.props({actorId:'actor-B'});
- assert.equal(h.button('Preview device-only drafts').props.disabled,false,'a new actor must be able to start a fresh read');
- h.button('Preview device-only drafts').props.onClick();h.render();assert.equal(reads.length,2);
- reads[0]([]);await h.settle();assert.equal(h.button('Preview device-only drafts').props.disabled,true,'old completion cannot unlock the current read');
- reads[1]([]);await h.settle();assert.equal(h.button('Preview device-only drafts').props.disabled,false);assert.equal(h.writes.length,0);
+ assert.equal(h.button('Show saved trips').props.disabled,false,'a new actor must be able to start a fresh read');
+ h.button('Show saved trips').props.onClick();h.render();assert.equal(reads.length,2);
+ reads[0]([]);await h.settle();assert.equal(h.button('Show saved trips').props.disabled,true,'old completion cannot unlock the current read');
+ reads[1]([]);await h.settle();assert.equal(h.button('Show saved trips').props.disabled,false);assert.equal(h.writes.length,0);
 });
 test('TC04 old create acknowledgement cannot restore guide context or navigate after account change',async()=>{
  let finish;const h=await component('TripWorkspace',{search:'fromGuide='+guideId,ports:{trips:{create:()=>new Promise(r=>finish=r)}}});
@@ -531,14 +561,14 @@ for(const locale of ['en','zh-HK']){
  test('P2 #4 '+locale+': successful demo read cannot revive a guest preview after a failed guest reread',async()=>{
   let broken=false;const original=JSON.stringify(guest),calls=[];
   const h=await component('ImportPreview',{locale,ports:{demoTrips:[demoTrip],readGuestTrips:async()=>{if(broken)throw Error('LOCAL_STORAGE_UNAVAILABLE');return[guest];},request:async(...args)=>{calls.push(JSON.parse(JSON.stringify(args)));return{ok:false,code:'UNAVAILABLE',retryable:true};}}});
-  await h.button(label('Preview device-only drafts','預覽裝置草稿')).props.onClick();h.render();h.button(guest.title).props.onClick();h.render();
-  broken=true;await h.button(label('Preview device-only drafts','預覽裝置草稿')).props.onClick();h.render();
-  assert.equal(h.button(label('Confirm import to this account','確認匯入此帳戶')).props.disabled,true);
+  await h.button(label('Show saved trips','顯示已儲存的行程')).props.onClick();h.render();h.button(label('Review for account import','核對匯入帳戶')+' · '+guest.title).props.onClick();h.render();
+  broken=true;await h.button(label('Show saved trips','顯示已儲存的行程')).props.onClick();h.render();
+  assert.equal(h.button(label('Confirm import to this account','確認匯入此帳戶')),undefined);
   h.button(label('Preview this device’s current demo account','預覽此裝置目前的示範帳戶')).props.onClick();h.render();
   const stale=h.button(label('Confirm import to this account','確認匯入此帳戶'));
   if(stale&&!stale.props.disabled){await stale.props.onClick();h.render();}
   assert.equal(calls.length,0,'an unrelated demo read must not enable the old guest import');
-  const oldGuest=h.button(guest.title);assert.ok(!oldGuest||oldGuest.props.disabled,'the failed guest source must not be selectable through its old list');
+  const oldGuest=h.button(label('Review for account import','核對匯入帳戶')+' · '+guest.title);assert.ok(!oldGuest||oldGuest.props.disabled,'the failed guest source must not be selectable through its old list');
   h.button(demoTrip.title).props.onClick();h.render();
   assert.equal(h.button(label('Confirm import to this account','確認匯入此帳戶')).props.disabled,false);
   await h.button(label('Confirm import to this account','確認匯入此帳戶')).props.onClick();h.render();
@@ -549,9 +579,9 @@ for(const locale of ['en','zh-HK']){
  test('P2 #4 '+locale+': unknown guest import keeps its exact source, payload and request across source-switch attempts',async()=>{
   let reads=0;const calls=[],original=JSON.stringify(guest);
   const h=await component('ImportPreview',{locale,ports:{demoTrips:[demoTrip],readGuestTrips:async()=>{reads++;return[guest];},request:async(...args)=>{calls.push(JSON.parse(JSON.stringify(args)));return{ok:false,code:'UNAVAILABLE',retryable:true};}}});
-  await h.button(label('Preview device-only drafts','預覽裝置草稿')).props.onClick();h.render();h.button(guest.title).props.onClick();h.render();
+  await h.button(label('Show saved trips','顯示已儲存的行程')).props.onClick();h.render();h.button(label('Review for account import','核對匯入帳戶')+' · '+guest.title).props.onClick();h.render();
   await h.button(label('Confirm import to this account','確認匯入此帳戶')).props.onClick();h.render();
-  for(const source of [label('Preview device-only drafts','預覽裝置草稿'),label('Preview this device’s current demo account','預覽此裝置目前的示範帳戶')]){assert.equal(h.button(source).props.disabled,true);await h.button(source).props.onClick();h.render();}
+  for(const source of [label('Show saved trips','顯示已儲存的行程'),label('Preview this device’s current demo account','預覽此裝置目前的示範帳戶')]){assert.equal(h.button(source).props.disabled,true);await h.button(source).props.onClick();h.render();}
   assert.equal(reads,1);assert.equal(calls[0][2].sourceId,'local:guest-device:guest-trip');assert.match(calls[0][2].requestId,/^[0-9a-f-]{36}$/i);
   assert.deepEqual(calls[0][2].payload,{title:'  Authored guest trip  ',timezone:'Asia/Tokyo',startDate:null,days:[{offset:0,title:'Day',stops:[{title:'Place',travellerNote:'  Private authored note  ',startMinuteOfDay:0,durationMinutes:null}]}],pendingPhotos:[]});
   await h.button(label('Confirm import to this account','確認匯入此帳戶')).props.onClick();h.render();

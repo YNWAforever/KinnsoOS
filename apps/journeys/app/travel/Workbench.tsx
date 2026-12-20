@@ -1,4 +1,5 @@
 "use client";
+import type { StarterCoverageRoute } from '../../lib/studio/starter-coverage';
 import { isPublicEntryPath } from "../integration/public-entry-registry";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -6,6 +7,7 @@ import { ReactNode, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import * as m from "./model";
 import { AppContext, Chip, Empty, Icon, Modal, useApp } from "./ui";
+import type { TripIntentMode } from "./ui";
 import { HomePage, ExplorePage, AdventurePage, TripsPage } from "./explore";
 import { ConnectedHome } from './ConnectedHome';
 import { PicksWordmark } from './PicksHero';
@@ -73,6 +75,7 @@ const CreatorWorkspace = dynamic(
   {loading: RoleWorkspaceLoading},
 );
 const StudioPlanner = dynamic(() => import('../workroom/ConversationHome').then(mod => mod.ConversationHome), {loading: RoleWorkspaceLoading});
+const StudioTaskStarter = dynamic(() => import('../workroom/TaskStarter').then(mod => mod.TaskStarter), {loading: RoleWorkspaceLoading});
 const WorkroomShell = dynamic(() => import('../workroom/WorkroomShell').then(mod => mod.WorkroomShell), {loading: RoleWorkspaceLoading});
 const SpacesApp = dynamic(() => import('../workroom/SpacesApp').then(mod => mod.SpacesApp), {loading: RoleWorkspaceLoading});
 const CreatorMissionsWorkspace = dynamic(() => import('./CreatorMissionsWorkspace').then(mod => mod.CreatorMissionsWorkspace), {loading: RoleWorkspaceLoading});
@@ -286,12 +289,16 @@ export function Workbench({
   publicEntryLanguages,
   studioTripIntent = null,
   studioTripIntentActorId = null,
+  starterTrip,
+  starterPresentationLocale,
   journeyFlowEnabled = false,
   tripGuideMatchingEnabled = false,
+  tripIntentMode,
   tripHeading = null,
   merchantEntry = null,
   creatorMissionEntry = null,
   starterShelf,
+  starterCoverage,
   features={media:false,sharing:false},
 }: {
   locale: m.Locale;
@@ -306,12 +313,16 @@ export function Workbench({
   publicEntryLanguages?:ReactNode;
   studioTripIntent?:import('../../lib/journey-flow/studio-context').StudioTripIntent|null;
   studioTripIntentActorId?:string|null;
+  starterTrip?:import('../../lib/studio/starter-trip').StarterTripResult;
+  starterPresentationLocale?:'ja';
   journeyFlowEnabled?:boolean;
   tripGuideMatchingEnabled?:boolean;
+  tripIntentMode?:TripIntentMode;
   tripHeading?:import('../../lib/trips/private-heading').PrivateTripHeading|null;
   merchantEntry?:PrivateMerchantEntry|null;
   creatorMissionEntry?:PrivateCreatorMissionEntry|null;
   starterShelf?:ReactNode;
+  starterCoverage?: readonly StarterCoverageRoute[];
   features?:{media:boolean;sharing:boolean;demo?:boolean;shareRecovery?:boolean;catalog?:boolean;trips?:boolean;creator?:boolean;ops?:boolean;pilot?:boolean;pilotInterest?:boolean;merchant?:boolean;walkNotes?:boolean;notifications?:boolean;agent?:boolean;telemetry?:boolean;fieldMetrics?:boolean;conversation?:boolean;creatorBriefHandoff?:boolean};
 }) {
   const requestNavigation = useDraftNavigation(), router = useRouter(),
@@ -704,7 +715,7 @@ export function Workbench({
     content = <CreatorShell path={path}>{content}</CreatorShell>;
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled}/>;
+    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip} starterPresentationLocale={starterPresentationLocale}/>}/>;
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;
@@ -715,6 +726,7 @@ export function Workbench({
     else if(path==='trips'||path.startsWith('trips/')||path==='record'||path==='trip-planner')content=<TripWorkspace id={path.startsWith('trips/')?path.split('/')[1]:undefined} actorId={actor?.id??null} initialHeading={tripHeading} mediaEnabled={features.media} sharingEnabled={features.sharing} shareRecoveryEnabled={features.shareRecovery}/>;
     else if(path==='studio'||path==='studio/guides'||path==='studio/adventures'||path==='studio/guides/new'||path==='studio/adventures/new'||/^studio\/(guides|adventures)\/[0-9a-f-]{36}\/edit$/.test(path))content=<CreatorWorkspace path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}
       key={shelfRoute ? workspaceActor?.id ?? 'guest' : undefined}
+      starterCoverage={workspaceActor?.roles.includes('creator') ? starterCoverage : undefined}
       starterShelf={shelfRoute && workspaceActor?.roles.includes('creator') ? starterShelf : undefined}
       starterQuery={path==='studio/guides/new' && query.has('starter') ? query.toString() : undefined}/>;
     else if(path==='studio/missions'||path.startsWith('studio/missions/')||path==='studio/opportunities'||path==='studio/outcomes')content=<CreatorMissionsWorkspace key={`${workspaceActor?.id}:${path}`} initialSnapshot={creatorMissionEntry?.actorId===workspaceActor?.id?creatorMissionEntry:null} path={path} actorId={workspaceActor?.id??null} enabled={features.creator===true}/>;
@@ -756,6 +768,7 @@ export function Workbench({
         store,
         ready,
         tripGuideMatchingEnabled,
+        tripIntentMode,
         journeyFlowEnabled,
         open,
         close,

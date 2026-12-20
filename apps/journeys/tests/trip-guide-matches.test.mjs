@@ -27,20 +27,41 @@ function guide(n, patch = {}) {
   };
 }
 
-function backend(rows, creators = [{ id: author }]) {
+function backend(rows, creators = [{ id: author }], exact = []) {
   const calls = [];
+  const bodies = [];
   const fetch = async (input, options) => {
     const url = new URL(input);
     calls.push(url);
     assert.equal(options.headers.apikey, env.KINNSO_SUPABASE_PUBLISHABLE_KEY);
     assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.cache, 'no-store');
+    if (url.pathname === '/rest/v1/rpc/kinnso_trip_guides_by_places') {
+      assert.equal(options.method, 'POST');
+      bodies.push(JSON.parse(options.body));
+      return exact instanceof Response ? exact : Response.json(exact);
+    }
     if (url.pathname === '/rest/v1/guides') {
       if (rows instanceof Response) return rows;
       return Response.json(typeof rows === 'function' ? rows(url.searchParams) : rows);
     }
     if (url.pathname === '/rest/v1/rpc/kinnso_guide') {
       const {p_guide_id:key}=JSON.parse(options.body);
+      const row = Array.isArray(exact) && exact.find(item => item.id === key);
+      if (row?.missing) return Response.json({ message: 'guide_not_found' }, { status: 404 });
+      if (row && !row.summaryOnly) {
+        const ids = row.currentPlaces ?? row.matched_place_ids;
+        return Response.json({
+          kind: 'itinerary', id: key, title: row.title, destinationId: row.destination_id,
+          version: row.currentVersion ?? row.version ?? 1,
+          publishedAt: row.currentPublishedAt ?? row.published_at,
+          creator: {id: author, name: 'Author', handle: row.creator_handle},
+          days: [{id: 'day', offset: 0, title: 'Day', stops: ids.map((placeId, position) => ({
+            id: String(position), title: 'Stop', description: '', position, placeId,
+            source: null, startMinuteOfDay: null, durationMinutes: null,
+          }))}],
+        });
+      }
       return Response.json({kind:'summary',id:key,title:'A weekend walk',summary:'',destinationId:null});
     }
     assert.equal(url.pathname, '/rest/v1/creators');
@@ -48,7 +69,7 @@ function backend(rows, creators = [{ id: author }]) {
     assert.equal(url.searchParams.get('public_profile'), 'not.is.null');
     return creators instanceof Response ? creators : Response.json(creators);
   };
-  return { calls, fetch };
+  return { calls, fetch, bodies };
 }
 
 test('exact UUID takes precedence over the city label and returns only exact guide rows', async () => {
@@ -61,7 +82,7 @@ test('exact UUID takes precedence over the city label and returns only exact gui
     status: 'ready',
     items: [{
       id: id(1), title: 'A weekend walk', summary: 'Public summary', city: '香港',
-      coverUrl: null, creatorHandle: 'weekend-walks', savesCount: 4,
+      coverUrl: null, creatorHandle: 'weekend-walks', savesCount: 4, match: {kind: 'destination', matchedPlaceIds: []},
     }],
   });
   const query = db.calls[0].searchParams;
@@ -205,4 +226,124 @@ test('the same public reader rejects malformed itineraries while valid matches s
   const shelf=await readTripGuideMatches(destination,null,env,transport);
   assert.deepEqual(shelf.items.map(item=>item.id),[id(2)]);
   assert.equal(shelf.status,'partial');
+});
+
+const saved = [id(50), id(51)];
+const exactGuide = (n, ids = saved, patch = {}) =>
+  guide(n, {destination_id: elsewhere, matched_place_ids: ids, version: 1, ...patch});
+const match = db => readTripGuideMatches(destination, null, env, db.fetch, [...saved].reverse());
+
+test('database order survives and exact cards precede distinct fallback cards', async () => {
+  const db = backend([guide(9), guide(1), guide(2)], undefined, [exactGuide(9), exactGuide(3, [saved[0]])]);
+  const result = await match(db);
+  assert.deepEqual(db.bodies, [{p_place_ids: saved, p_limit: 25}]);
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.items.map(({id, match}) => [id, match]), [
+    [id(9), {kind: 'saved_places', matchedPlaceIds: saved}],
+    [id(3), {kind: 'saved_places', matchedPlaceIds: [saved[0]]}],
+    [id(1), {kind: 'destination', matchedPlaceIds: []}],
+  ]);
+});
+
+test('three readable exact cards skip fallback', async () => {
+  const db = backend([], undefined, [exactGuide(3), exactGuide(2), exactGuide(1)]);
+  assert.deepEqual((await match(db)).items.map(item => item.id), [id(3), id(2), id(1)]);
+  assert.ok(!db.calls.some(url => url.pathname.endsWith('/guides')));
+});
+
+test('exact outage stops reads and fallback outage preserves exact cards', async () => {
+  const failure = () => new Response(null, {status: 503});
+  const db = backend([guide(1)], undefined, failure());
+  assert.deepEqual(await match(db), {status: 'unavailable', items: []});
+  assert.equal(db.calls.length, 1);
+  const partial = await match(backend(failure(), undefined, [exactGuide(2)]));
+  assert.equal(partial.status, 'partial');
+  assert.deepEqual(partial.items.map(item => item.id), [id(2)]);
+});
+
+test('invalid or unrelated overlap is rejected and valid survivors are partial', async () => {
+  const result = await match(backend([], undefined, [
+    exactGuide(1, ['bad']), exactGuide(2, [id(99)]), exactGuide(3, []),
+    {...exactGuide(4), creator_id: inactive}, {...exactGuide(5), trip_match_visible: false},
+    exactGuide(6, [...saved, saved[0]]),
+  ]));
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.items.map(item => item.id), [id(6)]);
+  assert.deepEqual(result.items[0].match.matchedPlaceIds, saved);
+});
+
+test('a changed itinerary or summary cannot confirm stale overlap', async () => {
+  const result = await match(backend([guide(4)], undefined, [
+    {...exactGuide(1), currentPlaces: [saved[0]]}, {...exactGuide(2), summaryOnly: true}, exactGuide(3),
+  ]));
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.items.map(item => item.id), [id(3), id(4)]);
+});
+
+test('a newly published version that expands overlap rejects the ranked exact match', async () => {
+  const expanded = exactGuide(1, [saved[0]], {currentVersion: 2, currentPlaces: [saved[0], saved[1]]});
+  const withFallback = await match(backend([guide(4)], undefined, [expanded]));
+  assert.equal(withFallback.status, 'partial');
+  assert.deepEqual(withFallback.items.map(({id, match}) => [id, match]), [
+    [id(4), {kind: 'destination', matchedPlaceIds: []}],
+  ]);
+  assert.deepEqual(await match(backend([], undefined, [expanded])), {status: 'unavailable', items: []});
+});
+
+test('an intervening future-published version rejects an exact candidate before future filtering', async () => {
+  const future = exactGuide(1, [saved[0]], {
+    currentVersion: 2,
+    currentPublishedAt: '2999-01-01T00:00:00Z',
+    currentPlaces: [saved[0], saved[1]],
+  });
+  assert.deepEqual(await match(backend([], undefined, [future])), {
+    status: 'unavailable', items: [],
+  });
+  const withFallback = await match(backend([guide(4)], undefined, [future]));
+  assert.equal(withFallback.status, 'partial');
+  assert.deepEqual(withFallback.items.map(({id, match}) => [id, match]), [
+    [id(4), {kind: 'destination', matchedPlaceIds: []}],
+  ]);
+});
+
+test('exact rows require a valid ranked version', async () => {
+  for (const version of [undefined, null, 0, -1, 1.5, '1']) {
+    const row = exactGuide(1);
+    if (version === undefined) delete row.version;
+    else row.version = version;
+    const result = await match(backend([guide(4)], undefined, [row]));
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.items.map(item => item.id), [id(4)]);
+  }
+});
+
+test('a missing or non-itinerary public shape rejects an exact candidate as malformed', async () => {
+  for (const row of [{...exactGuide(1), missing: true}, {...exactGuide(1), summaryOnly: true}]) {
+    const result = await match(backend([guide(4)], undefined, [row]));
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.items.map(item => item.id), [id(4)]);
+  }
+});
+
+test('an uncertain exact candidate cannot return as a destination fallback', async () => {
+  const malformed = exactGuide(1);
+  delete malformed.version;
+  for (const [name, candidate] of [
+    ['version mismatch', exactGuide(1, [saved[0]], {currentVersion: 2, currentPlaces: [saved[0], saved[1]]})],
+    ['missing ranked version', malformed],
+    ['stale overlap', exactGuide(1, [saved[0]], {currentPlaces: []})],
+  ]) {
+    const result = await match(backend([guide(1), guide(4)], undefined, [candidate]));
+    assert.equal(result.status, 'partial', name);
+    assert.deepEqual(result.items.map(({id, match}) => [id, match.kind]), [[id(4), 'destination']], name);
+  }
+});
+
+test('empty exact results still allow a normalized city fallback inside eligible context', async () => {
+  const db = backend([guide(4)]);
+  assert.deepEqual(await readTripGuideMatches(null, null, env, db.fetch, saved), {status: 'empty', items: []});
+  assert.equal(db.calls.length, 0);
+  const result = await readTripGuideMatches(null, 'Hong Kong', env, db.fetch, saved);
+  assert.deepEqual(result.items[0].match, {kind: 'destination', matchedPlaceIds: []});
+  assert.equal(db.calls[1].searchParams.get('trip_match_city'), 'eq.hong kong');
 });

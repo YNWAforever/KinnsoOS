@@ -3,6 +3,8 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
 import recipes from '../../lib/editorial/starters.json' with {type: 'json'};
+import world from '../../lib/places/world-data.json' with {type: 'json'};
+import { authoredLanguage, contentLanguage, publicAccountLanguage, type PublicLanguage } from '../../lib/seo/public-language';
 import { createClient } from '@supabase/supabase-js';
 import { verifyTestTarget } from '../../scripts/verify-test-target.mjs';
 import {
@@ -340,6 +342,7 @@ test('creator completes manual onboarding and authors, recovers, publishes and w
  await expect(page.getByText('Version published. Existing traveller copies stay unchanged.', { exact: true })).toBeVisible();
  const versions = await admin.from('guide_versions').select('version').eq('guide_id', guideId); expect(versions.data?.map(v => v.version)).toEqual([1]);
  await page.getByRole('link', { name: 'View published guide', exact: true }).click(); await expect(page.getByRole('heading', { name: 'New site authored square', exact: true })).toBeVisible();
+ await expect(page.getByRole('region', {name: 'Reviewed starter coverage'})).toHaveCount(0);
  await page.goto('/en/studio/guides/' + guideId + '/edit'); await page.getByRole('button', { name: 'Withdraw adoption', exact: true }).click(); await expect(page.getByText('New adoptions withdrawn; traveller notes retained.', { exact: true })).toBeVisible();
  const withdrawn = await admin.from('guide_versions').select('withdrawn_at').eq('guide_id', guideId).single(); expect(withdrawn.data?.withdrawn_at).toBeTruthy();
  await page.getByTestId('account-trigger').click();
@@ -491,7 +494,28 @@ async function checkPublicStarter(page: Page, starter: JapaneseStarter) {
  for (const [index, path] of starter.placePaths.entries()) {
   await expect(stops.nth(index)).toHaveAttribute('href', path);
  }
+ const plan = card.getByRole('link', {name: '旅のプランを作る · ' + starter.route, exact: true});
  const action = card.getByRole('link', {name: '非公開ガイドを作成 · ' + starter.route, exact: true});
+ await expect(plan).toHaveAttribute('href', '/en/workroom/plan' + starterQuery(starter));
+ await expect(plan).toHaveAccessibleDescription('このページを開いても保存されません。確認して編集してから、この端末に保存できます。');
+ await expect(card.locator('[data-starter-action]')).toHaveText(['旅のプランを作る', '非公開ガイドを作成']);
+ await expect(plan).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+ await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+ const viewport = page.viewportSize()!;
+ for (const width of [360, 390]) {
+  await page.setViewportSize({width, height: 800});
+  for (const target of [plan, card.getByRole('link', {name: starter.title, exact: true})]) {
+   await expect(target).toBeVisible();
+   expect(await target.evaluate(el => Array.from(el.getClientRects()).every(rect =>
+    rect.left >= 0 && rect.right <= document.documentElement.clientWidth) && el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await stops.last().focus();
+  await page.keyboard.press('Tab');
+  await expect(plan).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(action).toBeFocused();
+ }
+ await page.setViewportSize(viewport);
  await expect(action).toHaveAttribute('href', starterPath(starter));
  await expect(action).toHaveAccessibleDescription(englishEditorNote);
  return {action, stops};
@@ -532,6 +556,25 @@ async function checkShelf(page: Page) {
   '大阪中之島雙館漫遊與全家小食', '東京上野散步與便利店小食',
   '東京銀座散步與大創購物', '西九文化區：M+ → 香港故宮文化博物館',
  ]);
+ const labels: Partial<Record<PublicLanguage, string>> = {
+  ja: '日本語', en: 'English', 'zh-tw': '繁體中文（台灣）', 'zh-HK': '繁體中文（香港）',
+ };
+ for (const recipe of recipes) {
+  const language = recipe.locale as PublicLanguage;
+  const card = section.getByRole('article').filter({has: page.getByRole('heading', {name: recipe.route, exact: true})});
+  await expect(card).toHaveAttribute('lang', contentLanguage(language));
+  await expect(card.getByText(labels[language]!, {exact: true})).toBeVisible();
+  const stops = recipe.placeIds.map(id => {
+   const place = world.places.find(item => item.id === id)!;
+   return place.names[language as keyof typeof place.names];
+  });
+  await expect(card.getByRole('listitem')).toHaveText(stops);
+  const source = 'https://www.kinnso.ai/' + authoredLanguage(language) + '/articles/' + recipe.id;
+  await expect(card.locator('a[href="' + source + '"]')).toBeVisible();
+  const action = card.getByRole('link', {name: 'Use this route ' + recipe.route + ' ' + labels[language], exact: true});
+  await expect(action).toHaveAttribute('href', '/' + publicAccountLanguage(language) + '/studio/guides/new?starter=' + recipe.key + '&lang=' + language);
+  await expect(card.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
+ }
  for (const starter of japaneseStarters) {
   const card = section.getByRole('article').filter({has: page.getByRole('heading', {name: starter.route, exact: true})});
   await expect(card).toHaveAttribute('lang', 'ja');
@@ -544,6 +587,72 @@ async function checkShelf(page: Page) {
 function shelfAction(page: Page, starter: JapaneseStarter) {
  return shelf(page).getByRole('link', {name: 'Use this route ' + starter.route + ' 日本語', exact: true});
 }
+
+test('private starter coverage follows local edits and permits saving without Places', async ({page}) => {
+ test.setTimeout(90_000);
+ const teardown = await installStarterFixture();
+ try {
+  await keepStarterTrafficLocal(page.context());
+  await completeManualOnboarding(page);
+  await page.goto(starterPath(nara));
+  await checkJapanesePreview(page, nara);
+  const requests: string[] = [];
+  page.on('request', request => {
+   if (['fetch', 'xhr'].includes(request.resourceType())) {
+    // Next.js may prefetch visible links as the layout changes; that is not draft traffic.
+    const headers = request.headers();
+    if (headers['next-router-prefetch'] || headers['next-router-segment-prefetch']) return;
+    const url = new URL(request.url());
+    requests.push(request.method() + ' ' + (url.origin === new URL(page.url()).origin ? '' : url.origin) + url.pathname);
+   }
+  });
+  const initialRead = (suffix: string) => page.waitForResponse(response => {
+   const url = new URL(response.url());
+   return response.request().method() === 'GET' && url.origin === new URL(page.url()).origin &&
+    /^\/api\/creator\/guides\/[0-9a-f-]{36}\//.test(url.pathname) && url.pathname.endsWith(suffix);
+  });
+  const initialPrice = initialRead('/price'), initialHonesty = initialRead('/honesty');
+  await startDraft(page).click();
+  const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
+  const row = panel.getByRole('listitem').filter({hasText: nara.route});
+  await expect(row).toContainText('2 of 2 stops');
+  await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
+  await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
+  await Promise.all([initialPrice, initialHonesty]);
+  const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
+  const detach = page.getByTestId('world-stop-detach');
+  await expect(detach).toHaveCount(2);
+  await expect(page.getByTestId('world-stop-linked').filter({hasText: 'Loading linked place'})).toHaveCount(0);
+  // Keep both edits inside the editor's 900 ms autosave window even on slow machines.
+  const now = Date.now();
+  await page.clock.install({time: new Date(now)});
+  await page.clock.pauseAt(new Date(now + 1000));
+  const beforeEdits = requests.length;
+  // Setup can include Next.js navigation fetches. Check every path once editing starts.
+  const setupApi = requests.slice(0, beforeEdits).filter(request => request.includes('/api/'));
+  const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path,
+   'PUT ' + path, 'GET ' + path + '/price', 'GET ' + path + '/honesty'];
+  expect(setupApi.filter(request => !allowed.includes(request))).toEqual([]);
+  await detach.first().click();
+  await page.clock.runFor(400);
+  await expect(row).toContainText('1 of 2 stops');
+  await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
+  expect(requests.slice(beforeEdits)).toEqual([]);
+  await detach.click();
+  await page.clock.runFor(400);
+  await expect(panel).toContainText('Add Places to your stops to see coverage.');
+  expect(requests.slice(beforeEdits)).toEqual([]);
+  await page.getByRole('button', {name: 'Save draft', exact: true}).click();
+  await page.clock.resume();
+  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  const saved = await page.request.get(path);
+  expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
+   .toEqual([null, null]);
+  expect(requests.slice(beforeEdits)).toEqual(['PUT ' + path]);
+ } finally {
+  await teardown();
+ }
+});
 
 test('Japanese starter discovery survives sign-in and waits for confirmation', async ({page, browser, baseURL}) => {
  test.setTimeout(120_000);

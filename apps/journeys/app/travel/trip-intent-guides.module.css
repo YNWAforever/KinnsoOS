@@ -28,6 +28,17 @@
   margin: 0;
 }
 
+.match {
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.subheading {
+  margin-block: 1.25rem 0;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
 .link {
   align-self: flex-start;
   margin-block-start: auto;

@@ -1,8 +1,10 @@
 'use client';
+import {travellerCopy,travellerLanguage} from '../../lib/studio/traveller-copy';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import type {GuideSnapshot} from '../../lib/contracts/trips';
-import {deleteGuestTrip,guideDraft,readGuestTrips,restorableGuideDrafts,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest-drafts';
+import {savedTripDateRange} from '../../lib/trips/booking-date-hint';
+import {deleteGuestTrip,guideContextFields,guideDraft,readGuestTrips,restorableGuideDrafts,saveGuestTrip,type GuestTrip} from '../../lib/trips/guest-drafts';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
 import {useApp,Modal} from './ui';
 import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
@@ -10,17 +12,23 @@ import {manualTripDetailsIssue} from '../../lib/studio/manual-trip';
 import {sameValue} from '../../lib/studio/contracts';
 import {beginGuestTripEdit,guestTripEditSnapshot,changeManualTripStructure,changeManualStopSchedule,stopScheduleInput,stopScheduleIssue,manualTripStopScheduleIssue,type GuestTripEdit,type ManualTripStructureCommand,type StopScheduleInput} from '../../lib/trips/device-trip-editor';
 
+import {tripGuideMatchPlaceIds} from '../../lib/trips/match-place-ids';
 import {TripIntentGuides} from './TripIntentGuides';
 
 const scheduleErrors:Record<'STOP_TIME'|'STOP_DURATION',readonly[string,string]>={STOP_TIME:['Use a 24-hour time from 00:00 to 23:59, or leave it blank.','請填寫 00:00 至 23:59 的二十四小時制時間，或留空。'],STOP_DURATION:['Use a whole number of minutes from 1 to 1440, or leave it blank.','請填寫 1 至 1440 的整數分鐘，或留空。']};
 
-type GuestPlannerProps={actorId?:string|null;onDeleted?:(copy:GuestTrip)=>void}&(
+type GuestPlannerProps={focusHeading?:boolean;actorId?:string|null;onDeleted?:(copy:GuestTrip)=>void}&(
  {guide:GuideSnapshot;initialDraft?:never;onSaved?:never}|
  {guide?:never;initialDraft:GuestTrip;onSaved:(copy:GuestTrip)=>void}
 );
 
-export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
- const {t,href,locale,tripGuideMatchingEnabled,journeyFlowEnabled=true}=useApp();
+function savedManualCopy(copy?:GuestTrip){
+ return copy?.origin==='manual'?copy:null;
+}
+
+export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft,onSaved,onDeleted}:GuestPlannerProps){
+ const {t:accountCopy,href,locale,tripGuideMatchingEnabled,tripIntentMode,journeyFlowEnabled=true}=useApp();
+ const language=travellerLanguage(locale,initialDraft?.presentationLocale),t=travellerCopy(accountCopy,language);
  const [draft,setDraft]=useState<GuestTripEdit|null>(()=>initialDraft?beginGuestTripEdit(initialDraft):null),[message,setMessage]=useState(initialDraft?t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'):'');
  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
  const [copies,setCopies]=useState<GuestTrip[]>([]);
@@ -30,9 +38,17 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const [scheduleGeneration,setScheduleGeneration]=useState(0);
  const lock=useRef(false),editRevision=useRef(0),readEpoch=useRef(0);
  const saveController=useRef<AbortController|null>(null),currentActor=useRef(actorId);
+ const heading=useRef<HTMLHeadingElement>(null);
+ const focusOnMount=useRef(focusHeading);
+ useLayoutEffect(()=>{
+  if(focusOnMount.current)heading.current?.focus();
+  focusOnMount.current=false;
+ },[]);
  const editorRoot=useRef<HTMLElement|null>(null),transferFocus=useRef<{stopKey:string;actorId:string|null;generation:number}|null>(null);
  const currentDraft=useRef(draft);
- useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
+ const confirmed=useRef(savedManualCopy(initialDraft));
+ const [savedPlaceIds,setSavedPlaceIds]=useState(()=>tripGuideMatchPlaceIds(initialDraft));
+ useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,presentationLocale:language==='ja'?'ja':undefined,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
   if(!request||request.actorId!==actorId||request.generation!==readEpoch.current)return;
@@ -84,7 +100,10 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
 
  function resume(copy:GuestTrip){
   if(lock.current)return;
-  const editing=beginGuestTripEdit(copy);editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
+  const editing=beginGuestTripEdit(copy);
+  confirmed.current=savedManualCopy(copy);
+  setSavedPlaceIds(tripGuideMatchPlaceIds(copy));
+  editRevision.current++;currentDraft.current=editing;setDraft(editing);setCopies([]);setDirty(false);setStructureRemoval(null);setStopDestinations({});transferFocus.current=null;
   setMessage(t('Device draft restored. It is not synced to an account.','裝置草稿已恢復，尚未同步至帳戶。'));
  }
 
@@ -157,6 +176,8 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    if(editRevision.current===savingRevision){
     const stored=rows.find(row=>row.id===next.id&&row.ownerId===next.ownerId);
     if(!stored||!sameValue(stored,snapshot))throw Error('READBACK');
+    confirmed.current=savedManualCopy(stored);
+    setSavedPlaceIds(tripGuideMatchPlaceIds(stored));
     setDirty(false);
     setMessage(t('Device draft saved. It is not synced to an account.','裝置草稿已保存，尚未同步至帳戶。'));
     if(notifyParent)onSaved?.(stored);
@@ -174,12 +195,16 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
   if(lock.current)return;const generation=readEpoch.current;lock.current=true;setBusy(true);
   try{await deleteGuestTrip(copy.id,copy.ownerId);if(generation!==readEpoch.current)return;
    setDeleteTarget(null);setCopies(rows=>rows.filter(row=>row.id!==copy.id||row.ownerId!==copy.ownerId));
-   if(currentDraft.current?.id===copy.id&&currentDraft.current.ownerId===copy.ownerId){editRevision.current++;currentDraft.current=null;setDraft(null);setDirty(false);}
+   if(currentDraft.current?.id===copy.id&&currentDraft.current.ownerId===copy.ownerId){
+    confirmed.current=null;
+    setSavedPlaceIds([]);
+    editRevision.current++;currentDraft.current=null;setDraft(null);setDirty(false);
+   }
    setMessage(t('This device copy was deleted. Other copies and account trips are kept.','此裝置副本已刪除，其他副本及帳戶行程保留。'));onDeleted?.(guestTripEditSnapshot(copy));
   }catch{if(generation===readEpoch.current)setMessage(t('Device deletion was not confirmed. Original copies are kept; retry.','未確認裝置副本刪除，原副本已保留，請重試。'));}
   finally{if(generation===readEpoch.current){lock.current=false;setBusy(false);}}
  }
- const deletion=deleteTarget&&<Modal title={t('Delete device copy?','刪除此裝置副本？')} onClose={()=>{if(!busy)setDeleteTarget(null)}}><div className="k-modal-body"><p>{t('Delete only this selected copy from this browser. Unsaved edits to this copy will also be discarded. Other device copies and account trips are kept.','只刪除此瀏覽器中選定的副本，亦會放棄此副本未保存的修改。其他裝置副本及帳戶行程保留。')}</p><p>{deleteTarget.title}</p><button className="k-btn" disabled={busy} onClick={()=>setDeleteTarget(null)}>{t('Keep device draft','保留裝置草稿')}</button><button className="k-btn" disabled={busy} onClick={()=>void remove(deleteTarget)}>{t('Delete device copy','刪除裝置副本')}</button></div></Modal>;
+ const deletion=deleteTarget&&<Modal lang={language==='ja'?'ja':undefined} title={t('Delete device copy?','刪除此裝置副本？')} onClose={()=>{if(!busy)setDeleteTarget(null)}}><div className="k-modal-body"><p>{t('Delete only this selected copy from this browser. Unsaved edits to this copy will also be discarded. Other device copies and account trips are kept.','只刪除此瀏覽器中選定的副本，亦會放棄此副本未保存的修改。其他裝置副本及帳戶行程保留。')}</p><p>{deleteTarget.title}</p><button className="k-btn" disabled={busy} onClick={()=>setDeleteTarget(null)}>{t('Keep device draft','保留裝置草稿')}</button><button className="k-btn" disabled={busy} onClick={()=>void remove(deleteTarget)}>{t('Delete device copy','刪除裝置副本')}</button></div></Modal>;
  // The server preview has no handlers. Wait for the first account subscription
  // before accepting work so its setup cannot invalidate an early save.
  const ready=scheduleGeneration!==0;
@@ -196,9 +221,16 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
  const removalStop=removalDay&&structureRemoval?.stopKey?removalDay.stops.find(stop=>stop.editorKey===structureRemoval.stopKey):null;
  const removalValid=removalDay&&(!structureRemoval?.stopKey||removalStop);
  const stopCount=draft.days.reduce((count,day)=>count+day.stops.length,0);
- return <section className="os-guide os-stop" ref={editorRoot}>
-  <h2>{t('Device-only draft','只在此裝置的草稿')}</h2>
-  {tripGuideMatchingEnabled&&draft.destinationId&&<TripIntentGuides tripId={draft.id} cityId={draft.tripIntent?.cityId} destinationId={draft.destinationId} locale={locale} {...(journeyFlowEnabled?{}:{measurementEnabled:false})} {...(actorId?{actorId}:{})} deviceOnly/>}
+ const guideContext=draft.origin==='manual'?guideContextFields(draft.guideContext).guideContext:undefined;
+ const shelf=draft.destinationId&&draft.tripIntent?.cityId
+  ? {cityId:draft.tripIntent.cityId,destinationId:draft.destinationId,measurementEnabled:journeyFlowEnabled}
+  : guideContext&&{...guideContext,measurementEnabled:false};
+ return <section className="os-guide os-stop" ref={editorRoot} lang={language==='ja'?'ja':undefined}>
+  <h2 ref={heading} tabIndex={-1}>{t('Device-only draft','只在此裝置的草稿')}</h2>
+  <p role="status" aria-label={t('Device draft status','裝置草稿狀態')} data-testid="guest-save-state">{message}</p>
+  {tripGuideMatchingEnabled&&shelf&&<TripIntentGuides tripId={draft.id} {...shelf} locale={language} {...(language==='ja'?{presentationLocale:'ja' as const}:{})} {...(actorId?{actorId}:{})} {...(tripIntentMode?{tripIntentMode}:{})} deviceOnly
+   savedPlaceIds={savedPlaceIds}
+   savedTripDates={()=>confirmed.current && savedTripDateRange(confirmed.current)}/>}
   {draft.origin==='manual'?<div>
    <label>{t('Draft trip title','草稿行程標題')}<input value={draft.title} maxLength={200} onChange={event=>editDetails({title:event.target.value})}/></label>
    <label>{t('Draft start date (optional)','草稿開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>editDetails({startDate:event.target.value||null})}/></label>
@@ -207,7 +239,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
   {initialDraft&&<p>{draft.origin!=='manual'&&<>{draft.title} · </>}{t('Local identity','本機身份')}: {draft.ownerId}{draft.source&&` · v${draft.source.version}`}</p>}
   <p>{t('Return to this site in the same browser to resume a saved draft. Before switching devices, review and confirm import to your account. The local copy stays here.','請用同一瀏覽器回到此網站，繼續編輯已保存的草稿。更換裝置前，請核對並確認匯入帳戶。本機副本會保留。')}</p>
   {draft.origin==='manual'&&<p>{t('Changing days renumbers them from the start date. The saved copy changes only after Save.','更改日程會由開始日期重新編排天數。修改只會在保存後寫入。')}</p>}
-  {draft.days.map((day,index)=><section key={day.editorKey} role="group" aria-label={t(`Saved day ${index+1}`,`已保存日程 ${index+1}`)}>
+  {draft.days.map((day,index)=><section key={day.editorKey} role="group" aria-label={t(`Saved day ${index+1}`,`已保存日程 ${index+1}`,`保存済み：${index+1}日目`)}>
    <h3 style={{overflowWrap:'anywhere'}}>{day.title}</h3>
    {draft.origin==='manual'&&<label>{t('Draft day title','草稿當日標題')}<input value={day.title} maxLength={200} onChange={event=>editDayTitle(index,event.target.value)}/></label>}
    {draft.origin==='manual'&&<div className="k-actions">
@@ -219,7 +251,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
     const target=stopDestinations[stop.editorKey];
     const destination=target?.generation===readEpoch.current?draft.days.find(candidate=>candidate.editorKey===target.dayKey&&candidate.editorKey!==day.editorKey):undefined;
     const schedule=draft.origin==='manual'?stopScheduleInput(stop):null,issue=stopScheduleIssue(stop),errorId=stop.editorKey+'-schedule-error';
-    return <div key={stop.editorKey} role="group" aria-label={t(`Stop ${position+1}`,`站點 ${position+1}`)}>
+    return <div key={stop.editorKey} role="group" aria-label={t(`Stop ${position+1}`,`站點 ${position+1}`,`立ち寄り先 ${position+1}`)}>
     <label>{t('Draft stop title','草稿站點名稱')}<input data-editor-stop={stop.editorKey} value={stop.title} maxLength={200} onChange={e=>editStop(index,position,'title',e.target.value)}/></label>
     <label>{t('Draft private note','草稿私人筆記')}<textarea value={stop.travellerNote} maxLength={4000} onChange={e=>editStop(index,position,'travellerNote',e.target.value)}/></label>
     {schedule&&<div>
@@ -236,7 +268,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
      <label>{t('Move to day','移至日程')}<select style={{maxWidth:'100%',width:'100%',minWidth:0}} value={destination?.editorKey??''} disabled={busy||draft.days.length<2} onChange={event=>{
       if(lock.current||currentActor.current!==actorId)return;
       const value=event.target.value,generation=readEpoch.current;setStopDestinations(current=>{const next={...current};if(value)next[stop.editorKey]={dayKey:value,generation};else delete next[stop.editorKey];return next;});
-     }}><option value="">{t('Choose another day','選擇另一日程')}</option>{draft.days.filter(candidate=>candidate.editorKey!==day.editorKey).map(candidate=><option key={candidate.editorKey} value={candidate.editorKey} disabled={candidate.stops.length>=50}>{t(`Day ${candidate.offset+1} · ${candidate.title}`,`第 ${candidate.offset+1} 天 · ${candidate.title}`)}</option>)}</select></label>
+     }}><option value="">{t('Choose another day','選擇另一日程')}</option>{draft.days.filter(candidate=>candidate.editorKey!==day.editorKey).map(candidate=><option key={candidate.editorKey} value={candidate.editorKey} disabled={candidate.stops.length>=50}>{t(`Day ${candidate.offset+1} · ${candidate.title}`,`第 ${candidate.offset+1} 天 · ${candidate.title}`,`${candidate.offset+1}日目 · ${candidate.title}`)}</option>)}</select></label>
      <button className="k-btn" disabled={busy||!destination||destination.stops.length>=50} onClick={()=>{
       if(!target||target.generation!==readEpoch.current)return;
       structure({type:'transferStop',dayKey:day.editorKey,stopKey:stop.editorKey,targetDayKey:target.dayKey});
@@ -256,8 +288,7 @@ export function GuestPlanner({guide,actorId=null,initialDraft,onSaved,onDeleted}
    <button className="k-btn" disabled>{actorId?t('Review import to your account','核對匯入你的帳戶'):t('Sign in to review import','登入以核對匯入')}</button>
    <p>{t('Save your latest edits before reviewing this draft for account import.','請先保存最新修改，再核對匯入此草稿至帳戶。')}</p>
   </>:<Link className="k-btn" href={actorId?href('trips'):href('sign-in')+'?next='+encodeURIComponent(href('trips'))}>{actorId?t('Review import to your account','核對匯入你的帳戶'):t('Sign in to review import','登入以核對匯入')}</Link>}
-  <p role="status" aria-label={t('Device draft status','裝置草稿狀態')} data-testid="guest-save-state">{message}</p>
-  {removalValid&&<Modal title={removalStop?t('Remove this stop?','移除此站點？'):t('Remove this day?','移除此日？')} onClose={()=>{if(!lock.current&&structureRemoval?.generation===readEpoch.current)setStructureRemoval(null);}}><div className="k-modal-body">
+  {removalValid&&<Modal lang={language==='ja'?'ja':undefined} title={removalStop?t('Remove this stop?','移除此站點？'):t('Remove this day?','移除此日？')} onClose={()=>{if(!lock.current&&structureRemoval?.generation===readEpoch.current)setStructureRemoval(null);}}><div className="k-modal-body">
    <p>{removalStop?removalStop.title||t('Untitled stop','未命名站點'):removalDay.title}</p>
    <p>{removalStop?t('This removes the stop and its private note. The saved copy is unchanged until Save.','這會移除站點及其私人筆記。保存前不會改動已保存的副本。'):t('This removes the day, its stops and their private notes. Remaining days are renumbered. The saved copy is unchanged until Save.','這會移除此日、所有站點及私人筆記，其他日程會重新編排。保存前不會改動已保存的副本。')}</p>
    <div className="k-actions"><button className="k-btn" disabled={busy} onClick={()=>{if(structureRemoval?.generation===readEpoch.current)setStructureRemoval(null);}}>{removalStop?t('Keep stop','保留站點'):t('Keep day','保留此日')}</button><button className="k-btn" disabled={busy} onClick={()=>{

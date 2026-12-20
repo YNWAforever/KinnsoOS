@@ -9,7 +9,7 @@ import {authoredLanguage, publicAccountLanguage, type PublicLanguage} from '../s
 type Route = (typeof recipes)[number];
 type Plan = Route & {article: Reading};
 
-export type ValidatedStarter = Plan & {stops: WorldPlace[], href: string};
+export type ValidatedStarter = Plan & {stops: WorldPlace[], directions: string[], href: string};
 export type StarterInventory = {status: 'ready', items: ValidatedStarter[]} | {status: 'unavailable', items: []};
 
 const cities: Record<string, {names: Partial<Record<PublicLanguage, string>>}> = world.cities;
@@ -64,7 +64,13 @@ export async function readStarterInventory(locale: PublicLanguage,
       const cityName = cities[cityId]?.names[locale];
       if (!cityName?.trim() || !stops.every(stop => stop.cityId === cityId && stop.city === cityName &&
           stop.language === locale && stop.title.trim() && stop.title.length <= 200)) return [];
-      return [{...plan, stops, href: starterLink(plan)}];
+      const directions = plan.directions === undefined ? [] : plan.directions;
+      if (!Array.isArray(directions) || (plan.directions !== undefined && !directions.length) ||
+          directions.length > 8 || directions.some(direction => typeof direction !== 'string' ||
+            !direction.trim() || direction.length > 200 ||
+            stops.some(stop => stop.title.trim() === direction.trim())) ||
+          new Set(directions.map(direction => direction.trim())).size !== directions.length) return [];
+      return [{...plan, stops, directions, href: starterLink(plan)}];
     });
     return {status: 'ready', items};
   } catch {

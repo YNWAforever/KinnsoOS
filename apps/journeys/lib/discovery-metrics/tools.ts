@@ -34,7 +34,7 @@ function toolEvents(observation: Observation, source: Source): DiscoveryEvent[] 
   const { kind: surface, locale, status, items } = result;
   const outcome = status === 'ready' ? (items.length ? 'ok' : 'empty') : status;
   const events: DiscoveryEvent[] = [{ event, source, surface, locale, outcome, content: '' }];
-  if (surface === 'guides' || status === 'unavailable') return events;
+  if (surface === 'guides' || surface === 'starters' || status === 'unavailable') return events;
 
   const seen = new Set<string>();
   for (const { sourceUrl } of items) {

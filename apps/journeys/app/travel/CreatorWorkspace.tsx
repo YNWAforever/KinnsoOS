@@ -1,4 +1,6 @@
 'use client';
+import type { StarterCoverageRoute } from '../../lib/studio/starter-coverage';
+import { StarterCoverage } from './StarterCoverage';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type {StudioGuideIntent} from '../../lib/studio/guide-editor';
@@ -27,8 +29,9 @@ import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
 import {parseGuideStarter, starterDraft, sameValue, publicationReadiness,formatTimeOfDay,parseTimeOfDay,moveDay,moveStop,removeStop,moved,
  forgetGuide, readGuideRecovery, rememberGuide, sameAuthoredDraft, withoutEditorIds, type GuideRecovery} from '../../lib/creators/editor-operations';
 
-export function CreatorWorkspace({ path, actorId, enabled, starterQuery, starterShelf }: {
+export function CreatorWorkspace({ path, actorId, enabled, starterQuery, starterShelf, starterCoverage }: {
  path: string; actorId: string | null; enabled: boolean; starterQuery?: string; starterShelf?: ReactNode;
+ starterCoverage?: readonly StarterCoverageRoute[];
 }) {
  const { t, href, locale } = useApp();
  const [progress, setProgress] = useState<CreatorProgress | null>(null), [error, setError] = useState(''), [validAccount, setValidAccount] = useState(true), [confirmOpen, setConfirmOpen] = useState(false);
@@ -77,7 +80,7 @@ export function CreatorWorkspace({ path, actorId, enabled, starterQuery, starter
  const editor = path === 'studio/guides/new' || path === 'studio/adventures/new' || path.endsWith('/edit');
  const unpublished = progress.profilePublished === false;
  const showConfirm = unpublished && confirmOpen;
-  return editor ? <CreatorEditor key={actorId+':'+path} path={path} starterQuery={starter} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/>
+  return editor ? <CreatorEditor key={actorId+':'+path} path={path} starterQuery={starter} starterCoverage={starterCoverage} actorId={actorId} profilePublished={progress.profilePublished}/> : <>{path==='studio'&&<CreatorCollaborationTasks actorId={actorId} enabled={enabled} onDenied={code=>{setProgress(null);setError(code);if(code==='AUTH_REQUIRED')setValidAccount(false);}}/>}{unpublished&&<p role="status">{t('This account can author guides. No published creator profile is on file. Drafts stay private until you publish a version.','此帳戶可以創作攻略。尚未有已發布的創作者檔案。草稿在你發布版本前保持私人。')}</p>}{unpublished&&(showConfirm?<button type="button" className="k-btn" onClick={()=>setConfirmOpen(false)}>{t('Back to guides','返回攻略')}</button>:<button type="button" className="k-btn" onClick={()=>setConfirmOpen(true)}>{t('Review and publish creator profile','核對並發布創作者檔案')}</button>)}<CreatorOnboarding actorId={actorId} progress={progress} onDone={markProfileConfirmed} open={showConfirm}/><CreatorWalkRoutes actorId={actorId} enabled={enabled}/>
    <CreatorGuides hidden={showConfirm} message={guideError} setMessage={setGuideError} profilePublished={!unpublished} avatarUrl={progress.avatarUrl ?? null} displayName={progress.displayName ?? ''}/>
    {!showConfirm && shelf}
    {path==='studio'&&!showConfirm&&<><CreatorBookingInbox/><CreatorPerformance/></>}</>;
@@ -231,7 +234,7 @@ function identifyDraftStops(payload: DraftPayload, hints: GuideDraft['walkStopId
 
 type EditorState={payload:DraftPayload;keys:{day:string;stops:string[]}[]};
 function editorState(payload:DraftPayload,key:(day:number,stop?:number)=>string):EditorState{return{payload,keys:payload.content.days.map((d,i)=>({day:key(i),stops:d.stops.map((_,j)=>key(i,j))}))};}
-function CreatorEditor({ path, actorId=null, profilePublished=true, starterQuery }: { path: string; actorId?: string|null; profilePublished?: boolean; starterQuery?: string }) {
+function CreatorEditor({ path, actorId=null, profilePublished=true, starterQuery, starterCoverage }: { path: string; actorId?: string|null; profilePublished?: boolean; starterQuery?: string; starterCoverage?: readonly StarterCoverageRoute[] }) {
  const { t, href, locale } = useApp();
  const isNew = path.endsWith('/new');
  const editorId=useId();
@@ -613,6 +616,7 @@ function CreatorEditor({ path, actorId=null, profilePublished=true, starterQuery
  </section>;
  if(discarded) return <section className="k-page" data-testid="creator-editor"><h1>{t('Draft discarded', '草稿已刪除')}</h1><p>{message}</p><Link className="k-btn" href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link></section>;
  return <section className="k-page os-editor" data-testid="creator-editor"><Link href={href('studio/guides')}>{t('Back to guides', '返回攻略')}</Link><h1>{t('Author your route', '創作你的路線')}</h1><p>{t('Write only itinerary content you have rights to publish. Summary text is never converted into stops.', '只填寫你有權公開的行程內容，摘要不會自動變成站點。')}</p>
+  {loaded && starterCoverage && <StarterCoverage routes={starterCoverage} payload={payload}/>}
   {!loaded ? <p role="status">{message || t('Loading draft…', '正在載入草稿…')}</p> : <WorldStopDirectory key={locale} content={manualGuide ? payload.content : undefined}>
    {starterSearch && (!starter ? <p role="status">{t('Checking the article and places…','正在核對文章及地點…')}</p> :
     !starter.ok ? <WorkspaceServiceState locale={locale} code={starter.code} retryState="read"
