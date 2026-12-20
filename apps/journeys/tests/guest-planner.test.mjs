@@ -10,6 +10,7 @@ import {savedTripDateRange} from '../lib/trips/booking-date-hint.ts';
 import * as manual from '../lib/studio/manual-trip.ts';
 import {sameValue} from '../lib/studio/contracts.ts';
 import * as editor from '../lib/trips/device-trip-editor.ts';
+import {uuid} from '../lib/api/validation.ts';
 
 // Run the real component handlers. Only hook scheduling and the asynchronous
 // IndexedDB boundary are controlled, so a late transaction is deterministic.
@@ -40,6 +41,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='../../lib/studio/contracts')return{sameValue};
    if(name==='../../lib/trips/match-place-ids')return matchIds;
    if(name==='../../lib/trips/device-trip-editor')return editor;
+   if(name==='../../lib/api/validation')return{uuid};
    if(name==='../../lib/trips/booking-date-hint')return{savedTripDateRange};
    if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
@@ -600,4 +602,36 @@ for(const locale of ['en','zh-HK'])test(`device planning ${locale}: saved time z
  const text=node=>typeof node==='string'||typeof node==='number'?String(node):node&&typeof node==='object'?[node.props?.children].flat(Infinity).map(text).join(' '):'';
  assert.match(text(p.render()),/Asia\/Tokyo/);assert.equal(JSON.stringify(original),before);assert.equal(p.writes.length,0);
  assert.equal(original.days[0].stops[0].startMinuteOfDay,0);assert.equal(original.days[0].stops[1].startMinuteOfDay,null);
+});
+
+test('a saved imported proposal stays labelled and a later save keeps notes, references and Place identifiers',async()=>{
+ const sourceUrl='https://www.kinnso.ai/en/places/tokyo-tower';
+ const placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const original={...manualCopy(),proposal:{origin:'assistant-proposal',summary:'Imported summary',city:'Tokyo'},days:[{offset:0,title:'Day 1',stops:[{title:'Harbour',placeId,travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null,proposalSourceUrl:sourceUrl}]}]};
+ const saved=[],p=planner(null,original,copy=>saved.push(copy));
+ const text=node=>typeof node==='string'||typeof node==='number'?String(node):node&&typeof node==='object'?[node.props?.children].flat(Infinity).map(text).join(' '):'';
+ assert.match(text(p.render()),/imported assistant proposal/i);
+ assert.match(text(p.render()),/Imported summary/);
+ assert.equal(p.elements().some(node=>node.type==='a'&&node.props.href===sourceUrl),true);
+ p.field('Draft stop title').props.onChange({target:{value:'Pier'}});p.render();
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(saved[0].days[0].stops[0].title,'Pier');
+ assert.equal(saved[0].days[0].stops[0].travellerNote,'Keep my private note');
+ assert.equal(saved[0].days[0].stops[0].proposalSourceUrl,sourceUrl);
+ assert.equal(saved[0].days[0].stops[0].placeId,placeId);
+ assert.equal(saved[0].proposal.origin,'assistant-proposal');
+});
+
+test('removing a Place from a saved proposal trip drops it from guide matching without dropping the reference',async()=>{
+ const sourceUrl='https://www.kinnso.ai/en/places/tokyo-tower';
+ const placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const original={...manualCopy(),id:'11111111-1111-4111-8111-111111111111',proposal:{origin:'assistant-proposal',summary:'Imported summary',city:'Tokyo'},days:[{offset:0,title:'Day 1',stops:[{title:'Harbour',placeId,travellerNote:'Keep my private note',startMinuteOfDay:null,durationMinutes:null,proposalSourceUrl:sourceUrl}]}]};
+ const p=planner(null,original,()=>{});
+ const remove=p.button('Remove Place');
+ assert.ok(remove,'a saved proposal stop needs an explicit Place removal');
+ remove.props.onClick();p.render();
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(Object.hasOwn(p.writes[0].trip.days[0].stops[0],'placeId'),false);
+ assert.equal(p.writes[0].trip.days[0].stops[0].proposalSourceUrl,sourceUrl);
+ assert.deepEqual(matchIds.tripGuideMatchPlaceIds(p.writes[0].trip),[]);
 });

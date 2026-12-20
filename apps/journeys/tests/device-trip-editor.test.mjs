@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {restorableDeviceDrafts,guideDraft} from '../lib/trips/guest-drafts.ts';
+import {tripGuideMatchPlaceIds} from '../lib/trips/match-place-ids.ts';
 const path=new URL('../lib/trips/device-trip-editor.ts',import.meta.url);
 const editor=existsSync(path)?await import(path):{};
 const stop=(title,note='')=>({title,travellerNote:note,startMinuteOfDay:null,durationMinutes:null});
@@ -26,6 +27,33 @@ test('a restored Place follows its stop through reordering and transfer without 
  assert.equal(Object.hasOwn(saved.days[0].stops[0],'placeId'),false);
  assert.equal(saved.days[1].stops[1].placeId,placeId.toLowerCase());
  assert.equal(Object.hasOwn(saved.days[1].stops[2],'placeId'),false);
+});
+
+test('moving or reordering a stop carries its Place and proposal reference, and removing a Place drops it from matching',()=>{
+ const sourceUrl='https://www.kinnso.ai/en/places/tokyo-tower';
+ const placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const copy=trip();
+ copy.days[0].stops[0].placeId=placeId;
+ copy.days[0].stops[0].proposalSourceUrl=sourceUrl;
+ copy.proposal={origin:'assistant-proposal',summary:'Imported summary',city:'Tokyo'};
+ const editing=begin(copy);
+ const day=editing.days[0],stopKey=day.stops[0].editorKey;
+ const moved=change(editing,{type:'moveStop',dayKey:day.editorKey,stopKey,direction:1});
+ assert.equal(snapshot(moved).days[0].stops[1].placeId,placeId);
+ assert.equal(snapshot(moved).days[0].stops[1].proposalSourceUrl,sourceUrl);
+ assert.equal(snapshot(moved).days[0].stops[0].proposalSourceUrl,undefined);
+ const transferred=change(moved,{type:'transferStop',dayKey:day.editorKey,stopKey,targetDayKey:editing.days[1].editorKey});
+ const carried=snapshot(transferred).days[1].stops.at(-1);
+ assert.equal(carried.title,'Ferry');
+ assert.equal(carried.placeId,placeId);
+ assert.equal(carried.proposalSourceUrl,sourceUrl);
+ assert.equal(typeof editor.removeManualStopPlace,'function');
+ const removed=editor.removeManualStopPlace(transferred,stopKey);
+ const saved=snapshot(removed);
+ assert.equal(saved.days[1].stops.at(-1).proposalSourceUrl,sourceUrl);
+ assert.equal(Object.hasOwn(saved.days[1].stops.at(-1),'placeId'),false);
+ assert.deepEqual(tripGuideMatchPlaceIds(saved),[]);
+ assert.equal(saved.days[0].stops[0].title,'Tea');
 });
 
 test('manual stop timing distinguishes blank, midnight and maximum duration in saved snapshots',()=>{

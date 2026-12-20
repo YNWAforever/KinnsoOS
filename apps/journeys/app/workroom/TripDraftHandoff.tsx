@@ -16,7 +16,7 @@ import {tripScheduleIssue} from '../../lib/trips/input-validation';
 import {sameValue} from '../../lib/studio/contracts';
 import type {TripIntentContext} from '../../lib/journey-flow/contracts';
 
-type Props={actorId:string|null;initialNote:string;tripIntent?:TripIntentContext;starterPreview?:StarterTripPreview;starterPresentationLocale?:'ja';starterUnavailable?:boolean};
+type Props={actorId:string|null;initialNote:string;tripIntent?:TripIntentContext;starterPreview?:StarterTripPreview;starterPresentationLocale?:'ja';starterUnavailable?:boolean;proposalDraft?:GuestTrip;proposalMissing?:boolean;onOpenStudio?:()=>void};
 type FormDay={key:string;title:string;stops:string};
 const errors:Record<string,readonly[string,string]>={
  TITLE:['Enter a trip title of up to 200 characters.','請填寫二百字以內的行程標題。'],
@@ -32,11 +32,17 @@ const errors:Record<string,readonly[string,string]>={
 export function TripDraftHandoff(props:Props){
  return <AccountTripDraftHandoff key={props.actorId??'guest'} {...props}/>;
 }
-function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,starterPresentationLocale,starterUnavailable}:Props){
+function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,starterPresentationLocale,starterUnavailable,proposalDraft,proposalMissing,onOpenStudio}:Props){
  const {t:accountCopy,href,locale}=useApp(),[saved,setSaved]=useState<GuestTrip|null>(null),[valid,setValid]=useState(true);
  const language=travellerLanguage(locale,(starterPreview?.locale??starterPresentationLocale)==='ja'?'ja':undefined),t=travellerCopy(accountCopy,language);
  useEffect(()=>subscribeAccountInvalidation(next=>{if(next!==actorId){setSaved(null);setValid(false);}}),[actorId]);
  if(!valid)return <p role="alert">{t('Your account changed. Start a new task.','帳戶已變更，請重新開始任務。')}</p>;
+ if(proposalMissing)return <section className="cs-card cs-trip-handoff">
+  <h1>{t('Plan my trip','規劃我的行程')}</h1>
+  <p role="status">{t('Reopen the proposal from Connect your AI or the private inbox.','請從「連接你的 AI 助手」或私人收件箱重新開啟這份提案。')}</p>
+  <p><Link href={href('connect-ai')}>{t('Connect your AI','連接你的 AI 助手')}</Link></p>
+  {onOpenStudio&&<p><button className="k-btn" type="button" onClick={onOpenStudio}>{t('Open Plan with Studio','開啟 Studio 規劃')}</button></p>}
+ </section>;
  const returnLink=<Link className="k-btn" href={href('trips')}>{t('View saved device trips','查看已保存的裝置行程')}</Link>;
  return <section className="cs-card cs-trip-handoff" lang={language==='ja'?'ja':undefined}>
   <h1>{t('Plan my trip','規劃我的行程')}</h1>
@@ -44,11 +50,75 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,
   {saved?<>
    <GuestPlanner focusHeading initialDraft={saved} actorId={actorId} onSaved={setSaved} onDeleted={()=>setSaved(null)}/>
    <div className="cs-actions">{returnLink}</div>
-  </>:<>
+  </>:proposalDraft?<ProposalTripDraft returnLink={returnLink} actorId={actorId} proposalDraft={proposalDraft} onSaved={setSaved}/>:<>
    {starterUnavailable&&<p role="status">{t('This route is unavailable. You can start an empty itinerary below.','此路線暫時未能提供。你可以在下方建立空白行程。')}</p>}
    <TripDraftForm returnLink={returnLink} actorId={actorId} initialNote={initialNote} tripIntent={tripIntent} starterPreview={starterPreview} starterPresentationLocale={starterPresentationLocale} onSaved={setSaved}/>
   </>}
  </section>;
+}
+
+function ProposalTripDraft({returnLink,actorId,proposalDraft,onSaved}:{returnLink:ReactNode;actorId:string|null;proposalDraft:GuestTrip;onSaved:(trip:GuestTrip)=>void}){
+ const {t:accountCopy,locale,journeyFlowEnabled=true}=useApp();
+ const language=travellerLanguage(locale),t=travellerCopy(accountCopy,language);
+ const [draft,setDraft]=useState(()=>structuredClone(proposalDraft));
+ const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[edited,setEdited]=useState(false);
+ const controller=useRef<AbortController|null>(null),locked=useRef(false);
+ const warningId=useId();
+ useEffect(()=>{
+  const off=subscribeAccountInvalidation(next=>{if(next!==actorId)controller.current?.abort();});
+  return()=>{controller.current?.abort();off();};
+ },[actorId]);
+ function change(next:GuestTrip){if(locked.current)return;setDraft(next);setEdited(true);setConfirmed(false);setError('');}
+ async function save():Promise<boolean>{
+  if(locked.current)return false;
+  if(!confirmed){setError(t('Review the itinerary and confirm device storage before saving.','請先核對行程並確認保存至此裝置。'));return false;}
+  const request=new AbortController();controller.current=request;locked.current=true;setBusy(true);setError('');
+  const active=()=>!request.signal.aborted&&controller.current===request;
+  try{
+   await saveGuestTrip(draft,request.signal);
+   if(!active())return false;
+   const rows=await readGuestTrips();if(!active())return false;
+   const copy=rows.find(row=>row.id===draft.id&&row.ownerId===draft.ownerId);
+   if(!sameValue(copy,draft))throw Error('READBACK');
+   if(copy?.tripIntent&&journeyFlowEnabled)void recordDeviceTripSaved(copy.tripIntent,copy.id,journeyFlowEnabled);
+   onSaved(copy!);return true;
+  }catch{
+   if(active())setError(t('Could not confirm the device save. Your input is kept; retry saves the same copy.','未能確認裝置保存結果。輸入已保留，重試會沿用同一副本。'));
+   return false;
+  }finally{if(active()){locked.current=false;setBusy(false);}}
+ }
+ useUnsavedDraftGuard({dirty:edited,busy,scopeKey:(actorId??'guest')+':'+draft.id,saveLatest:save});
+ return <>
+  <section className="cs-starter-summary" aria-label={t('Imported proposal','已匯入的提案')}>
+   <h2><bdi dir="auto">{draft.title}</bdi></h2>
+   {draft.proposal&&<p><bdi dir="auto">{draft.proposal.city}</bdi></p>}
+   {draft.proposal&&<p><bdi dir="auto">{draft.proposal.summary}</bdi></p>}
+   <p>{t('This itinerary is not saved.','此行程尚未保存。')}</p>
+   <ol>{draft.days[0].stops.map((stop,index)=><li key={index}>
+    <label>{t('Stop title','站點名稱')}<input value={stop.title} maxLength={200} disabled={busy} onChange={event=>change({...draft,days:draft.days.map((day,dayIndex)=>dayIndex===0?{...day,stops:day.stops.map((item,stopIndex)=>stopIndex===index?{...item,title:event.target.value}:item)}:day)})}/></label>
+    <label>{t('Private note','私人筆記')}<textarea rows={3} maxLength={4000} value={stop.travellerNote} disabled={busy} onChange={event=>change({...draft,days:draft.days.map((day,dayIndex)=>dayIndex===0?{...day,stops:day.stops.map((item,stopIndex)=>stopIndex===index?{...item,travellerNote:event.target.value}:item)}:day)})}/></label>
+    {stop.proposalSourceUrl&&<p><a href={stop.proposalSourceUrl} target="_blank" rel="noopener noreferrer">{t('Unverified assistant reference','未經核實的助手參考')}</a></p>}
+   </li>)}</ol>
+  </section>
+  <form onSubmit={event=>event.preventDefault()}>
+   <fieldset disabled={busy}>
+    <div className="cs-trip-fields">
+     <label>{t('Trip title','行程標題')}<input value={draft.title} maxLength={200} onChange={event=>change({...draft,title:event.target.value})}/></label>
+     <label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>change({...draft,startDate:event.target.value||null})}/></label>
+     <label>{t('Time zone','時區')}<input value={draft.timezone} maxLength={80} onChange={event=>change({...draft,timezone:event.target.value})}/></label>
+    </div>
+   </fieldset>
+  </form>
+  <section className="cs-save-panel">
+   <p id={warningId}>{t('Anyone using this browser can open device drafts. Account import is a separate confirmation.','此瀏覽器的使用者均可開啟裝置草稿。匯入帳戶需要另行確認。')}</p>
+   <label><input aria-describedby={warningId} type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/>{t('I want to save this itinerary and its notes on this device.','我確認將此行程及筆記保存於這部裝置。')}</label>
+   <div className="cs-actions">
+    <button className="k-btn primary" disabled={busy||!confirmed} onClick={()=>void save()}>{busy?t('Saving device draft…','正在保存裝置草稿…'):t('Save itinerary on this device','保存行程至此裝置')}</button>
+    {returnLink}
+   </div>
+  </section>
+  {error&&<p className="cs-error" role="alert">{error}</p>}
+ </>;
 }
 
 function TripDraftForm({returnLink,actorId,initialNote,tripIntent,starterPreview,starterPresentationLocale,onSaved}:Props&{returnLink:ReactNode;onSaved:(trip:GuestTrip)=>void}){

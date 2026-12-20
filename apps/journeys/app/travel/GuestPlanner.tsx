@@ -11,6 +11,8 @@ import {useUnsavedDraftGuard} from './UnsavedDraftGuard';
 import {manualTripDetailsIssue} from '../../lib/studio/manual-trip';
 import {sameValue} from '../../lib/studio/contracts';
 import {beginGuestTripEdit,guestTripEditSnapshot,changeManualTripStructure,changeManualStopSchedule,stopScheduleInput,stopScheduleIssue,manualTripStopScheduleIssue,type GuestTripEdit,type ManualTripStructureCommand,type StopScheduleInput} from '../../lib/trips/device-trip-editor';
+import {removeManualStopPlace} from '../../lib/trips/device-trip-editor';
+import {uuid} from '../../lib/api/validation';
 
 import {tripGuideMatchPlaceIds} from '../../lib/trips/match-place-ids';
 import {TripIntentGuides} from './TripIntentGuides';
@@ -48,6 +50,9 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
  const currentDraft=useRef(draft);
  const confirmed=useRef(savedManualCopy(initialDraft));
  const [savedPlaceIds,setSavedPlaceIds]=useState(()=>tripGuideMatchPlaceIds(initialDraft));
+ const [placeQuery,setPlaceQuery]=useState<Record<string,string>>({});
+ const [placeCandidates,setPlaceCandidates]=useState<Record<string,{id:string;title:string;city:string;country:string}[]>>({});
+ const [placeStatus,setPlaceStatus]=useState('');
  useUnsavedDraftGuard({dirty:!!draft&&dirty,busy:!!draft&&busy,presentationLocale:language==='ja'?'ja':undefined,scopeKey:(actorId??'anonymous')+':'+(draft?.id??''),saveLatest:()=>currentDraft.current?save(currentDraft.current,false):Promise.resolve(false)});
  useLayoutEffect(()=>{
   const request=transferFocus.current;transferFocus.current=null;
@@ -154,6 +159,52 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
   }
  }
 
+ function removePlace(stopKey:string){
+  if(lock.current||currentActor.current!==actorId||!currentDraft.current)return;
+  const next=removeManualStopPlace(currentDraft.current,stopKey);
+  if(next===currentDraft.current)return;
+  editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
+  setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
+ }
+
+ async function searchPlace(stopKey:string,query:string){
+  const q=query.trim();
+  if(lock.current||currentActor.current!==actorId||!q||currentDraft.current?.origin!=='manual')return;
+  setPlaceStatus(t('Searching Places…','正在搜尋地點…'));
+  try{
+   const params=new URLSearchParams({locale:language==='zh-HK'?'zh-HK':'en',q,page:'1',limit:'12'});
+   const response=await fetch('/api/places?'+params.toString(),{cache:'no-store',redirect:'error',mode:'same-origin'});
+   const data=response.ok?await response.json():null;
+   const items=data?.status==='ready'&&Array.isArray(data.items)?data.items.filter((item:{id?:unknown;title?:unknown;city?:unknown;country?:unknown})=>uuid(item?.id)&&typeof item.title==='string'&&typeof item.city==='string'&&typeof item.country==='string'):null;
+   if(!items){setPlaceCandidates(current=>({...current,[stopKey]:[]}));setPlaceStatus(t('Places unavailable. Retry or continue with this stop unlinked.','暫無法載入地點。你可重試，或讓此站保持未連結。'));return;}
+   setPlaceCandidates(current=>({...current,[stopKey]:items.map((item:{id:string;title:string;city:string;country:string})=>({id:item.id.toLowerCase(),title:item.title,city:item.city,country:item.country}))}));
+   setPlaceStatus(items.length?t('Choose a returned Place to confirm it.','請選擇搜尋結果中的地點以確認。'):t('No matching Places. You can continue with this stop unlinked.','找不到地點。你仍可讓此站保持未連結。'));
+  }catch{
+   setPlaceCandidates(current=>({...current,[stopKey]:[]}));
+   setPlaceStatus(t('Places unavailable. Retry or continue with this stop unlinked.','暫無法載入地點。你可重試，或讓此站保持未連結。'));
+  }
+ }
+
+ async function confirmPlace(stopKey:string,placeId:string){
+  if(lock.current||currentActor.current!==actorId||currentDraft.current?.origin!=='manual')return;
+  setPlaceStatus(t('Confirming that active Place…','正在確認該有效地點…'));
+  try{
+   const params=new URLSearchParams({locale:language==='zh-HK'?'zh-HK':'en',id:placeId});
+   const response=await fetch('/api/places?'+params.toString(),{cache:'no-store',redirect:'error',mode:'same-origin'});
+   const data=response.ok?await response.json():null;
+   const item=data?.status==='ready'&&Array.isArray(data.items)&&data.items.length===1?data.items[0]:null;
+   if(!item||!uuid(item.id)||item.id.toLowerCase()!==placeId){setPlaceStatus(t('Could not confirm that active Place. No change was made.','未能確認該有效地點，未作任何更改。'));return;}
+   const current=currentDraft.current;if(!current)return;
+   const next={...current,days:current.days.map(day=>({...day,stops:day.stops.map(stop=>stop.editorKey===stopKey?{...stop,placeId}:stop)}))};
+   editRevision.current++;currentDraft.current=next;setDraft(next);setDirty(true);
+   setPlaceCandidates(candidates=>({...candidates,[stopKey]:[]}));
+   setPlaceStatus('');
+   setMessage(t('Device edits are not saved yet.','裝置修改尚未保存。'));
+  }catch{
+   setPlaceStatus(t('Could not confirm that active Place. No change was made.','未能確認該有效地點，未作任何更改。'));
+  }
+ }
+
  async function save(next:GuestTripEdit,notifyParent=true):Promise<boolean>{
   if(lock.current)return false;
   const issue=manualTripDetailsIssue(next)||manualTripStopScheduleIssue(next);
@@ -237,6 +288,11 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
    <label>{t('Draft time zone','草稿時區')}<input value={draft.timezone} maxLength={80} onChange={event=>editDetails({timezone:event.target.value})}/></label>
   </div>:<><p>{t('Planning time zone','規劃時區')}: {draft.timezone}</p>{draft.startDate&&<p>{t('Start date','開始日期')}: {draft.startDate}</p>}</>}
   {initialDraft&&<p>{draft.origin!=='manual'&&<>{draft.title} · </>}{t('Local identity','本機身份')}: {draft.ownerId}{draft.source&&` · v${draft.source.version}`}</p>}
+  {draft.proposal&&<section aria-label={t('Imported proposal','已匯入的提案')}>
+   <p>{t('This trip came from an imported assistant proposal.','此行程來自已匯入的助手提案。')}</p>
+   <p><bdi dir="auto">{draft.proposal.city}</bdi></p>
+   <p><bdi dir="auto">{draft.proposal.summary}</bdi></p>
+  </section>}
   <p>{t('Return to this site in the same browser to resume a saved draft. Before switching devices, review and confirm import to your account. The local copy stays here.','請用同一瀏覽器回到此網站，繼續編輯已保存的草稿。更換裝置前，請核對並確認匯入帳戶。本機副本會保留。')}</p>
   {draft.origin==='manual'&&<p>{t('Changing days renumbers them from the start date. The saved copy changes only after Save.','更改日程會由開始日期重新編排天數。修改只會在保存後寫入。')}</p>}
   {draft.days.map((day,index)=><section key={day.editorKey} role="group" aria-label={t(`Saved day ${index+1}`,`已保存日程 ${index+1}`,`保存済み：${index+1}日目`)}>
@@ -254,6 +310,15 @@ export function GuestPlanner({focusHeading=false,guide,actorId=null,initialDraft
     return <div key={stop.editorKey} role="group" aria-label={t(`Stop ${position+1}`,`站點 ${position+1}`,`立ち寄り先 ${position+1}`)}>
     <label>{t('Draft stop title','草稿站點名稱')}<input data-editor-stop={stop.editorKey} value={stop.title} maxLength={200} onChange={e=>editStop(index,position,'title',e.target.value)}/></label>
     <label>{t('Draft private note','草稿私人筆記')}<textarea value={stop.travellerNote} maxLength={4000} onChange={e=>editStop(index,position,'travellerNote',e.target.value)}/></label>
+    {stop.proposalSourceUrl&&<p><a href={stop.proposalSourceUrl} target="_blank" rel="noopener noreferrer">{t('Unverified assistant reference','未經核實的助手參考')}</a></p>}
+    {draft.origin==='manual'&&<div>
+     <p>{stop.placeId?t('Linked Place','已連結地點'):t('No linked Place','未連結地點')}{stop.placeId?': '+stop.placeId:''}</p>
+     {stop.placeId&&<button className="k-btn" type="button" disabled={busy} onClick={()=>removePlace(stop.editorKey)}>{t('Remove Place','移除地點')}</button>}
+     <label>{t('Search a public Place','搜尋公開地點')}<input type="search" value={placeQuery[stop.editorKey]??''} maxLength={120} disabled={busy} onChange={event=>setPlaceQuery(current=>({...current,[stop.editorKey]:event.target.value}))}/></label>
+     <button className="k-btn" type="button" disabled={busy||!(placeQuery[stop.editorKey]??'').trim()} onClick={()=>void searchPlace(stop.editorKey,placeQuery[stop.editorKey]??'')}>{t('Search Places','搜尋地點')}</button>
+     {(placeCandidates[stop.editorKey]??[]).map(place=><button className="k-btn" type="button" key={place.id} disabled={busy} onClick={()=>void confirmPlace(stop.editorKey,place.id)}>{place.title} · {place.city}</button>)}
+     {placeStatus&&<p role="status">{placeStatus}</p>}
+    </div>}
     {schedule&&<div>
      <label>{t('Start time (HH:mm, optional)','開始時間（HH:mm，可選）')}<input type="text" placeholder="HH:mm" value={schedule.startTime} disabled={busy} aria-invalid={issue==='STOP_TIME'} aria-describedby={issue==='STOP_TIME'?errorId:undefined} onChange={event=>editSchedule(stop.editorKey,'startTime',event.target.value)}/></label>
      <label>{t('Duration in minutes (optional)','停留分鐘（可選）')}<input type="text" inputMode="numeric" value={schedule.duration} disabled={busy} aria-invalid={issue==='STOP_DURATION'} aria-describedby={issue==='STOP_DURATION'?errorId:undefined} onChange={event=>editSchedule(stop.editorKey,'duration',event.target.value)}/></label>

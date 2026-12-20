@@ -1,6 +1,8 @@
 'use client';
 
 import {useEffect, useId, useRef, useState} from 'react';
+import {useRouter} from 'next/navigation';
+import {stageProposalHandoff} from '../../../lib/agent-connect/proposal-handoff';
 import {
   proposalReviewDigest,
   type ProposalPlaceChoice,
@@ -15,11 +17,13 @@ type Props = {
   locale: Locale;
   preview: ProposalPreview;
   locked?: boolean;
+  actorId?: string | null;
   onContinueTrip?: (review: ProposalReviewState) => void;
 };
 
-export function ProposalReview({locale, preview, locked = false, onContinueTrip}: Props) {
+export function ProposalReview({locale, preview, locked = false, actorId = null, onContinueTrip}: Props) {
   const t = translate(locale);
+  const router = useRouter();
   const headingId = useId();
   const [review, setReview] = useState<ProposalReviewState>(preview.review);
   const [confirmedDigest, setConfirmedDigest] = useState<string | null>(null);
@@ -52,11 +56,14 @@ export function ProposalReview({locale, preview, locked = false, onContinueTrip}
 
   function continueTrip() {
     if (review.draft.kind !== 'trip' || !confirmed) return;
-    onContinueTrip?.({
+    const next = {
       draft: review.draft,
       associations: review.associations.map(choice => ({...choice})),
       revision: review.revision,
-    });
+    };
+    stageProposalHandoff(next, {actorId, kind: 'trip'});
+    onContinueTrip?.(next);
+    router.push('/' + locale + '/workroom/plan');
   }
 
   return <section className={styles.proposalReview} data-testid="agent-preview" aria-labelledby={headingId}>

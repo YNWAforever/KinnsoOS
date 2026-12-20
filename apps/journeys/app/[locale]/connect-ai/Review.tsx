@@ -36,7 +36,7 @@ export function message(error: unknown, locale: Locale) {
   }
 }
 
-export function Review({locale, preview, locked, onContinueTrip}: ReviewProps & {
+export function Review({locale, owner, preview, locked, onContinueTrip}: ReviewProps & {
   preview: ProposalPreview;
   onContinueTrip?: (review: ProposalReviewState) => void;
 }) {
@@ -48,6 +48,6 @@ export function Review({locale, preview, locked, onContinueTrip}: ReviewProps & 
 
   return <div className={styles.review}>
     <h3 tabIndex={-1} ref={heading}>{t('Review your draft','審閱草稿')}</h3>
-    <ProposalReview locale={locale} preview={preview} locked={locked} onContinueTrip={onContinueTrip}/>
+    <ProposalReview locale={locale} preview={preview} locked={locked} actorId={owner?.id ?? null} onContinueTrip={onContinueTrip}/>
   </div>;
 }

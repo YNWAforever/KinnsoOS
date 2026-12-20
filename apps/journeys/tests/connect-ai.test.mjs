@@ -11,7 +11,7 @@ function proposalReviewSource() {
   proposalReviewSourcePromise ??= build({
     entryPoints:[fileURLToPath(new URL('../app/[locale]/connect-ai/ProposalReview.tsx', import.meta.url))],
     bundle:true, platform:'node', format:'cjs', write:false, logLevel:'silent',
-    external:['react','react/jsx-runtime'],
+    external:['react','react/jsx-runtime','next/navigation','../../../lib/agent-connect/proposal-handoff'],
     plugins:[
       {name:'styles',setup(builder) {
         builder.onResolve({filter:/\.module\.css$/},args=>({path:args.path,namespace:'style'}));
@@ -198,6 +198,8 @@ function reviewHarness(source, props, fetchImpl) {
     require(name) {
       if(name==='react') return react;
       if(name==='react/jsx-runtime') return runtime;
+      if(name==='next/navigation') return {useRouter:()=>({push(href){writes.history++; location.pathname=href;}})};
+      if(name==='../../../lib/agent-connect/proposal-handoff') return {stageProposalHandoff(){}};
       throw Error('Unexpected bundle dependency '+name);
     },
     console,URL,URLSearchParams,AbortController,AbortSignal,TextEncoder,
@@ -224,6 +226,7 @@ function reviewHarness(source, props, fetchImpl) {
     textOf:node=>renderedText(node),
     text:()=>renderedText(),
     writes,
+    location,
   };
   render();
   return api;
@@ -387,7 +390,10 @@ for (const locale of ['en', 'zh-HK']) {
     assert.equal(fake.requests.length, 3);
     assert.equal(produced.associations.length, 0);
     assert.deepEqual(plain(produced.draft), draft);
-    assert.deepEqual(view.writes, {url:0, history:0, storage:0});
+    assert.equal(view.writes.url, 0);
+    assert.equal(view.writes.storage, 0);
+    assert.equal(view.location.pathname, '/' + locale + '/workroom/plan');
+    assert.equal(view.location.search, '');
     view.unmount();
   });
 }
@@ -459,7 +465,9 @@ test('exact active confirmation links duplicate stop names independently and dig
     {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung'},
   ]);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
-  assert.deepEqual(view.writes, {url:0, history:0, storage:0});
+  assert.equal(view.writes.url, 0);
+  assert.equal(view.writes.storage, 0);
+  assert.equal(view.location.pathname, '/en/workroom/plan');
 
   view.byTestId('place-remove-0').props.onClick();
   view.render();
@@ -503,7 +511,9 @@ test('exact active confirmation links duplicate stop names independently and dig
   assert.equal(review.draft.title, 'Changed proposal');
   assert.deepEqual(plain(review.associations), []);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
-  assert.deepEqual(view.writes, {url:0, history:0, storage:0});
+  assert.equal(view.writes.url, 0);
+  assert.equal(view.writes.storage, 0);
+  assert.equal(view.location.pathname, '/en/workroom/plan');
   view.unmount();
 });
 
@@ -541,7 +551,9 @@ test('a pending confirmation cannot attach after the proposal changes', async ()
   assert.equal(review.draft.title, 'Replacement');
   assert.deepEqual(plain(review.associations), []);
   assert.equal(review.draft.stops[0].note, 'Keep this note');
-  assert.deepEqual(view.writes, {url:0, history:0, storage:0});
+  assert.equal(view.writes.url, 0);
+  assert.equal(view.writes.storage, 0);
+  assert.equal(view.location.pathname, '/en/workroom/plan');
   view.unmount();
 });
 

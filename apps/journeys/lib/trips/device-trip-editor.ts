@@ -105,3 +105,12 @@ export function changeManualTripStructure(edit:GuestTripEdit,command:ManualTripS
  }
  return{...edit,days:edit.days.map((value,i)=>i===index?{...day,stops}:value)};
 }
+
+export function removeManualStopPlace(edit:GuestTripEdit,stopKey:string):GuestTripEdit{
+ if(edit.origin!=='manual')throw Error('MANUAL_ONLY');
+ return{...edit,days:edit.days.map(day=>({...day,stops:day.stops.map(stop=>{
+  if(stop.editorKey!==stopKey||!stop.placeId)return stop;
+  const{placeId:_placeId,...rest}=stop;
+  return rest;
+ })}))};
+}
