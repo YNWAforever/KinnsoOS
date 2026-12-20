@@ -430,13 +430,21 @@ async function installFixture(page: Page, config: FixtureConfig) {
         city: payload.city,
         summary: payload.summary,
       };
-      state.importRecord = {origin: 'assistant-proposal', proposal: body.draft, associations};
+      state.importRecord = {origin: 'assistant-proposal', proposal: body.draft, associations, stopIds: []};
       if (!state.createdGuideIds.includes(body.guideId)) state.createdGuideIds.push(body.guideId);
       if (state.loseNextGuideCreateResponse) {
         state.loseNextGuideCreateResponse = false;
         return fail(route, 503, 'UNAVAILABLE');
       }
       return ok(route, {id: body.guideId});
+    }
+
+    const completion = /^\/api\/creator\/guides\/([^/]+)\/completion$/.exec(url.pathname);
+    if (completion && method === 'GET') {
+      if (!actor || actor !== state.guideOwnerId || completion[1] !== state.guideDraft?.id) {
+        return fail(route, 403, 'FORBIDDEN');
+      }
+      return ok(route, {guideId: completion[1], revision: 0, items: [], dismissedImportStops: []});
     }
 
     const proposalImport = /^\/api\/creator\/guides\/([^/]+)\/proposal-import$/.exec(url.pathname);
