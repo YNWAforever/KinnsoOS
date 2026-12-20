@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useId, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {proposalPlanHref,stageProposalHandoff} from '../../../lib/agent-connect/proposal-handoff';
 import {
@@ -30,6 +30,8 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const creation = useRef<{guideId: string; requestId: string; pending: boolean} | null>(null);
+  const pendingConfirmations = useRef<Set<number>>(new Set());
+  const [pendingConfirmationCount, setPendingConfirmationCount] = useState(0);
   const lastDraft = useRef(preview.review.draft);
   const draft = preview.review.draft;
   const digest = proposalReviewDigest(review);
@@ -37,6 +39,8 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
   const guideLocked = draft.kind === 'guide' && (locked || !actorId || creating);
 
   useEffect(() => {
+    pendingConfirmations.current.clear();
+    setPendingConfirmationCount(0);
     setCreating(false);
     setCreateError('');
     setConfirmedDigest(null);
@@ -53,8 +57,16 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
     }));
   }, [draft, preview.review.revision]);
 
+  const markConfirming = useCallback((stopIndex: number, confirming: boolean) => {
+    if (confirming) pendingConfirmations.current.add(stopIndex);
+    else pendingConfirmations.current.delete(stopIndex);
+    setPendingConfirmationCount(pendingConfirmations.current.size);
+  }, []);
+
   function changeAssociation(stopIndex: number, choice: ProposalPlaceChoice | null) {
     if (creation.current?.pending) return;
+    pendingConfirmations.current.clear();
+    setPendingConfirmationCount(0);
     setCreateError('');
     setConfirmedDigest(null);
     setReview(current => {
@@ -66,7 +78,8 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
   }
 
   async function createGuide() {
-    if (draft.kind !== 'guide' || !actorId || guideLocked || !confirmed || creation.current?.pending) return;
+    if (draft.kind !== 'guide' || !actorId || guideLocked || !confirmed ||
+        pendingConfirmations.current.size || creation.current?.pending) return;
     const intent = creation.current ??= {guideId: crypto.randomUUID(), requestId: crypto.randomUUID(), pending: false};
     intent.pending = true;
     setCreating(true);
@@ -109,7 +122,7 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
   }
 
   function continueTrip(event?: {button?: number; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; defaultPrevented?: boolean; preventDefault: () => void}) {
-    if (review.draft.kind !== 'trip' || !confirmed) {
+    if (review.draft.kind !== 'trip' || !confirmed || pendingConfirmations.current.size) {
       event?.preventDefault();
       return;
     }
@@ -122,7 +135,7 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
     };
     stageProposalHandoff(next, {actorId, kind: 'trip'});
     onContinueTrip?.(next);
-    router.push(proposalPlanHref(locale));
+    router.replace(proposalPlanHref(locale));
   }
 
   return <section className={styles.proposalReview} data-testid="agent-preview" aria-labelledby={headingId}>
@@ -148,7 +161,8 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
           </p>}
           <PlaceChoice locale={locale} stopIndex={stop.index} stopName={stop.name}
             association={review.associations.find(choice => choice.stopIndex === stop.index)}
-            revision={review.revision} disabled={guideLocked} onAssociation={changeAssociation}/>
+            revision={review.revision} disabled={guideLocked} onAssociation={changeAssociation}
+            onConfirmingChange={markConfirming}/>
         </article>
       </li>)}
     </ol>
@@ -158,13 +172,16 @@ export function ProposalReview({locale, preview, locked = false, actorId = null,
           onChange={event => setConfirmedDigest(event.target.checked ? digest : null)}/>
         <span>{t('I reviewed this version.','我已審閱這個版本。')}</span>
       </label>
+      {pendingConfirmationCount > 0 && <p role="status">{t('Wait for the Place confirmation to finish before continuing.',
+        '請等待地點確認完成後再繼續。')}</p>}
       {review.draft.kind === 'trip' && <a href={proposalPlanHref(locale)} className={styles.primary}
-        data-testid="agent-handoff" aria-disabled={!confirmed} tabIndex={confirmed ? undefined : -1} onClick={continueTrip}>
+        data-testid="agent-handoff" aria-disabled={!confirmed || pendingConfirmationCount > 0}
+        tabIndex={confirmed && pendingConfirmationCount === 0 ? undefined : -1} onClick={continueTrip}>
         {t('Continue to trip planner','繼續前往行程規劃')}
         <Icon name="arrow" size={17}/>
       </a>}
       {draft.kind === 'guide' && actorId && <button type="button" className={styles.primary}
-        data-testid="agent-create-guide" disabled={guideLocked || !confirmed} onClick={createGuide}>
+        data-testid="agent-create-guide" disabled={guideLocked || !confirmed || pendingConfirmationCount > 0} onClick={createGuide}>
         {creating ? t('Creating private draft…','正在建立私人草稿…') :
           t('Create private guide draft','建立私人攻略草稿')}
       </button>}

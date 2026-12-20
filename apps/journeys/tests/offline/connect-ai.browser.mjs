@@ -41,6 +41,10 @@ async function fixture(t, locale, owner = actor, home = false) {
         history.pushState({},'',path);
         root.render(<Destination/>);
       };
+      window.replaceRoute=path=>{
+        history.replaceState({},'',path);
+        root.render(<Destination/>);
+      };
       const locale="${locale}";
       const context={locale,t:(en,zh)=>locale==='en'?en:zh,href:path=>'/'+locale+'/'+path};
       if (${home}) root.render(<AppContext.Provider value={context}>
@@ -54,7 +58,7 @@ async function fixture(t, locale, owner = actor, home = false) {
       b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export function AccountSignOut(){return null}'}));
       b.onResolve({filter:/^next\/(link|navigation|image)$/}, a=>({path:a.path,namespace:'stub'}));
       b.onLoad({filter:/.*/,namespace:'stub'},()=>({resolveDir:app,loader:'jsx',contents:`
-        export const useRouter=()=>({push:window.navigate});
+        export const useRouter=()=>({push:window.navigate,replace:window.replaceRoute,refresh(){}});
         export const getImageProps=props=>({props});
         export default function Link({prefetch,...props}) {return <a {...props}/>}`}));
     }}],
@@ -169,7 +173,7 @@ test('review is version-specific, local, and crosses into the trip planner only 
   assert.equal(review.draft.title,draft.title);
   assert.deepEqual(review.draft.stops,draft.stops);
   assert.deepEqual(review.associations,[]);
-  assert.equal(page.url(),'https://kinnso.test/en/workroom/plan?proposal=1');
+  assert.equal(page.url(),'https://kinnso.test/en/workroom/plan');
   assert.deepEqual(state.writes,[]);
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
 });
@@ -472,7 +476,7 @@ test('auth backend failure keeps the local review available and account change c
   await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
   await expect(id('retry-session')).toBeVisible({timeout:2000});
   await expect(id('json')).toHaveValue(JSON.stringify(draft));
-  await expect(id('receipt')).toHaveCount(0);
+  await expect(id('receipt')).toBeHidden();
   await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   await expect(id('handoff')).not.toHaveAttribute('aria-disabled','true');
   state.backendDown=false;
@@ -481,7 +485,7 @@ test('auth backend failure keeps the local review available and account change c
   state.backendDown=true;
   await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
   await expect(id('retry-session')).toBeVisible();
-  await expect(id('receipt')).toHaveCount(0);
+  await expect(id('receipt')).toBeHidden();
   await expect(id('json')).toHaveValue(JSON.stringify(draft));
   await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   state.backendDown=false;
@@ -530,10 +534,10 @@ test('inbox 401 verifies the owner before clearing a local preview on refresh or
   state.sessionPause=pending.promise;
   try {
     await id('refresh').click();
-    await expect(id('receipt')).toHaveCount(0);
+    await expect(id('receipt')).toBeHidden();
     await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1,{timeout:1500});
     await expect(id('handoff')).not.toHaveAttribute('aria-disabled','true');
-    await expect(id('refresh')).toHaveCount(0);
+    await expect(id('refresh')).toBeHidden();
   } finally { pending.resolve(); }
   await expect(id('retry-session')).toBeVisible();
   await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);

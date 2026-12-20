@@ -58,8 +58,17 @@ export function ConnectAI({locale, origin, owner}: Props) {
     if (await verify(false) && version === revision.current) setSession('ready');
   }, [verify]);
   const revalidate = useCallback(() => checkSession('checking'), [checkSession]);
-  // Preserve the emptied inbox while checking a 401 so a valid session won't remount it and repeat the GET.
-  const checkInbox = useCallback(() => checkSession('checkingInbox'), [checkSession]);
+  // Keep the inbox mounted while checking a 401; only a failed verification refreshes after retry.
+  const checkInbox = useCallback(async () => {
+    const version = ++revision.current;
+    setSession('checkingInbox');
+    if (document.hidden) return false;
+    if (await verify(false) && version === revision.current) {
+      setSession('ready');
+      return true;
+    }
+    return false;
+  }, [verify]);
 
   useEffect(() => {
     if (!owner || expired) return;
@@ -112,8 +121,7 @@ export function ConnectAI({locale, origin, owner}: Props) {
           <Setup origin={origin} locale={locale}/>
           <ImportDraft {...review}/>
         </div>
-        {account ? (session === 'ready' || session === 'checkingInbox') &&
-          <Delivery {...review} owner={account} origin={origin} checkInbox={checkInbox}/> :
+        {account ? <Delivery {...review} owner={account} origin={origin} checkInbox={checkInbox}/> :
           <section className={styles.banner}>
             <div><h2><Icon name="lock"/>{t('Private draft inbox','私人草稿收件箱')}</h2>
               <p>{t('Sign in to review deliveries or give a compatible assistant a personal, write-only key for one draft type. It expires in 24 hours.',

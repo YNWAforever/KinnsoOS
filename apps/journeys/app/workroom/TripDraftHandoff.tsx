@@ -5,9 +5,9 @@ import {type ReactNode,useId,useEffect,useRef,useState} from 'react';
 import {useApp,Modal} from '../travel/ui';
 import {GuestPlanner} from '../travel/GuestPlanner';
 import {useUnsavedDraftGuard} from '../travel/UnsavedDraftGuard';
-import {readGuestTrips,saveGuestTrip,presentationLocaleFields,type GuestTrip} from '../../lib/trips/guest-drafts';
+import {readGuestTrips,saveGuestTrip,presentationLocaleFields,textLength,type GuestTrip} from '../../lib/trips/guest-drafts';
 import {subscribeAccountInvalidation} from '../../lib/trips/local-drafts';
-import {prepareManualTripDraft} from '../../lib/studio/manual-trip';
+import {manualTripDetailsIssue,prepareManualTripDraft} from '../../lib/studio/manual-trip';
 import {reviewStarterTripSave} from '../../lib/studio/starter-trip-save';
 import type {StarterTripPreview} from '../../lib/studio/starter-trip';
 import {travellerCopy,travellerLanguage} from '../../lib/studio/traveller-copy';
@@ -37,12 +37,10 @@ function AccountTripDraftHandoff({actorId,initialNote,tripIntent,starterPreview,
  const language=travellerLanguage(locale,(starterPreview?.locale??starterPresentationLocale)==='ja'?'ja':undefined),t=travellerCopy(accountCopy,language);
  useEffect(()=>subscribeAccountInvalidation(next=>{if(next!==actorId){setSaved(null);setValid(false);}}),[actorId]);
  if(!valid)return <p role="alert">{t('Your account changed. Start a new task.','帳戶已變更，請重新開始任務。')}</p>;
- if(proposalMissing)return <section className="cs-card cs-trip-handoff">
-  <h1>{t('Plan my trip','規劃我的行程')}</h1>
-  <p role="status">{t('Reopen the proposal from Connect your AI or the private inbox.','請從「連接你的 AI 助手」或私人收件箱重新開啟這份提案。')}</p>
+ if(proposalMissing)return <aside className="cs-card cs-trip-handoff" role="status" aria-label={t('Proposal reopen hint','重新開啟提案提示')}>
+  <p>{t('Reopen the proposal from Connect your AI or the private inbox.','請從「連接你的 AI 助手」或私人收件箱重新開啟這份提案。')}</p>
   <p><Link href={href('connect-ai')}>{t('Connect your AI','連接你的 AI 助手')}</Link></p>
-  <p><Link className="k-btn" href={href('workroom/plan')}>{t('Open Plan with Studio','開啟 Studio 規劃')}</Link></p>
- </section>;
+ </aside>;
  const returnLink=<Link className="k-btn" href={href('trips')}>{t('View saved device trips','查看已保存的裝置行程')}</Link>;
  return <section className="cs-card cs-trip-handoff" lang={language==='ja'?'ja':undefined}>
   <h1>{t('Plan my trip','規劃我的行程')}</h1>
@@ -69,9 +67,15 @@ function ProposalTripDraft({returnLink,actorId,proposalDraft,onSaved}:{returnLin
   return()=>{controller.current?.abort();off();};
  },[actorId]);
  function change(next:GuestTrip){if(locked.current)return;setDraft(next);setEdited(true);setConfirmed(false);setError('');}
+ function editStop(index:number,patch:Partial<Pick<GuestTrip['days'][number]['stops'][number],'title'|'travellerNote'>>){
+  if((patch.title!==undefined&&textLength(patch.title)>200)||(patch.travellerNote!==undefined&&textLength(patch.travellerNote)>4000))return;
+  change({...draft,days:draft.days.map((day,dayIndex)=>dayIndex===0?{...day,stops:day.stops.map((item,stopIndex)=>stopIndex===index?{...item,...patch}:item)}:day)});
+ }
  async function save():Promise<boolean>{
   if(locked.current)return false;
   if(!confirmed){setError(t('Review the itinerary and confirm device storage before saving.','請先核對行程並確認保存至此裝置。'));return false;}
+  const issue=manualTripDetailsIssue(draft);
+  if(issue){const message=errors[issue];setError(message?t(...message):t('Check the trip details. Your edits are kept.','請核對行程資料，你的修改已保留。'));return false;}
   const request=new AbortController();controller.current=request;locked.current=true;setBusy(true);setError('');
   const active=()=>!request.signal.aborted&&controller.current===request;
   try{
@@ -95,15 +99,15 @@ function ProposalTripDraft({returnLink,actorId,proposalDraft,onSaved}:{returnLin
    {draft.proposal&&<p><bdi dir="auto">{draft.proposal.summary}</bdi></p>}
    <p>{t('This itinerary is not saved.','此行程尚未保存。')}</p>
    <ol>{draft.days[0].stops.map((stop,index)=><li key={index}>
-    <label>{t('Stop title','站點名稱')}<input value={stop.title} maxLength={200} disabled={busy} onChange={event=>change({...draft,days:draft.days.map((day,dayIndex)=>dayIndex===0?{...day,stops:day.stops.map((item,stopIndex)=>stopIndex===index?{...item,title:event.target.value}:item)}:day)})}/></label>
-    <label>{t('Private note','私人筆記')}<textarea rows={3} maxLength={4000} value={stop.travellerNote} disabled={busy} onChange={event=>change({...draft,days:draft.days.map((day,dayIndex)=>dayIndex===0?{...day,stops:day.stops.map((item,stopIndex)=>stopIndex===index?{...item,travellerNote:event.target.value}:item)}:day)})}/></label>
+    <label>{t('Stop title','站點名稱')}<input value={stop.title} disabled={busy} onChange={event=>editStop(index,{title:event.target.value})}/></label>
+    <label>{t('Private note','私人筆記')}<textarea rows={3} value={stop.travellerNote} disabled={busy} onChange={event=>editStop(index,{travellerNote:event.target.value})}/></label>
     {stop.proposalSourceUrl&&<p><a href={stop.proposalSourceUrl} target="_blank" rel="noopener noreferrer">{t('Unverified assistant reference','未經核實的助手參考')}</a></p>}
    </li>)}</ol>
   </section>
   <form onSubmit={event=>event.preventDefault()}>
    <fieldset disabled={busy}>
     <div className="cs-trip-fields">
-     <label>{t('Trip title','行程標題')}<input value={draft.title} maxLength={200} onChange={event=>change({...draft,title:event.target.value})}/></label>
+     <label>{t('Trip title','行程標題')}<input value={draft.title} onChange={event=>{if(textLength(event.target.value)<=200)change({...draft,title:event.target.value});}}/></label>
      <label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={draft.startDate??''} onChange={event=>change({...draft,startDate:event.target.value||null})}/></label>
      <label>{t('Time zone','時區')}<input value={draft.timezone} maxLength={80} onChange={event=>change({...draft,timezone:event.target.value})}/></label>
     </div>
@@ -143,6 +147,7 @@ function TripDraftForm({returnLink,actorId,initialNote,tripIntent,starterPreview
  function change(){setEdited(true);setPreview(null);setConfirmed(false);setError('');}
  function editDay(key:string,field:'title'|'stops',value:string){
   if(locked.current)return;
+  if((field==='title'&&textLength(value)>200)||(field==='stops'&&textLength(value)>4020))return;
   setDays(current=>current.map(day=>day.key===key?{...day,[field]:value}:day));change();
  }
  function addDay(){
@@ -211,8 +216,8 @@ function TripDraftForm({returnLink,actorId,initialNote,tripIntent,starterPreview
     <p className="cs-note">{starterPreview?t('Use up to 20 stops for the first day.','首天最多可填寫二十個站點。'):t('Up to 30 days, 20 stops per day and 200 stops in total.','最多三十天，每天二十個站點，整份行程合共二百個站點。')}</p>
     {days.map((day,index)=><fieldset className="cs-trip-day" key={day.key}>
      <legend>{t(`Day ${index+1}`,`第 ${index+1} 天`,`${index+1}日目`)}</legend>
-     <label>{t('Day title','當日標題')}<input value={day.title} maxLength={200} onChange={event=>editDay(day.key,'title',event.target.value)}/></label>
-     <label>{t('Stops, one per line','站點，每行一個')}<textarea rows={5} maxLength={4020} value={day.stops} onChange={event=>editDay(day.key,'stops',event.target.value)}/></label>
+     <label>{t('Day title','當日標題')}<input value={day.title} onChange={event=>editDay(day.key,'title',event.target.value)}/></label>
+     <label>{t('Stops, one per line','站點，每行一個')}<textarea rows={5} value={day.stops} onChange={event=>editDay(day.key,'stops',event.target.value)}/></label>
      {!starterPreview&&<div className="cs-actions">
       <button className="k-btn" type="button" disabled={index===0} onClick={()=>moveDay(day.key,-1)}>{t('Move day earlier','提前一天')}</button>
       <button className="k-btn" type="button" disabled={index===days.length-1} onClick={()=>moveDay(day.key,1)}>{t('Move day later','延後一天')}</button>
@@ -245,7 +250,7 @@ function TripDraftForm({returnLink,actorId,initialNote,tripIntent,starterPreview
   <form onSubmit={event=>{event.preventDefault();if(!starterPreview)review();}}>
    <fieldset disabled={busy}>
     <div className="cs-trip-fields">
-     <label>{t('Trip title','行程標題')}<input value={title} maxLength={200} onChange={event=>{setTitle(event.target.value);change();}}/></label>
+     <label>{t('Trip title','行程標題')}<input value={title} onChange={event=>{if(textLength(event.target.value)<=200){setTitle(event.target.value);change();}}}/></label>
      <label>{t('Start date (optional)','開始日期（可選）')}<input type="date" value={date} onChange={event=>{setDate(event.target.value);change();}}/></label>
      <label>{t('Time zone','時區')}<input value={timezone} maxLength={80} onChange={event=>{timezoneEdited.current=true;setTimezone(event.target.value);change();}}/></label>
     </div>
@@ -253,7 +258,7 @@ function TripDraftForm({returnLink,actorId,initialNote,tripIntent,starterPreview
      <summary>{t('Adjust route and stop names (optional)','調整路線及站點名稱（可選）')}</summary>
      {dayFields}
     </details>:dayFields}
-    <label>{t('Trip note (optional)','行程筆記（可選）')}<textarea rows={4} maxLength={4000} value={note} onChange={event=>{setNote(event.target.value);change();}}/></label>
+    <label>{t('Trip note (optional)','行程筆記（可選）')}<textarea rows={4} value={note} onChange={event=>{if(textLength(event.target.value)<=4000){setNote(event.target.value);change();}}}/></label>
     {starterPreview?<p className="cs-note">{t('The source credit will precede your note and counts towards the 4,000-character limit.','資料來源會附於筆記開首，並計入四千字上限。')}</p>:<button className="k-btn primary" type="submit">{t('Review itinerary','檢視行程')}</button>}
    </fieldset>
   </form>

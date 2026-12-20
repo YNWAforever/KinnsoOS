@@ -81,7 +81,7 @@ const StudioPlanner = dynamic(() => import('../workroom/ConversationHome').then(
 const StudioTaskStarter = dynamic(() => import('../workroom/TaskStarter').then(mod => mod.TaskStarter), {loading: RoleWorkspaceLoading});
 const ProposalTripHandoff = dynamic(() => import('../workroom/TripDraftHandoff').then(mod => mod.TripDraftHandoff), {loading: RoleWorkspaceLoading});
 
-type ProposalPlanView = {kind: 'studio'} | {kind: 'missing'} | {kind: 'review'; draft: import('../../lib/trips/guest-drafts').GuestTrip};
+type ProposalPlanView = {kind: 'studio'} | {kind: 'review'; draft: import('../../lib/trips/guest-drafts').GuestTrip};
 
 function proposalPlanView(entry: ProposalPlanEntry, locale: m.Locale): ProposalPlanView {
   if (entry.kind !== 'review') return entry;
@@ -373,15 +373,14 @@ export function Workbench({
     : workspaceActor?.id === studioTripIntentActorId ? studioTripIntent : null;
   useEffect(()=>retainGuestQuestionForRoute(path,workspaceActor?.id??null),[path,workspaceActor?.id]);
   useEffect(()=>retainProposalHandoffForRoute(path,workspaceActor?.id??null),[path,workspaceActor?.id]);
-  const proposalSearch=query.toString();
-  const proposalRouteKey=[path,workspaceActor?.id??'guest',proposalSearch].join('|');
-  const [proposalPlan,setProposalPlan]=useState<ProposalPlanView>(()=>proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null,search:proposalSearch}),locale));
+  const proposalRouteKey=[path,workspaceActor?.id??'guest'].join('|');
+  const [proposalPlan,setProposalPlan]=useState<ProposalPlanView>(()=>proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null}),locale));
   const proposalHandledKey=useRef(proposalRouteKey);
   useEffect(()=>{
     if(proposalHandledKey.current===proposalRouteKey)return;
     proposalHandledKey.current=proposalRouteKey;
-    setProposalPlan(proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null,search:proposalSearch}),locale));
-  },[proposalRouteKey,path,workspaceActor?.id,proposalSearch,locale]);
+    setProposalPlan(proposalPlanView(enterProposalPlanRoute({path,actorId:workspaceActor?.id??null}),locale));
+  },[proposalRouteKey,path,workspaceActor?.id,locale]);
   useEffect(()=>()=>{clearConsumedProposalHandoff();},[]);
   useEffect(() => subscribeAccountInvalidation(next => {
     if (actor && next !== actor.id) setInvalidatedActor(actor);
@@ -748,8 +747,12 @@ export function Workbench({
   if(mode !== 'demo') {
     if(!path) content=<ConnectedHome actor={workspaceActor}/>;
     else if(path==='workroom/plan'&&proposalPlan.kind==='review') content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalDraft={proposalPlan.draft}/>;
-    else if(path==='workroom/plan'&&proposalPlan.kind==='missing') content=<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalMissing/>;
-    else if(path==='workroom/plan') content=<StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip} starterPresentationLocale={starterPresentationLocale}/>}/>;
+    else if(path==='workroom/plan') {
+      content=<>
+        {proposalPlan.kind==='studio'&&!query.has('starter')&&!query.has('planSource')&&<ProposalTripHandoff actorId={workspaceActor?.id??null} initialNote="" proposalMissing/>}
+        <StudioPlanner actorId={workspaceActor?.id??null} tripIntent={scopedStudioTripIntent} tripIntentActorId={studioTripIntentActorId} journeyFlowEnabled={journeyFlowEnabled} starterTripContent={starterTrip&&<StudioTaskStarter templateId="T1" actorId={workspaceActor?.id??null} starterTrip={starterTrip} starterPresentationLocale={starterPresentationLocale}/>}/>
+      </>;
+    }
     else if(isStudioRoute(path))content=<WorkroomShell key={workspaceActor?.id??'guest'} path={path} actorId={workspaceActor?.id??null} roles={workspaceActor?.roles??[]} enabled={features.conversation===true} handoffEnabled={features.creatorBriefHandoff===true&&features.creator===true}/>;
     else if(['library','explore','destinations'].includes(path)||path.startsWith('destinations/'))content=<CatalogPanel initialCatalog={initialCatalog}/>;
     else if(path.startsWith('g/'))content=<GuideWorkspace id={path.split('/')[1]} actorId={actor?.id??null} initialGuide={publicGuide}/>;

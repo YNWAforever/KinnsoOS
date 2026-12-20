@@ -6,6 +6,7 @@ import {parseAgentDraft} from '../agent-connect/draft.ts';
 type DraftSource={guideId:string;version:number};
 export type GuideContext={cityId:string;destinationId:string};
 export type GuestTrip={id:string;ownerId:string;purpose:'personal';origin?:'manual';presentationLocale?:'ja';title:string;timezone:string;startDate:string|null;source?:DraftSource;destinationId?:string;tripIntent?:TripIntentContext;guideContext?:GuideContext;proposal?:{origin:'assistant-proposal';summary:string;city:string};days:{offset:number;title:string;stops:{title:string;placeId?:string;travellerNote:string;startMinuteOfDay:number|null;durationMinutes:number|null;source?:DraftSource;proposalSourceUrl?:string}[]}[];pendingPhotos:[]};
+export function textLength(value:string){return Array.from(value).length;}
 function placeFields(value:unknown):{placeId?:string}{
  return uuid(value)?{placeId:value.toLowerCase()}:{};
 }
@@ -80,7 +81,7 @@ export function restorableDeviceDrafts(input:unknown):GuestTrip[]{
    if(typeof row.id!=='string'||! /^[\w-]{1,100}$/.test(row.id)||typeof row.ownerId!=='string'||! /^guest-[\w-]{1,94}$/.test(row.ownerId)||row.purpose!=='personal'||!Array.isArray(row.pendingPhotos)||row.pendingPhotos.length)return[];
    if(row.origin!==undefined&&!manual||!manual&&row.startDate!==null)return[];
    if(manual&&(row.source!==undefined||row.startDate!==null&&typeof row.startDate!=='string'||tripScheduleIssue(row.timezone,row.startDate)))return[];
-   const text=(value:unknown,max:number,required=false)=>{if(typeof value!=='string'||value.length>max||(required&&!value.trim()))throw new Error('text');return value;};
+   const text=(value:unknown,max:number,required=false)=>{if(typeof value!=='string'||textLength(value)>max||(required&&!value.trim()))throw new Error('text');return value;};
    if(!Array.isArray(row.days)||row.days.length<1||row.days.length>30)return[];
    const source=(tag:DraftSource)=>{
     if(!tag||typeof tag.guideId!=='string'||! /^[\w-]{1,100}$/.test(tag.guideId)||!Number.isSafeInteger(tag.version)||tag.version<1)throw new Error('source');

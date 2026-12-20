@@ -5,10 +5,8 @@ type ProposalHandoffScope = {actorId: string | null; kind: 'trip'};
 type StagedProposalHandoff = ProposalHandoffScope & {review: ProposalReview};
 export type ProposalPlanEntry =
   | {kind: 'studio'}
-  | {kind: 'missing'}
   | {kind: 'review'; review: ProposalReview};
 
-export const PROPOSAL_PLAN_SEARCH = '?proposal=1';
 export const PROPOSAL_HANDOFF_TTL_MS = 30_000;
 
 let staged: StagedProposalHandoff | null = null;
@@ -52,11 +50,7 @@ export function clearConsumedProposalHandoff() {
 }
 
 export function proposalPlanHref(locale: string) {
-  return '/' + locale + '/workroom/plan' + PROPOSAL_PLAN_SEARCH;
-}
-
-export function isProposalPlanRequest(search: string) {
-  return new URLSearchParams(search).get('proposal') === '1';
+  return '/' + locale + '/workroom/plan';
 }
 
 export function stageProposalHandoff(review: ProposalReview, scope: ProposalHandoffScope) {
@@ -92,7 +86,9 @@ export function consumeProposalHandoff(scope: ProposalHandoffScope): ProposalRev
 }
 
 export function readConsumedProposalHandoff(scope: ProposalHandoffScope): ProposalReview | null {
-  return matches(consumed, scope) ? cloneReview(consumed!.review) : null;
+  if (matches(consumed, scope)) return cloneReview(consumed!.review);
+  if (consumed) clearProposalHandoff();
+  return null;
 }
 
 export function retainProposalHandoffForRoute(path: string, actorId: string | null) {
@@ -101,20 +97,13 @@ export function retainProposalHandoffForRoute(path: string, actorId: string | nu
   if (current.actorId !== actorId || (path !== 'connect-ai' && path !== 'workroom/plan') || (consumed && path !== 'workroom/plan')) clearProposalHandoff();
 }
 
-export function enterProposalPlanRoute(input: {path: string; actorId: string | null; search: string}): ProposalPlanEntry {
+export function enterProposalPlanRoute(input: {path: string; actorId: string | null; search?: string}): ProposalPlanEntry {
   if (input.path !== 'workroom/plan') {
-    clearProposalHandoff();
-    return {kind: 'studio'};
-  }
-  if (!isProposalPlanRequest(input.search)) {
     clearProposalHandoff();
     return {kind: 'studio'};
   }
   const scope = {actorId: input.actorId, kind: 'trip' as const};
   const review = consumeProposalHandoff(scope) ?? readConsumedProposalHandoff(scope);
-  if (!review) {
-    clearProposalHandoff();
-    return {kind: 'missing'};
-  }
+  if (!review) return {kind: 'studio'};
   return {kind: 'review', review};
 }

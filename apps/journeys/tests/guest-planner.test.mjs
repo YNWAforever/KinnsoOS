@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {transform} from 'esbuild';
-import {guideContextFields,guideDraft,restorableDeviceDrafts,restorableGuideDrafts} from '../lib/trips/guest-drafts.ts';
+import {guideContextFields,guideDraft,restorableDeviceDrafts,restorableGuideDrafts,textLength} from '../lib/trips/guest-drafts.ts';
 import {savedTripDateRange} from '../lib/trips/booking-date-hint.ts';
 import * as manual from '../lib/studio/manual-trip.ts';
 import {sameValue} from '../lib/studio/contracts.ts';
@@ -44,7 +44,7 @@ function planner(actorId=null,initialDraft=null,onSaved=undefined,locale='en',on
    if(name==='../../lib/trips/device-trip-editor')return editor;
    if(name==='../../lib/api/validation')return{uuid};
    if(name==='../../lib/trips/booking-date-hint')return{savedTripDateRange};
-   if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
+   if(name==='../../lib/trips/guest-drafts')return{guideContextFields,guideDraft,textLength,restorableGuideDrafts:selectDrafts,readGuestTrips:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),saveGuestTrip:(trip,signal)=>new Promise((resolve,reject)=>writes.push({trip:structuredClone(trip),signal,resolve,reject})),deleteGuestTrip:async(id,ownerId)=>{deletes.push({id,ownerId});}};
    if(name==='./AvailabilityPanel')return{AvailabilityPanel:()=>null};
     if(name==='../../lib/studio/traveller-copy')return travellerCopyModule;
     throw Error('Unexpected dependency '+name);
@@ -154,20 +154,21 @@ test('failed and invalidated readbacks retain the last confirmed shelf dates',as
  assert.deepEqual(shelf(view).savedTripDates(),originalDates);
 });
 
-test('shelf Places follow confirmed readback, not title edits, removal or write acknowledgement',async()=>{
+test('shelf Places follow live associations and suppress stale matches immediately on removal',async()=>{
  const copy=datedCopy(),placeId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
  copy.days[0].stops[0].placeId=placeId;
  const view=planner(null,copy,()=>{},'en',undefined,true);
  view.field('Draft stop title').props.onChange({target:{value:'Pier'}});view.render();
  assert.deepEqual(shelf(view).savedPlaceIds,[placeId]);
- view.button('Remove stop').props.onClick();view.render();
- const dialog=view.elements().find(node=>node.type==='dialog'&&node.props.title==='Remove this stop?');
- view.elements(dialog).find(node=>node.type==='button'&&node.props.children==='Remove stop').props.onClick();view.render();
+ view.button('Remove Place').props.onClick();view.render();
+ assert.equal(shelf(view),undefined,'removing the last confirmed Place clears destination fallback immediately');
+ assert.equal(view.writes.length,0);
  view.button('Save device draft').props.onClick();view.render();
  await view.settle(0,undefined,false);
- assert.deepEqual(shelf(view).savedPlaceIds,[placeId]);
+ assert.equal(Object.hasOwn(view.writes[0].trip.days[0].stops[0],'placeId'),false);
+ assert.equal(Object.hasOwn(view.writes[0].trip,'guideContext'),false);
  await view.settleRead(0,[view.writes[0].trip]);
- assert.deepEqual(shelf(view).savedPlaceIds,[]);
+ assert.equal(shelf(view),undefined);
 });
 
 test('resuming a different saved manual copy replaces shelf dates and deleting it clears them',async()=>{
@@ -735,4 +736,76 @@ test('saved planner Place status is keyed per stop and confirmation links only t
  p.button('Save device draft').props.onClick();p.render();await p.settle(0);
  assert.equal(p.writes[0].trip.days[0].stops[0].placeId,undefined);
  assert.equal(p.writes[0].trip.days[0].stops[1].placeId,newId);
+});
+
+test('restored proposal matching uses confirmed destination context through replacement and removal',async()=>{
+ const cityId='Q1490',destinationId='22222222-2222-4222-8222-222222222222';
+ const firstId='11111111-1111-4111-8111-111111111111';
+ const secondId='33333333-3333-4333-8333-333333333333';
+ const thirdId='55555555-5555-4555-8555-555555555555';
+ const original={...manualCopy(),id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  guideContext:{cityId,destinationId},days:[{offset:0,title:'Day 1',stops:[
+   {title:'Tower',placeId:firstId,travellerNote:'First',startMinuteOfDay:null,durationMinutes:null},
+   {title:'Temple',placeId:secondId,travellerNote:'Second',startMinuteOfDay:null,durationMinutes:null},
+  ]}]};
+ const {calls,fetchImpl}=placeSearchHarness();
+ const p=planner(null,original,()=>{},'en',undefined,true,false,restorableDeviceDrafts,undefined,fetchImpl);
+ p.render();
+ assertShelf(p,{tripId:original.id,cityId,destinationId,locale:'en',measurementEnabled:false,deviceOnly:true,
+  savedPlaceIds:[firstId,secondId].sort()});
+
+ const replacement={id:thirdId,title:'New Tokyo Place',city:'Tokyo',country:'Japan',cityId,destinationId};
+ const inputs=()=>p.fields('Search a public Place');
+ inputs()[0].props.onChange({target:{value:'new'}});p.render();
+ p.buttons('Search Places')[0].props.onClick();p.render();
+ calls[0].resolve(placesResponse([replacement]));await flushTasks();p.render();
+ const candidate=p.elements().find(el=>el.props?.['data-testid']==='saved-place-candidate-'+thirdId);
+ assert.ok(candidate);
+ candidate.props.onClick();
+ p.render();
+ assert.equal(p.button('Save device draft').props.disabled,true);
+ p.button('Save device draft').props.onClick();p.render();
+ assert.equal(p.writes.length,0);
+ assert.match(p.status(),/Wait for the Place confirmation/);
+ assert.equal(await p.guard().saveLatest(),false);
+ assert.equal(p.writes.length,0);
+ calls[1].resolve(placesResponse([replacement]));await flushTasks();p.render();
+ assert.deepEqual(shelf(p).savedPlaceIds,[thirdId,secondId].sort());
+ assert.equal(p.button('Save device draft').props.disabled,false);
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(p.writes[0].trip.days[0].stops[0].placeId,thirdId);
+ assert.equal(p.writes[0].trip.days[0].stops[1].placeId,secondId);
+ assert.deepEqual(p.writes[0].trip.guideContext,{cityId,destinationId});
+
+ const removes=p.buttons('Remove Place');assert.equal(removes.length,2);
+ removes[1].props.onClick();p.render();
+ assert.deepEqual(shelf(p).savedPlaceIds,[thirdId]);
+ assert.equal(p.writes.length,1,'removal suppresses exact matching before save');
+ p.button('Save device draft').props.onClick();p.render();await p.settle(1);
+ assert.equal(Object.hasOwn(p.writes[1].trip.days[0].stops[1],'placeId'),false);
+ assert.deepEqual(p.writes[1].trip.guideContext,{cityId,destinationId});
+
+ p.button('Remove Place').props.onClick();p.render();
+ assert.equal(shelf(p),undefined,'no confirmed Place remains for destination fallback');
+ p.button('Save device draft').props.onClick();p.render();await p.settle(2);
+ assert.equal(Object.hasOwn(p.writes[2].trip,'guideContext'),false);
+});
+
+test('supplementary-character proposal titles and stop names survive editor save without truncation',async()=>{
+ const title='🌸'.repeat(101),stopName='🗼'.repeat(101),note='🧭'.repeat(360);
+ const original={...manualCopy(),title,days:[{offset:0,title:'Day 1',stops:[
+  {title:stopName,travellerNote:note,startMinuteOfDay:null,durationMinutes:null},
+ ]}]};
+ assert.equal(restorableDeviceDrafts([original]).length,1);
+ const saved=[],p=planner(null,original,copy=>saved.push(copy));
+ p.render();
+ p.field('Draft trip title').props.onChange({target:{value:'x'.repeat(201)}});p.render();
+ assert.equal(p.field('Draft trip title').props.value,title,'the editor ignores an over-limit edit instead of truncating');
+ p.field('Draft stop title').props.onChange({target:{value:'y'.repeat(201)}});p.render();
+ assert.equal(p.field('Draft stop title').props.value,stopName);
+ p.button('Save device draft').props.onClick();p.render();await p.settle(0);
+ assert.equal(saved[0].title,title);
+ assert.equal(saved[0].days[0].stops[0].title,stopName);
+ assert.equal(saved[0].days[0].stops[0].travellerNote,note);
+ assert.equal(restorableDeviceDrafts([p.writes[0].trip]).length,1);
 });

@@ -16,8 +16,8 @@ export type TripStopIssue='title'|'note'|'time'|'duration';
 export function tripStopPatchIssue(patch:unknown):TripStopIssue|null {
  if(!patch||typeof patch!=='object'||Array.isArray(patch))return'title';
  const value=patch as Record<string,unknown>;
- if(Object.hasOwn(value,'title')&&(typeof value.title!=='string'||!value.title.trim()||value.title.length>200))return'title';
- if(Object.hasOwn(value,'travellerNote')&&(typeof value.travellerNote!=='string'||value.travellerNote.length>4000))return'note';
+ if(Object.hasOwn(value,'title')&&(typeof value.title!=='string'||!value.title.trim()||Array.from(value.title).length>200))return'title';
+ if(Object.hasOwn(value,'travellerNote')&&(typeof value.travellerNote!=='string'||Array.from(value.travellerNote).length>4000))return'note';
  if(Object.hasOwn(value,'startMinuteOfDay')&&value.startMinuteOfDay!==null&&
     (typeof value.startMinuteOfDay!=='number'||!Number.isInteger(value.startMinuteOfDay)||value.startMinuteOfDay<0||value.startMinuteOfDay>1439))return'time';
  if(Object.hasOwn(value,'durationMinutes')&&value.durationMinutes!==null&&

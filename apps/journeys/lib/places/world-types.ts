@@ -14,6 +14,7 @@ export type WorldPlace = {
   originalName: string;
   city: string;
   cityId?: string;
+  destinationId?: string;
   country: string;
   countryCode: string;
   region: WorldRegion;

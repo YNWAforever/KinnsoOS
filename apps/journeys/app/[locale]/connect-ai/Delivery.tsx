@@ -14,7 +14,7 @@ type Connection = {
 type Receipt = {id: string; connectionId: string; createdAt: string; draft: unknown};
 type Inbox = {actorId: string; enabled: boolean; connections: Connection[]; drafts: Receipt[]};
 type Action = {action:'connect'; label:string; kind:Kind} | {action:'discard'|'revoke'; id:string};
-type Props = ReviewProps & {owner: Owner; origin:string; checkInbox:()=>Promise<void>};
+type Props = ReviewProps & {owner: Owner; origin:string; checkInbox:()=>Promise<boolean>};
 
 async function request(actorId: string, action?: Action) {
   const response = await fetch('/api/agent-connections', {
@@ -55,6 +55,7 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
   }, [manual]);
   const generation = useRef(0);
   const keyVersion = useRef(0);
+  const refreshAfterVerification = useRef(false);
   const endpoint = origin + '/mcp/inbox';
   const date = (value:string) => new Date(value).toLocaleString(locale, {dateStyle:'medium', timeStyle:'short'});
   const typeName = (value:Kind) => value === 'trip' ? t('Trip','行程') : t('Guide','攻略');
@@ -75,12 +76,17 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
     setError('');
     try {
       const data: Inbox = await request(owner.id);
-      if (version === generation.current) setInbox(data);
+      if (version === generation.current) {
+        refreshAfterVerification.current = false;
+        setInbox(data);
+      }
     } catch (reason) {
       if (version !== generation.current) return;
       setInbox(null);
       hideKey();
-      if (reason instanceof Error && reason.message === '401') await checkInbox();
+      if (reason instanceof Error && reason.message === '401') {
+        if (!await checkInbox()) refreshAfterVerification.current = true;
+      }
     } finally {
       if (version === generation.current) setBusy(false);
     }
@@ -102,6 +108,12 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
       window.removeEventListener('pagehide', hideKey);
     };
   }, [refresh, hideKey, invalidate]);
+
+  useEffect(() => {
+    if (locked || !refreshAfterVerification.current) return;
+    refreshAfterVerification.current = false;
+    void refresh();
+  }, [locked, refresh]);
 
   const validLabel = !!label.trim() && Array.from(label.trim()).length <= 50 &&
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(label);
@@ -144,7 +156,7 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
         setInbox(null);
         setSelected(null);
         setDiscard('');
-        await checkInbox();
+        if (!await checkInbox()) refreshAfterVerification.current = true;
         if (version !== generation.current) return;
       }
       setError(code === '429' ? t('Key limit reached. Check active keys or try later.','已達金鑰上限，請檢查有效金鑰或稍後再試。') :
@@ -206,8 +218,7 @@ export function Delivery({owner, origin, checkInbox, locale, verify, locked}: Pr
     }
   }
 
-  if (locked) return null;
-  return <section id="connections" className={styles.delivery}>
+  return <section id="connections" className={styles.delivery} hidden={locked} aria-hidden={locked || undefined}>
     <div className={styles.heading}>
       <h2><Icon name="lock"/>{t('Private draft inbox','私人草稿收件箱')}</h2>
       <button className={styles.secondary} data-testid="agent-refresh" disabled={busy}

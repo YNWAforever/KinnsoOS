@@ -1,11 +1,11 @@
-import {guideContextFields, tripIntentDraftFields, type GuideContext, type GuestTrip} from '../trips/guest-drafts.ts';
+import {guideContextFields, textLength, tripIntentDraftFields, type GuideContext, type GuestTrip} from '../trips/guest-drafts.ts';
 import type {TripIntentContext} from '../journey-flow/contracts.ts';
 import {tripScheduleIssue} from '../trips/input-validation.ts';
 
 export type ManualTripInput={title:string;timezone:string;startDate:string;days:{title:string;stops:string[]}[];note:string;destinationId?:string|null;tripIntent?:TripIntentContext;guideContext?:GuideContext};
 export type DeviceTripIdentity={id:string;ownerId:string};
 function text(value:unknown,max:number,code:string,required=false):asserts value is string{
- if(typeof value!=='string'||value.length>max||value.includes('\0')||(required&&!value.trim()))throw Error(code);
+ if(typeof value!=='string'||textLength(value)>max||value.includes('\0')||(required&&!value.trim()))throw Error(code);
 }
 
 /** Validate editable metadata without rebuilding stops or changing provenance. */

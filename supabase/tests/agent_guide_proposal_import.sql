@@ -49,6 +49,12 @@ declare
       jsonb_build_object('title','Second stop','description','Second private note','placeId',paris_place,
         'startMinuteOfDay',null,'durationMinutes',null)
     )))));
+  edited_payload jsonb := jsonb_build_object(
+    'title','Kyoto harbour stroll','city','Kyoto','summary','Public river directions',
+    'content',jsonb_build_object('days',jsonb_build_array(jsonb_build_object('offset',0,'title','Waterfront','stops',jsonb_build_array(
+      jsonb_build_object('title','Bridge crossing','description','Meet by the north gate at ten','placeId',null,
+        'startMinuteOfDay',null,'durationMinutes',null)
+    )))));
   unlinked_payload jsonb;
   receipt jsonb;
   original jsonb;
@@ -252,21 +258,30 @@ begin
   unlinked_payload := jsonb_set(jsonb_set(payload,
     '{content,days,0,stops,0,placeId}','null'),'{content,days,0,stops,1,placeId}','null');
   perform public.create_kinnso_agent_guide_draft(retained,gen_random_uuid(),unlinked_payload,proposal,unlinked_choices);
-  perform public.save_kinnso_guide_draft(retained,1,gen_random_uuid(),unlinked_payload || '{"summary":"Public summary"}');
+  perform public.save_kinnso_guide_draft(retained,1,gen_random_uuid(),edited_payload);
   if public.get_kinnso_agent_guide_import(retained)->'proposal' is distinct from proposal
     then raise exception 'editing changed the import'; end if;
   reset role;
   if exists(select from kinnso_internal.agent_guide_imports where guide_id=guide)
     then raise exception 'discard left an import'; end if;
+  insert into public.guide_versions(guide_id,version,content)
+    values(retained,1,kinnso_internal.guide_content(edited_payload->'content'));
   update public.guides set status='published',published_at=now() where id=retained;
   set local role anon;
   visible := public.kinnso_guide(retained);
-  if visible->>'summary' is distinct from 'Public summary'
-    or visible::text ~ 'assistant-proposal|Private overview|Private note|sourceUrl|associations|tokyo-tower|proposal|Tokyo Tower|Eiffel Tower'
-    then raise exception 'public guide returned private material'; end if;
+  if visible->>'kind' is distinct from 'itinerary'
+    or visible->>'version' is distinct from '1'
+    or visible->>'title' is distinct from 'Kyoto harbour stroll'
+    or visible->'days'->0->>'title' is distinct from 'Waterfront'
+    or visible->'days'->0->'stops'->0->>'title' is distinct from 'Bridge crossing'
+    or visible->'days'->0->'stops'->0->>'description' is distinct from 'Meet by the north gate at ten'
+    or visible->'days'->0->'stops'->0->'placeId' is distinct from 'null'::jsonb
+    or visible::text ~ 'assistant-proposal|Private overview|Private note|Second private note|sourceUrl|associations|tokyo-tower|proposal|Walk|Tower|Second stop|Tokyo'
+    then raise exception 'public guide returned private material or missed the versioned itinerary'; end if;
   reset role;
-  if not exists(select from kinnso_internal.agent_guide_imports where guide_id=retained)
-    then raise exception 'publication lost the private import'; end if;
+  if not exists(select from kinnso_internal.agent_guide_imports i
+    where i.guide_id=retained and i.proposal=proposal)
+    then raise exception 'publication lost or changed the private import'; end if;
   delete from auth.users where id=owner_id_fixture;
   if exists(select from kinnso_internal.agent_guide_imports where guide_id=retained)
     then raise exception 'owner deletion left an import'; end if;

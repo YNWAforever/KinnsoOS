@@ -14,6 +14,7 @@ type ActivePlace = {
   country: string;
   cityId: string;
   timezone?: string;
+  destinationId?: string;
 };
 
 type Mode = 'idle' | 'searching' | 'ready' | 'empty' | 'unavailable' | 'confirming' | 'confirmFailed';
@@ -26,6 +27,7 @@ type Props = {
   revision: number;
   disabled?: boolean;
   onAssociation: (stopIndex: number, choice: ProposalPlaceChoice | null) => void;
+  onConfirmingChange?: (stopIndex: number, confirming: boolean) => void;
 };
 
 function validPlace(value: unknown): value is ActivePlace {
@@ -35,7 +37,8 @@ function validPlace(value: unknown): value is ActivePlace {
     typeof place.title === 'string' && !!place.title.trim() &&
     typeof place.city === 'string' && !!place.city.trim() &&
     typeof place.country === 'string' && !!place.country.trim() &&
-    typeof place.cityId === 'string' && !!place.cityId.trim();
+    typeof place.cityId === 'string' && !!place.cityId.trim() &&
+    (place.destinationId === undefined || uuid(place.destinationId));
 }
 
 async function readPlaces(url: string, signal: AbortSignal): Promise<ActivePlace[] | null> {
@@ -70,6 +73,7 @@ async function readPlaces(url: string, signal: AbortSignal): Promise<ActivePlace
         ...(typeof item.timezone === 'string' && tripScheduleIssue(item.timezone, null) === null
           ? {timezone: item.timezone}
           : {}),
+        ...(typeof item.destinationId === 'string' ? {destinationId: item.destinationId.toLowerCase()} : {}),
       });
     }
     return places;
@@ -89,6 +93,7 @@ export function PlaceChoice({
   revision,
   disabled = false,
   onAssociation,
+  onConfirmingChange,
 }: Props) {
   const t = translate(locale);
   const [query, setQuery] = useState('');
@@ -97,6 +102,7 @@ export function PlaceChoice({
   const [mode, setMode] = useState<Mode>('idle');
   const generation = useRef(0);
   const requestAbort = useRef<AbortController | null>(null);
+  const confirming = useRef<object | null>(null);
   const previousRevision = useRef(revision);
   const controlId = useId();
   const searchId = controlId + '-place-search';
@@ -106,6 +112,7 @@ export function PlaceChoice({
   useEffect(() => {
     if (previousRevision.current !== revision) {
       previousRevision.current = revision;
+      confirming.current = null;
       setCandidates([]);
       setQuery('');
       setLastQuery('');
@@ -125,6 +132,25 @@ export function PlaceChoice({
 
   function finishRequest(controller: AbortController) {
     if (requestAbort.current === controller) requestAbort.current = null;
+  }
+
+  function beginConfirming() {
+    const token = {};
+    confirming.current = token;
+    onConfirmingChange?.(stopIndex, true);
+    return token;
+  }
+
+  function endConfirming(token: object) {
+    if (confirming.current !== token) return;
+    confirming.current = null;
+    onConfirmingChange?.(stopIndex, false);
+  }
+
+  function cancelConfirming() {
+    if (!confirming.current) return;
+    confirming.current = null;
+    onConfirmingChange?.(stopIndex, false);
   }
 
   async function search(value: string) {
@@ -149,32 +175,39 @@ export function PlaceChoice({
   async function choose(place: ActivePlace) {
     if (disabled || busy) return;
     const {controller, version} = beginRequest();
+    const confirmation = beginConfirming();
     setMode('confirming');
-    const params = new URLSearchParams({locale, id: place.id});
-    const confirmed = await readPlaces('/api/places?' + params.toString(), controller.signal);
-    if (version !== generation.current || controller.signal.aborted) return;
-    finishRequest(controller);
-    if (!confirmed || confirmed.length !== 1 || confirmed[0].id !== place.id) {
-      setMode('confirmFailed');
-      return;
+    try {
+      const params = new URLSearchParams({locale, id: place.id});
+      const confirmed = await readPlaces('/api/places?' + params.toString(), controller.signal);
+      if (version !== generation.current || controller.signal.aborted) return;
+      finishRequest(controller);
+      if (!confirmed || confirmed.length !== 1 || confirmed[0].id !== place.id) {
+        setMode('confirmFailed');
+        return;
+      }
+      const placeChoice = confirmed[0];
+      setCandidates([]);
+      setQuery('');
+      setLastQuery('');
+      setMode('idle');
+      onAssociation(stopIndex, {
+        stopIndex,
+        placeId: placeChoice.id,
+        title: placeChoice.title,
+        city: placeChoice.city,
+        country: placeChoice.country,
+        cityId: placeChoice.cityId,
+        ...(placeChoice.timezone ? {timezone: placeChoice.timezone} : {}),
+        ...(placeChoice.destinationId ? {destinationId: placeChoice.destinationId} : {}),
+      });
+    } finally {
+      endConfirming(confirmation);
     }
-    const placeChoice = confirmed[0];
-    setCandidates([]);
-    setQuery('');
-    setLastQuery('');
-    setMode('idle');
-    onAssociation(stopIndex, {
-      stopIndex,
-      placeId: placeChoice.id,
-      title: placeChoice.title,
-      city: placeChoice.city,
-      country: placeChoice.country,
-      cityId: placeChoice.cityId,
-      ...(placeChoice.timezone ? {timezone: placeChoice.timezone} : {}),
-    });
   }
 
   function changeQuery(value: string) {
+    cancelConfirming();
     generation.current++;
     requestAbort.current?.abort();
     requestAbort.current = null;

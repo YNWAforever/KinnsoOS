@@ -12,6 +12,8 @@ const sourceUrl = 'https://www.kinnso.ai/en/places/tokyo-tower';
 const placeId = '005bf5f4-35a4-5a6a-b206-039042ceec2c';
 const secondPlaceId = 'edade34e-75b1-5aba-a31b-da600c8789c4';
 const thirdPlaceId = '3726b19e-ffe3-55d4-a237-8144bdbe2406';
+const tokyoDestinationId = '22222222-2222-4222-8222-222222222222';
+const hongKongDestinationId = '44444444-4444-4444-8444-444444444444';
 const identity = {id: 'proposal-trip', ownerId: 'guest-owner'};
 
 function proposal(kind, city = 'Paris') {
@@ -28,7 +30,7 @@ function proposal(kind, city = 'Paris') {
   });
 }
 
-function tokyoChoice(stopIndex, id, title) {
+function tokyoChoice(stopIndex, id, title, destinationId = tokyoDestinationId) {
   return {
     stopIndex,
     placeId: id,
@@ -37,6 +39,7 @@ function tokyoChoice(stopIndex, id, title) {
     country: 'Japan',
     cityId: 'Q1490',
     timezone: 'Asia/Tokyo',
+    destinationId,
   };
 }
 
@@ -74,6 +77,7 @@ test('reviewed trip and guide proposals keep duplicate stops, notes and referenc
   assert.equal(trip.days[0].stops[1].placeId, undefined);
   assert.equal(trip.days[0].stops[0].durationMinutes, null);
   assert.equal(trip.days[0].stops[1].durationMinutes, null);
+  assert.deepEqual(trip.guideContext, {cityId: 'Q1490', destinationId: tokyoDestinationId});
   assert.equal(guide.title, guideInput.title);
   assert.equal(guide.content.days.length, 1);
   assert.deepEqual(guide.content.days[0].stops.map(stop => stop.title), ['Same', 'Same']);
@@ -84,6 +88,7 @@ test('reviewed trip and guide proposals keep duplicate stops, notes and referenc
   assert.equal(guide.content.days[0].stops[1].durationMinutes, null);
   const [restored] = restorableDeviceDrafts([structuredClone(trip)]);
   assert.deepEqual(restored.proposal, trip.proposal);
+  assert.deepEqual(restored.guideContext, trip.guideContext);
   assert.equal(restored.days[0].stops[0].proposalSourceUrl, sourceUrl);
   assert.equal(restored.days[0].stops[0].placeId, placeId);
   assert.equal(restored.days[0].stops[1].travellerNote, 'Second note');
@@ -101,6 +106,7 @@ test('two confirmed Places in one reviewed city may supply that city timezone', 
   ];
   const trip = guestTripFromProposal(proposal('trip', 'Paris'), associations, identity, 'zh-HK', 'UTC');
   assert.equal(trip.timezone, 'Asia/Tokyo');
+  assert.deepEqual(trip.guideContext, {cityId: 'Q1490', destinationId: tokyoDestinationId});
   assert.equal(trip.days[0].title, '第 1 天');
   assert.equal(trip.days[0].stops[0].placeId, placeId);
   assert.equal(trip.days[0].stops[1].placeId, secondPlaceId);
@@ -157,7 +163,25 @@ test('confirmed Places in different cities keep the fallback timezone', () => {
       country: 'Hong Kong',
       cityId: 'Q8646',
       timezone: 'Asia/Hong_Kong',
+      destinationId: hongKongDestinationId,
     },
   ], identity, 'en', 'UTC');
   assert.equal(trip.timezone, 'UTC');
+  assert.equal(trip.guideContext, undefined);
+});
+
+test('guide context requires confirmed reviewed Places with one approved destination mapping', () => {
+  const draft = proposal('trip', 'Tokyo');
+  const missingMapping = guestTripFromProposal(draft, [
+    tokyoChoice(0, placeId, 'Tokyo Tower', null),
+    {stopIndex: 1, placeId: secondPlaceId, title: 'Sensō-ji Temple', city: 'Tokyo', country: 'Japan', cityId: 'Q1490'},
+  ], identity, 'en', 'UTC');
+  assert.equal(missingMapping.guideContext, undefined);
+  const mixedMappings = guestTripFromProposal(draft, [
+    tokyoChoice(0, placeId, 'Tokyo Tower'),
+    tokyoChoice(1, secondPlaceId, 'Sensō-ji Temple', thirdPlaceId),
+  ], identity, 'en', 'UTC');
+  assert.equal(mixedMappings.guideContext, undefined);
+  const unlinked = guestTripFromProposal(draft, [], identity, 'en', 'UTC');
+  assert.equal(unlinked.guideContext, undefined);
 });

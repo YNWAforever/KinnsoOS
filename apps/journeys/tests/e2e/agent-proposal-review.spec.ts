@@ -11,6 +11,7 @@ const creatorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const otherCreatorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const firstPlaceId = '005bf5f4-35a4-5a6a-b206-039042ceec2c';
 const secondPlaceId = 'edade34e-75b1-5aba-a31b-da600c8789c4';
+const thirdPlaceId = '3726b19e-ffe3-55d4-a237-8144bdbe2406';
 const matchGuideId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const matchDestinationId = '22222222-2222-4222-8222-222222222222';
 const proposalSourceUrl = 'https://www.kinnso.ai/en/places/tokyo-tower';
@@ -24,6 +25,7 @@ type Place = {
   country: string;
   cityId: string;
   timezone: string;
+  destinationId: string;
   sourceUrl: string;
   names: string[];
 };
@@ -39,14 +41,13 @@ test.beforeAll(async () => {
       contents: String.raw`
         import React, {useEffect, useMemo, useState} from 'react';
         import {createRoot} from 'react-dom/client';
-        import {usePathname, useRouter} from 'next/navigation';
+        import {usePathname} from 'next/navigation';
         import {AppContext} from './app/travel/ui';
         import {UnsavedDraftNavigationProvider} from './app/travel/UnsavedDraftGuard';
         import {ConnectAI} from './app/[locale]/connect-ai/ConnectAI';
         import {TripDraftHandoff} from './app/workroom/TripDraftHandoff';
         import {ImportPreview} from './app/travel/ImportPreview';
         import {StudioCreatorEditor} from './app/travel/CreatorWorkspace';
-        import {GuestPlanner} from './app/travel/GuestPlanner';
         import {enterProposalPlanRoute} from './lib/agent-connect/proposal-handoff';
         import {guestTripFromProposal} from './lib/agent-connect/proposal-review';
         import {plannerTimezone} from './lib/studio/planner-timezone';
@@ -60,7 +61,7 @@ test.beforeAll(async () => {
 
         function ProposalPlan({locale, owner}) {
           const [entry] = useState(() => enterProposalPlanRoute({
-            path: 'workroom/plan', actorId: owner?.id ?? null, search: location.search,
+            path: 'workroom/plan', actorId: owner?.id ?? null,
           }));
           const [draft] = useState(() => entry.kind !== 'review' ? null : guestTripFromProposal(
             entry.review.draft,
@@ -69,10 +70,10 @@ test.beforeAll(async () => {
             locale,
             plannerTimezone('', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
           ));
-          if (entry.kind === 'missing') {
-            return <TripDraftHandoff actorId={owner?.id ?? null} initialNote="" proposalMissing/>;
-          }
-          if (!draft) return <div data-testid="studio-fallback">Studio planner</div>;
+          if (!draft) return <>
+            <TripDraftHandoff actorId={owner?.id ?? null} initialNote="" proposalMissing/>
+            <div data-testid="studio-fallback">Studio planner</div>
+          </>;
           return <TripDraftHandoff actorId={owner?.id ?? null} initialNote="" proposalDraft={draft}/>;
         }
 
@@ -93,9 +94,7 @@ test.beforeAll(async () => {
 
         function App() {
           const config = window.__fixture;
-          const router = useRouter();
           const [owner, setOwner] = useState(config.owner ?? null);
-          const [exactDraft, setExactDraft] = useState(null);
           const context = useMemo(() => ({
             locale: config.locale,
             t: (en, zh) => config.locale === 'en' ? en : zh,
@@ -109,22 +108,12 @@ test.beforeAll(async () => {
             window.__readGuestTrips = readGuestTrips;
             window.__restorableDeviceDrafts = restorableDeviceDrafts;
             window.__tripGuideMatchPlaceIds = tripGuideMatchPlaceIds;
-            window.__showExactMatch = async () => {
-              const rows = await readGuestTrips();
-              const saved = restorableDeviceDrafts(rows).find(row => row.proposal?.origin === 'assistant-proposal');
-              if (!saved) throw Error('No saved proposal trip');
-              setExactDraft({...structuredClone(saved), guideContext: config.matchContext});
-              router.push('/' + config.locale + '/exact-match');
-            };
             return () => {
               delete window.__setHarnessOwner;
-              delete window.__showExactMatch;
             };
-          }, [config.matchContext, router]);
+          }, []);
           return <AppContext.Provider value={context}><UnsavedDraftNavigationProvider><div className="k-app">
-            {exactDraft
-              ? <GuestPlanner key={'match:' + exactDraft.id} initialDraft={exactDraft} actorId={null} onSaved={() => {}}/>
-              : <Routed locale={config.locale} owner={owner}/>}
+            <Routed locale={config.locale} owner={owner}/>
           </div></UnsavedDraftNavigationProvider></AppContext.Provider>;
         }
 
@@ -214,6 +203,7 @@ function placesFor(locale: Locale): Place[] {
       country: exactText(locale, 'Japan', '日本'),
       cityId: 'Q1490',
       timezone: 'Asia/Tokyo',
+      destinationId: matchDestinationId,
       sourceUrl: 'https://www.wikidata.org/wiki/Q183536',
       names: ['tokyo tower', '東京鐵塔', 'tokyo'],
     },
@@ -224,8 +214,20 @@ function placesFor(locale: Locale): Place[] {
       country: exactText(locale, 'Japan', '日本'),
       cityId: 'Q1490',
       timezone: 'Asia/Tokyo',
+      destinationId: matchDestinationId,
       sourceUrl: 'https://www.wikidata.org/wiki/Q615183',
       names: ['sensō-ji temple', 'senso-ji temple', '淺草寺', 'sensoji'],
+    },
+    {
+      id: thirdPlaceId,
+      title: exactText(locale, 'Meiji Jingu', '明治神宮'),
+      city: exactText(locale, 'Tokyo', '東京'),
+      country: exactText(locale, 'Japan', '日本'),
+      cityId: 'Q1490',
+      timezone: 'Asia/Tokyo',
+      destinationId: matchDestinationId,
+      sourceUrl: 'https://www.wikidata.org/wiki/Q42865',
+      names: ['meiji jingu', 'meiji shrine', '明治神宮', 'meiji'],
     },
   ];
 }
@@ -233,9 +235,9 @@ function placesFor(locale: Locale): Place[] {
 function placeResponse(place: Place) {
   return {
     id: place.id,
-    slug: place.id === firstPlaceId ? 'q183536' : 'q615183',
+    slug: place.id === firstPlaceId ? 'q183536' : place.id === secondPlaceId ? 'q615183' : 'q42865',
     title: place.title,
-    originalName: place.id === firstPlaceId ? 'Tokyo Tower' : 'Senso-ji',
+    originalName: place.id === firstPlaceId ? 'Tokyo Tower' : place.id === secondPlaceId ? 'Senso-ji' : 'Meiji Jingu',
     language: 'en',
     cityId: place.cityId,
     city: place.city,
@@ -244,6 +246,7 @@ function placeResponse(place: Place) {
     region: 'asia',
     category: 'landmark',
     timezone: place.timezone,
+    destinationId: place.destinationId,
     lat: 35.65,
     lng: 139.75,
     url: '/places/q',
@@ -300,6 +303,10 @@ async function installFixture(page: Page, config: FixtureConfig) {
     guideWrites: [] as any[],
     guidePublishRequests: [] as any[],
     matchRequests: [] as any[],
+    inboxConnections: [] as any[],
+    inboxDrafts: [] as any[],
+    loseNextGuideCreateResponse: false,
+    createdGuideIds: [] as string[],
     guideOwnerId: null as string | null,
     guideDraft: null as any,
     importRecord: null as any,
@@ -317,7 +324,6 @@ async function installFixture(page: Page, config: FixtureConfig) {
     <body><div id="root"></div><script>window.__fixture = ${JSON.stringify({
       locale: config.locale,
       owner: config.owner,
-      matchContext: {cityId: 'Q1490', destinationId: matchDestinationId},
     })};</script><script src="/fixture.js"></script></body></html>`;
   await page.route('**/*', async route => {
     const request = route.request();
@@ -364,7 +370,10 @@ async function installFixture(page: Page, config: FixtureConfig) {
 
     if (url.pathname === '/api/agent-connections') {
       if (!actor || ![creatorId, otherCreatorId, config.owner?.id].includes(actor)) return fail(route, 401, 'AUTH_REQUIRED');
-      return ok(route, {actorId: actor, enabled: false, connections: [], drafts: []});
+      if (method === 'GET') return ok(route, {
+        actorId: actor, enabled: false, connections: state.inboxConnections, drafts: state.inboxDrafts,
+      });
+      return fail(route, 400, 'INVALID');
     }
 
     if (url.pathname.endsWith('/connect-ai/session')) {
@@ -422,6 +431,11 @@ async function installFixture(page: Page, config: FixtureConfig) {
         summary: payload.summary,
       };
       state.importRecord = {origin: 'assistant-proposal', proposal: body.draft, associations};
+      if (!state.createdGuideIds.includes(body.guideId)) state.createdGuideIds.push(body.guideId);
+      if (state.loseNextGuideCreateResponse) {
+        state.loseNextGuideCreateResponse = false;
+        return fail(route, 503, 'UNAVAILABLE');
+      }
       return ok(route, {id: body.guideId});
     }
 
@@ -614,9 +628,11 @@ for (const locale of localeValues) {
 
     const continueLink = page.getByTestId('agent-handoff');
     await expectNarrowFocus(page, continueLink);
+    const historyBeforeContinue = await page.evaluate(() => history.length);
     await page.keyboard.press('Enter');
-    await page.waitForURL('**/' + locale + '/workroom/plan?proposal=1');
-    expect(new URL(page.url()).search).toBe('?proposal=1');
+    await page.waitForURL(url => url.pathname === '/' + locale + '/workroom/plan' && url.search === '');
+    expect(new URL(page.url()).search).toBe('');
+    expect(await page.evaluate(() => history.length)).toBe(historyBeforeContinue);
     expect(decodeURIComponent(page.url())).not.toMatch(/Tokyo|lantern|005bf5f4/i);
     expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(/Tokyo|lantern|005bf5f4/i);
     expect(await page.evaluate(() => (window as any).__readGuestTrips())).toEqual([]);
@@ -680,8 +696,18 @@ for (const locale of localeValues) {
     expect(savedTrip.days[0].stops.map((stop: any) => stop.travellerNote)).toEqual(proposal.stops.map(stop => stop.note));
     expect(savedTrip.days[0].stops.map((stop: any) => stop.placeId)).toEqual([firstPlaceId, secondPlaceId]);
     expect(savedTrip.days[0].stops[0].proposalSourceUrl).toBe(proposal.stops[0].sourceUrl);
+    expect(savedTrip.guideContext).toEqual({cityId: 'Q1490', destinationId: matchDestinationId});
     expect(await page.evaluate((trip: any) => (window as any).__tripGuideMatchPlaceIds(trip), savedTrip)).toEqual(expectedPlaceIds);
     expect(await page.evaluate(() => ({local: localStorage.length, session: sessionStorage.length}))).toEqual({local: 0, session: 0});
+    await expect(page.getByRole('heading', {
+      name: exactText(locale, 'Guides for this device trip', '此裝置行程的攻略'), exact: true,
+    })).toBeVisible();
+    await expect.poll(() => state.matchRequests.length).toBe(1);
+    expect(state.matchRequests[0]).toEqual({
+      destinationId: matchDestinationId,
+      cityId: 'Q1490',
+      placeIds: expectedPlaceIds,
+    });
 
     await page.getByRole('link', {name: exactText(locale, 'View saved device trips', '查看已保存的裝置行程'), exact: true}).click();
     await expect(page.getByRole('heading', {name: exactText(locale, 'Saved on this device', '已儲存在此裝置'), exact: true})).toBeVisible();
@@ -690,6 +716,8 @@ for (const locale of localeValues) {
     await expect(page.getByText(proposal.title, {exact: true})).toHaveCount(0);
     await page.getByRole('button', {name: exactText(locale, 'Show saved trips', '顯示已儲存的行程'), exact: true}).click();
     await expect(page.getByText(proposal.title, {exact: true})).toBeVisible();
+    const restoredRecord = await page.evaluate(async () => (await (window as any).__readGuestTrips())[0]);
+    expect(restoredRecord).toEqual(savedTrip);
     await page.getByRole('button', {
       name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
       exact: true,
@@ -700,11 +728,9 @@ for (const locale of localeValues) {
     await expect(page.getByText(exactText(locale, 'Linked Place', '已連結地點') + ': ' + firstPlaceId, {exact: true})).toBeVisible();
     await expect(page.getByText(exactText(locale, 'Linked Place', '已連結地點') + ': ' + secondPlaceId, {exact: true})).toBeVisible();
     await expect(page.getByText(proposal.summary, {exact: true})).toBeVisible();
-
-    await page.evaluate(async () => (window as any).__showExactMatch());
     await expect(page.getByRole('heading', {name: exactText(locale, 'Guides for this device trip', '此裝置行程的攻略'), exact: true})).toBeVisible();
-    await expect.poll(() => state.matchRequests.length).toBe(1);
-    expect(state.matchRequests[0]).toEqual({
+    await expect.poll(() => state.matchRequests.length).toBe(2);
+    expect(state.matchRequests[1]).toEqual({
       destinationId: matchDestinationId,
       cityId: 'Q1490',
       placeIds: expectedPlaceIds,
@@ -715,6 +741,73 @@ for (const locale of localeValues) {
       exact: true,
     })).toHaveAttribute('href', '/' + locale + '/g/' + matchGuideId);
     await expect(page.getByText(exactText(locale, 'By @exact-guide', '作者 @exact-guide'), {exact: true})).toBeVisible();
+
+    const placeSearch = page.getByLabel(exactText(locale, 'Search a public Place', '搜尋公開地點'), {exact: true});
+    const searchPlaces = page.getByRole('button', {name: exactText(locale, 'Search Places', '搜尋地點'), exact: true});
+    await placeSearch.nth(0).fill('Meiji');
+    await searchPlaces.nth(0).click();
+    const replacementCandidate = page.getByTestId('saved-place-candidate-' + thirdPlaceId);
+    await expect(replacementCandidate).toContainText(placesFor(locale)[2].title);
+    await replacementCandidate.click();
+    await expect.poll(() => state.matchRequests.at(-1)?.placeIds).toEqual([thirdPlaceId, secondPlaceId].sort());
+    await page.getByRole('button', {name: exactText(locale, 'Save device draft', '保存裝置草稿'), exact: true}).click();
+    await expect(page.getByRole('button', {
+      name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
+      exact: true,
+    })).toBeVisible();
+    const replacedTrip = await page.evaluate(async () => (await (window as any).__readGuestTrips())[0]);
+    expect(replacedTrip.id).toBe(savedTrip.id);
+    expect(replacedTrip.days[0].stops[0].placeId).toBe(thirdPlaceId);
+    expect(replacedTrip.days[0].stops[1].placeId).toBe(secondPlaceId);
+    expect(replacedTrip.guideContext).toEqual(savedTrip.guideContext);
+
+    await page.getByRole('button', {
+      name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
+      exact: true,
+    }).click();
+    await expect(page.getByRole('heading', {
+      name: exactText(locale, 'Guides for this device trip', '此裝置行程的攻略'), exact: true,
+    })).toBeVisible();
+    await expect.poll(() => state.matchRequests.at(-1)?.placeIds).toEqual([thirdPlaceId, secondPlaceId].sort());
+    const removePlaces = page.getByRole('button', {name: exactText(locale, 'Remove Place', '移除地點'), exact: true});
+    await expect(removePlaces).toHaveCount(2);
+    await removePlaces.nth(1).click();
+    await expect.poll(() => state.matchRequests.at(-1)?.placeIds).toEqual([thirdPlaceId]);
+    await expect(page.getByText(exactText(locale, 'Covers your saved place', '涵蓋你已儲存的地點'), {exact: true})).toBeVisible();
+    const beforeRemovalSave = await page.evaluate(async () => (await (window as any).__readGuestTrips())[0]);
+    expect(beforeRemovalSave.days[0].stops[1].placeId).toBe(secondPlaceId);
+    await page.getByRole('button', {name: exactText(locale, 'Save device draft', '保存裝置草稿'), exact: true}).click();
+    await expect(page.getByRole('button', {
+      name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
+      exact: true,
+    })).toBeVisible();
+    const afterRemoval = await page.evaluate(async () => (await (window as any).__readGuestTrips())[0]);
+    expect(Object.hasOwn(afterRemoval.days[0].stops[1], 'placeId')).toBe(false);
+    expect(afterRemoval.days[0].stops[0].placeId).toBe(thirdPlaceId);
+    expect(afterRemoval.guideContext).toEqual(savedTrip.guideContext);
+
+    await page.getByRole('button', {
+      name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
+      exact: true,
+    }).click();
+    await expect(page.getByRole('heading', {
+      name: exactText(locale, 'Guides for this device trip', '此裝置行程的攻略'), exact: true,
+    })).toBeVisible();
+    await page.getByRole('button', {name: exactText(locale, 'Remove Place', '移除地點'), exact: true}).click();
+    await expect(page.getByRole('heading', {
+      name: exactText(locale, 'Guides for this device trip', '此裝置行程的攻略'), exact: true,
+    })).toHaveCount(0);
+    const matchesAfterLastRemoval = state.matchRequests.length;
+    await page.waitForTimeout(50);
+    expect(state.matchRequests.length).toBe(matchesAfterLastRemoval);
+    await page.getByRole('button', {name: exactText(locale, 'Save device draft', '保存裝置草稿'), exact: true}).click();
+    await expect(page.getByRole('button', {
+      name: exactText(locale, 'Continue editing', '繼續編輯') + ' · ' + proposal.title,
+      exact: true,
+    })).toBeVisible();
+    const clearedTrip = await page.evaluate(async () => (await (window as any).__readGuestTrips())[0]);
+    expect(Object.hasOwn(clearedTrip.days[0].stops[0], 'placeId')).toBe(false);
+    expect(Object.hasOwn(clearedTrip, 'guideContext')).toBe(false);
     expect(state.unexpected).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
@@ -853,3 +946,84 @@ for (const locale of localeValues) {
     expect(pageErrors).toEqual([]);
   });
 }
+
+test('proposal continuation replaces history without URL state and refresh opens usable Studio with a reopen hint', async ({page}) => {
+  const {state, pageErrors} = await installFixture(page, {locale: 'en', owner: null});
+  const proposal = tripProposal();
+  await openReview(page, 'en', proposal);
+  await page.getByTestId('agent-confirm').check();
+  const historyBeforeContinue = await page.evaluate(() => history.length);
+  await page.getByTestId('agent-handoff').click();
+  await page.waitForURL(url => url.pathname === '/en/workroom/plan' && url.search === '');
+  expect(new URL(page.url()).search).toBe('');
+  expect(await page.evaluate(() => history.length)).toBe(historyBeforeContinue);
+  expect(decodeURIComponent(page.url())).not.toMatch(/Tokyo|lantern|005bf5f4/i);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toMatch(/Tokyo|lantern|005bf5f4/i);
+  await expect(page.getByRole('region', {name: 'Imported proposal', exact: true})).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('Reopen the proposal from Connect your AI or the private inbox.', {exact: true})).toBeVisible();
+  await expect(page.getByTestId('studio-fallback')).toBeVisible();
+  await expect(page.getByText(proposal.title, {exact: true})).toHaveCount(0);
+  expect(await page.evaluate(() => ({local: localStorage.length, session: sessionStorage.length}))).toEqual({local: 0, session: 0});
+  expect(await page.evaluate(async () => (await (window as any).__readGuestTrips()).length)).toBe(0);
+  expect(state.unexpected).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('tab revalidation preserves an inbox guide review and retry identity after a lost response', async ({page}) => {
+  const activeCreator: Owner = {id: creatorId, name: 'Mina', creator: true};
+  const {state, pageErrors} = await installFixture(page, {locale: 'en', owner: activeCreator});
+  const proposal = guideProposal();
+  state.inboxConnections = [{
+    id: 'inbox-connection', kind: 'guide', label: 'Planner', createdAt: '2026-12-20T00:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z', lastUsedAt: null, revokedAt: null,
+  }];
+  state.inboxDrafts = [{
+    id: 'receipt-guide', connectionId: 'inbox-connection', createdAt: '2026-12-20T00:00:00Z', draft: proposal,
+  }];
+  await page.setViewportSize({width: 375, height: 812});
+  await page.goto('/en/connect-ai');
+  const receipt = page.getByTestId('agent-receipt');
+  await expect(receipt).toBeVisible();
+  await page.getByTestId('agent-review').click();
+  const preview = page.getByTestId('agent-preview');
+  await expect(preview).toBeVisible();
+  await expect(preview.getByText(proposal.summary, {exact: true})).toBeVisible();
+
+  await page.getByTestId('place-use-stop-0').click();
+  await page.getByTestId('place-candidate-' + firstPlaceId).click();
+  await expect(page.getByTestId('place-linked-0')).toContainText(placesFor('en')[0].title);
+  await page.getByTestId('agent-confirm').check();
+  state.loseNextGuideCreateResponse = true;
+  await page.getByTestId('agent-create-guide').click();
+  await expect(receipt.getByRole('alert')).toContainText('Could not confirm the save. Retry here to check the same draft.');
+  await expect.poll(() => state.guideCreateRequests.length).toBe(1);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.getByText('Checking your account…', {exact: true})).toBeVisible();
+  await expect(preview).toBeHidden();
+  await expect(receipt).toBeHidden();
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {configurable: true, value: false});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(preview).toBeVisible();
+  await expect(page.getByTestId('place-linked-0')).toContainText(placesFor('en')[0].title);
+  await expect(page.getByTestId('agent-confirm')).toBeChecked();
+  await expect(receipt.getByRole('alert')).toContainText('Could not confirm the save. Retry here to check the same draft.');
+  await page.getByTestId('agent-create-guide').click();
+  await page.waitForURL(/\/en\/studio\/guides\/[0-9a-f-]+\/edit$/);
+  await expect(page.getByTestId('creator-editor')).toBeVisible();
+  expect(state.guideCreateRequests).toHaveLength(2);
+  const [firstAttempt, retry] = state.guideCreateRequests;
+  expect(retry.body.guideId).toBe(firstAttempt.body.guideId);
+  expect(retry.body.requestId).toBe(firstAttempt.body.requestId);
+  expect(state.createdGuideIds).toEqual([firstAttempt.body.guideId]);
+  expect(state.unexpected).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

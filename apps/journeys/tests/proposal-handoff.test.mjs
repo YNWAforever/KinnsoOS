@@ -6,7 +6,9 @@ import {createContext, runInContext} from 'node:vm';
 import {build, transform} from 'esbuild';
 import {parseAgentDraft} from '../lib/agent-connect/draft.ts';
 import {guestTripFromProposal} from '../lib/agent-connect/proposal-review.ts';
+import {restorableDeviceDrafts} from '../lib/trips/guest-drafts.ts';
 import {tripGuideMatchPlaceIds} from '../lib/trips/match-place-ids.ts';
+import * as manualTrip from '../lib/studio/manual-trip.ts';
 
 const handoffPath = new URL('../lib/agent-connect/proposal-handoff.ts', import.meta.url);
 async function loadHandoff(fragment = '') {
@@ -42,8 +44,10 @@ function tripReview() {
     draft,
     revision: 3,
     associations: [
-      {stopIndex: 0, placeId, title: 'Tokyo Tower', city: 'Tokyo', country: 'Japan', cityId: 'Q1490'},
-      {stopIndex: 1, placeId: secondPlaceId, title: 'Second Place', city: 'Tokyo', country: 'Japan', cityId: 'Q1490'},
+      {stopIndex: 0, placeId, title: 'Tokyo Tower', city: 'Tokyo', country: 'Japan', cityId: 'Q1490',
+        destinationId: '22222222-2222-4222-8222-222222222222'},
+      {stopIndex: 1, placeId: secondPlaceId, title: 'Second Place', city: 'Tokyo', country: 'Japan', cityId: 'Q1490',
+        destinationId: '22222222-2222-4222-8222-222222222222'},
     ],
   };
 }
@@ -136,33 +140,40 @@ test('a trip handoff stays scoped to the current identity and allowed routes', (
   handoff.clearProposalHandoff();
 });
 
-test('an ordinary bare workroom/plan entry opens Studio and discards a staged handoff instead of delivering it later', () => {
+test('ordinary workroom/plan navigation consumes a staged review once, clears on other routes and never reconstructs from the URL', () => {
   handoff.clearProposalHandoff();
   handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
-  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: ''}), {kind: 'studio'});
-  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+  const first = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null});
+  assert.equal(first.kind, 'review');
+  assert.equal(first.review.draft.title, 'Tokyo walk');
+  assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}).kind, 'review');
+  handoff.retainProposalHandoffForRoute('explore', null);
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}), {kind: 'studio'});
   handoff.stageProposalHandoff(tripReview(), {actorId: 'actor-A', kind: 'trip'});
-  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'explore', actorId: 'actor-A', search: ''}), {kind: 'studio'});
-  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: 'actor-A', search: '?proposal=1'}), {kind: 'missing'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'explore', actorId: 'actor-A'}), {kind: 'studio'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: 'actor-A'}), {kind: 'studio'});
+  handoff.stageProposalHandoff(tripReview(), {actorId: 'actor-A', kind: 'trip'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: 'actor-B'}), {kind: 'studio'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'studio'});
   handoff.clearProposalHandoff();
 });
 
-test('the marked workroom/plan route consumes the staged review once and lost refreshes or new tabs show the reopen instruction', async () => {
+test('proposalPlanHref is ordinary planner navigation and lost refreshes or new tabs cannot rebuild the review', async () => {
   handoff.clearProposalHandoff();
-  assert.equal(handoff.proposalPlanHref('en'), '/en/workroom/plan?proposal=1');
+  assert.equal(handoff.proposalPlanHref('en'), '/en/workroom/plan');
   const fresh = await loadHandoff('#new-tab');
   handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
-  const newTab = fresh.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
-  assert.deepEqual(newTab, {kind: 'missing'}, 'a new tab has no staged handoff and must show the reopen instruction');
-  const first = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
+  const newTab = fresh.enterProposalPlanRoute({path: 'workroom/plan', actorId: null});
+  assert.deepEqual(newTab, {kind: 'studio'}, 'a new tab has no staged handoff and stays a usable Studio visit');
+  const first = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null});
   assert.equal(first.kind, 'review');
   assert.equal(first.review.draft.title, 'Tokyo walk');
-  assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}).kind, 'review');
+  assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}).kind, 'review');
   handoff.retainProposalHandoffForRoute('explore', null);
-  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+  assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}), {kind: 'studio'});
   handoff.clearProposalHandoff();
-  const reloaded = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'});
-  assert.deepEqual(reloaded, {kind: 'missing'}, 'a hard refresh loses memory and never reconstructs the trip from the URL');
+  const reloaded = handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null});
+  assert.deepEqual(reloaded, {kind: 'studio'}, 'a hard refresh loses memory and never reconstructs the trip from the URL');
   handoff.clearProposalHandoff();
 });
 
@@ -172,20 +183,26 @@ test('an unconsumed staged handoff expires when the destination never loads', ()
     handoff.clearProposalHandoff();
     handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
     mock.timers.tick(handoff.PROPOSAL_HANDOFF_TTL_MS - 1);
-    assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: ''}).kind, 'studio');
+    assert.equal(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}).kind, 'review');
+    handoff.clearProposalHandoff();
     handoff.stageProposalHandoff(tripReview(), {actorId: null, kind: 'trip'});
     mock.timers.tick(handoff.PROPOSAL_HANDOFF_TTL_MS);
-    assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null, search: '?proposal=1'}), {kind: 'missing'});
+    assert.deepEqual(handoff.enterProposalPlanRoute({path: 'workroom/plan', actorId: null}), {kind: 'studio'});
   } finally {
     mock.timers.reset();
     handoff.clearProposalHandoff();
   }
 });
 
-test('Workbench derives proposal missing state from the route marker rather than the document reload type', async () => {
+test('Workbench keeps a bare Studio visit usable with a nonblocking proposal hint and ProposalReview replaces history', async () => {
   const source = await readFile(new URL('../app/travel/Workbench.tsx', import.meta.url), 'utf8');
   assert.match(source, /enterProposalPlanRoute/);
+  assert.match(source, /proposalMissing/);
+  assert.match(source, /<StudioPlanner/);
   assert.doesNotMatch(source, /getEntriesByType\('navigation'\)/);
+  const reviewSource = await readFile(new URL('../app/[locale]/connect-ai/ProposalReview.tsx', import.meta.url), 'utf8');
+  assert.match(reviewSource, /router\.replace\(proposalPlanHref\(locale\)\)/);
+  assert.doesNotMatch(reviewSource, /router\.push\(proposalPlanHref/);
 });
 
 const handoffSource = await readFile(new URL('../app/workroom/TripDraftHandoff.tsx', import.meta.url), 'utf8');
@@ -237,16 +254,33 @@ function tripHandoff(props) {
       if (name === '../travel/UnsavedDraftGuard') return {useUnsavedDraftGuard() {}};
       if (name === '../../lib/trips/guest-drafts') return {
         presentationLocaleFields: () => ({}),
+        textLength: value => Array.from(value).length,
         readGuestTrips: () => new Promise((resolve, reject) => reads.push({resolve, reject})),
-        saveGuestTrip: (trip, signal) => new Promise((resolve, reject) => writes.push({trip: structuredClone(trip), signal, resolve, reject})),
+        saveGuestTrip: (trip, signal) => {
+          const recoverable = restorableDeviceDrafts([trip])[0];
+          if (!recoverable) return Promise.reject(new Error('unsupported device draft'));
+          return new Promise((resolve, reject) => writes.push({trip: structuredClone(recoverable), signal, resolve, reject}));
+        },
       };
       if (name === '../../lib/trips/local-drafts') return {subscribeAccountInvalidation: () => () => {}};
-      if (name === '../../lib/studio/manual-trip') return {prepareManualTripDraft() { throw Error('manual form'); }};
+      if (name === '../../lib/studio/manual-trip') return {
+        manualTripDetailsIssue: manualTrip.manualTripDetailsIssue,
+        prepareManualTripDraft() { throw Error('manual form'); },
+      };
       if (name === '../../lib/studio/starter-trip-save') return {reviewStarterTripSave() { throw Error('starter'); }};
       if (name === '../../lib/studio/traveller-copy') return {travellerLanguage: locale => locale, travellerCopy: t => t};
       if (name === '../../lib/studio/planner-timezone') return {plannerTimezone: (_destination, device) => device || 'UTC'};
       if (name === '../../lib/trips/input-validation') return {tripScheduleIssue: () => null};
-      if (name === '../../lib/studio/contracts') return {sameValue: (left, right) => JSON.stringify(left) === JSON.stringify(right)};
+      if (name === '../../lib/studio/contracts') return {
+        sameValue: (left, right) => {
+          const stable = value => value === null || typeof value !== 'object'
+            ? JSON.stringify(value)
+            : Array.isArray(value) ? '[' + value.map(stable).join(',') + ']'
+            : '{' + Object.entries(value).sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+              .map(([key, item]) => JSON.stringify(key) + ':' + stable(item)).join(',') + '}';
+          return stable(left) === stable(right);
+        },
+      };
       if (name === '../../lib/journey-flow/client') return {recordDeviceTripSaved() {}};
       throw Error('Unexpected dependency ' + name);
     },
@@ -332,13 +366,70 @@ test('the first proposal save is refused until device consent and then reads bac
   assert.ok(planner, 'a confirmed save reopens the saved-device editor');
   assert.equal(planner.props.initialDraft.proposal.origin, 'assistant-proposal');
   assert.equal(planner.props.initialDraft.days[0].stops[0].proposalSourceUrl, sourceUrl);
+  assert.deepEqual(planner.props.initialDraft.guideContext, {
+    cityId: 'Q1490', destinationId: '22222222-2222-4222-8222-222222222222',
+  });
 });
 
-test('a missing proposal handoff asks the traveller to reopen it and does not rebuild the trip', () => {
+test('a missing proposal handoff shows only a compact reopen hint and does not rebuild the trip', () => {
   const view = tripHandoff({proposalMissing: true});
   const missing = view.text();
   assert.match(missing, /Reopen the proposal from Connect your AI or the private inbox/);
   assert.doesNotMatch(missing, /Tokyo walk/);
-  assert.equal(view.elements().some(node => node.type === 'a' && node.props.href === '/en/workroom/plan'), true);
+  assert.equal(view.elements().some(node => node.type === 'h1'), false);
+  assert.equal(view.elements().some(node => node.type === 'a' && node.props.href === '/en/connect-ai'), true);
   assert.equal(view.writes.length, 0);
+});
+
+test('proposal prefill validates blank titles and invalid time zones before writing, then saves corrections', async () => {
+  const draft = {...proposalTrip(), title: '  ', timezone: 'Not/AZone'};
+  const view = tripHandoff({proposalDraft: draft});
+  const inputs = () => view.elements().filter(node => node.type === 'input' && node.props.type !== 'checkbox' && node.props.type !== 'date');
+  view.checkbox().props.onChange({target: {checked: true}});
+  view.render();
+  view.button('Save itinerary on this device').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  view.render();
+  assert.equal(view.writes.length, 0);
+  assert.match(view.text(), /Enter a trip title of up to 200 characters/);
+  inputs()[2].props.onChange({target: {value: 'Fixed title'}});
+  view.render();
+  view.checkbox().props.onChange({target: {checked: true}});
+  view.render();
+  view.button('Save itinerary on this device').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  view.render();
+  assert.equal(view.writes.length, 0);
+  assert.match(view.text(), /Choose a valid time zone/);
+  inputs()[3].props.onChange({target: {value: 'Asia/Tokyo'}});
+  view.render();
+  view.checkbox().props.onChange({target: {checked: true}});
+  view.render();
+  view.button('Save itinerary on this device').props.onClick();
+  view.render();
+  assert.equal(view.writes.length, 1);
+  assert.equal(view.writes[0].trip.title, 'Fixed title');
+  assert.equal(view.writes[0].trip.timezone, 'Asia/Tokyo');
+});
+
+test('supplementary-character proposal titles and stop names save and reopen without truncation', async () => {
+  const title = '🌸'.repeat(101), stopName = '🗼'.repeat(101);
+  const review = tripReview();
+  const draft = guestTripFromProposal(
+    {...review.draft, title, stops: [{name: stopName, note: 'First note'}]},
+    [review.associations[0]],
+    {id: 'proposal-unicode', ownerId: 'guest-owner'},
+    'en',
+    'UTC',
+  );
+  const view = tripHandoff({proposalDraft: draft});
+  assert.equal(view.elements().find(node => node.type === 'input' && node.props.value === stopName)?.props.value, stopName);
+  assert.equal(view.elements().find(node => node.type === 'input' && node.props.value === title)?.props.value, title);
+  view.checkbox().props.onChange({target: {checked: true}});
+  view.render();
+  view.button('Save itinerary on this device').props.onClick();
+  view.render();
+  assert.equal(view.writes.length, 1);
+  assert.equal(view.writes[0].trip.title, title);
+  assert.equal(view.writes[0].trip.days[0].stops[0].title, stopName);
 });

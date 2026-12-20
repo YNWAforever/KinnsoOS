@@ -34,7 +34,7 @@ function reviewHarness(source, props, fetchImpl) {
   let changed=false;
   let tree=null;
   let nextId=0;
-  const writes={url:0,history:0,storage:0};
+  const writes={url:0,history:0,push:0,replace:0,storage:0};
   const staged=[];
   const href='https://kinnso.test/en/connect-ai';
   const storage={getItem(){return null;},setItem(){writes.storage++;},removeItem(){writes.storage++;}};
@@ -124,6 +124,7 @@ function reviewHarness(source, props, fetchImpl) {
       if(slot.kind!=='id') throw Error('hook order changed');
       return slot.value;
     },
+    useCallback(fn) { return fn; },
     useEffect:effect,
     useLayoutEffect:effect,
   };
@@ -199,18 +200,24 @@ function reviewHarness(source, props, fetchImpl) {
     require(name) {
       if(name==='react') return react;
       if(name==='react/jsx-runtime') return runtime;
-      if(name==='next/navigation') return {useRouter:()=>({push(href){
-        const target=new URL(href,'https://kinnso.test');
-        writes.history++;location.pathname=target.pathname;location.search=target.search;
-      }})};
+      if(name==='next/navigation') return {useRouter:()=>({
+        push(href){
+          const target=new URL(href,'https://kinnso.test');
+          writes.push++;location.pathname=target.pathname;location.search=target.search;
+        },
+        replace(href){
+          const target=new URL(href,'https://kinnso.test');
+          writes.replace++;location.pathname=target.pathname;location.search=target.search;
+        },
+      })};
       if(name==='../../../lib/agent-connect/proposal-handoff') return {
-        proposalPlanHref:locale=>'/'+locale+'/workroom/plan?proposal=1',
+        proposalPlanHref:locale=>'/'+locale+'/workroom/plan',
         stageProposalHandoff(review,scope){staged.push({review,scope});},
       };
       throw Error('Unexpected bundle dependency '+name);
     },
     console,URL,URLSearchParams,AbortController,AbortSignal,TextEncoder,
-    setTimeout,clearTimeout,setImmediate,
+    crypto,setTimeout,clearTimeout,setImmediate,
     fetch:fetchImpl,window,location,history,document,
     localStorage:storage,sessionStorage:storage,indexedDB:window.indexedDB,
   });
@@ -268,6 +275,7 @@ const plain=value=>JSON.parse(JSON.stringify(value));
 const activePlace=(id,title,city='Taipei',country='Taiwan',cityId='taipei')=>({
   id,slug:'place-'+id,title,originalName:title,language:'en',cityId,city,countryCode:'TW',
   country,region:'asia',category:'landmark',timezone:'Asia/Taipei',lat:25,lng:121,
+  destinationId:'33333333-3333-4333-8333-333333333333',
   url:'/en/places/place-'+id,sourceUrl:'https://www.wikidata.org/wiki/Q1',
 });
 
@@ -401,7 +409,9 @@ for (const locale of ['en', 'zh-HK']) {
     assert.equal(view.writes.url, 0);
     assert.equal(view.writes.storage, 0);
     assert.equal(view.location.pathname, '/' + locale + '/workroom/plan');
-    assert.equal(view.location.search, '?proposal=1');
+    assert.equal(view.location.search, '');
+    assert.equal(view.writes.replace, 1);
+    assert.equal(view.writes.push, 0);
     view.unmount();
   });
 }
@@ -469,8 +479,10 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.render();
   let review = produced.at(-1);
   assert.deepEqual(plain(review.associations), [
-    {stopIndex:0, placeId:firstId, title:'First Place', city:'Taipei', country:'Taiwan', cityId:'taipei', timezone:'Asia/Taipei'},
-    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei'},
+    {stopIndex:0, placeId:firstId, title:'First Place', city:'Taipei', country:'Taiwan', cityId:'taipei', timezone:'Asia/Taipei',
+      destinationId:'33333333-3333-4333-8333-333333333333'},
+    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei',
+      destinationId:'33333333-3333-4333-8333-333333333333'},
   ]);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
   assert.equal(view.writes.url, 0);
@@ -492,7 +504,8 @@ test('exact active confirmation links duplicate stop names independently and dig
   view.render();
   review = produced.at(-1);
   assert.deepEqual(plain(review.associations), [
-    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei'},
+    {stopIndex:1, placeId:secondId, title:'Second Place', city:'Kaohsiung', country:'Taiwan', cityId:'kaohsiung', timezone:'Asia/Taipei',
+      destinationId:'33333333-3333-4333-8333-333333333333'},
   ]);
   assert.deepEqual(plain(review.draft.stops.map(stop => stop.note)), ['First note', 'Second note']);
 
@@ -565,6 +578,126 @@ test('a pending confirmation cannot attach after the proposal changes', async ()
   view.unmount();
 });
 
+test('a pending exact Place confirmation blocks trip continuation until it settles', async () => {
+  const draft = parseImport(JSON.stringify({
+    version:1, kind:'trip', title:'Pending trip', city:'Taipei', summary:'Trip summary',
+    stops:[{name:'Same', note:'Trip note'}],
+  }));
+  const firstId = '11111111-1111-4111-8111-111111111111';
+  const secondId = '22222222-2222-4222-8222-222222222222';
+  const firstPlace = activePlace(firstId, 'First Place');
+  const secondPlace = activePlace(secondId, 'Second Place');
+  const pending = Promise.withResolvers();
+  const fake = fakeFetch(async target => {
+    const url = new URL(target, 'https://kinnso.test');
+    if (url.searchParams.has('q'))
+      return response({status:'ready', items:[firstPlace, secondPlace], page:1, total:2, hasMore:false});
+    const id = url.searchParams.get('id');
+    if (id === firstId)
+      return response({status:'ready', items:[firstPlace], page:1, total:1, hasMore:false});
+    if (id === secondId) return pending.promise;
+    throw Error('unexpected Place request');
+  });
+  const produced = [];
+  const view = await reviewView({
+    locale:'en', preview:proposalPreview(draft, 'en'),
+    onContinueTrip(value) { produced.push(value); },
+  }, fake.fetch);
+  await view.byTestId('place-use-stop-0').props.onClick();
+  view.render();
+  await view.byTestId('place-candidate-' + firstId).props.onClick();
+  view.render();
+  view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
+  view.render();
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], false);
+
+  await view.byTestId('place-use-stop-0').props.onClick();
+  view.render();
+  const confirming = view.byTestId('place-candidate-' + secondId).props.onClick();
+  view.render();
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], true);
+  assert.ok(view.text().includes('Wait for the Place confirmation'));
+  let prevented = false;
+  view.byTestId('agent-handoff').props.onClick({button:0, preventDefault(){prevented = true;}});
+  view.render();
+  assert.equal(prevented, true);
+  assert.equal(view.staged.length, 0);
+  assert.equal(produced.length, 0);
+
+  pending.resolve(response({status:'ready', items:[secondPlace], page:1, total:1, hasMore:false}));
+  await confirming;
+  view.render();
+  assert.equal(view.byTestId('agent-confirm').props.checked, false);
+  assert.equal(view.byTestId('agent-handoff').props['aria-disabled'], true);
+  view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
+  view.render();
+  await view.byTestId('agent-handoff').props.onClick();
+  view.render();
+  assert.equal(produced.at(-1).associations[0].placeId, secondId);
+  assert.equal(view.location.search, '');
+  assert.equal(view.writes.replace, 1);
+  assert.equal(view.writes.push, 0);
+  view.unmount();
+});
+
+test('a pending exact Place confirmation blocks guide creation until it settles', async () => {
+  const draft = parseImport(JSON.stringify({
+    version:1, kind:'guide', title:'Pending guide', city:'Taipei', summary:'Guide summary',
+    stops:[{name:'Same', note:'Guide note'}],
+  }));
+  const actorId = '44444444-4444-4444-8444-444444444444';
+  const firstId = '11111111-1111-4111-8111-111111111111';
+  const secondId = '22222222-2222-4222-8222-222222222222';
+  const firstPlace = activePlace(firstId, 'First Place');
+  const secondPlace = activePlace(secondId, 'Second Place');
+  const pending = Promise.withResolvers();
+  const posts = [];
+  const fake = fakeFetch(async (target, init = {}) => {
+    const url = new URL(target, 'https://kinnso.test');
+    if (url.pathname === '/api/creator/guide-proposals') {
+      posts.push(JSON.parse(init.body));
+      return response({ok:true, data:{id:JSON.parse(init.body).guideId}});
+    }
+    if (url.searchParams.has('q'))
+      return response({status:'ready', items:[firstPlace, secondPlace], page:1, total:2, hasMore:false});
+    const id = url.searchParams.get('id');
+    if (id === firstId)
+      return response({status:'ready', items:[firstPlace], page:1, total:1, hasMore:false});
+    if (id === secondId) return pending.promise;
+    throw Error('unexpected request');
+  });
+  const view = await reviewView({
+    locale:'en', preview:proposalPreview(draft, 'en'), actorId,
+  }, fake.fetch);
+  await view.byTestId('place-use-stop-0').props.onClick();
+  view.render();
+  await view.byTestId('place-candidate-' + firstId).props.onClick();
+  view.render();
+  view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
+  view.render();
+  assert.equal(view.byTestId('agent-create-guide').props.disabled, false);
+
+  await view.byTestId('place-use-stop-0').props.onClick();
+  view.render();
+  const confirming = view.byTestId('place-candidate-' + secondId).props.onClick();
+  view.render();
+  assert.equal(view.byTestId('agent-create-guide').props.disabled, true);
+  await view.byTestId('agent-create-guide').props.onClick();
+  assert.equal(posts.length, 0);
+
+  pending.resolve(response({status:'ready', items:[secondPlace], page:1, total:1, hasMore:false}));
+  await confirming;
+  view.render();
+  assert.equal(view.byTestId('agent-confirm').props.checked, false);
+  assert.equal(view.byTestId('agent-create-guide').props.disabled, true);
+  view.byTestId('agent-confirm').props.onChange({target:{checked:true}});
+  view.render();
+  await view.byTestId('agent-create-guide').props.onClick();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].associations, [{stopIndex:0, placeId:secondId}]);
+  view.unmount();
+});
+
 test('the trip continuation is a real link whose plain click stages the handoff while modified clicks open it in a new tab', async () => {
   const draft = parseImport(JSON.stringify({
     version:1, kind:'trip', title:'PRIVATE_TITLE', city:'Taipei', summary:'PRIVATE_SUMMARY',
@@ -573,7 +706,7 @@ test('the trip continuation is a real link whose plain click stages the handoff 
   const view = await reviewView({locale:'en', preview:proposalPreview(draft, 'en')});
   const handoffLink = view.byTestId('agent-handoff');
   assert.equal(handoffLink.type, 'a');
-  assert.equal(handoffLink.props.href, '/en/workroom/plan?proposal=1');
+  assert.equal(handoffLink.props.href, '/en/workroom/plan');
   assert.equal(handoffLink.props.href.includes('PRIVATE_'), false);
   assert.equal(handoffLink.props['aria-disabled'], true);
   let prevented = false;
@@ -590,7 +723,7 @@ test('the trip continuation is a real link whose plain click stages the handoff 
   });
   assert.equal(prevented, false, 'a modified click keeps the browser default for a new tab');
   assert.equal(view.staged.length, 0, 'a new tab must not consume the current tab handoff');
-  assert.equal(view.writes.history, 0);
+  assert.equal(view.writes.replace, 0);
 
   prevented = false;
   view.byTestId('agent-handoff').props.onClick({
@@ -601,9 +734,10 @@ test('the trip continuation is a real link whose plain click stages the handoff 
   assert.equal(view.staged.length, 1);
   assert.deepEqual(plain(view.staged[0].scope), {actorId:null, kind:'trip'});
   assert.equal(view.staged[0].review.draft.title, 'PRIVATE_TITLE');
-  assert.equal(view.writes.history, 1);
+  assert.equal(view.writes.replace, 1);
+  assert.equal(view.writes.push, 0);
   assert.equal(view.location.pathname, '/en/workroom/plan');
-  assert.equal(view.location.search, '?proposal=1');
+  assert.equal(view.location.search, '');
   assert.equal(view.location.href.includes('PRIVATE_'), false);
   view.unmount();
 });

@@ -1,4 +1,4 @@
-import type {GuestTrip} from './guest-drafts.ts';
+import {textLength,type GuestTrip} from './guest-drafts.ts';
 import {formatTimeOfDay,parseTimeOfDay} from '../creators/editor-operations.ts';
 
 type Stop=GuestTrip['days'][number]['stops'][number];
@@ -67,7 +67,7 @@ export function changeManualTripStructure(edit:GuestTripEdit,command:ManualTripS
  const renumber=(days:EditDay[])=>({...edit,days:days.map((day,offset)=>({...day,offset}))});
  if(command.type==='addDay'){
   if(edit.days.length>=30)throw Error('DAY_LIMIT');
-  if(typeof command.title!=='string'||!command.title.trim()||command.title.length>200||command.title.includes('\0'))throw Error('DAY_TITLE');
+  if(typeof command.title!=='string'||!command.title.trim()||textLength(command.title)>200||command.title.includes('\0'))throw Error('DAY_TITLE');
   return renumber([...edit.days,{editorKey:key(),offset:edit.days.length,title:command.title,stops:[]}]);
  }
  const index=edit.days.findIndex(day=>day.editorKey===command.dayKey);

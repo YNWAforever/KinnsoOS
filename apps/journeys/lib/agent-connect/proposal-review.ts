@@ -12,6 +12,7 @@ export type ProposalPlaceChoice = {
   country: string;
   cityId: string;
   timezone?: string;
+  destinationId?: string;
 };
 
 export type ProposalReview = {
@@ -47,6 +48,18 @@ function proposalTimezone(associations: readonly ProposalPlaceChoice[], fallback
   return timezone;
 }
 
+function proposalGuideContext(associations: readonly ProposalPlaceChoice[]): GuestTrip['guideContext'] {
+  if (!associations.length) return undefined;
+  const cityId = associations[0]?.cityId;
+  if (typeof cityId !== 'string' || !/^Q[1-9][0-9]{0,10}$/.test(cityId) ||
+      !associations.every(choice => choice.cityId === cityId)) return undefined;
+  const destinationIds = associations.map(choice =>
+    typeof choice.destinationId === 'string' && uuid(choice.destinationId) ? choice.destinationId.toLowerCase() : null);
+  const destinationId = destinationIds[0];
+  if (!destinationId || !destinationIds.every(value => value === destinationId)) return undefined;
+  return {cityId, destinationId};
+}
+
 function parsedProposal(draft: AgentDraft, kind: AgentDraft['kind']) {
   const parsed = parseAgentDraft(draft);
   if (parsed.kind !== kind) throw new Error('invalid_agent_draft');
@@ -64,6 +77,7 @@ export function proposalReviewDigest(review: {draft: AgentDraft; associations: r
       country: choice.country,
       cityId: choice.cityId,
       timezone: choice.timezone,
+      destinationId: choice.destinationId,
     }));
   return JSON.stringify({
     draft: {
@@ -93,6 +107,7 @@ export function guestTripFromProposal(
   }
   const parsed = parsedProposal(draft, 'trip');
   const choices = reviewedAssociations(parsed, associations);
+  const guideContext = proposalGuideContext([...choices.values()]);
   return {
     id: identity.id,
     ownerId: identity.ownerId,
@@ -103,6 +118,7 @@ export function guestTripFromProposal(
     startDate: null,
     pendingPhotos: [],
     proposal: {origin: 'assistant-proposal', summary: parsed.summary, city: parsed.city},
+    ...(guideContext ? {guideContext} : {}),
     days: [{
       offset: 0,
       title: locale === 'zh-HK' ? '第 1 天' : 'Day 1',

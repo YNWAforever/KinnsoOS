@@ -81,3 +81,16 @@ test('account import copies supported trip fields and omits proposal metadata, r
  assert.equal(Object.hasOwn(preview.payload.days[0].stops[0],'placeId'),false);
  assert.equal(preview.payload.days[0].stops[1].travellerNote,'Second note');
 });
+
+test('device restore counts Unicode code points and preserves supplementary proposal title and stop text',()=>{
+ const title='🌸'.repeat(200),stopName='🗼'.repeat(101),note='🧭'.repeat(4000);
+ const saved=proposalTrip({title,days:[{offset:0,title:'Day 1',stops:[
+  {title:stopName,travellerNote:note,startMinuteOfDay:null,durationMinutes:null},
+ ]}]});
+ const restored=restorableDeviceDrafts([saved]);
+ assert.equal(restored.length,1);
+ assert.equal(restored[0].title,title);
+ assert.equal(restored[0].days[0].stops[0].title,stopName);
+ assert.equal(restored[0].days[0].stops[0].travellerNote,note);
+ assert.deepEqual(restorableDeviceDrafts([proposalTrip({title:'🌸'.repeat(201)})]),[]);
+});
