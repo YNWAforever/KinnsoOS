@@ -16,6 +16,8 @@ for(const locale of ['en','zh-HK'] as const){
     requests:zh?'預訂':'Requests',
   };
   test('cold direct Connect AI waits for hydration '+locale,async({page})=>{
+    let placeRequests=0;
+    page.on('request',request=>{if(new URL(request.url()).pathname==='/api/places')placeRequests++;});
     let release!:()=>void;
     const scriptsReady=new Promise<void>(resolve=>{release=resolve;});
     await page.route(/\/_next\/static\/.*\.js(?:\?|$)/,async route=>{
@@ -61,6 +63,13 @@ for(const locale of ['en','zh-HK'] as const){
     await expect(preview).toContainText(zh?'台北夜市散步':'An evening in Taipei');
     await expect(preview.getByRole('heading',{name:zh?'台北夜市散步':'An evening in Taipei'})).toBeVisible();
     await expect(preview.locator('pre')).toHaveCount(0);
+    await expect(preview.getByTestId('proposal-summary')).toContainText(zh?'逛一逛夜市，途中預留時間休息。':'A short market visit with time for a break.');
+    await expect(preview.getByTestId('proposal-stop')).toHaveCount(1);
+    await expect(preview.getByTestId('proposal-stop')).toContainText(zh?'饒河夜市':'Raohe Night Market');
+    await expect(preview.getByRole('link',{name:zh?'未經核實的助手參考':'Unverified assistant reference'})).toBeVisible();
+    await expect(preview.getByRole('checkbox',{name:zh?'我已審閱這個版本。':'I reviewed this version.'})).toBeVisible();
+    await expect(preview.getByTestId('agent-handoff')).toHaveAttribute('aria-disabled','true');
+    expect(placeRequests).toBe(0);
 
     const draft={...JSON.parse(await json.inputValue()),title:'First file import'};
     const chooser=page.waitForEvent('filechooser');

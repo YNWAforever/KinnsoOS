@@ -13,7 +13,7 @@ const connection = {id:'link',kind:'trip',label:'Weekend',createdAt:'2026-01-01'
 const receipt = {id:'receipt',connectionId:'link',createdAt:'2026-01-01',draft};
 
 async function fixture(t, locale, owner = actor, home = false) {
-  // Exercise the client with real React, CSS, Studio intake hook and account events.
+  // Exercise the client with real React, CSS, memory handoff and account events.
   // All network requests, including the document, are fulfilled in memory.
   const {outputFiles} = await build({
     stdin:{resolveDir:app,loader:'tsx',contents:`
@@ -22,19 +22,24 @@ async function fixture(t, locale, owner = actor, home = false) {
       import {ConnectedHome} from './app/travel/ConnectedHome';
       import {AccountCenter} from './app/travel/AccountCenter';
       import {ConnectAI} from './app/[locale]/connect-ai/ConnectAI';
-      import {useStudioQuestion} from './app/workroom/useStudioQuestion';
+      import {enterProposalPlanRoute} from './lib/agent-connect/proposal-handoff';
       import './app/globals.css';
       import './app/travel/workbench.css';
       import './app/travel/picks.css';
       const root=createRoot(document.getElementById('root'));
       const owner=${JSON.stringify(owner)};
-      function Intake({template}) {
-        const [value]=useStudioQuestion(owner.id,template);
-        return <output data-testid="intake">{value}</output>;
+      function Destination() {
+        if(location.pathname.endsWith('/workroom/plan')){
+          const entry=enterProposalPlanRoute({path:'workroom/plan',actorId:owner?.id??null,search:location.search});
+          if(entry.kind==='review') return <output data-testid="proposal-handoff">{JSON.stringify(entry.review)}</output>;
+          if(entry.kind==='missing') return <output data-testid="proposal-handoff">missing</output>;
+        }
+        if(location.pathname.endsWith('/edit')) return <output data-testid="editor-route">{location.pathname}</output>;
+        return <output data-testid="route">{location.pathname}</output>;
       }
       window.navigate=path=>{
         history.pushState({},'',path);
-        root.render(<Intake template={new URL(location.href).searchParams.get('template')}/>);
+        root.render(<Destination/>);
       };
       const locale="${locale}";
       const context={locale,t:(en,zh)=>locale==='en'?en:zh,href:path=>'/'+locale+'/'+path};
@@ -61,7 +66,7 @@ async function fixture(t, locale, owner = actor, home = false) {
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:320,height:720},reducedMotion:'reduce'});
   page.setDefaultTimeout(4000);
-  const state = {owner,enabled:true,connections:[connection],drafts:[receipt],writes:[],reads:0,errors:[],status:200};
+  const state = {owner,enabled:true,connections:[connection],drafts:[receipt],writes:[],guideCreates:[],reads:0,errors:[],status:200};
   page.on('pageerror', e=>state.errors.push(e.name));
   await page.route('**/*', async route=>{
     const request=route.request(), url=new URL(request.url());
@@ -69,6 +74,7 @@ async function fixture(t, locale, owner = actor, home = false) {
     if(url.pathname.endsWith('/connect-ai')) return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="'+locale+'"><div id="root"></div></html>'});
     if(url.pathname==='/kinnso-logo.svg') return route.fulfill({contentType:'image/svg+xml',body:await readFile(app+'public/kinnso-logo.svg')});
     if(url.pathname==='/api/catalog') return route.fulfill({json:{status:'ready',items:[]}});
+    if(url.pathname==='/api/pilot-interest') return route.fulfill({status:404,json:{ok:false,code:'NOT_FOUND'}});
     if(url.pathname.startsWith('/photos/')) return route.abort();
     const ok=data=>route.fulfill({json:{ok:true,data}});
     if(url.pathname==='/api/session' || url.pathname==='/'+locale+'/connect-ai/session') {
@@ -81,8 +87,17 @@ async function fixture(t, locale, owner = actor, home = false) {
       if (scoped && current?.id!==actor.id) return route.fulfill({status:401,json:{ok:false}});
       return ok(current && {id:current.id,roles:current.creator?['creator']:[]});
     }
+    if(url.pathname==='/api/creator/guide-proposals' && request.method()==='POST') {
+      const current=state.owner;
+      if(!current?.creator || request.headers()['x-kinnso-intent-actor']!==current.id) {
+        return route.fulfill({status:403,json:{ok:false,code:'FORBIDDEN'}});
+      }
+      const body=request.postDataJSON();
+      state.guideCreates.push({body,headers:request.headers()});
+      return ok({id:body.guideId});
+    }
     if(url.pathname!=='/api/agent-connections' || url.search || request.headers()['x-kinnso-intent-actor']!==actor.id) {
-      state.errors.push('unexpected request or missing owner');
+      state.errors.push('unexpected request or missing owner: '+request.method()+' '+url.pathname);
       return route.abort();
     }
     state.reads++;
@@ -123,17 +138,19 @@ for(const locale of ['en','zh-HK']) test(locale+' keyboard setup, public skills 
   await id('example').focus();
   await page.keyboard.press('Enter');
   await expect(id('preview')).toContainText(locale==='en'?'Raohe':'饒河');
-  await expect(id('handoff')).toHaveCount(0);
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
+  await expect(id('preview').locator('pre')).toHaveCount(0);
+  await expect(id('handoff')).toHaveAttribute('aria-disabled','true');
   await fits(page);
   assert.equal(state.reads,0);
 });
 
-test('review is version-specific, local, and crosses into Studio only on consent',async t=>{
+test('review is version-specific, local, and crosses into the trip planner only on consent',async t=>{
   const {page,id,state}=await fixture(t,'en');
   await id('receipt').waitFor();
   await id('file').setInputFiles({name:'draft.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(draft))});
   await expect(id('preview')).toContainText(draft.summary);
-  await expect(id('handoff')).toBeDisabled();
+  await expect(id('handoff')).toHaveAttribute('aria-disabled','true');
   await id('confirm').check();
   await id('json').fill('{');
   await expect(id('preview')).toHaveCount(0);
@@ -144,12 +161,15 @@ test('review is version-specific, local, and crosses into Studio only on consent
   await id('clear').click();
   await expect(id('json')).toHaveValue('');
   await id('review').click();
-  const text=await id('preview').textContent();
-  assert.ok(text.includes(draft.title));
+  await expect(id('preview')).toContainText(draft.title);
+  await expect(id('preview').getByTestId('proposal-stop')).toContainText(draft.stops[0].note);
   await id('confirm').check();
   await id('handoff').click();
-  await expect(page.getByTestId('intake')).toHaveText(text);
-  assert.equal(page.url(),'https://kinnso.test/en/workroom?template=T1');
+  const review=JSON.parse(await page.getByTestId('proposal-handoff').textContent());
+  assert.equal(review.draft.title,draft.title);
+  assert.deepEqual(review.draft.stops,draft.stops);
+  assert.deepEqual(review.associations,[]);
+  assert.equal(page.url(),'https://kinnso.test/en/workroom/plan?proposal=1');
   assert.deepEqual(state.writes,[]);
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
 });
@@ -196,7 +216,7 @@ test('personal key disclosure, hidden key, disabled delivery still permits disco
   assert.deepEqual(state.writes.slice(1),[{action:'revoke',id:'link'},{action:'discard',id:'receipt'}]);
 });
 
-test('role loss and expiry prevent handoff, 503 leaves local review available',async t=>{
+test('role loss blocks guide creation and 503 leaves local review available',async t=>{
   const {page,id,state}=await fixture(t,'zh-HK');
   await id('receipt').waitFor();
   state.status=503;
@@ -204,11 +224,13 @@ test('role loss and expiry prevent handoff, 503 leaves local review available',a
   await expect(id('receipt')).toHaveCount(0);
   await id('json').fill(JSON.stringify({...draft,kind:'guide'}));
   await id('import').click();
+  await expect(id('preview')).toBeVisible();
   await id('confirm').check();
   state.owner={...actor,creator:false};
-  await id('handoff').click();
+  await page.getByTestId('agent-create-guide').click();
   await expect(page.getByRole('alert').first()).toBeVisible();
-  await expect(page.getByTestId('intake')).toHaveCount(0);
+  await expect(page.getByTestId('proposal-handoff')).toHaveCount(0);
+  assert.equal(state.guideCreates.length,0);
   state.status=401;
   state.owner=null;
   await id('refresh').click();
@@ -249,35 +271,42 @@ for(const locale of ['en','zh-HK']) test(locale+' native home and account entry 
   }
 });
 
-test('a delayed session response cannot stage a draft after the user clears it',async t=>{
+test('a delayed creator verification cannot open a cleared guide review',async t=>{
   const {page,id,state}=await fixture(t,'en');
   await id('receipt').waitFor();
-  await id('example').click();
-  await id('confirm').check();
   let release;
   state.sessionPause=new Promise(resolve=>{release=resolve});
   const pending=page.waitForRequest('**/session');
-  await id('handoff').click();
+  await id('json').fill(JSON.stringify({...draft,kind:'guide'}));
+  await id('import').click();
   await pending;
   await id('clear').click();
   const response=page.waitForResponse('**/session');
   release();
   await response;
   await expect(id('json')).toHaveValue('');
-  await expect(id('handoff')).toHaveCount(0);
+  await expect(id('preview')).toHaveCount(0);
   assert.ok(page.url().endsWith('/en/connect-ai'));
 });
 
-test('an active creator can review a guide in Chinese and open C1',async t=>{
-  const {page,id}=await fixture(t,'zh-HK');
+test('an active creator explicitly creates one private guide draft in Chinese',async t=>{
+  const {page,id,state}=await fixture(t,'zh-HK');
   await id('receipt').waitFor();
   await id('json').fill(JSON.stringify({...draft,kind:'guide'}));
   await id('import').click();
+  await expect(id('preview')).toBeVisible();
+  await expect(id('handoff')).toHaveCount(0);
+  await expect(page.getByTestId('agent-create-guide')).toBeDisabled();
   await id('confirm').check();
-  const preview=await id('preview').textContent();
-  await id('handoff').click();
-  await expect(page.getByTestId('intake')).toHaveText(preview);
-  assert.equal(page.url(),'https://kinnso.test/zh-HK/workroom?template=C1');
+  await page.getByTestId('agent-create-guide').click();
+  await expect.poll(()=>state.guideCreates.length).toBe(1);
+  const created=state.guideCreates[0];
+  assert.equal(created.headers['accept-language'],'zh-HK');
+  assert.equal(created.headers['x-kinnso-intent-actor'],actor.id);
+  assert.equal(created.body.draft.kind,'guide');
+  await expect(page.getByTestId('editor-route')).toContainText('/zh-HK/studio/guides/'+created.body.guideId+'/edit');
+  assert.equal(page.url(),'https://kinnso.test/zh-HK/studio/guides/'+created.body.guideId+'/edit');
+  assert.equal(await page.getByTestId('proposal-handoff').count(),0);
 });
 
 test('tab return keeps local import available offline, retries privately and clears on confirmed loss',async t=>{
@@ -296,14 +325,15 @@ test('tab return keeps local import available offline, retries privately and cle
     await expect(id('receipt')).toBeHidden();
     assert.ok(await id('json').isVisible());
     await expect(page.getByRole('button',{name:'Copy URL'})).toBeVisible();
-    await expect(id('handoff')).toBeDisabled();
+    await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
+    await expect(id('confirm')).toBeChecked();
   } finally { session.resolve(); }
   await id('retry-session').waitFor();
   await expect(id('json')).toHaveValue(JSON.stringify(draft));
   await expect(id('receipt')).toBeHidden();
   await id('example').click();
   await expect(id('preview')).toContainText('Raohe');
-  await expect(id('handoff')).toBeDisabled();
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   state.offline=false;
   await id('retry-session').click();
   await expect(id('receipt')).toBeVisible();
@@ -397,33 +427,26 @@ test('manual key copy verifies identity, supports selection and hides on backgro
   await expect(id('manual-key')).toHaveCount(0);
 });
 
-test('confirmed discard cancels a pending handoff before a delayed delete returns',async t=>{
+test('confirmed discard clears a selected review before a delayed delete returns',async t=>{
   const {page,id,state}=await fixture(t,'en');
   await id('review').click();
   await id('confirm').check();
-  const session=Promise.withResolvers(), deletion=Promise.withResolvers();
-  state.sessionPause=session.promise;
+  const deletion=Promise.withResolvers();
   state.deletePause=deletion.promise;
   try {
-    const pending=page.waitForRequest('**/session');
-    await id('handoff').click();
-    await pending;
     await id('discard').click();
     const deleting=page.waitForRequest('**/api/agent-connections');
     await id('discard-confirm').click();
     await deleting;
-    const returned=page.waitForResponse('**/session');
-    session.resolve();
-    await returned;
     await expect(id('preview')).toHaveCount(0,{timeout:1200});
-    await expect(id('receipt')).toBeVisible({timeout:1200});
+    await expect(page.getByTestId('proposal-handoff')).toHaveCount(0);
     assert.ok(page.url().endsWith('/en/connect-ai'));
-  } finally { session.resolve(); deletion.resolve(); }
+  } finally { deletion.resolve(); }
   await expect(id('receipt')).toHaveCount(0);
-  await expect(page.getByTestId('intake')).toHaveCount(0);
+  await expect(page.getByTestId('proposal-handoff')).toHaveCount(0);
 });
 
-test('oversized receipt shows the end of the draft and replacement advice without Studio actions',async t=>{
+test('a bounded structured receipt larger than the former Studio text limit stays reviewable',async t=>{
   const {id,state,page}=await fixture(t,'en');
   await id('receipt').waitFor();
   const stops=Array.from({length:10},(_,i)=>({name:'🌸'.repeat(120),note:'🌸'.repeat(350)+'End '+i}));
@@ -431,14 +454,15 @@ test('oversized receipt shows the end of the draft and replacement advice withou
   await id('refresh').click();
   await id('review').click();
   await expect(id('preview')).toBeVisible({timeout:1200});
-  assert.ok((await id('preview').textContent()).endsWith('End 9'));
-  await expect(page.getByText(/ask your assistant.*shorter/i)).toBeVisible();
-  await expect(id('confirm')).toHaveCount(0);
-  await expect(id('handoff')).toHaveCount(0);
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(10);
+  await expect(id('preview').getByTestId('proposal-stop').last()).toContainText('End 9');
+  await expect(id('confirm')).toBeVisible();
+  await expect(id('handoff')).toHaveAttribute('aria-disabled','true');
   await expect(id('discard')).toBeEnabled();
+  await expect(page.getByTestId('proposal-handoff')).toHaveCount(0);
 });
 
-test('auth backend failure keeps the local draft and blocks private actions until verified',async t=>{
+test('auth backend failure keeps the local review available and account change clears it',async t=>{
   const {page,id,state}=await fixture(t,'en');
   await id('receipt').waitFor();
   await id('json').fill(JSON.stringify(draft));
@@ -449,21 +473,23 @@ test('auth backend failure keeps the local draft and blocks private actions unti
   await expect(id('retry-session')).toBeVisible({timeout:2000});
   await expect(id('json')).toHaveValue(JSON.stringify(draft));
   await expect(id('receipt')).toHaveCount(0);
-  await expect(id('handoff')).toBeDisabled();
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
+  await expect(id('handoff')).not.toHaveAttribute('aria-disabled','true');
   state.backendDown=false;
   await id('retry-session').click();
   await id('receipt').waitFor();
   state.backendDown=true;
-  await id('handoff').click();
+  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
   await expect(id('retry-session')).toBeVisible();
   await expect(id('receipt')).toHaveCount(0);
   await expect(id('json')).toHaveValue(JSON.stringify(draft));
-  await expect(id('handoff')).toBeDisabled();
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   state.backendDown=false;
   state.owner={...actor,id:'other'};
   await id('retry-session').click();
   await expect(id('json')).toHaveValue('');
-  await expect(page.getByTestId('intake')).toHaveCount(0);
+  await expect(id('preview')).toHaveCount(0);
+  await expect(page.getByTestId('proposal-handoff')).toHaveCount(0);
   assert.deepEqual(state.writes,[]);
 });
 
@@ -498,7 +524,6 @@ test('inbox 401 verifies the owner before clearing a local preview on refresh or
   await id('receipt').waitFor();
   await id('example').click();
   await id('confirm').check();
-  const text=await id('preview').textContent();
   const pending=Promise.withResolvers();
   state.status=401;
   state.backendDown=true;
@@ -506,17 +531,17 @@ test('inbox 401 verifies the owner before clearing a local preview on refresh or
   try {
     await id('refresh').click();
     await expect(id('receipt')).toHaveCount(0);
-    await expect(id('preview')).toHaveText(text,{timeout:1500});
-    await expect(id('handoff')).toBeDisabled();
+    await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1,{timeout:1500});
+    await expect(id('handoff')).not.toHaveAttribute('aria-disabled','true');
     await expect(id('refresh')).toHaveCount(0);
   } finally { pending.resolve(); }
   await expect(id('retry-session')).toBeVisible();
-  await expect(id('preview')).toHaveText(text);
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   state.backendDown=false;
   state.status=200;
   await id('retry-session').click();
   await id('receipt').waitFor();
-  await expect(id('handoff')).toBeEnabled();
+  await expect(id('handoff')).not.toHaveAttribute('aria-disabled','true');
 
   // A healthy session with a rejected write must not replay it or loop on reads.
   state.status=401;
@@ -526,7 +551,7 @@ test('inbox 401 verifies the owner before clearing a local preview on refresh or
   await checked;
   await expect(id('refresh')).toBeEnabled();
   await expect(id('receipt')).toHaveCount(0);
-  await expect(id('preview')).toHaveText(text);
+  await expect(id('preview').getByTestId('proposal-stop')).toHaveCount(1);
   await expect(page.getByRole('alert')).toHaveText('Could not confirm the change. Refresh to check your connections.');
   assert.equal(state.reads,reads+1);
   state.status=200;

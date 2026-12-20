@@ -1051,6 +1051,7 @@
     "tests/draft-attestation.test.mjs",
     "tests/draft-navigation.test.mjs",
     "tests/e2e/account-recovery.spec.ts",
+    "tests/e2e/agent-proposal-review.spec.ts",
     "tests/e2e/agent-workspace.spec.ts",
     "tests/e2e/auth-entry.spec.ts",
     "tests/e2e/auth-mailbox.spec.ts",
