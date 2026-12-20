@@ -1,6 +1,6 @@
 # Structured private agent proposal review
 
-- Status: proposed for owner approval
+- Status: approved
 - Date: 2026-12-20
 - Baseline: merged `main` at `e9ab788f10bcb25f446d723f54e45302a4b3038a`
 - Selected approach: Option 1, structured private agent proposals
