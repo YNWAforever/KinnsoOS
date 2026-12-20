@@ -1,6 +1,6 @@
 # Source-backed creator completion
 
-Status: proposed for owner approval
+Status: approved
 Date: 2026-12-20
 Baseline: local `main` at `8eae5419466df2c91c2eef5408877b7a10167fcb`
 Selected approach: Option 1, source-backed creator completion
