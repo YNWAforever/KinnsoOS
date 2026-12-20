@@ -2,7 +2,7 @@ import type {DraftPayload} from '../creators/contracts';
 import {uuid} from '../api/validation.ts';
 import {tripScheduleIssue} from '../trips/input-validation.ts';
 import type {GuestTrip} from '../trips/guest-drafts.ts';
-import {parseAgentDraft, type AgentDraft} from './draft.ts';
+import {draftSchema, parseAgentDraft, type AgentDraft} from './draft.ts';
 
 export type ProposalPlaceChoice = {
   stopIndex: number;
@@ -137,12 +137,28 @@ export function guestTripFromProposal(
   };
 }
 
+export function proposalStopIds(guideId: string, stopCount: number): string[] {
+  const {minItems, maxItems} = draftSchema.properties.stops;
+  if (!uuid(guideId) || !Number.isInteger(stopCount) || stopCount < minItems || stopCount > maxItems) {
+    throw Error('INVALID');
+  }
+  const prefix = guideId.toLowerCase().slice(0, -4);
+  return Array.from({length: stopCount}, (_, index) => prefix + (index + 1).toString(16).padStart(4, '0'));
+}
+
 export function guideDraftFromProposal(
   draft: AgentDraft,
   associations: readonly ProposalPlaceChoice[],
-): DraftPayload {
+  guideId: string,
+  expectedStopIds?: readonly string[],
+) {
   const parsed = parsedProposal(draft, 'guide');
   const choices = reviewedAssociations(parsed, associations);
+  const stopIds = proposalStopIds(guideId, parsed.stops.length);
+  if (expectedStopIds !== undefined && (expectedStopIds.length !== stopIds.length ||
+      stopIds.some((id, index) => id !== expectedStopIds[index]))) {
+    throw Error('INVALID');
+  }
   return {
     title: parsed.title,
     city: parsed.city,
@@ -152,6 +168,7 @@ export function guideDraftFromProposal(
         offset: 0,
         title: '',
         stops: parsed.stops.map((stop, stopIndex) => ({
+          walkStopId: stopIds[stopIndex],
           title: stop.name,
           description: stop.note,
           placeId: choices.get(stopIndex)?.placeId ?? null,
@@ -160,5 +177,5 @@ export function guideDraftFromProposal(
         })),
       }],
     },
-  };
+  } satisfies DraftPayload;
 }

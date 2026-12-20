@@ -6,9 +6,16 @@ import {
   guestTripFromProposal,
   guideDraftFromProposal,
   proposalReviewDigest,
+  proposalStopIds,
 } from '../lib/agent-connect/proposal-review.ts';
 
 const sourceUrl = 'https://www.kinnso.ai/en/places/tokyo-tower';
+const guideId = 'ABCDEF01-2345-4678-90AB-CDEF0123FFFF';
+const stopIds = [
+  'abcdef01-2345-4678-90ab-cdef01230001',
+  'abcdef01-2345-4678-90ab-cdef01230002',
+  'abcdef01-2345-4678-90ab-cdef01230003',
+];
 const placeId = '005bf5f4-35a4-5a6a-b206-039042ceec2c';
 const secondPlaceId = 'edade34e-75b1-5aba-a31b-da600c8789c4';
 const thirdPlaceId = '3726b19e-ffe3-55d4-a237-8144bdbe2406';
@@ -43,12 +50,46 @@ function tokyoChoice(stopIndex, id, title, destinationId = tokyoDestinationId) {
   };
 }
 
+test('proposal stop identities are stable lowercase UUIDs through the tenth stop', () => {
+  assert.deepEqual(proposalStopIds(guideId, 3), stopIds);
+  assert.deepEqual(proposalStopIds(guideId.toLowerCase(), 3), stopIds);
+  assert.notDeepEqual(proposalStopIds(tokyoDestinationId, 3), stopIds);
+  const all = proposalStopIds(guideId, 10);
+  assert.deepEqual(all.slice(0, 3), stopIds);
+  assert.equal(all[9], 'abcdef01-2345-4678-90ab-cdef0123000a');
+  assert.equal(new Set(all).size, 10);
+});
+
+test('proposal identities require a complete guide UUID and a valid proposal stop count', () => {
+  for (const invalid of [null, '', guideId.slice(0, -4) + 'zzzz', guideId + '\n', guideId.replaceAll('-', '')]) {
+    assert.throws(() => proposalStopIds(invalid, 2), /INVALID/);
+    assert.throws(() => guideDraftFromProposal(proposal('guide'), [], invalid), /INVALID/);
+  }
+  for (const count of [0, -1, 1.5, 11, NaN]) {
+    assert.throws(() => proposalStopIds(guideId, count), /INVALID/);
+  }
+});
+
+test('duplicate titles retain independent stop and Place identities in proposal order', () => {
+  const draft = proposal('guide');
+  const choices = [tokyoChoice(1, secondPlaceId, 'Sensō-ji Temple'), tokyoChoice(0, placeId, 'Tokyo Tower')];
+  const guide = guideDraftFromProposal(draft, choices, guideId);
+  assert.deepEqual(guide.content.days[0].stops.map(stop => [stop.title, stop.placeId, stop.walkStopId]), [
+    ['Same', placeId, stopIds[0]],
+    ['Same', secondPlaceId, stopIds[1]],
+  ]);
+  assert.deepEqual(draft, proposal('guide'));
+  for (const mismatch of [stopIds.slice(0, 1), stopIds, [stopIds[1], stopIds[0]]]) {
+    assert.throws(() => guideDraftFromProposal(draft, choices, guideId, mismatch), /INVALID/);
+  }
+});
+
 test('reviewed trip and guide proposals keep duplicate stops, notes and references', () => {
   const tripDraft = proposal('trip');
   const guideInput = proposal('guide');
   const associations = [tokyoChoice(0, placeId, 'Tokyo Tower')];
   const trip = guestTripFromProposal(tripDraft, associations, identity, 'en', 'UTC');
-  const guide = guideDraftFromProposal(guideInput, associations);
+  const guide = guideDraftFromProposal(guideInput, associations, guideId);
 
   assert.equal(trip.days.length, 1);
   assert.deepEqual(trip.days[0].stops.map(stop => stop.title), ['Same', 'Same']);
@@ -62,6 +103,7 @@ test('reviewed trip and guide proposals keep duplicate stops, notes and referenc
   assert.equal(guide.content.days[0].stops[1].description, 'Second note');
   assert.equal(guide.content.days[0].stops[0].placeId, placeId);
   assert.equal(guide.content.days[0].stops[1].placeId, null);
+  assert.deepEqual(guide.content.days[0].stops.map(stop => stop.walkStopId), stopIds.slice(0, 2));
   assert.equal(guide.summary, guideInput.summary);
   assert.equal(guide.city, guideInput.city);
 
@@ -149,7 +191,7 @@ test('associations are keyed by stop index and reject duplicate or out-of-range 
   assert.throws(() => guideDraftFromProposal(proposal('guide'), [
     tokyoChoice(0, placeId, 'Tokyo Tower'),
     { ...tokyoChoice(1, secondPlaceId, 'Sensō-ji Temple'), stopIndex: 0 },
-  ]));
+  ], guideId));
 });
 
 test('confirmed Places in different cities keep the fallback timezone', () => {

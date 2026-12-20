@@ -1705,7 +1705,8 @@
     "tests/contracts/20261216090000_kinnso_traveller_pilot_cities.sql": "supabase/migrations/20261216090000_kinnso_traveller_pilot_cities.sql",
     "tests/contracts/20261216100000_kinnso_traveller_snapshot_compatibility.sql": "supabase/migrations/20261216100000_kinnso_traveller_snapshot_compatibility.sql",
     "tests/contracts/20261220090000_agent_guide_proposal_import.sql": "supabase/migrations/20261220090000_agent_guide_proposal_import.sql",
-    "tests/contracts/20261220120000_guide_completion_evidence.sql": "supabase/migrations/20261220120000_guide_completion_evidence.sql"
+    "tests/contracts/20261220120000_guide_completion_evidence.sql": "supabase/migrations/20261220120000_guide_completion_evidence.sql",
+    "tests/contracts/20261220121000_guide_import_stop_identities.sql": "supabase/migrations/20261220121000_guide_import_stop_identities.sql"
   },
   "repositoryDocuments": {
     "tests/contracts/2026-11-07-kinnso-production-rollout.md": "docs/superpowers/plans/2026-11-07-kinnso-production-rollout.md",

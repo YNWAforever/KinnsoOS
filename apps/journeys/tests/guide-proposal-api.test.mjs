@@ -30,7 +30,9 @@ const associations = [
   {stopIndex: 1, placeId: paris, title: 'Eiffel Tower', city: 'Paris', cityId: 'Q90', country: 'France'},
 ];
 const command = {requestId, guideId, draft, associations};
-const record = {guideId, ownerId: actor, origin: 'assistant-proposal', proposal: draft, associations};
+const stopIds = ['22222222-2222-4222-8222-222222220001', '22222222-2222-4222-8222-222222220002'];
+const legacyRecord = {guideId, ownerId: actor, origin: 'assistant-proposal', proposal: draft, associations};
+const record = {...legacyRecord, stopIds};
 const localizedAssociations = [
   {stopIndex: 0, placeId: tokyo, title: '東京鐵塔', city: '東京', cityId: 'Q1490', country: '日本'},
   {stopIndex: 1, placeId: paris, title: '艾菲爾鐵塔', city: '巴黎', cityId: 'Q90', country: '法國'},
@@ -38,14 +40,18 @@ const localizedAssociations = [
 const payload = {
   title: 'Towers', city: '東京', summary: 'Private overview',
   content: {days: [{offset: 0, title: '', stops: [
-    {title: 'Tower', description: 'First note', placeId: tokyo, startMinuteOfDay: null, durationMinutes: null},
-    {title: 'Tower', description: 'Second note', placeId: paris, startMinuteOfDay: null, durationMinutes: null},
+    {walkStopId: stopIds[0], title: 'Tower', description: 'First note', placeId: tokyo, startMinuteOfDay: null, durationMinutes: null},
+    {walkStopId: stopIds[1], title: 'Tower', description: 'Second note', placeId: paris, startMinuteOfDay: null, durationMinutes: null},
   ]}]},
 };
 const savedReceipt = {id: guideId, revision: 1, status: 'draft', payload};
 const resolved = {name: 'resolve_kinnso_agent_guide_proposal_receipt', args: {
-  p_guide_id: guideId, p_request_id: requestId, p_proposal: draft,
+  p_guide_id: guideId, p_request_id: requestId, p_proposal: draft, p_stop_ids: stopIds,
   p_associations: [{stopIndex: 0, placeId: tokyo}, {stopIndex: 1, placeId: paris}],
+}};
+const write = {name: 'create_kinnso_agent_guide_draft', args: {
+  p_guide_id: guideId, p_request_id: requestId, p_payload: payload, p_proposal: draft,
+  p_associations: associations, p_stop_ids: stopIds,
 }};
 
 async function bundle(path) {
@@ -141,7 +147,8 @@ test('both routes require the same live creator session before reading private d
 test('rejects unbounded or malformed proposals, client authority and ambiguous stop choices before lookup', async () => {
   const api = setup();
   for (const patch of [
-    {guideId: 'bad'}, {requestId: null}, {ownerId: actor}, {payload: {}}, {receiptId: guideId},
+    {guideId: 'bad'}, {requestId: null}, {ownerId: actor}, {payload: {}}, {receiptId: guideId}, {stopIds},
+    {draft: {...draft, stops: [{...draft.stops[0], walkStopId: stopIds[0]}]}},
     {draft: {...draft, kind: 'trip'}}, {draft: {...draft, title: 'x'.repeat(70000)}},
     {draft: {...draft, stops: [{...draft.stops[0], placeId: tokyo}]}},
     {draft: {...draft, stops: [{...draft.stops[0], sourceUrl: 'https://other.example'}]}},
@@ -185,9 +192,6 @@ test('a new write requires Places and rebuilds normalized content and public sna
     assert.equal(init.body, undefined);
     assert.doesNotMatch(url.href, /Tower|note|overview/);
   }
-  const write = {name: 'create_kinnso_agent_guide_draft', args: {
-    p_guide_id: guideId, p_request_id: requestId, p_payload: payload, p_proposal: draft, p_associations: associations,
-  }};
   const readback = {name: 'get_kinnso_guide_draft', args: {p_draft_id: guideId}};
   assert.deepEqual(api.calls, [resolved, write, readback]);
 });
@@ -205,9 +209,6 @@ test('a lost-response retry confirms the original receipt without another lookup
   assert.equal(retry.status, 200);
   assert.deepEqual(await retry.json(), {ok: true, data: {id: guideId}});
   assert.equal(api.lookups.length, 1);
-  const write = {name: 'create_kinnso_agent_guide_draft', args: {
-    p_guide_id: guideId, p_request_id: requestId, p_payload: payload, p_proposal: draft, p_associations: associations,
-  }};
   assert.deepEqual(api.calls, [resolved, write, resolved,
     {name: 'get_kinnso_guide_draft', args: {p_draft_id: guideId}}]);
 });
@@ -252,6 +253,19 @@ test('a retry can open a newer saved revision without writing over those edits',
   assert.deepEqual(api.lookups, []);
 });
 
+test('a replay cannot confirm missing, duplicated or reordered creation identities even after later edits', async () => {
+  for (const ids of [[], [stopIds[0]], [stopIds[0], stopIds[0]], [stopIds[1], stopIds[0]]]) {
+    const committed = structuredClone(savedReceipt);
+    const day = committed.payload.content.days[0];
+    day.stops = day.stops.map((stop, index) => ({...stop, walkStopId: ids[index]}));
+    const api = setup({committed, head: {revision: 2, payload: {title: 'Edited later'}}});
+    const response = await api.post();
+    assert.equal(response.status, 503);
+    assert.deepEqual(api.calls, [resolved]);
+    assert.deepEqual(api.lookups, []);
+  }
+});
+
 test('losing authority at commit, conflicts and unconfirmed readback cannot report success', async () => {
   for (const [options, status] of [
     [{error: 'unauthenticated'}, 401], [{error: 'creator_required'}, 403],
@@ -268,7 +282,7 @@ test('private import returns only validated references for this owner and guide'
   const response = await api.get();
   assert.deepEqual(api.calls, [{name: 'get_kinnso_agent_guide_import', args: {p_guide_id: guideId}}]);
   assert.match(response.headers.get('cache-control'), /private, no-store/);
-  assert.deepEqual(await response.json(), {ok: true, data: {origin: 'assistant-proposal', proposal: draft, associations}});
+  assert.deepEqual(await response.json(), {ok: true, data: {origin: 'assistant-proposal', proposal: draft, associations, stopIds}});
   assert.deepEqual(api.lookups, []);
   assert.deepEqual(await (await setup({record: null}).get()).json(), {ok: true, data: null});
   for (const patch of [{ownerId: requestId}, {guideId: requestId},
@@ -276,5 +290,25 @@ test('private import returns only validated references for this owner and guide'
     const denied = await setup({record: {...record, ...patch}}).get();
     assert.equal(denied.ok, false);
     assert.doesNotMatch(await denied.text(), /Private overview|Tower|sourceUrl/);
+  }
+});
+
+test('private reads preserve recorded order and leave legacy imports without inferred stop matches', async () => {
+  for (const stored of [legacyRecord, {...legacyRecord, stopIds: []}, {...legacyRecord, stopIds: [paris, tokyo]}]) {
+    const api = setup({record: stored});
+    const response = await api.get();
+    assert.deepEqual(await response.json(), {ok: true, data: {
+      origin: 'assistant-proposal', proposal: draft, associations, stopIds: stored.stopIds ?? [],
+    }});
+    assert.deepEqual(api.calls, [{name: 'get_kinnso_agent_guide_import', args: {p_guide_id: guideId}}]);
+  }
+});
+
+test('malformed nonlegacy import identities fail closed', async () => {
+  for (const invalid of [null, 'bad', [tokyo], [tokyo, paris, guideId], [tokyo, tokyo], [tokyo.toUpperCase(), paris],
+    [null, paris], ['bad', paris]]) {
+    const response = await setup({record: {...record, stopIds: invalid}}).get();
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /Private overview|Tower|sourceUrl|stopIds/);
   }
 });

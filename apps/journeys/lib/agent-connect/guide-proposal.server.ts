@@ -2,7 +2,7 @@ import 'server-only';
 import {object, uuid} from '../api/validation';
 import {searchWorldPlaces} from '../places/world';
 import {parseAgentDraft} from './draft';
-import {guideDraftFromProposal, type ProposalPlaceChoice} from './proposal-review';
+import {guideDraftFromProposal, proposalStopIds, type ProposalPlaceChoice} from './proposal-review';
 
 const choiceFields = ['stopIndex', 'placeId', 'title', 'city', 'cityId', 'country'];
 
@@ -31,7 +31,8 @@ export function parseGuideRequest(value: unknown) {
   const draft = guideProposal(body.draft);
   const associations = placeChoices(body.associations, draft.stops.length)
     .map(({stopIndex, placeId}) => ({stopIndex, placeId}));
-  return {requestId: body.requestId, guideId: body.guideId.toLowerCase(), draft, associations};
+  const guideId = body.guideId.toLowerCase();
+  return {requestId: body.requestId, guideId, draft, associations, stopIds: proposalStopIds(guideId, draft.stops.length)};
 }
 
 export async function prepareGuideRequest(input: ReturnType<typeof parseGuideRequest>, locale: 'en' | 'zh-HK') {
@@ -47,12 +48,14 @@ export async function prepareGuideRequest(input: ReturnType<typeof parseGuideReq
       confirmed.push({stopIndex, placeId, title: place.title, city: place.city, cityId: place.cityId, country: place.country});
     }
   }
+  const payload = guideDraftFromProposal(input.draft, confirmed, input.guideId, input.stopIds);
   return {
     status: 'ready',
     args: {
       p_guide_id: input.guideId,
       p_request_id: input.requestId,
-      p_payload: guideDraftFromProposal(input.draft, confirmed),
+      p_payload: payload,
+      p_stop_ids: payload.content.days[0].stops.map(stop => stop.walkStopId),
       p_proposal: input.draft,
       p_associations: confirmed,
     },
@@ -66,14 +69,20 @@ function label(value: unknown) {
 
 export function readGuideImport(value: unknown, guideId: string, actorId: string) {
   if (value === null) return null;
-  const record = object(value, ['guideId', 'ownerId', 'origin', 'proposal', 'associations']);
+  const record = object(value, ['guideId', 'ownerId', 'origin', 'proposal', 'associations', 'stopIds']);
   if (record.guideId !== guideId || record.ownerId !== actorId || record.origin !== 'assistant-proposal') {
     throw Error('INVALID');
   }
   const proposal = guideProposal(record.proposal);
+  const {stopIds = []} = record;
+  if (!Array.isArray(stopIds) || (stopIds.length !== 0 && stopIds.length !== proposal.stops.length) ||
+      !stopIds.every((id): id is string => uuid(id) && id === id.toLowerCase()) ||
+      new Set(stopIds).size !== stopIds.length) {
+    throw Error('INVALID');
+  }
   const associations = placeChoices(record.associations, proposal.stops.length).map(({stopIndex, placeId, choice}) => ({
     stopIndex, placeId, title: label(choice.title), city: label(choice.city),
     cityId: label(choice.cityId), country: label(choice.country),
   }));
-  return {origin: record.origin, proposal, associations};
+  return {origin: record.origin, proposal, associations, stopIds};
 }

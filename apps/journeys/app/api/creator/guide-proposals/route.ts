@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     // a live Place lookup that can fail or return a renamed translated label.
     const resolved = await ctx.client.rpc('resolve_kinnso_agent_guide_proposal_receipt', {
       p_guide_id: input.guideId, p_request_id: input.requestId,
-      p_proposal: input.draft, p_associations: input.associations,
+      p_proposal: input.draft, p_associations: input.associations, p_stop_ids: input.stopIds,
     });
     if (resolved.error) return backendFailure(resolved.error);
     if (resolved.data === undefined) return failure('UNAVAILABLE', 503);
@@ -35,9 +35,13 @@ export async function POST(request: Request) {
       receipt = result.data;
       expectedPayload = prepared.args.p_payload;
     }
+    const days = receipt?.payload?.content?.days;
+    const stops = days?.[0]?.stops;
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.id !== input.guideId ||
         receipt.revision !== 1 || receipt.status !== 'draft' || !receipt.payload ||
         typeof receipt.payload !== 'object' || Array.isArray(receipt.payload) ||
+        !Array.isArray(days) || days.length !== 1 || !Array.isArray(stops) || stops.length !== input.stopIds.length ||
+        input.stopIds.some((id, index) => stops[index]?.walkStopId !== id) ||
         (expectedPayload !== undefined && !sameValue(receipt.payload, expectedPayload)))
       return failure('UNAVAILABLE', 503);
 
