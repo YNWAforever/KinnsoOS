@@ -144,7 +144,7 @@ begin
         and p.status='active' and p.provider='manual' and p.created_by_user_id is null
         and p.provider_place_id='wikidata:'||mapping.place_qid
         and mapping.city_qid=choice->>'cityId'
-        and city_display.country_code=p.country_code
+        and (p.country_code is null or city_display.country_code=p.country_code)
         and place_label.title=choice->>'title'
         and city_display.city=choice->>'city'
         and city_display.country=choice->>'country'

@@ -131,9 +131,14 @@ begin
     select id,name,country,lat,lng,timezone,'manual',external,'active' from pg_temp.kinnso_selected_world_places
     on conflict do nothing;
   -- A pre-existing hidden row stays hidden. Never attach evidence to a user's manual place.
+  -- Reviewed pilot attractions may already exist with null location fields; keep those
+  -- public rows untouched, but reject any present field that disagrees.
   select count(*) into verified from pg_temp.kinnso_selected_world_places s join public.places p
     on p.id=s.id and p.provider='manual' and p.provider_place_id=s.external and p.created_by_user_id is null
-    and p.name=s.name and p.country_code=s.country and p.timezone=s.timezone and p.lat=s.lat and p.lng=s.lng;
+    and p.name=s.name and p.timezone=s.timezone
+    and (p.country_code is null or p.country_code=s.country)
+    and (p.lat is null or p.lat=s.lat)
+    and (p.lng is null or p.lng=s.lng);
   if verified<>expected then raise exception 'world_place_identity_or_data_conflict'; end if;
   insert into public.kinnso_world_place_cities(place_id,place_qid,city_qid)
     select s.id,substr(s.external,10),s.city_id from pg_temp.kinnso_selected_world_places s

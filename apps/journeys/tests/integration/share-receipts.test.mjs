@@ -1,13 +1,14 @@
-// This suite creates/cleans only actors on the fresh owned GitHub Actions stack.
+// This suite creates/cleans only actors on the fresh owned CI or integration stack.
 import {test} from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import {execFileSync} from 'node:child_process';
-import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
+import {integrationProjectPattern,integrationTargetPorts,verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 import {newShareToken,recoverShareToken} from '../../lib/trips/share-receipt-crypto.ts';
 const target=verifyTestTarget();
-if(process.env.CI!=='true'||process.env.GITHUB_ACTIONS!=='true'||target.projectRef!=='kinnsoos-b1-20261002')throw Error('BLOCKED: durable-share SQL cases require the fresh owned CI stack, never pilot/shared targets');
+const integration=integrationProjectPattern.test(target.projectRef);
+if(!integration&&(process.env.CI!=='true'||process.env.GITHUB_ACTIONS!=='true'||target.projectRef!=='kinnsoos-b1-20261002'))throw Error('BLOCKED: durable-share SQL cases require the fresh owned CI or integration stack, never pilot/shared targets');
 const inspect=name=>JSON.parse(execFileSync('docker',['inspect',name],{encoding:'utf8'}))[0];
 const db=inspect(target.dbContainer),gateway=inspect('supabase_kong_'+target.projectRef);
 for(const c of [db,gateway]){assert.equal(c.Config.Labels['com.supabase.cli.project'],target.projectRef);assert.equal(c.State.Running,true);}
-assert.ok((gateway.NetworkSettings.Ports['8000/tcp']??[]).some(p=>p.HostPort==='58421'));
+assert.ok((gateway.NetworkSettings.Ports['8000/tcp']??[]).some(p=>p.HostPort===(integration?integrationTargetPorts.api:'58421')));
 assert.ok(Object.values(db.NetworkSettings.Networks).some(n=>Object.values(gateway.NetworkSettings.Networks).some(g=>g.NetworkID===n.NetworkID)));
 // Dynamic import happens only after the label/network/port identity checks above.
 const {fixture,anonymous}=await import('./local-fixtures.mjs');

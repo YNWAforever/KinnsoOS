@@ -1273,6 +1273,7 @@
     "tests/integration/walk-shop-notes.test.mjs",
     "tests/integration/walk-shop-self-link.test.mjs",
     "tests/integration/walk-stop-identity.test.mjs",
+    "tests/integration/world-place-import.test.mjs",
     "tests/integration-rehearsal.test.mjs",
     "tests/journey-flow-api.test.mjs",
     "tests/journey-flow-contract.test.mjs",

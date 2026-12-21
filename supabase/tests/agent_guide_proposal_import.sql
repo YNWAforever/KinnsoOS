@@ -27,6 +27,15 @@ declare
   tokyo_place uuid := '005bf5f4-35a4-5a6a-b206-039042ceec2c';
   paris_place uuid := '2d1b3c25-5788-59b3-acdb-04e9e4803799';
   unknown_place uuid := gen_random_uuid();
+  pilot_place uuid := '3af0653c-6581-5936-a774-9677579e1e4f';
+  pilot_guide uuid := gen_random_uuid();
+  pilot_request uuid := gen_random_uuid();
+  pilot_ids jsonb := jsonb_build_array(left(pilot_guide::text,32)||'0001');
+  pilot_payload jsonb;
+  pilot_proposal jsonb := '{"version":1,"kind":"guide","title":"Pilot place walk","city":"Hong Kong","summary":"Pilot place review","stops":[{"name":"Peak stop","note":"Private pilot note"}]}';
+  pilot_choices jsonb := jsonb_build_array(
+    jsonb_build_object('stopIndex',0,'placeId',pilot_place,
+      'title','Victoria Peak Garden','city','Hong Kong','cityId','Q8646','country','Hong Kong'));
   proposal jsonb := '{"version":1,"kind":"guide","title":"Walk","city":"Tokyo","summary":"Private overview",
     "stops":[{"name":"Tower","note":"Private note","sourceUrl":"https://www.kinnso.ai/en/places/tokyo-tower"},
       {"name":"Second stop","note":"Second private note"}]}';
@@ -102,7 +111,7 @@ begin
     (other_id,'other-'||other_id||'@example.test',now());
   insert into auth.sessions(id,user_id) values(owner_session,owner_id_fixture),(other_session,other_id);
   insert into public.creators(id,status,handle,display_name,public_profile) values
-    (owner_id_fixture,'active','proposal-owner','Proposal Owner','{"languages":["en"]}')
+    (owner_id_fixture,'active','guide-owner','Guide Owner','{"languages":["en"]}')
     on conflict(id) do update set status='active',handle=excluded.handle,display_name=excluded.display_name;
 
   -- Trusted catalogue rows mirror the reviewed world inventory, not the request.
@@ -122,8 +131,21 @@ begin
     ('Q1490','en','Tokyo','JP','Japan'),('Q90','en','Paris','FR','France'),
     ('Q1490','zh-HK','東京','JP','日本'),('Q90','zh-HK','巴黎','FR','法國')
     on conflict(city_qid,locale) do nothing;
+  if not exists(select from public.places where id=pilot_place and name='Victoria Peak Garden'
+    and status='active' and provider='manual' and provider_place_id='wikidata:Q2900726'
+    and country_code is null and lat is null and lng is null)
+    then raise exception 'missing permanent pilot attraction'; end if;
+  insert into public.kinnso_world_place_cities(place_id,place_qid,city_qid) values
+    (pilot_place,'Q2900726','Q8646')
+    on conflict(place_id) do nothing;
+  insert into kinnso_internal.world_place_titles(place_id,locale,title) values
+    (pilot_place,'en','Victoria Peak Garden'),(pilot_place,'zh-HK','山頂公園')
+    on conflict(place_id,locale) do nothing;
+  insert into kinnso_internal.world_city_displays(city_qid,locale,city,country_code,country) values
+    ('Q8646','en','Hong Kong','HK','Hong Kong'),('Q8646','zh-HK','香港','HK','香港')
+    on conflict(city_qid,locale) do nothing;
   insert into public.guides(id,creator_id,creator_handle,creator_name,slug,title,summary,city,status)
-    values(existing,owner_id_fixture,'proposal-owner','Proposal Owner','guide-'||existing,'Existing','','Tokyo','draft');
+    values(existing,owner_id_fixture,'guide-owner','Guide Owner','guide-'||existing,'Existing','','Tokyo','draft');
 
   perform set_config('request.jwt.claims',jsonb_build_object('sub',other_id,'role','authenticated','session_id',other_session)::text,true);
   set local role authenticated;
@@ -242,6 +264,25 @@ begin
   if public.get_kinnso_agent_guide_import(localized_guide)->'associations' is distinct from localized_choices
     then raise exception 'trusted localized labels were not accepted'; end if;
   perform public.discard_kinnso_guide_draft(localized_guide,1,gen_random_uuid());
+  pilot_payload := jsonb_build_object(
+    'title','Pilot place walk','city','Hong Kong','summary','Pilot place review',
+    'content',jsonb_build_object('days',jsonb_build_array(jsonb_build_object('offset',0,'title','','stops',jsonb_build_array(
+      jsonb_build_object('walkStopId',pilot_ids->0,'title','Peak stop','description','Private pilot note','placeId',pilot_place,
+        'startMinuteOfDay',null,'durationMinutes',null)
+    )))));
+  receipt := public.create_kinnso_agent_guide_draft(pilot_guide,pilot_request,pilot_payload,pilot_proposal,pilot_choices,pilot_ids);
+  if receipt->>'id' is distinct from pilot_guide::text
+    or public.get_kinnso_agent_guide_import(pilot_guide)->'proposal' is distinct from pilot_proposal
+    or public.get_kinnso_agent_guide_import(pilot_guide)->'associations' is distinct from pilot_choices
+    or public.get_kinnso_agent_guide_import(pilot_guide)->'stopIds' is distinct from pilot_ids
+    then raise exception 'null-location pilot place proposal was not captured'; end if;
+  perform public.discard_kinnso_guide_draft(pilot_guide,1,gen_random_uuid());
+  update public.places set country_code='SG' where id=pilot_place;
+  begin
+    perform public.create_kinnso_agent_guide_draft(pilot_guide,gen_random_uuid(),pilot_payload,pilot_proposal,pilot_choices,pilot_ids);
+    raise exception 'conflicting populated pilot country accepted';
+  exception when raise_exception then if sqlerrm <> 'invalid_proposal_association' then raise; end if; end;
+  update public.places set country_code=null where id=pilot_place;
   bad_ids := jsonb_build_array(expected_ids->1,expected_ids->0);
   begin
     perform public.resolve_kinnso_agent_guide_proposal_receipt(guide,request_key,proposal,links,bad_ids);

@@ -30,7 +30,7 @@ for(const point of ['before prepare','after prepare','after upload','after final
   assert.equal(calls.length,expected);
  });
 }
-for(const port of [58421,59721])test(`an owned retry on local gateway ${port} finalizes without changing the request id`,async t=>{
+for(const port of [58421,59621,59721])test(`an owned retry on local gateway ${port} finalizes without changing the request id`,async t=>{
  const calls=[];
  t.mock.method(globalThis,'fetch',async(input,init)=>{
   calls.push({url:String(input),init});

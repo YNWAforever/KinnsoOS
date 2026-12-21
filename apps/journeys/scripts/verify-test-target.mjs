@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 export const approvedLocalProjects = Object.freeze(['kinnsoos-b1-20261002','kinnsoos-pilot-20261013','kinnsoos-public-it-20261106']);
 const defaultWorktreeRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const rehearsalProjectPattern = /^kinnsoos-rehearsal-[a-f0-9]{12}$/;
-const integrationProjectPattern = /^kinnsoos-integration-[a-f0-9]{12}$/;
+export const integrationProjectPattern = /^kinnsoos-integration-[a-f0-9]{12}$/;
 export const integrationTargetPorts = Object.freeze({
   api: '59621',
   db: '59622',

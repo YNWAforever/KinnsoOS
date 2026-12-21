@@ -21,6 +21,9 @@ test('place inventory uses stable identities and additive SQL only',()=>{
   assert(!/\b(delete|update|truncate)\b/i.test(sql.replace(/\$places\$.*?\$places\$/s,'')));
   assert.match(sql,/p\.status='active'/);
   assert.match(sql,/p\.created_by_user_id is null/);
+  assert.match(sql,/p\.country_code is null or p\.country_code=s\.country/);
+  assert.match(sql,/p\.lat is null or p\.lat=s\.lat/);
+  assert.match(sql,/p\.lng is null or p\.lng=s\.lng/);
   assert(sql.includes('world_place_identity_or_data_conflict')&&sql.includes('world_place_evidence_conflict'));
 });
 

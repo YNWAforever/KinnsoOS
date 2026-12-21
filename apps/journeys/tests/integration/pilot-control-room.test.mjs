@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {execFileSync, spawn} from 'node:child_process';
-import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
+import {integrationProjectPattern,integrationTargetPorts,verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 import {pilotExecutionReadiness} from '../../lib/pilot/readiness.ts';
 
 // No credentials or remote target overrides: authenticate SQL sessions with local
@@ -10,8 +10,11 @@ import {pilotExecutionReadiness} from '../../lib/pilot/readiness.ts';
 const target=verifyTestTarget();
 const ci=process.env.CI==='true'&&process.env.GITHUB_ACTIONS==='true';
 const localWalkRehearsal=process.env.WALK_FIELD_LOCAL_REGRESSION==='1';
+const integration=integrationProjectPattern.test(target.projectRef);
 const expected=(ci || localWalkRehearsal)
  ?{projectRef:'kinnsoos-b1-20261002',apiOrigin:'http://127.0.0.1:58421',dbContainer:'supabase_db_kinnsoos-b1-20261002'}
+ :integration
+ ?{projectRef:target.projectRef,apiOrigin:'http://127.0.0.1:'+integrationTargetPorts.api,dbContainer:'supabase_db_'+target.projectRef}
  :{projectRef:'kinnsoos-public-it-20261106',apiOrigin:'http://127.0.0.1:59721',dbContainer:'supabase_db_kinnsoos-public-it-20261106'};
 assert.equal(target.projectRef,expected.projectRef);
 assert.equal(target.apiOrigin,expected.apiOrigin);

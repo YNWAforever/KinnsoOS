@@ -2,11 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
+import {integrationProjectPattern,verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 
 const target = verifyTestTarget();
-if (process.env.CI !== 'true' || process.env.GITHUB_ACTIONS !== 'true' || target.projectRef !== 'kinnsoos-b1-20261002')
-  throw Error('BLOCKED: progress integration cases require the fresh owned CI stack, never pilot/shared targets');
+const integration = integrationProjectPattern.test(target.projectRef);
+if (!integration && (process.env.CI !== 'true' || process.env.GITHUB_ACTIONS !== 'true' || target.projectRef !== 'kinnsoos-b1-20261002'))
+  throw Error('BLOCKED: progress integration cases require the fresh owned CI or integration stack, never pilot/shared targets');
 const {fixture, admin, anonymous} = await import('./local-fixtures.mjs');
 
 async function ok(promise) {

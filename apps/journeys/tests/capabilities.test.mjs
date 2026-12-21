@@ -79,6 +79,10 @@ test('local unified media matches only the owned runtime ports and retains local
   const ci={...local,KINNSO_SUPABASE_URL:'http://127.0.0.1:54421',KINNSO_APPROVED_SUPABASE_ORIGIN:'http://127.0.0.1:54421',KINNSO_LEGACY_AUTH_ORIGIN:'http://127.0.0.1:54421'};
   assert.equal(contract.capabilities(ci).mediaUpload?.mode,'unavailable');
   assert.equal(contract.capabilities({...ci,CI:'true',KINNSO_TEST_PROJECT:'kinnso-v3'}).mediaUpload?.mode,'connected');
+  const integration={...local,KINNSO_SUPABASE_URL:'http://127.0.0.1:59621',KINNSO_APPROVED_SUPABASE_ORIGIN:'http://127.0.0.1:59621',KINNSO_LEGACY_AUTH_ORIGIN:'http://127.0.0.1:59621',KINNSO_TEST_PROJECT:'kinnsoos-integration-bca21fb65937'};
+  assert.equal(contract.capabilities(integration).mediaUpload?.mode,'connected');
+  assert.equal(contract.capabilities({...integration,KINNSO_TEST_PROJECT:'kinnsoos-integration-short'}).mediaUpload?.mode,'unavailable');
+  assert.equal(contract.capabilities({...integration,KINNSO_SUPABASE_URL:'http://127.0.0.1:59622',KINNSO_APPROVED_SUPABASE_ORIGIN:'http://127.0.0.1:59622',KINNSO_LEGACY_AUTH_ORIGIN:'http://127.0.0.1:59622'}).mediaUpload?.mode,'unavailable');
 });
 
 test('pilot requires explicit enablement and an approved backend, and remains private', () => {

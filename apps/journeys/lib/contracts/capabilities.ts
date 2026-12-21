@@ -33,6 +33,7 @@ export function backendTarget(env: Environment) {
 export function isLocalMediaOrigin(origin:string,env:Environment):boolean {
   return origin==='http://127.0.0.1:58421' ||
     (env.KINNSO_TEST_PROJECT==='kinnsoos-public-it-20261106' && origin==='http://127.0.0.1:59721') ||
+    (/^kinnsoos-integration-[a-f0-9]{12}$/.test(env.KINNSO_TEST_PROJECT ?? '') && origin==='http://127.0.0.1:59621') ||
     (env.CI==='true' && env.KINNSO_TEST_PROJECT==='kinnso-v3' && origin==='http://127.0.0.1:54421');
 }
 
