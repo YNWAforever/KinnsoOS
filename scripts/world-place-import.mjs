@@ -188,7 +188,7 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
   if (args.length && (args[0]!=='--sql' || (args.length!==1 && !batched))) {
     throw Error('expected no arguments, --sql or --sql --batch N');
   }
-  const path=new URL('../apps/journeys/lib/places/world-data.json',import.meta.url);
+  const path=new URL('places/world-data.json',libraryRoot);
   assert(statSync(path).size<=16*1024*1024,'world inventory file too large');
   const inventory=JSON.parse(readFileSync(path,'utf8'));
   checkRelease(inventory);

@@ -7,9 +7,11 @@ import data from '../../lib/places/world-data.json' with {type:'json'};
 import {publicLanguages} from '../../lib/seo/public-language.ts';
 import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
 
-const sourceImporter=new URL('../../../../scripts/world-place-import.mjs',import.meta.url);
-const packagedImporter=new URL('../contracts/world-place-import.mjs',import.meta.url);
-const {importSql}=await import((existsSync(sourceImporter)?sourceImporter:packagedImporter).href);
+const packaged=existsSync(new URL('../../SOURCE_METADATA.json',import.meta.url));
+const importer=packaged
+  ?new URL('../contracts/world-place-import.mjs',import.meta.url)
+  :new URL('../../../../scripts/world-place-import.mjs',import.meta.url);
+const {importSql}=await import(importer.href);
 
 const target=verifyTestTarget();
 const args=[
