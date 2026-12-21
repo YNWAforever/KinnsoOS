@@ -1723,6 +1723,7 @@
     "tests/contracts/creator-merchant-operations-release-2026-11-06.json": "docs/creator-merchant-operations-release-2026-11-06.json",
     "tests/contracts/legacy-route-matrix.json": "docs/legacy-route-matrix.json",
     "tests/contracts/migration-release.mjs": "scripts/migration-release.mjs",
-    "tests/contracts/public-destination-phase-envelope-2026-11-06.md": "docs/public-destination-phase-envelope-2026-11-06.md"
+    "tests/contracts/public-destination-phase-envelope-2026-11-06.md": "docs/public-destination-phase-envelope-2026-11-06.md",
+    "tests/contracts/world-place-import.mjs": "scripts/world-place-import.mjs"
   }
 }

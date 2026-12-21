@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import test from 'node:test';
 import data from '../../lib/places/world-data.json' with {type:'json'};
 import {publicLanguages} from '../../lib/seo/public-language.ts';
-import {importSql} from '../../../../scripts/world-place-import.mjs';
 import {verifyTestTarget} from '../../scripts/verify-test-target.mjs';
+
+const sourceImporter=new URL('../../../../scripts/world-place-import.mjs',import.meta.url);
+const packagedImporter=new URL('../contracts/world-place-import.mjs',import.meta.url);
+const {importSql}=await import((existsSync(sourceImporter)?sourceImporter:packagedImporter).href);
 
 const target=verifyTestTarget();
 const args=[
@@ -82,11 +86,17 @@ test('bounded import preserves null pilot fields, keeps hidden rows hidden and r
     if (select count(*) from kinnso_internal.world_city_displays where city_qid=${lit(cityId)})<>${publicLanguages.length}
       then raise exception '${label}: city display count'; end if;
     if (select count(*) from public.kinnso_place_facts f join public.kinnso_world_place_cities m on m.place_id=f.place_id
-      where m.city_qid=${lit(cityId)} and f.published)<>3 or exists(select from public.kinnso_place_facts where place_id=${lit(hidden.id)})
+      where m.city_qid=${lit(cityId)})<>3
+      or (select count(*) from public.kinnso_place_facts f join public.kinnso_world_place_cities m on m.place_id=f.place_id
+      where m.city_qid=${lit(cityId)} and f.published)<>2
+      or not exists(select from public.kinnso_place_facts where place_id=${lit(full.id)} and published=false)
+      or exists(select from public.kinnso_place_facts where place_id=${lit(hidden.id)})
       then raise exception '${label}: published facts'; end if;
   end $check$;`;
   run(`begin;
     ${fullPlaceSql(full)}
+    insert into public.kinnso_place_facts(place_id,timezone,source_url,published)
+    values (${lit(full.id)},${lit(city.timezone)},${lit('https://www.wikidata.org/wiki/'+full.qid)},false);
     ${fullPlaceSql(hidden,'hidden')}
     ${pilotPlaceSql(pilot)}
     ${sql}

@@ -277,12 +277,16 @@ begin
     or public.get_kinnso_agent_guide_import(pilot_guide)->'stopIds' is distinct from pilot_ids
     then raise exception 'null-location pilot place proposal was not captured'; end if;
   perform public.discard_kinnso_guide_draft(pilot_guide,1,gen_random_uuid());
+  reset role;
   update public.places set country_code='SG' where id=pilot_place;
+  set local role authenticated;
   begin
     perform public.create_kinnso_agent_guide_draft(pilot_guide,gen_random_uuid(),pilot_payload,pilot_proposal,pilot_choices,pilot_ids);
     raise exception 'conflicting populated pilot country accepted';
   exception when raise_exception then if sqlerrm <> 'invalid_proposal_association' then raise; end if; end;
+  reset role;
   update public.places set country_code=null where id=pilot_place;
+  set local role authenticated;
   bad_ids := jsonb_build_array(expected_ids->1,expected_ids->0);
   begin
     perform public.resolve_kinnso_agent_guide_proposal_receipt(guide,request_key,proposal,links,bad_ids);

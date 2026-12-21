@@ -1,13 +1,16 @@
 // Offline, explicit source package. With no arguments this only validates the reviewed data.
 // --sql prints the full additive DO statement. --sql --batch N prints one
 // transaction, numbered from 1 in inventory order, with at most 150 places.
-import {readFileSync,statSync} from 'node:fs';
+import {existsSync,readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
-import {publicLanguages} from '../apps/journeys/lib/seo/public-language.ts';
-import {regions,categories,maxWorldPlaces,maxWorldCities} from '../apps/journeys/lib/places/world-types.ts';
+const libraryRoot=existsSync(new URL('../apps/journeys/lib/',import.meta.url))
+  ? new URL('../apps/journeys/lib/',import.meta.url)
+  : new URL('../../lib/',import.meta.url);
+const {publicLanguages}=await import(new URL('seo/public-language.ts',libraryRoot).href);
+const {regions,categories,maxWorldPlaces,maxWorldCities}=await import(new URL('places/world-types.ts',libraryRoot).href);
 
 const batchSize=150;
 const cityLocales=['zh-HK','zh-tw','zh-cn'];
