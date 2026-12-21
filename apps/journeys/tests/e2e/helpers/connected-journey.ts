@@ -113,7 +113,7 @@ export function localPlannerPath(href: unknown, { key, lang }: Starter) {
 async function verifiedRehearsal() {
   loadEnvFile('.env.test');
   const target = verifyTestTarget();
-  if (!target.dockerHost || !/^kinnsoos-rehearsal-[a-f0-9]{12}$/.test(target.projectRef)) {
+  if (!target.dockerHost || !/^kinnsoos-(?:rehearsal|integration)-[a-f0-9]{12}$/.test(target.projectRef)) {
     throw Error('BLOCKED: connected journeys require an owned rehearsal target');
   }
   const build = verifiedConnectedArtifact(fileURLToPath(new URL('../../../', import.meta.url)));

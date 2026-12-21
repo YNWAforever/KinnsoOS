@@ -6,8 +6,15 @@ import { execFileSync } from 'node:child_process';
 export const approvedLocalProjects = Object.freeze(['kinnsoos-b1-20261002','kinnsoos-pilot-20261013','kinnsoos-public-it-20261106']);
 const defaultWorktreeRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const rehearsalProjectPattern = /^kinnsoos-rehearsal-[a-f0-9]{12}$/;
+const integrationProjectPattern = /^kinnsoos-integration-[a-f0-9]{12}$/;
+export const integrationTargetPorts = Object.freeze({
+  api: '59621',
+  db: '59622',
+  auxiliary: Object.freeze(['59620','59623','59624','59627','59629']),
+});
 const rehearsalOwnerKeys = ['project','purpose','repository','workdir'];
 const rehearsalPurpose = 'December 15 Journeys traveller pilot local connected tests';
+const integrationPurpose = 'December 21 Journeys integration and internal dogfooding';
 const dockerRouting = ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH'];
 const dockerOverrides = [...dockerRouting,'DOCKER_CONFIG'];
 const localDockerEndpoint = /^(?:npipe:\/\/\/\/\.\/pipe\/(?:docker_engine|dockerDesktopLinuxEngine)|unix:\/\/\/var\/run\/docker\.sock)$/;
@@ -20,7 +27,17 @@ function samePath(left, right) {
     : leftPath === rightPath;
 }
 
-function validRehearsalTarget(env, project, worktreeRoot) {
+function ownedLocalProfile(project) {
+  if (rehearsalProjectPattern.test(project)) return {apiPort: '59421', dbPort: '59422', purpose: rehearsalPurpose};
+  if (integrationProjectPattern.test(project)) return {
+    apiPort: integrationTargetPorts.api,
+    dbPort: integrationTargetPorts.db,
+    purpose: integrationPurpose,
+  };
+  return null;
+}
+
+function validOwnedTarget(env, project, worktreeRoot, purpose) {
   const configured = env.KINNSO_TEST_REHEARSAL_DIR;
   if (typeof configured !== 'string' || !configured || !isAbsolute(configured)) return false;
   try {
@@ -34,7 +51,7 @@ function validRehearsalTarget(env, project, worktreeRoot) {
     const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
     if (!marker || typeof marker !== 'object' || Array.isArray(marker)) return false;
     if (Object.keys(marker).sort().join(',') !== rehearsalOwnerKeys.slice().sort().join(',')) return false;
-    if (marker.project !== project || marker.purpose !== rehearsalPurpose) return false;
+    if (marker.project !== project || marker.purpose !== purpose) return false;
     if (typeof marker.workdir !== 'string' || typeof marker.repository !== 'string' ||
         !isAbsolute(marker.workdir) || !isAbsolute(marker.repository)) return false;
     return samePath(marker.workdir, expected) && samePath(marker.repository, root);
@@ -50,16 +67,16 @@ export function testTargetConfiguration(env = process.env, {
   const canonical=allowCanonicalCi&&env.CI==='true'&&env.KINNSO_TEST_PROJECT==='kinnso-v3';
   const candidate=env.KINNSO_TEST_PROJECT==='kinnsoos-public-it-20261106';
   const project=String(env.KINNSO_TEST_PROJECT??'');
-  const rehearsal=rehearsalProjectPattern.test(project);
-  const origin=canonical?'http://127.0.0.1:54421':candidate?'http://127.0.0.1:59721':rehearsal?'http://127.0.0.1:59421':'http://127.0.0.1:58421';
-  if (env.KINNSO_TEST_TARGET !== 'local' || !(approvedLocalProjects.includes(env.KINNSO_TEST_PROJECT)||canonical||rehearsal) ||
+  const owned=ownedLocalProfile(project);
+  const origin=canonical?'http://127.0.0.1:54421':candidate?'http://127.0.0.1:59721':owned?'http://127.0.0.1:'+owned.apiPort:'http://127.0.0.1:58421';
+  if (env.KINNSO_TEST_TARGET !== 'local' || !(approvedLocalProjects.includes(env.KINNSO_TEST_PROJECT)||canonical||owned) ||
     env.KINNSO_TEST_API_ORIGIN !== origin ||
     env.KINNSO_TEST_DB_CONTAINER !== 'supabase_db_' + env.KINNSO_TEST_PROJECT ||
     env.SUPABASE_URL !== origin ||
     ['KINNSO_SUPABASE_URL','NEXT_PUBLIC_SUPABASE_URL','KINNSO_APPROVED_SUPABASE_ORIGIN','KINNSO_LEGACY_AUTH_ORIGIN'].some(key=>env[key]&&env[key]!==origin) ||
     (env.SUPABASE_DB_CONTAINER&&env.SUPABASE_DB_CONTAINER!==env.KINNSO_TEST_DB_CONTAINER) ||
-    (rehearsal&&(dockerOverrides.some(key=>env[key]||ambientEnv[key]) ||
-      !validRehearsalTarget(env,project,worktreeRoot)))) {
+    (owned&&(dockerOverrides.some(key=>env[key]||ambientEnv[key]) ||
+      !validOwnedTarget(env,project,worktreeRoot,owned.purpose)))) {
     throw new Error('BLOCKED: integration target is missing or is not the approved isolated local project');
   }
   return { environment: 'local', projectRef: String(env.KINNSO_TEST_PROJECT),
@@ -79,7 +96,7 @@ export function pinnedTestDockerEnvironment(env=process.env) {
  */
 export function verifyTestTarget(env = process.env, run = execFileSync, options = {}) {
  const target=testTargetConfiguration(env,options),project=target.projectRef;
- const rehearsal=rehearsalProjectPattern.test(project);
+ const owned=ownedLocalProfile(project);
  const names=['db','kong','rest','auth'].map(kind=>'supabase_'+kind+'_'+project);
  const blocked=()=>{throw Error('BLOCKED: actual isolated test target identity could not be verified')};
  try {
@@ -117,12 +134,12 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
     container.NetworkSettings.Networks[network]?.NetworkID!==networkId)blocked();
   }
   if(!db.Mounts?.some(mount=>mount.Type==='volume'&&mount.Name===target.dbContainer&&mount.Destination==='/var/lib/postgresql/data'))blocked();
-  if(rehearsal){
+  if(owned){
    const dbBindings=db.NetworkSettings?.Ports?.['5432/tcp'];
    if(!dbBindings?.length||dbBindings.some(binding=>
-    binding.HostPort!=='59422'||!['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
+    binding.HostPort!==owned.dbPort||!['127.0.0.1','0.0.0.0','::','::1'].includes(binding.HostIp)))blocked();
    if([db,kong,auth].some(container=>container.State.Health?.Status!=='healthy'))blocked();
-   const dbOwner=execute(['ps','--no-trunc','--filter','publish=59422','--format','{{.ID}} {{.Names}}']).trim();
+    const dbOwner=execute(['ps','--no-trunc','--filter','publish='+owned.dbPort,'--format','{{.ID}} {{.Names}}']).trim();
    if(dbOwner!==db.Id+' '+names[0])blocked();
    for(const [kind,name,driver] of [['network',network,'bridge'],['volume',target.dbContainer,'local']]){
     const resource=JSON.parse(execute([kind,'inspect',name]))[0];
@@ -131,6 +148,11 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
      resource.Labels?.['com.docker.compose.project']!==project||
      (kind==='network'&&resource.Id!==networkId))blocked();
    }
+    if(integrationProjectPattern.test(project)){
+     for(const port of integrationTargetPorts.auxiliary){
+      if(execute(['ps','--no-trunc','--filter','publish='+port,'--format','{{.ID}} {{.Names}}']).trim())blocked();
+     }
+    }
   }
   const port=new URL(target.apiOrigin).port;
   const bindings=kong.NetworkSettings.Ports?.['8000/tcp'];
@@ -170,7 +192,7 @@ export function verifyTestTarget(env = process.env, run = execFileSync, options 
    const upstream=new URL(matches[0].urls[0]);
    if(upstream.protocol!=='http:'||upstream.hostname!==host||upstream.port!==servicePort||upstream.pathname!=='/'||upstream.username||upstream.password||upstream.search||upstream.hash)blocked();
   }
-  return {...target,...(dockerEndpoint?{dockerEndpoint}:{}),...(rehearsal&&dockerEndpoint?{dockerHost:dockerEndpoint}:{}),
+  return {...target,...(dockerEndpoint?{dockerEndpoint}:{}),...(owned&&dockerEndpoint?{dockerHost:dockerEndpoint}:{}),
    identity:{dbId:db.Id,gatewayId:kong.Id,restId:rest.Id,authId:auth.Id,networkId,volume:target.dbContainer}};
  }catch{throw Error('BLOCKED: actual isolated test target identity could not be verified');}
 }

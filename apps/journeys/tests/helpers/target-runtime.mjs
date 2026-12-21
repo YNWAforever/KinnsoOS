@@ -7,7 +7,9 @@ export function targetEnv(project = pilot) {
  return {KINNSO_TEST_TARGET:'local',KINNSO_TEST_PROJECT:project,KINNSO_TEST_API_ORIGIN:'http://127.0.0.1:58421',
   KINNSO_TEST_DB_CONTAINER:'supabase_db_'+project,SUPABASE_URL:'http://127.0.0.1:58421'};
 }
-export function runtimeFixture(project = pilot, {apiPort = '58421', dbPort = null, dockerHost = 'unix:///var/run/docker.sock'} = {}) {
+export function runtimeFixture(project = pilot, {
+ apiPort = '58421', dbPort = null, dockerHost = 'unix:///var/run/docker.sock', auxiliaryOwners = {},
+} = {}) {
  const network='supabase_network_'+project;
  const containers=['db','kong','rest','auth'].map((kind,index)=>({
   Id:String(index+1).repeat(64),Name:'/supabase_'+kind+'_'+project,State:{Running:true,Health:{Status:'healthy'}},
@@ -35,6 +37,7 @@ export function runtimeFixture(project = pilot, {apiPort = '58421', dbPort = nul
           - /rest/v1/
 `;
  let owners=containers[1].Id+' supabase_kong_'+project+'\n';
+ const auxiliary={'59620':'','59623':'','59624':'','59627':'','59629':'',...auxiliaryOwners};
  const resources={
   network:{Name:network,Id:'a'.repeat(64),Scope:'local',Driver:'bridge',Labels:{...containers[0].Config.Labels}},
   volume:{Name:'supabase_db_'+project,Scope:'local',Driver:'local',Labels:{...containers[0].Config.Labels}},
@@ -47,8 +50,12 @@ export function runtimeFixture(project = pilot, {apiPort = '58421', dbPort = nul
   if(args[0]==='--host')args=args.slice(2);
   if(args[0]==='inspect')return JSON.stringify(containers);
   if(args[0]==='network'||args[0]==='volume')return JSON.stringify([resources[args[0]]]);
-  if(args[0]==='ps'&&args.includes('publish=59422')&&apiPort!=='59422')return containers[0].Id+' supabase_db_'+project+'\n';
-  if(args[0]==='ps')return owners;
+  if(args[0]==='ps'){
+   const published=args.find(arg=>arg.startsWith('publish='))?.slice('publish='.length);
+   if(published&&dbPort&&published===dbPort&&apiPort!==dbPort)return containers[0].Id+' supabase_db_'+project+'\n';
+   if(published&&Object.hasOwn(auxiliary,published))return auxiliary[published];
+   return owners;
+  }
   if(args[0]==='exec')return config;
   throw Error('Unexpected Docker action');
  };
@@ -62,6 +69,25 @@ export function rehearsalFixture({
   origin = 'http://127.0.0.1:59421',
 } = {}) {
  const root=mkdtempSync(join(tmpdir(),'kinnso-rehearsal-guard-'));
+ const dir=join(root,'.local-private','rehearsals',project);
+ mkdirSync(dir,{recursive:true});
+ const marker=mutateMarker({workdir:dir,project,repository:root,purpose});
+ writeFileSync(join(dir,'OWNER.json'),JSON.stringify(marker));
+ const env={KINNSO_TEST_TARGET:'local',KINNSO_TEST_PROJECT:project,
+  KINNSO_TEST_API_ORIGIN:origin,KINNSO_TEST_DB_CONTAINER:'supabase_db_'+project,
+  KINNSO_TEST_REHEARSAL_DIR:dir,SUPABASE_URL:origin,KINNSO_SUPABASE_URL:origin,
+  NEXT_PUBLIC_SUPABASE_URL:origin,KINNSO_APPROVED_SUPABASE_ORIGIN:origin,
+  KINNSO_LEGACY_AUTH_ORIGIN:origin};
+ return {root,dir,env,cleanup:()=>rmSync(root,{recursive:true,force:true})};
+}
+
+export function integrationFixture({
+  project = 'kinnsoos-integration-0123456789ab',
+  purpose = 'December 21 Journeys integration and internal dogfooding',
+  mutateMarker = marker => marker,
+  origin = 'http://127.0.0.1:59621',
+} = {}) {
+ const root=mkdtempSync(join(tmpdir(),'kinnso-integration-guard-'));
  const dir=join(root,'.local-private','rehearsals',project);
  mkdirSync(dir,{recursive:true});
  const marker=mutateMarker({workdir:dir,project,repository:root,purpose});
