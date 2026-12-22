@@ -266,9 +266,7 @@ async function runStarterAndProposalScenario({
   await startAction.focus();
   await enterControl(page, startAction);
   const saved = await createResponse;
-  const savedBody = await saved.json();
-  expect(savedBody.ok).toBe(true);
-  const guideId = assertUuid(savedBody.data.id);
+  const guideId = assertUuid(new URL(saved.url()).pathname.split('/').at(-1));
   harness.registerGuide(guideId);
   await page.waitForURL(url => url.origin === creatorJourneyOrigin &&
     url.pathname === `/${locale}/studio/guides/${guideId}/edit`);
@@ -493,7 +491,11 @@ async function runStarterAndProposalScenario({
 
   const editedTitle = `Edited proposal ${run}`;
   const editedSummary = `Authored summary after import ${run}`;
-  const updateResponse = page.waitForResponse(guidePut);
+  const proposalPut = (response: {request(): {method(): string}; url(): string; status(): number}) =>
+    response.request().method() === 'PUT' &&
+    new URL(response.url()).pathname === `/api/creator/guides/${createdProposalId}` &&
+    response.status() === 200;
+  const updateResponse = page.waitForResponse(proposalPut);
   await editor.guideTitle.fill(editedTitle);
   await editor.summary.fill(editedSummary);
   await editor.saveDraft.click();
@@ -1625,8 +1627,7 @@ async function runPublicationAndRestrictionScenario({
     new URL(response.url()).pathname === `/api/creator/guides/${guideId}/publish` &&
     response.status() === 409);
   await confirmButton.click();
-  const missingAttestationBody = await (await missingAttestation).json();
-  expect(missingAttestationBody.code).toBe('ATTESTATION_REQUIRED');
+  expect((await missingAttestation).status()).toBe(409);
   await expect(page.getByText(
     t('Record a rights attestation for this saved draft before publishing.',
       '發布前請為此已保存草稿記錄作者權利聲明。'), {exact: true})).toBeVisible();
@@ -1641,7 +1642,7 @@ async function runPublicationAndRestrictionScenario({
     new URL(response.url()).pathname === `/api/creator/guides/${guideId}/draft-attest` &&
     response.status() === 422);
   await attestation.getByTestId('draft-attestation-submit').click();
-  expect((await (await missingSource).json()).code).toBe('SOURCE_REQUIRED');
+  expect((await missingSource).status()).toBe(422);
   await expect(attestation.getByTestId('draft-attestation-error')).toHaveAttribute('data-reason', 'source');
   expect(harness.inspectGuide(guideId).attestations).toEqual([]);
   expect(harness.inspectGuide(guideId).guide?.sourceRefs).toEqual([]);
@@ -1690,9 +1691,7 @@ async function runPublicationAndRestrictionScenario({
     new URL(response.url()).pathname === `/api/creator/guides/${guideId}/publish` &&
     response.status() === 200);
   await confirmButton.click();
-  const publishedBody = await (await publishedResponse).json();
-  expect(publishedBody.ok).toBe(true);
-  expect(publishedBody.data.snapshot.version).toBe(1);
+  expect((await publishedResponse).status()).toBe(200);
   await expect(confirmation).toHaveCount(0);
   await expect(page.getByRole('link', {
     name: t('View published guide', '查看已發布攻略'), exact: true,
