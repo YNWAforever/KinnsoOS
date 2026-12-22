@@ -12,6 +12,7 @@ import {
  runStarterFixtureSql, starterPlaceDependencies, starterPlaceStatements,
 } from './helpers/starter-fixture';
 
+test.use({ reducedMotion: 'reduce' });
 const makeAdmin = (origin: string) => createClient(origin, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
  auth: {persistSession: false, autoRefreshToken: false},
 });
@@ -171,7 +172,6 @@ for (const item of ['day', 'stop'] as const) {
 }
 
 test('publication acknowledgement retains new draft edits and revision conflicts require explicit replacement',async({page})=>{
- await page.emulateMedia({reducedMotion: 'reduce'});
  const {id,payload}=await editableRoute(page, { publishProfile: true });
  await expect(page.getByText('Evidence revision 0',{exact:false})).toBeVisible();
  let release!:()=>void,committed!:()=>void;const held=new Promise<void>(r=>release=r),published=new Promise<void>(r=>committed=r);
