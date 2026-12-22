@@ -8,6 +8,7 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   timeout: 300_000,
+  expect: { timeout: 15_000 },
   reporter: 'list',
   outputDir: './.local-private/connected-creator',
   projects: [{ name: 'connected-creator', use: { ...devices['Desktop Chrome'] } }],

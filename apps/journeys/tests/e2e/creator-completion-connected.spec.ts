@@ -180,6 +180,13 @@ async function confirmProposalPlace(
     .toBeVisible();
 }
 
+async function waitForConnectAiSession(page: Page, t: ReturnType<typeof localeText>) {
+  await expect(page.locator('#connections')).toBeVisible({timeout: 30_000});
+  await expect(page.getByTestId('agent-refresh')).toBeEnabled({timeout: 30_000});
+  await expect(page.getByText(t('Checking your account…', '正在核對帳戶…'), {exact: true})).toHaveCount(0);
+  await expect(page.getByTestId('agent-retry-session')).toHaveCount(0);
+}
+
 async function runStarterAndProposalScenario({
   page, request, browser, harness, locale, viewport,
 }: {
@@ -368,6 +375,7 @@ async function runStarterAndProposalScenario({
   await expect(page.getByRole('heading', {
     name: t('Connect your AI', '連接你的 AI 助手'), exact: true,
   })).toBeVisible();
+  await waitForConnectAiSession(page, t);
   const proposalMarker = `proposal-${run}`;
   const proposal = proposalFor(city, proposalMarker);
   const place0 = await placeInfo(page, locale, city.places[0].id);
