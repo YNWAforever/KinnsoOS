@@ -134,10 +134,9 @@ export function editorUi(page: Page, locale: Locale) {
     name: t('Move stop down', '站點下移'), exact: true,
   });
   const confirm = (action: 'save' | 'publish' | 'unpublish' | 'discard') => page.getByRole('region', {
-    name: action === 'publish' ? t('Confirm complete content', '確認完整內容')
+    name: action === 'publish' || action === 'save' ? t('Confirm complete content', '確認完整內容')
       : action === 'unpublish' ? t('Confirm unpublish', '確認下架')
-        : action === 'discard' ? t('Confirm discard', '確認除草稿')
-          : t('Confirm private draft save', '確認私人草稿保存'),
+        : t('Confirm discard', '確認除草稿'),
     exact: true,
   });
   return {

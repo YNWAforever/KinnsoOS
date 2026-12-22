@@ -1,4 +1,6 @@
-import { expect, test as base, type APIRequestContext, type Browser, type Page, type Route } from '@playwright/test';
+import {
+  expect, test as base, type APIRequestContext, type Browser, type Locator, type Page, type Route,
+} from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { AgentDraft } from '../../lib/agent-connect/draft';
 import { proposalStopIds } from '../../lib/agent-connect/proposal-review';
@@ -87,6 +89,13 @@ async function openEditor(page: Page, locale: Locale, guideId: string) {
   await page.goto(creatorJourneyOrigin + `/${locale}/studio/guides/${guideId}/edit`);
   await waitForClientReady(page);
   await expect(page.getByTestId('creator-editor')).toBeVisible({timeout: 30_000});
+}
+
+async function openDetails(details: Locator) {
+  await details.evaluate(element => {
+    if (element instanceof HTMLDetailsElement) element.open = true;
+  });
+  await expect(details).toHaveAttribute('open', '');
 }
 
 async function createManualGuide(
@@ -351,7 +360,6 @@ async function runStarterAndProposalScenario({
   await completion.revision(0);
   await expect(editor.guideTitle).toHaveValue(`Starter route ${run}`);
   await expect(editor.stopTitle(1)).toHaveValue(renamedStop);
-  await completion.stop(1, 2).locator('summary').click();
   await expect(completion.stop(1, 2).locator('summary')).toContainText(renamedStop);
   if (viewport.name === 'mobile') await expectNoOverflow(page, 'saved starter editor');
 
@@ -574,7 +582,7 @@ async function runCompletionAndReferencesScenario({
   expect(state.completion?.items[0]).toMatchObject({
     basis: 'own', title: ownTitle, note: ownNote, stopIds: [...stopIds].sort(),
   });
-  await ui.stop(1, 1).locator('summary').click();
+  await openDetails(ui.stop(1, 1));
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
   await expect(ui.stop(1, 1)).toContainText(ownNote);
 
@@ -628,7 +636,7 @@ async function runCompletionAndReferencesScenario({
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
   await expect(ui.stop(1, 2).locator('summary')).toContainText(t('2 attached', '已連結 2 項資料'));
 
-  await ui.stop(1, 2).locator('summary').click();
+  await openDetails(ui.stop(1, 2));
   await ui.stop(1, 2).getByRole('link', {name: t('Edit stop', '編輯站點'), exact: true}).press('Enter');
   await expect(editor.stopTitle(1)).toBeFocused();
   const renamedStop = `Renamed gate ${run}`;
@@ -679,7 +687,7 @@ async function runCompletionAndReferencesScenario({
   await expect(ui.stop(2, 1).locator('summary')).toContainText(renamedStop);
   await expect(ui.stop(2, 1).locator('summary')).toContainText(t('2 attached', '已連結 2 項資料'));
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
-  await ui.stop(2, 1).locator('summary').click();
+  await openDetails(ui.stop(2, 1));
   await expect(ui.stop(2, 1)).toContainText(ownNote);
   await expect(ui.stop(2, 1)).toContainText(licensedNote);
   await expect(ui.notes.locator('details').filter({hasText: licensedNote})).toHaveCount(1);
@@ -1953,6 +1961,9 @@ async function runPublicationAndRestrictionScenario({
     await studioEditor.saveDraft.click();
     let studioConfirm = studioEditor.confirm('save');
     await expect(studioConfirm).toBeVisible();
+    await expect(studioConfirm.getByRole('heading', {
+      name: t('Confirm private draft save', '確認私人草稿保存'), exact: true,
+    })).toBeVisible();
     await studioConfirm.getByRole('checkbox').check();
     const deniedSave = studio.waitForResponse(response =>
       response.request().method() === 'POST' &&
