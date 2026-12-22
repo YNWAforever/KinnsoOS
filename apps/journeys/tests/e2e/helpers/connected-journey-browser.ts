@@ -4,7 +4,7 @@ import {
 } from '@playwright/test';
 import { journeyTrackingKeys } from '../../../lib/journey-flow/consent';
 import {
-  journeyOrigins, localPlannerPath, observeConnectedJourney, type ConnectedJourney,
+  agentJourneyOrigin, journeyOrigins, localPlannerPath, observeConnectedJourney, type ConnectedJourney,
 } from './connected-journey';
 
 type Locale = 'en' | 'zh-HK';
@@ -125,7 +125,8 @@ function trackPage(page: Page) {
   page.on('request', request => {
     try {
       const url = new URL(request.url());
-      if (url.origin !== journeyOrigins.matching && url.origin !== journeyOrigins.closed) return;
+      if (url.origin !== journeyOrigins.matching && url.origin !== journeyOrigins.closed &&
+          url.origin !== agentJourneyOrigin) return;
       observed.push({ method: request.method(), path: url.pathname });
       if (request.method() !== 'POST' || url.pathname !== '/api/booking-requests') return;
       const body = request.postDataJSON() as Record<string, unknown> | null;

@@ -183,21 +183,32 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
   const approvals = temporary.map(city => ({
     city_qid: city.cityId, place_id: randomUUID(), destination_id: city.destinationId,
   }));
+  const approvalPlaces = approvals.map((approval, index) => {
+    const city = temporary[index];
+    return {
+      id: approval.place_id, name: city.destinationName, provider_place_id: 'wikidata:' + city.cityId,
+      timezone: city.timezone, destination_id: city.destinationId,
+    };
+  });
   const cities = [nara, westKowloon, kualaLumpur];
+  const reviewedPlaces = cities.flatMap(city => city.places.map(place => {
+    const source = world.places.find(row => row.id === place.id && row.qid === place.qid &&
+      row.cityId === city.cityId);
+    const sourceCity = source && world.cities[source.cityId as keyof typeof world.cities];
+    if (!source || !sourceCity || sourceCity.qid !== city.cityId) {
+      throw new JourneySetupError('Missing reviewed world Place');
+    }
+    return {
+      id: place.id, destination_id: null, name: source.names.en, formatted_address: null,
+      country_code: sourceCity.countryCode, lat: source.lat, lng: source.lng,
+      timezone: sourceCity.timezone, provider: 'manual', provider_place_id: 'wikidata:' + source.qid,
+      status: 'active', created_by_user_id: null,
+    };
+  }));
   const memberships = cities.flatMap(city => city.places.map(place => ({
     place_id: place.id, place_qid: place.qid, city_qid: city.cityId,
   })));
-  const places = cities.flatMap(city => city.places.map(place => ({
-    id: place.id, name: place.name, provider_place_id: 'wikidata:' + place.qid,
-    timezone: city.timezone, destination_id: city.destinationId,
-  })));
-  for (const [index, city] of temporary.entries()) {
-    places.push({
-      id: approvals[index].place_id, name: city.destinationName, provider_place_id: 'wikidata:' + city.cityId,
-      timezone: city.timezone, destination_id: city.destinationId,
-    });
-  }
-  const placeSql = starterPlaceStatements(places, createdAt, 0);
+  const placeSql = starterPlaceStatements(approvalPlaces, createdAt, 0);
   const scope = `
     begin;
     lock table public.destinations, public.places, public.kinnso_trip_destination_approvals,
@@ -206,18 +217,36 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
       select * from jsonb_populate_recordset(null::public.destinations, ${sqlJson(destinations)});
     create temp table journey_approvals on commit drop as
       select * from jsonb_populate_recordset(null::public.kinnso_trip_destination_approvals, ${sqlJson(approvals)});
+    create temp table journey_world_places on commit drop as
+      select * from jsonb_populate_recordset(null::public.places, ${sqlJson(reviewedPlaces)});
     create temp table journey_memberships on commit drop as
       select * from jsonb_populate_recordset(null::public.kinnso_world_place_cities, ${sqlJson(memberships)});`;
   const sql = (statement: string) => runStarterFixtureSql(statement, target);
-  const vacant = `${approvedHongKong} and ${noBookings}
-        and not exists (select from public.kinnso_trip_destination_approvals a join journey_approvals f
-          on a.city_qid = f.city_qid or a.place_id = f.place_id or a.destination_id = f.destination_id)
-        and not exists (select from public.places p join jsonb_populate_recordset(null::public.places,
-          ${sqlJson(places)}) f on p.id = f.id or p.provider_place_id = f.provider_place_id)
-        and not exists (select from public.kinnso_world_place_cities m join journey_memberships f
-          on m.place_id = f.place_id or m.place_qid = f.place_qid)
-        and not exists (select from public.destinations d join journey_destinations f
-          on d.id = f.id or d.slug = f.slug or lower(d.name) = lower(f.name))
+  const sameReviewedPlace = `p.id = f.id and p.destination_id is not distinct from f.destination_id
+    and p.name = f.name and p.formatted_address is not distinct from f.formatted_address
+    and p.country_code is not distinct from f.country_code and p.lat = f.lat and p.lng = f.lng
+    and p.timezone = f.timezone and p.provider = f.provider
+    and p.provider_place_id = f.provider_place_id and p.status = f.status
+    and p.created_by_user_id is not distinct from f.created_by_user_id`;
+  const reviewedCatalogue = `(select count(*) from public.places p
+      join journey_world_places f on ${sameReviewedPlace}) = ${reviewedPlaces.length}
+    and not exists (select from public.places p join journey_world_places f
+      on p.provider_place_id = f.provider_place_id and p.id <> f.id)
+    and (select count(*) from public.kinnso_world_place_cities m join journey_memberships f
+      on m.place_id = f.place_id and m.place_qid = f.place_qid and m.city_qid = f.city_qid) = ${memberships.length}
+    and not exists (select from public.kinnso_world_place_cities m join journey_memberships f
+      on m.place_id = f.place_id or m.place_qid = f.place_qid
+      where m.place_id <> f.place_id or m.place_qid <> f.place_qid or m.city_qid <> f.city_qid)`;
+  const noOwnedApproval = `not exists (select from public.kinnso_trip_destination_approvals a
+      join journey_approvals f on a.city_qid = f.city_qid or a.place_id = f.place_id
+        or a.destination_id = f.destination_id)`;
+  const noOwnedPlace = `not exists (select from public.places p
+      join jsonb_populate_recordset(null::public.places, ${sqlJson(approvalPlaces)}) f
+        on p.id = f.id or p.provider_place_id = f.provider_place_id)`;
+  const noOwnedDestination = `not exists (select from public.destinations d
+      join journey_destinations f on d.id = f.id or d.slug = f.slug or lower(d.name) = lower(f.name))`;
+  const vacant = `${approvedHongKong} and ${noBookings} and ${reviewedCatalogue}
+        and ${noOwnedApproval} and ${noOwnedPlace} and ${noOwnedDestination}
         and not exists (select from public.guides g where public.trip_match_visible(g) and
           (public.destination_id(g) = '${hongKongId}' or public.trip_match_city(g) in
             (select lower(name) from journey_destinations)))`;
@@ -225,7 +254,6 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
     and d.updated_at = f.updated_at and d.match_terms = f.match_terms and d.status = f.status
     and d.published_at = f.published_at`;
   const sameApproval = 'a.city_qid = f.city_qid and a.place_id = f.place_id and a.destination_id = f.destination_id';
-  const sameMembership = 'm.place_id = f.place_id and m.place_qid = f.place_qid and m.city_qid = f.city_qid';
   let installed = false;
 
   function transaction(statement: string) {
@@ -251,7 +279,6 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
           select id, slug, name, match_terms, status, published_at, created_at, updated_at from journey_destinations;
         ${placeSql.insertAll}
         insert into public.kinnso_trip_destination_approvals select * from journey_approvals;
-        insert into public.kinnso_world_place_cities select * from journey_memberships;
         do $$ begin
           if exists (select from journey_destinations d where public.destination_id(
             jsonb_populate_record(null::public.guides, jsonb_build_object('city', d.name, 'status', 'published'))
@@ -265,13 +292,15 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
       \\endif`);
     if (result === 'occupied') throw new JourneySetupError('BLOCKED: connected journey fixture collision or invalid baseline');
     if (result !== 'installed') {
-      installed = readback(`${approvedHongKong} and ${noBookings}
+      installed = readback(`${approvedHongKong} and ${noBookings} and ${reviewedCatalogue}
         and (select count(*) from public.destinations d join journey_destinations f on ${sameDestination}) = ${destinations.length}
         and (select count(*) from public.kinnso_trip_destination_approvals a join journey_approvals f on ${sameApproval}) = ${approvals.length}
-        and (select count(*) from public.kinnso_world_place_cities m join journey_memberships f on ${sameMembership}) = ${memberships.length}
-        and (select count(*) from public.places p join jsonb_populate_recordset(null::public.places, ${sqlJson(places)}) f
-          on p.id = f.id and p.destination_id = f.destination_id and p.provider_place_id = f.provider_place_id
-          and p.created_at = '${createdAt}'::timestamptz) = ${places.length}`);
+        and (select count(*) from public.places p
+          join jsonb_populate_recordset(null::public.places, ${sqlJson(approvalPlaces)}) f
+          on p.id = f.id and p.name = f.name and p.provider = 'manual'
+          and p.provider_place_id = f.provider_place_id and p.timezone = f.timezone
+          and p.destination_id is not distinct from f.destination_id and p.status = 'active'
+          and p.created_at = '${createdAt}'::timestamptz) = ${approvalPlaces.length}`);
       if (!installed) throw new JourneySetupError('BLOCKED: seed failed and fixture ownership could not be confirmed');
       throw new JourneySetupError('Connected journey seed acknowledgement lost after verified commit');
     }
@@ -309,13 +338,9 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
           where ${sameApproval};
         get diagnostics removed = row_count;
         if removed <> ${approvals.length} then raise exception 'Journey approvals changed'; end if;
-        delete from public.kinnso_world_place_cities m using journey_memberships f
-          where ${sameMembership};
-        get diagnostics removed = row_count;
-        if removed <> ${memberships.length} then raise exception 'Journey memberships changed'; end if;
         ${placeSql.remove(undefined)}
         get diagnostics removed = row_count;
-        if removed <> ${places.length} then raise exception 'Journey Places changed'; end if;
+        if removed <> ${approvalPlaces.length} then raise exception 'Journey Places changed'; end if;
         delete from public.destinations d using journey_destinations f
           where ${sameDestination}
             and not exists (select from public.places where destination_id = d.id)
@@ -324,12 +349,14 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
             and not exists (select from public.trips where destination_id = d.id);
         get diagnostics removed = row_count;
         if removed <> ${destinations.length} then raise exception 'Journey destinations changed'; end if;
-        if not (${approvedHongKong} and ${noBookings} and ${noAccountsOrGuides})
+        if not (${approvedHongKong} and ${noBookings} and ${reviewedCatalogue}
+          and ${noOwnedApproval} and ${noOwnedPlace} and ${noOwnedDestination} and ${noAccountsOrGuides})
         then raise exception 'Journey cleanup incomplete'; end if;
       end $cleanup$;
       commit;
       select 'cleaned';`);
-    if (result !== 'cleaned' && !readback(`${vacant} and ${noAccountsOrGuides}`)) {
+    if (result !== 'cleaned' && !readback(`${approvedHongKong} and ${noBookings} and ${reviewedCatalogue}
+      and ${noOwnedApproval} and ${noOwnedPlace} and ${noOwnedDestination} and ${noAccountsOrGuides}`)) {
       throw Error('BLOCKED: connected journey cleanup failed and fixture absence could not be confirmed');
     }
     installed = false;

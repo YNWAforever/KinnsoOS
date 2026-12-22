@@ -1,16 +1,28 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Browser, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { loadEnvFile } from 'node:process';
 import { createConnectedAccount } from './helpers/connected-pilot-fixture';
 import {
   agentJourneyOrigin, createConnectedJourney, journeyOrigins, type ConnectedJourney,
-  observeConnectedJourney,
 } from './helpers/connected-journey';
 import {
   deviceEditor, enterControl, expectNoJourneyFlowWrites, expectNoOverflow, expectReadyShelf,
-  flowBaseline, openSavedDraftForEditing, trackPage, waitForClientReady, waitForPublicShelf, workroom,
+  flowBaseline, openSavedDraftForEditing, trackPage, visible, waitForClientReady,
+  waitForPublicShelf, workroom,
 } from './helpers/connected-journey-browser';
 import { runStarterFixtureSql } from './helpers/starter-fixture';
+
+const test = base.extend({
+  context: async ({ context }, provide) => {
+    await context.route('**/*', route => {
+      const origin = new URL(route.request().url()).origin;
+      return origin === journeyOrigins.matching || origin === journeyOrigins.closed ||
+        origin === agentJourneyOrigin
+        ? route.fallback() : route.abort('blockedbyclient');
+    });
+    await context.routeWebSocket('**/*', socket => socket.close());
+    await provide(context);
+  },
+});
 
 type Locale = 'en' | 'zh-HK';
 type Account = Awaited<ReturnType<typeof createConnectedAccount>>;
@@ -46,15 +58,25 @@ function stopGroup(editor: ReturnType<typeof deviceEditor>, locale: Locale, posi
 
 async function guestDrafts(page: Page): Promise<any[]> {
   return await page.evaluate(async () => {
+    const name = 'kinnso_guest_drafts_v1';
+    const databases = await indexedDB.databases();
+    if (!databases.some(database => database.name === name)) return [];
     return await new Promise<any[]>((resolve, reject) => {
-      const request = indexedDB.open('kinnso_guest_drafts_v1', 1);
+      const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('trips')) request.result.createObjectStore('trips', { keyPath: 'id' });
+        request.transaction?.abort();
+        reject(new Error('Unexpected device draft schema'));
       };
       request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Device draft storage is blocked'));
       request.onsuccess = () => {
         const db = request.result;
         try {
+          if (!db.objectStoreNames.contains('trips')) {
+            db.close();
+            resolve([]);
+            return;
+          }
           const read = db.transaction('trips').objectStore('trips').getAll();
           read.onsuccess = () => { db.close(); resolve(read.result); };
           read.onerror = () => { db.close(); reject(read.error); };
@@ -86,6 +108,26 @@ async function deleteAccount(account: Account) {
   if (result.error && result.error.status !== 404) throw Error('Synthetic account cleanup failed');
 }
 
+async function revokeOwnedGrant(browser: Browser, account: Account, connectionId: string) {
+  const context = await browser.newContext();
+  try {
+    await context.route('**/*', route => {
+      const origin = new URL(route.request().url()).origin;
+      return origin === agentJourneyOrigin ? route.fallback() : route.abort('blockedbyclient');
+    });
+    await context.routeWebSocket('**/*', socket => socket.close());
+    const page = await context.newPage();
+    await signIn(page, agentJourneyOrigin, '/en/connect-ai', account);
+    const response = await page.request.post(agentJourneyOrigin + '/api/agent-connections', {
+      headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': account.id },
+      data: { action: 'revoke', id: connectionId },
+    });
+    expect(response.status()).toBe(200);
+  } finally {
+    await context.close();
+  }
+}
+
 async function waitForSavedState(page: Page, locale: Locale) {
   const expected = locale === 'en'
     ? 'Device draft saved. It is not synced to an account.'
@@ -96,9 +138,10 @@ async function waitForSavedState(page: Page, locale: Locale) {
 async function signIn(page: Page, origin: string, next: string, account: Account) {
   await page.goto(origin + '/en/sign-in?next=' + encodeURIComponent(next));
   await waitForClientReady(page);
-  await page.getByLabel('Email', { exact: true }).fill(account.email);
-  await page.getByLabel('Password', { exact: true }).fill(account.password);
-  await enterControl(page, page.getByRole('button', { name: 'Sign in', exact: true }));
+  const form = page.locator('form.k-form');
+  await form.getByLabel('Email', { exact: true }).fill(account.email);
+  await form.getByLabel('Password', { exact: true }).fill(account.password);
+  await enterControl(page, form.getByRole('button', { name: 'Sign in', exact: true }));
   await page.waitForURL(url => url.origin === origin && url.pathname === next.split('?')[0], { timeout: 30_000 });
   await waitForClientReady(page);
 }
@@ -229,22 +272,28 @@ async function saveFromProposalPlanner(page: Page, locale: Locale, expected: {
 }
 
 async function expectSavedDraftShape(page: Page, locale: Locale, expected: {
-  title: string; timezone: string; stops: Array<{ title: string; note: string; sourceUrl?: string; placeId?: string }>;
+  title: string; city: string; summary: string; timezone: string;
+  guideContext?: { cityId: string; destinationId: string };
+  stops: Array<{ title: string; note: string; sourceUrl?: string; placeId?: string | null }>;
 }) {
   const [draft] = await guestDrafts(page);
   expect(draft.origin).toBe('manual');
   expect(draft.title).toBe(expected.title);
   expect(draft.timezone).toBe(expected.timezone);
+  expect(draft.proposal).toEqual({ origin: 'assistant-proposal', summary: expected.summary, city: expected.city });
+  if (expected.guideContext) expect(draft.guideContext).toEqual(expected.guideContext);
+  else expect(Object.hasOwn(draft, 'guideContext')).toBe(false);
   expect(draft.days).toHaveLength(1);
   expect(draft.days[0].stops.map((stop: any) => stop.title)).toEqual(expected.stops.map(stop => stop.title));
   expect(draft.days[0].stops.map((stop: any) => stop.travellerNote)).toEqual(expected.stops.map(stop => stop.note));
-  expect(draft.days[0].stops.map((stop: any) => stop.placeId)).toEqual(expected.stops.map(stop => stop.placeId));
+  expect(draft.days[0].stops.map((stop: any) => stop.placeId ?? null))
+    .toEqual(expected.stops.map(stop => stop.placeId ?? null));
   for (const [index, stop] of expected.stops.entries()) {
     expect(draft.days[0].stops[index].proposalSourceUrl).toBe(stop.sourceUrl);
   }
 }
 
-async function expectNoTripMutation(page: Page, tracker: ReturnType<typeof trackPage>, account?: Account) {
+async function expectNoTripMutation(tracker: ReturnType<typeof trackPage>, account?: Account) {
   expect(tracker.pageErrors()).toBe(0);
   expect(tracker.observed.filter(request =>
     request.path === '/api/journey-flow' ||
@@ -252,11 +301,10 @@ async function expectNoTripMutation(page: Page, tracker: ReturnType<typeof track
       request.path === '/api/trips' || request.path.startsWith('/api/trips/') ||
       request.path === '/api/booking-requests')))).toEqual([]);
   if (account) expect(await accountTripCount(account.id)).toBe(0);
-  expect(await guestDrafts(page)).toEqual([]);
 }
 
 async function expectEditorProposal(page: Page, locale: Locale, expected: {
-  title: string; timezone: string; stops: Array<{ title: string; note: string; sourceUrl?: string; linked?: boolean }>;
+  title: string; timezone: string; stops: Array<{ title: string; note: string; sourceUrl?: string; placeId?: string }>;
 }) {
   const words = guestDraftLabel(locale);
   const editor = deviceEditor(page);
@@ -267,22 +315,28 @@ async function expectEditorProposal(page: Page, locale: Locale, expected: {
     await expect(group.getByRole('textbox', { name: words.draftStop, exact: true })).toHaveValue(stop.title);
     await expect(group.getByRole('textbox', { name: words.draftPrivateNote, exact: true })).toHaveValue(stop.note);
     if (stop.sourceUrl) await expect(group.locator(`a[href="${stop.sourceUrl}"]`)).toHaveCount(1);
-    if (stop.linked) {
-      await expect(group.getByText(locale === 'en' ? /Linked Place: / : /已連結地點/)).toBeVisible();
+    if (stop.placeId) {
+      const label = (locale === 'en' ? 'Linked Place: ' : '已連結地點: ') + stop.placeId;
+      await expect(group.getByText(label, { exact: true })).toBeVisible();
     }
   }
 }
 
 function naraProposal() {
-  const places = journey.nara.places;
+  const [firstPlace, secondPlace] = journey.nara.places;
   return {
     version: 1, kind: 'trip', title: 'Nara private temple afternoon', city: 'Nara',
     summary: 'A reviewed two-stop walk saved only to this device first.',
     stops: [
-      { name: 'Temple gate stop', note: 'Private note: arrive before the morning tour.', sourceUrl: 'https://www.kinnso.ai/en/places/nara-todaiji' },
-      { name: 'Garden tea stop', note: 'Private note: keep fifteen minutes for tea.', sourceUrl: 'https://www.kinnso.ai/en/places/isui-en-garden' },
+      {
+        name: 'Temple gate stop', note: 'Private note: arrive before the morning tour.',
+        sourceUrl: 'https://www.kinnso.ai/en/places/' + firstPlace.qid.toLowerCase(),
+      },
+      {
+        name: 'Garden tea stop', note: 'Private note: keep fifteen minutes for tea.',
+        sourceUrl: 'https://www.kinnso.ai/en/places/' + secondPlace.qid.toLowerCase(),
+      },
     ],
-    placeIds: [places[0].id, places[1].id],
   };
 }
 
@@ -291,11 +345,11 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
   const account = await createConnectedAccount(journey.admin, 'traveller', 'task3-local-' + randomUUID().slice(0, 8));
   const baseline = flowBaseline(journey);
   const tracker = trackPage(page);
-  const matchedBodies: any[] = [];
+  const matchedBodies: Array<{ destinationId: string; cityId: string; placeIds: string[] }> = [];
   page.on('request', request => {
     try {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/public-guides/matched') {
-        matchedBodies.push(request.postDataJSON());
+        matchedBodies.push(request.postDataJSON() as { destinationId: string; cityId: string; placeIds: string[] });
       }
     } catch { /* ignore malformed fixture requests */ }
   });
@@ -306,7 +360,8 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
     await openConnectAi(page, journeyOrigins.matching, 'en');
     await importProposal(page, proposal);
     await expectReview(page, 'en', proposal);
-    await expectNoTripMutation(page, tracker, account);
+    expect(await guestDrafts(page)).toEqual([]);
+    await expectNoTripMutation(tracker, account);
     for (const [index, place] of places.entries()) {
       await confirmPlaceInReview(page, index, {
         id: place.id, title: place.name, query: place.name,
@@ -315,19 +370,22 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
     await expectReview(page, 'en', proposal);
     await expect(page.getByTestId('agent-confirm')).not.toBeChecked();
     await expect(page.getByTestId('agent-handoff')).toHaveAttribute('aria-disabled', 'true');
-    await expectNoTripMutation(page, tracker, account);
+    expect(await guestDrafts(page)).toEqual([]);
+    await expectNoTripMutation(tracker, account);
     await confirmAndOpenPlanner(page, journeyOrigins.matching, 'en');
     await expectPlanner(page, 'en', {
       title: proposal.title, city: proposal.city, summary: proposal.summary,
       timezone: journey.nara.timezone, stops: proposal.stops,
     });
-    await expectNoTripMutation(page, tracker, account);
+    expect(await guestDrafts(page)).toEqual([]);
+    await expectNoTripMutation(tracker, account);
     await saveFromProposalPlanner(page, 'en', {
       title: proposal.title, city: proposal.city, summary: proposal.summary,
       timezone: journey.nara.timezone, stops: proposal.stops,
     });
     await expectSavedDraftShape(page, 'en', {
-      title: proposal.title, timezone: journey.nara.timezone,
+      title: proposal.title, city: proposal.city, summary: proposal.summary, timezone: journey.nara.timezone,
+      guideContext: { cityId: journey.nara.cityId, destinationId: journey.nara.destinationId },
       stops: [
         { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, placeId: places[0].id },
         { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, placeId: places[1].id },
@@ -338,87 +396,155 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
 
     await page.goto(journeyOrigins.matching + '/en/trips');
     await waitForClientReady(page);
-    const shelfResponse = waitForPublicShelf(page, journeyOrigins.matching, journey.nara);
+    await page.reload();
+    await waitForClientReady(page);
+    expect(await guestDrafts(page)).toHaveLength(1);
+    const shelfResponsePromise = waitForPublicShelf(page, journeyOrigins.matching, journey.nara);
     await openSavedDraftForEditing(page, journeyOrigins.matching, 'en', proposal.title);
-    await expectReadyShelf(page, 'en', journey.nara, await shelfResponse);
+    const shelfResponse = await shelfResponsePromise;
+    expect(shelfResponse).not.toBeNull();
+    const shelfBody = await shelfResponse!.json();
+    expect(shelfBody.ok).toBe(true);
+    expect(['ready', 'partial']).toContain(shelfBody.data.status);
+    expect(shelfBody.data.items.map((item: { id: string }) => item.id)).toContain(journey.nara.guide.id);
+    const shelf = visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }));
+    await expect(shelf).toBeVisible();
+    const mainCard = shelf.getByRole('listitem').filter({
+      has: page.getByRole('heading', { name: journey.nara.guide.title, exact: true }),
+    });
+    await expect(mainCard).toHaveCount(1);
+    await expect(mainCard.getByRole('link', { name: workroom.en.openGuide, exact: true }))
+      .toHaveAttribute('href', '/en/g/' + journey.nara.guide.id);
     const editor = deviceEditor(page);
     await expectEditorProposal(page, 'en', {
       title: proposal.title, timezone: journey.nara.timezone,
       stops: [
-        { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, linked: true },
-        { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, linked: true },
+        { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, placeId: places[0].id },
+        { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, placeId: places[1].id },
       ],
     });
 
-    await stopGroup(editor, 'en', 0).getByRole('button', { name: 'Move stop later', exact: true }).click();
+    await enterControl(page, stopGroup(editor, 'en', 0)
+      .getByRole('button', { name: 'Move stop later', exact: true }));
     await expect(stopGroup(editor, 'en', 0).getByRole('textbox', { name: workroom.en.draftStop, exact: true })).toHaveValue(proposal.stops[1].name);
     await enterControl(page, editor.getByRole('button', { name: 'Save device draft', exact: true }));
+    await expect(visible(page.getByRole('status', { name: workroom.en.importStatus, exact: true })))
+      .toHaveText(workroom.en.editedSaved);
     await expect.poll(async () => (await guestDrafts(page))[0]?.days[0]?.stops?.map((stop: any) => stop.title), { timeout: 15_000 })
       .toEqual([proposal.stops[1].name, proposal.stops[0].name]);
+    await openSavedDraftForEditing(page, journeyOrigins.matching, 'en', proposal.title);
+    const reopenedEditor = deviceEditor(page);
+    await expect.poll(() => matchedBodies.at(-1)?.placeIds, { timeout: 15_000 })
+      .toEqual([places[1].id, places[0].id].sort());
 
     const beforeRemoval = matchedBodies.length;
-    await enterControl(page, stopGroup(editor, 'en', 0).getByRole('button', { name: 'Remove Place', exact: true }));
-    await expect(stopGroup(editor, 'en', 0).getByText('No linked Place', { exact: true })).toBeVisible();
+    const stopOne = stopGroup(reopenedEditor, 'en', 0);
+    await enterControl(page, stopOne.getByRole('button', { name: 'Remove Place', exact: true }));
+    await expect(stopOne.getByText('No linked Place', { exact: true })).toBeVisible();
     await expect.poll(() => matchedBodies.length, { timeout: 15_000 }).toBeGreaterThan(beforeRemoval);
-    await expect.poll(() => matchedBodies.at(-1)?.placeIds, { timeout: 15_000 }).toEqual([places[0].id].sort());
+    expect(matchedBodies.at(-1)).toEqual({
+      destinationId: journey.nara.destinationId, cityId: journey.nara.cityId, placeIds: [places[0].id],
+    });
+    expect((await guestDrafts(page))[0]).toMatchObject({
+      guideContext: { cityId: journey.nara.cityId, destinationId: journey.nara.destinationId },
+    });
 
     const tokyoPlaceId = '005bf5f4-35a4-5a6a-b206-039042ceec2c';
-    const stopOne = stopGroup(editor, 'en', 0);
     await stopOne.getByRole('textbox', { name: 'Search a public Place', exact: true }).fill('Tokyo Tower');
     await enterControl(page, stopOne.getByRole('button', { name: 'Search Places', exact: true }));
     const tokyoCandidate = stopOne.getByTestId('saved-place-candidate-' + tokyoPlaceId);
     await expect(tokyoCandidate).toBeVisible({ timeout: 30_000 });
     await tokyoCandidate.click();
     await expect(stopOne.getByText('Linked Place: ' + tokyoPlaceId, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('region', { name: workroom.en.shelf, exact: true })).toHaveCount(0);
+    await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toHaveCount(0);
+    expect((await guestDrafts(page))[0]).toMatchObject({
+      guideContext: { cityId: journey.nara.cityId, destinationId: journey.nara.destinationId },
+    });
+    const matchesBeforeTokyoRemoval = matchedBodies.length;
     await enterControl(page, stopOne.getByRole('button', { name: 'Remove Place', exact: true }));
     await expect(stopOne.getByText('No linked Place', { exact: true })).toBeVisible();
+    await expect(visible(page.getByRole('region', { name: workroom.en.shelf, exact: true }))).toBeVisible();
+    await expect.poll(() => matchedBodies.length, { timeout: 15_000 }).toBeGreaterThan(matchesBeforeTokyoRemoval);
+    await expect.poll(() => matchedBodies.at(-1), { timeout: 15_000 }).toEqual({
+      destinationId: journey.nara.destinationId, cityId: journey.nara.cityId, placeIds: [places[0].id],
+    });
 
     const placesBeforeNameEdit = tracker.observed.filter(request => request.path === '/api/places').length;
-    await stopOne.getByRole('textbox', { name: 'Draft stop title', exact: true }).fill(places[1].name);
+    await stopOne.getByRole('textbox', { name: workroom.en.draftStop, exact: true }).fill(places[1].name);
     await expect(stopOne.getByText('No linked Place', { exact: true })).toBeVisible();
     expect(tracker.observed.filter(request => request.path === '/api/places').length).toBe(placesBeforeNameEdit);
 
-    await page.route('**/api/places?*', route => route.fulfill({
+    const unavailablePlaces = (route: import('@playwright/test').Route) => route.fulfill({
       status: 503, contentType: 'application/json', body: JSON.stringify({ status: 'unavailable' }),
-    }));
-    await stopOne.getByRole('textbox', { name: 'Search a public Place', exact: true }).fill('Nara');
-    await enterControl(page, stopOne.getByRole('button', { name: 'Search Places', exact: true }));
-    await expect(stopOne.getByText('Places unavailable. Retry or continue with this stop unlinked.', { exact: true })).toBeVisible();
-    await page.unroute('**/api/places?*');
-    await enterControl(page, editor.getByRole('button', { name: 'Save device draft', exact: true }));
-    await expect.poll(async () => (await guestDrafts(page))[0]?.days[0]?.stops?.map((stop: any) => stop.placeId), { timeout: 15_000 })
-      .toEqual([null, places[0].id]);
-    await expectNoTripMutation(page, tracker, account);
-    await expect(page.getByRole('textbox', { name: workroom.en.draftStop, exact: true }).nth(0)).toHaveValue(places[1].name);
+    });
+    await page.route('**/api/places?*', unavailablePlaces);
+    try {
+      await stopOne.getByRole('textbox', { name: 'Search a public Place', exact: true }).fill('Nara');
+      await enterControl(page, stopOne.getByRole('button', { name: 'Search Places', exact: true }));
+      await expect(stopOne.getByText('Places unavailable. Retry or continue with this stop unlinked.', { exact: true })).toBeVisible();
+    } finally {
+      await page.unroute('**/api/places?*', unavailablePlaces);
+    }
+    await enterControl(page, reopenedEditor.getByRole('button', { name: 'Save device draft', exact: true }));
+    await expect(visible(page.getByRole('status', { name: workroom.en.importStatus, exact: true })))
+      .toHaveText(workroom.en.editedSaved);
+    await expect.poll(async () => {
+      const [draft] = await guestDrafts(page);
+      return {
+        titles: draft?.days[0]?.stops?.map((stop: any) => stop.title),
+        notes: draft?.days[0]?.stops?.map((stop: any) => stop.travellerNote),
+        placeIds: draft?.days[0]?.stops?.map((stop: any) => stop.placeId ?? null),
+        sources: draft?.days[0]?.stops?.map((stop: any) => stop.proposalSourceUrl),
+        guideContext: draft?.guideContext,
+      };
+    }, { timeout: 15_000 }).toEqual({
+      titles: [places[1].name, proposal.stops[0].name],
+      notes: [proposal.stops[1].note, proposal.stops[0].note],
+      placeIds: [null, places[0].id],
+      sources: [proposal.stops[1].sourceUrl, proposal.stops[0].sourceUrl],
+      guideContext: { cityId: journey.nara.cityId, destinationId: journey.nara.destinationId },
+    });
+    await expectNoTripMutation(tracker, account);
 
     await signIn(page, journeyOrigins.matching, '/en/trips', account);
-    await expect(page.getByRole('heading', { name: workroom.en.tripsHeading, exact: true })).toBeVisible();
+    await expect(visible(page.getByRole('heading', { name: workroom.en.tripsHeading, exact: true }))).toBeVisible();
     await expect(page.locator('body')).not.toContainText(proposal.title);
-    await enterControl(page, page.getByRole('button', { name: workroom.en.previewDrafts, exact: true }));
-    await expect(page.getByRole('button', { name: 'Review for account import · ' + proposal.title, exact: true })).toBeVisible();
+    await enterControl(page, visible(page.getByRole('button', { name: workroom.en.previewDrafts, exact: true })));
+    const reviewImport = visible(page.getByRole('button', { name: 'Review for account import · ' + proposal.title, exact: true }));
+    await expect(reviewImport).toBeVisible();
+    await enterControl(page, reviewImport);
+    const confirmImport = visible(page.getByRole('button', { name: 'Confirm import to this account', exact: true }));
+    await expect(confirmImport).toBeVisible();
+    expect(await accountTripCount(account.id)).toBe(0);
     const importResponse = page.waitForResponse(response =>
       new URL(response.url()).origin === journeyOrigins.matching &&
       new URL(response.url()).pathname === '/api/trips/import' &&
       response.request().method() === 'POST');
-    await enterControl(page, page.getByRole('button', { name: 'Review for account import · ' + proposal.title, exact: true }));
-    await expect(page.getByRole('button', { name: 'Confirm import to this account', exact: true })).toBeVisible();
-    expect(await accountTripCount(account.id)).toBe(0);
-    await enterControl(page, page.getByRole('button', { name: 'Confirm import to this account', exact: true }));
+    await enterControl(page, confirmImport);
     const imported = await importResponse;
-    expect(imported.status()).toBe(201);
+    expect(imported.status()).toBe(200);
     const body = await imported.json();
     expect(body.ok).toBe(true);
-    expect(body.data.title).toBe(proposal.title);
-    expect(body.data.timezone).toBe(journey.nara.timezone);
-    expect(body.data.days[0].stops.map((stop: any) => stop.title)).toEqual([places[1].name, proposal.stops[0].name]);
-    expect(body.data.days[0].stops[0].travellerNote).toBe(proposal.stops[0].note);
-    const importedText = JSON.stringify(body.data);
+    expect(body.data.id).toMatch(/^[a-f0-9-]{36}$/i);
+    const snapshotResponse = await page.request.get(journeyOrigins.matching + '/api/trips/' + body.data.id);
+    expect(snapshotResponse.status()).toBe(200);
+    const snapshot = (await snapshotResponse.json()).data;
+    expect(snapshot.title).toBe(proposal.title);
+    expect(snapshot.timezone).toBe(journey.nara.timezone);
+    expect(snapshot.days).toHaveLength(1);
+    expect(snapshot.days[0].stops.map((stop: any) => stop.title)).toEqual([places[1].name, proposal.stops[0].name]);
+    expect(snapshot.days[0].stops.map((stop: any) => stop.travellerNote))
+      .toEqual([proposal.stops[1].note, proposal.stops[0].note]);
+    expect(snapshot.days[0].stops.map((stop: any) => stop.placeId)).toEqual([null, null]);
+    expect(snapshot.days[0].stops.map((stop: any) => stop.source)).toEqual([null, null]);
+    const importedText = JSON.stringify(snapshot);
     expect(importedText).not.toContain('assistant-proposal');
     expect(importedText).not.toContain('proposalSourceUrl');
     expect(importedText).not.toContain(places[0].id);
+    expect(importedText).not.toContain(proposal.stops[0].sourceUrl);
+    expect(importedText).not.toContain(proposal.stops[1].sourceUrl);
     await expect.poll(() => accountTripCount(account.id), { timeout: 15_000 }).toBe(1);
-    await expect(page.getByRole('link', { name: 'Open saved trip', exact: true })).toBeVisible();
+    await expect(visible(page.getByRole('link', { name: 'Open saved trip', exact: true }))).toBeVisible();
     await expectNoOverflow(page, 'desktop Task 3 local proposal');
     await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
   } finally {
@@ -435,8 +561,14 @@ test('Hong Kong Chinese local v1 trip proposal from a JSON file saves privately 
     version: 1, kind: 'trip', title: '西九龍藝術半日提案', city: '香港',
     summary: '兩個已核對地點的私人行程，儲存前不會同步帳戶。',
     stops: [
-      { name: 'M+ 博物館', note: '先看專題展覽，預留九十分鐘。', sourceUrl: 'https://www.kinnso.ai/zh-hk/places/m-plus' },
-      { name: '香港故宮文化博物館', note: '傍晚再看陶瓷展廳。', sourceUrl: 'https://www.kinnso.ai/zh-hk/places/hong-kong-palace-museum' },
+      {
+        name: 'M+ 博物館', note: '先看專題展覽，預留九十分鐘。',
+        sourceUrl: 'https://www.kinnso.ai/zh-HK/places/' + places[0].qid.toLowerCase(),
+      },
+      {
+        name: '香港故宮文化博物館', note: '傍晚再看陶瓷展廳。',
+        sourceUrl: 'https://www.kinnso.ai/zh-HK/places/' + places[1].qid.toLowerCase(),
+      },
     ],
   };
   const tracker = trackPage(page);
@@ -445,22 +577,26 @@ test('Hong Kong Chinese local v1 trip proposal from a JSON file saves privately 
   await importProposal(page, proposal, true);
   await expectReview(page, 'zh-HK', proposal);
   expect(await guestDrafts(page)).toEqual([]);
-  await expectNoTripMutation(page, tracker);
+  await expectNoTripMutation(tracker);
   for (const [index, place] of places.entries()) {
     await confirmPlaceInReview(page, index, { id: place.id, title: place.title, query: place.title });
   }
+  expect(await guestDrafts(page)).toEqual([]);
+  await expectNoTripMutation(tracker);
   await confirmAndOpenPlanner(page, journeyOrigins.matching, 'zh-HK');
   await expectPlanner(page, 'zh-HK', {
     title: proposal.title, city: proposal.city, summary: proposal.summary,
     timezone: journey.westKowloon.timezone, stops: proposal.stops,
   });
-  await expectNoTripMutation(page, tracker);
+  expect(await guestDrafts(page)).toEqual([]);
+  await expectNoTripMutation(tracker);
   await saveFromProposalPlanner(page, 'zh-HK', {
     title: proposal.title, city: proposal.city, summary: proposal.summary,
     timezone: journey.westKowloon.timezone, stops: proposal.stops,
   });
   await expectSavedDraftShape(page, 'zh-HK', {
-    title: proposal.title, timezone: journey.westKowloon.timezone,
+    title: proposal.title, city: proposal.city, summary: proposal.summary, timezone: journey.westKowloon.timezone,
+    guideContext: { cityId: journey.westKowloon.cityId, destinationId: journey.westKowloon.destinationId },
     stops: [
       { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, placeId: places[0].id },
       { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, placeId: places[1].id },
@@ -468,32 +604,42 @@ test('Hong Kong Chinese local v1 trip proposal from a JSON file saves privately 
   });
   await page.goto(journeyOrigins.matching + '/zh-HK/trips');
   await waitForClientReady(page);
+  await page.reload();
+  await waitForClientReady(page);
+  expect(await guestDrafts(page)).toHaveLength(1);
   const shelfResponse = waitForPublicShelf(page, journeyOrigins.matching, journey.westKowloon);
   await openSavedDraftForEditing(page, journeyOrigins.matching, 'zh-HK', proposal.title);
   await expectReadyShelf(page, 'zh-HK', journey.westKowloon, await shelfResponse);
   await expectEditorProposal(page, 'zh-HK', {
     title: proposal.title, timezone: journey.westKowloon.timezone,
     stops: [
-      { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, linked: true },
-      { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, linked: true },
+      { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, placeId: places[0].id },
+      { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, placeId: places[1].id },
     ],
   });
+  await expectNoOverflow(page, 'mobile Task 3 Hong Kong proposal');
   await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
 });
 
-test('authenticated draft-only agent delivery submits through the private inbox and owner consent controls saving', async ({ page, request }) => {
+test('authenticated draft-only agent delivery submits through the private inbox and owner consent controls saving', async ({ page, request, browser }) => {
   test.setTimeout(600_000);
   const account = await createConnectedAccount(journey.admin, 'traveller', 'task3-agent-' + randomUUID().slice(0, 8));
   const baseline = flowBaseline(journey);
   const tracker = trackPage(page);
   let connectionId: string | undefined;
   let token: string | undefined;
+  let grantRevoked = false;
+  let secondAccount: Account | undefined;
   try {
-    runStarterFixtureSql("update kinnso_internal.runtime_flags set enabled=true where flag='agent_delivery';");
     agentDeliveryTouched = true;
+    expect(runStarterFixtureSql(
+      "update kinnso_internal.runtime_flags set enabled=true where flag='agent_delivery' returning enabled::text;",
+    )).toBe('t');
     await signIn(page, agentJourneyOrigin, '/en/connect-ai', account);
     await expect(page.getByRole('heading', { name: 'Connect your AI', exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Private draft inbox', exact: true })).toBeVisible();
+    const delivery = page.locator('#connections');
+    await expect(delivery).toBeVisible();
+    await expect(delivery.getByRole('heading', { name: 'Private draft inbox', exact: true })).toBeVisible();
     const created = await page.request.post(agentJourneyOrigin + '/api/agent-connections', {
       headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': account.id },
       data: { action: 'connect', label: 'Task 3 local agent', kind: 'trip' },
@@ -524,14 +670,15 @@ test('authenticated draft-only agent delivery submits through the private inbox 
     });
     expect(privateTrip.status()).toBe(201);
     const privateTripId = (await privateTrip.json()).data.id;
-    const tokenHeaders = { Authorization: 'Bearer ' + token };
+    const tokenHeaders = { Authorization: 'Bearer ' + token, Origin: agentJourneyOrigin };
     expect((await request.get(agentJourneyOrigin + '/api/trips', { headers: tokenHeaders })).status()).toBe(401);
     expect((await request.get(agentJourneyOrigin + '/api/trips/' + privateTripId, { headers: tokenHeaders })).status()).toBe(401);
     expect((await request.post(agentJourneyOrigin + '/api/creator/guides/' + journey.nara.guide.id + '/publish', {
-      headers: { ...tokenHeaders, Origin: agentJourneyOrigin }, data: {},
+      headers: tokenHeaders, data: {},
     })).status()).toBe(401);
+    const mcpHeaders = { ...tokenHeaders, 'Content-Type': 'application/json' };
     const tools = await request.post(agentJourneyOrigin + '/mcp/inbox', {
-      headers: { ...tokenHeaders, 'Content-Type': 'application/json' },
+      headers: mcpHeaders,
       data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
     });
     expect(tools.status()).toBe(200);
@@ -541,21 +688,23 @@ test('authenticated draft-only agent delivery submits through the private inbox 
       stops: [{ name: 'Temple gate stop', note: 'Private note.' }],
     };
     const guideAttempt = await request.post(agentJourneyOrigin + '/mcp/inbox', {
-      headers: { ...tokenHeaders, 'Content-Type': 'application/json' },
+      headers: mcpHeaders,
       data: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'kinnso_submit_draft', arguments: { requestId: randomUUID(), draft: guideDraft } } },
     });
     expect(guideAttempt.status()).toBe(200);
     const guideAttemptBody = await guideAttempt.json();
-    expect(guideAttemptBody.result?.isError === true || guideAttemptBody.error !== undefined).toBe(true);
+    expect(guideAttemptBody.error).toMatchObject({ code: -32602 });
+    expect(guideAttemptBody.result).toBeUndefined();
     expect(await guideCount(account.id)).toBe(0);
 
     const proposal = naraProposal();
     const requestId = randomUUID();
+    const agentDraft = {
+      version: 1, kind: 'trip', title: proposal.title, city: proposal.city, summary: proposal.summary, stops: proposal.stops,
+    };
     const submit = await request.post(agentJourneyOrigin + '/mcp/inbox', {
-      headers: { ...tokenHeaders, 'Content-Type': 'application/json' },
-      data: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'kinnso_submit_draft', arguments: { requestId, draft: {
-        version: 1, kind: 'trip', title: proposal.title, city: proposal.city, summary: proposal.summary, stops: proposal.stops,
-      } } } },
+      headers: mcpHeaders,
+      data: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'kinnso_submit_draft', arguments: { requestId, draft: agentDraft } } },
     });
     expect(submit.status()).toBe(200);
     const submitted = await submit.json();
@@ -563,10 +712,8 @@ test('authenticated draft-only agent delivery submits through the private inbox 
     const receiptId = submitted.result.structuredContent.receiptId;
     expect(receiptId).toMatch(/^[a-f0-9-]{36}$/i);
     const replay = await request.post(agentJourneyOrigin + '/mcp/inbox', {
-      headers: { ...tokenHeaders, 'Content-Type': 'application/json' },
-      data: { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'kinnso_submit_draft', arguments: { requestId, draft: {
-        version: 1, kind: 'trip', title: proposal.title, city: proposal.city, summary: proposal.summary, stops: proposal.stops,
-      } } } },
+      headers: mcpHeaders,
+      data: { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'kinnso_submit_draft', arguments: { requestId, draft: agentDraft } } },
     });
     expect(replay.status()).toBe(200);
     expect((await replay.json()).result.structuredContent.receiptId).toBe(receiptId);
@@ -574,87 +721,118 @@ test('authenticated draft-only agent delivery submits through the private inbox 
     await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
 
     await openConnectAi(page, agentJourneyOrigin, 'en');
-    await enterControl(page, page.getByTestId('agent-refresh'));
+    const refresh = page.getByTestId('agent-refresh');
+    await expect(refresh).toBeEnabled({ timeout: 30_000 });
+    await enterControl(page, refresh);
     const receipt = page.locator(`[data-testid="agent-receipt"][data-receipt-id="${receiptId}"]`);
     await expect(receipt).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('agent-receipt')).toHaveCount(1);
     await enterControl(page, receipt.getByTestId('agent-review'));
     await expect(receipt.getByTestId('agent-preview')).toBeVisible({ timeout: 30_000 });
-    await expect(reviewStop(page, 0).locator('h5')).toHaveText(proposal.stops[0].name);
+    await expectReview(page, 'en', proposal);
     expect(await guestDrafts(page)).toEqual([]);
+    expect(await accountTripCount(account.id)).toBe(1);
     await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
     for (const [index, place] of journey.nara.places.entries()) {
-      const stop = page.locator(`[data-testid="proposal-stop"][data-stop-index="${index}"]`);
-      await stop.getByTestId('place-search-' + index).fill(place.name);
-      await enterControl(page, stop.getByTestId('place-submit-' + index));
-      const candidate = stop.getByTestId('place-candidate-' + place.id.toLowerCase());
-      await expect(candidate).toBeVisible({ timeout: 30_000 });
-      await candidate.click();
-      await expect(stop.getByTestId('place-linked-' + index)).toBeVisible({ timeout: 30_000 });
+      await confirmPlaceInReview(page, index, { id: place.id, title: place.name, query: place.name });
     }
+    await expect(receipt.getByTestId('agent-confirm')).not.toBeChecked();
     await expect(receipt.getByTestId('agent-handoff')).toHaveAttribute('aria-disabled', 'true');
-    await page.getByTestId('agent-confirm').check();
-    await enterControl(page, page.getByTestId('agent-handoff'));
-    await page.waitForURL(url => url.origin === agentJourneyOrigin && url.pathname === '/en/workroom/plan', { timeout: 30_000 });
-    await waitForClientReady(page);
+    expect(await guestDrafts(page)).toEqual([]);
+    expect(await accountTripCount(account.id)).toBe(1);
+    await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
+    await confirmAndOpenPlanner(page, agentJourneyOrigin, 'en');
     await expectPlanner(page, 'en', {
       title: proposal.title, city: proposal.city, summary: proposal.summary,
       timezone: journey.nara.timezone, stops: proposal.stops,
     });
     expect(await guestDrafts(page)).toEqual([]);
+    expect(await accountTripCount(account.id)).toBe(1);
     await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
     await saveFromProposalPlanner(page, 'en', {
       title: proposal.title, city: proposal.city, summary: proposal.summary,
       timezone: journey.nara.timezone, stops: proposal.stops,
     });
     await expectSavedDraftShape(page, 'en', {
-      title: proposal.title, timezone: journey.nara.timezone,
+      title: proposal.title, city: proposal.city, summary: proposal.summary, timezone: journey.nara.timezone,
+      guideContext: { cityId: journey.nara.cityId, destinationId: journey.nara.destinationId },
       stops: [
         { title: proposal.stops[0].name, note: proposal.stops[0].note, sourceUrl: proposal.stops[0].sourceUrl, placeId: journey.nara.places[0].id },
         { title: proposal.stops[1].name, note: proposal.stops[1].note, sourceUrl: proposal.stops[1].sourceUrl, placeId: journey.nara.places[1].id },
       ],
     });
+    expect(await accountTripCount(account.id)).toBe(1);
+    await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
     const revoke = await page.request.post(agentJourneyOrigin + '/api/agent-connections', {
       headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': account.id, 'Content-Type': 'application/json' },
       data: { action: 'revoke', id: connectionId },
     });
     expect(revoke.status()).toBe(200);
+    grantRevoked = true;
     expect((await request.post(agentJourneyOrigin + '/mcp/inbox', {
-      headers: { ...tokenHeaders, 'Content-Type': 'application/json' },
+      headers: mcpHeaders,
       data: { jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} },
     })).status()).toBe(401);
-    const afterRevoke = await page.request.get(agentJourneyOrigin + '/api/agent-connections', {
+    const afterRevokeResponse = await page.request.get(agentJourneyOrigin + '/api/agent-connections', {
       headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': account.id },
     });
-    expect((await afterRevoke.json()).data.connections.find((item: any) => item.id === connectionId).revokedAt).not.toBeNull();
+    expect(afterRevokeResponse.status()).toBe(200);
+    const afterRevoke = (await afterRevokeResponse.json()).data;
+    expect(afterRevoke.connections.find((item: any) => item.id === connectionId).revokedAt).not.toBeNull();
+    expect(afterRevoke.drafts.map((item: any) => item.id)).toEqual([receiptId]);
     await page.context().clearCookies();
     await page.goto(agentJourneyOrigin + '/en/connect-ai');
     await waitForClientReady(page);
+    await expect(page.getByRole('heading', { name: 'Connect your AI', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Private draft inbox', exact: true })).toBeVisible();
+    await expect(page.getByTestId('agent-receipt')).toHaveCount(0);
     await expect(page.getByText(proposal.title, { exact: true })).toHaveCount(0);
-    const second = await createConnectedAccount(journey.admin, 'traveller', 'task3-switch-' + randomUUID().slice(0, 8));
-    try {
-      await signIn(page, agentJourneyOrigin, '/en/connect-ai', second);
-      await expect(page.getByTestId('agent-receipt')).toHaveCount(0);
-      const secondInbox = await page.request.get(agentJourneyOrigin + '/api/agent-connections', {
-        headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': second.id },
-      });
-      expect((await secondInbox.json()).data.drafts).toEqual([]);
-    } finally {
-      await deleteAccount(second);
-    }
+    secondAccount = await createConnectedAccount(journey.admin, 'traveller', 'task3-switch-' + randomUUID().slice(0, 8));
+    await signIn(page, agentJourneyOrigin, '/en/connect-ai', secondAccount);
+    await expect(page.getByRole('heading', { name: 'Connect your AI', exact: true })).toBeVisible();
+    await expect(page.locator('#connections')).toBeVisible();
+    await expect(page.getByTestId('agent-receipt')).toHaveCount(0);
+    await expect(page.getByText(proposal.title, { exact: true })).toHaveCount(0);
+    const secondInboxResponse = await page.request.get(agentJourneyOrigin + '/api/agent-connections', {
+      headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': secondAccount.id },
+    });
+    expect(secondInboxResponse.status()).toBe(200);
+    const secondInbox = await secondInboxResponse.json();
+    expect(secondInbox.ok).toBe(true);
+    expect(secondInbox.data.connections).toEqual([]);
+    expect(secondInbox.data.drafts).toEqual([]);
   } finally {
     try {
-      if (token && connectionId) {
-        await page.request.post(agentJourneyOrigin + '/api/agent-connections', {
-          headers: { Origin: agentJourneyOrigin, 'X-Kinnso-Intent-Actor': account.id, 'Content-Type': 'application/json' },
-          data: { action: 'revoke', id: connectionId },
-        }).catch(() => null);
+      if (connectionId && !grantRevoked) {
+        await revokeOwnedGrant(browser, account, connectionId);
+        grantRevoked = true;
       }
     } finally {
-      runStarterFixtureSql("update kinnso_internal.runtime_flags set enabled=false where flag='agent_delivery';");
-      agentDeliveryTouched = false;
-      await journey.admin.from('trips').delete().eq('owner_user_id', account.id);
-      await deleteAccount(account);
+      try {
+        if (agentDeliveryTouched) {
+          expect(runStarterFixtureSql(
+            "update kinnso_internal.runtime_flags set enabled=false where flag='agent_delivery' returning enabled::text;",
+          )).toBe('f');
+          agentDeliveryTouched = false;
+        }
+      } finally {
+        await journey.admin.from('trips').delete().eq('owner_user_id', account.id);
+        let cleanupError: unknown;
+        try {
+          await deleteAccount(account);
+        } catch (error) {
+          cleanupError = error;
+        }
+        if (secondAccount) {
+          try {
+            await deleteAccount(secondAccount);
+            secondAccount = undefined;
+          } catch (error) {
+            cleanupError ??= error;
+          }
+        }
+        if (cleanupError) throw cleanupError;
+      }
     }
   }
 });
