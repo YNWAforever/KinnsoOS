@@ -22,6 +22,8 @@ test.beforeAll(() => {
  connectedTarget = verifyTestTarget();
  admin = makeAdmin(connectedTarget.apiOrigin);
 });
+const draftStatus = (page: Page) =>
+ page.getByTestId('creator-editor').locator(':scope > p[role="status"]');
 let userId: string, email: string, password: string;
 test.beforeEach(async () => {
  userId = '';
@@ -95,7 +97,7 @@ test('a rejected private save keeps input and waits for explicit correction or r
  await page.getByLabel('Guide title',{exact:true}).fill('Retained after rejected save');await page.getByRole('button',{name:'Save draft',exact:true}).click();
  await expect(page.getByTestId('creator-editor').getByRole('alert')).toBeVisible();await page.waitForTimeout(2100);expect(attempts).toBe(1);
  await expect(page.getByLabel('Guide title',{exact:true})).toHaveValue('Retained after rejected save');await page.unroute('**/api/creator/guides/'+id);
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');
 });
 
 test('the first confirmed save keeps deletion Undo in the same editor session',async({page})=>{
@@ -104,7 +106,7 @@ test('the first confirmed save keeps deletion Undo in the same editor session',a
  await page.waitForURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit/);
  await expect(page.getByRole('button',{name:'Undo last deletion',exact:true})).toBeVisible();await page.getByRole('button',{name:'Undo last deletion',exact:true}).click();
  await expect(page.getByLabel('Stop title',{exact:true})).toHaveValue('');
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');await page.reload();await expect(page.getByLabel('Stop title',{exact:true})).toHaveValue('');
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');await page.reload();await expect(page.getByLabel('Stop title',{exact:true})).toHaveValue('');
 });
 
 test('keyboard reorder keeps duplicate stop identity, gaps and focus; deletion can Undo and persist empty drafts',async({page})=>{
@@ -119,10 +121,10 @@ test('keyboard reorder keeps duplicate stop identity, gaps and focus; deletion c
  await days.nth(1).getByTestId('editor-stop').nth(1).getByLabel('Start time (HH:mm, optional)',{exact:true}).fill('');
  await stops.first().getByRole('button',{name:'Delete stop',exact:true}).click();await page.getByRole('button',{name:'Undo last deletion',exact:true}).click();await expect(stops).toHaveCount(2);
  await stops.first().getByRole('button',{name:'Delete stop',exact:true}).click();await stops.first().getByRole('button',{name:'Delete stop',exact:true}).click();await expect(stops).toHaveCount(0);
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');
  let dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;expect(dto.payload.content.days.map((d:{offset:number})=>d.offset)).toEqual([0,2]);expect(dto.payload.content.days[0].stops).toEqual([]);expect(dto.payload.content.days[1].stops.map((s:{startMinuteOfDay:number|null})=>s.startMinuteOfDay)).toEqual([570,null]);expect(JSON.stringify(dto.payload)).not.toContain('editor-focus');
  await days.first().getByRole('button',{name:'Delete day',exact:true}).click();await days.first().getByRole('button',{name:'Delete day',exact:true}).click();
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');
  await page.reload();await expect(days).toHaveCount(0);await expect(page.getByText('No days. Add a day before publishing.',{exact:true})).toBeVisible();
  dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;expect(dto.payload.content.days).toEqual([]);
 });
@@ -134,7 +136,7 @@ test('new reorder during a held autosave survives its acknowledgement and persis
   await page.getByLabel('Guide title',{exact:true}).fill('Earlier saved title');await saved;
   const days=page.getByTestId('editor-day');await days.first().getByRole('button',{name:'Move day down',exact:true}).click();await page.getByLabel('Guide title',{exact:true}).fill('Newest retained title');
   release();await expect(page.getByLabel('Guide title',{exact:true})).toHaveValue('Newest retained title');
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   const dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;expect(dto.revision).toBe(3);expect(dto.payload.title).toBe('Newest retained title');expect(dto.payload.content.days[0].title).toBe('Authored 2');
  }finally{release();}
 });
@@ -159,7 +161,7 @@ for (const item of ['day', 'stop'] as const) {
   await page.keyboard.type(' next');
   await expect(title).toHaveValue('Author chose this field next');
   await page.getByRole('button',{name:'Save draft',exact:true}).click();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   const dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;
   expect(dto.payload.title).toBe('Author chose this field next');
   expect(dto.payload.content.days.map((day:{title:string})=>day.title)).toEqual(item==='day'?['Authored 2','Authored 0']:['Authored 0','Authored 2']);
@@ -169,12 +171,15 @@ for (const item of ['day', 'stop'] as const) {
 }
 
 test('publication acknowledgement retains new draft edits and revision conflicts require explicit replacement',async({page})=>{
- const {id,payload}=await editableRoute(page, { publishProfile: true });let release!:()=>void,committed!:()=>void;const held=new Promise<void>(r=>release=r),published=new Promise<void>(r=>committed=r);
+ await page.emulateMedia({reducedMotion: 'reduce'});
+ const {id,payload}=await editableRoute(page, { publishProfile: true });
+ await expect(page.getByText('Evidence revision 0',{exact:false})).toBeVisible();
+ let release!:()=>void,committed!:()=>void;const held=new Promise<void>(r=>release=r),published=new Promise<void>(r=>committed=r);
  await page.route('**/api/creator/guides/'+id+'/publish',async route=>{const response=await route.fetch();expect(response.ok()).toBe(true);committed();await held;await route.fulfill({response});});
  try{
   await page.getByRole('button',{name:'Publish structured version',exact:true}).click();await confirmGuidePublication(page);await published;
   await page.getByLabel('Guide title',{exact:true}).fill('New private revision');release();await expect(page.getByLabel('Guide title',{exact:true})).toHaveValue('New private revision');
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   const guide=(await(await page.request.get('/api/guides/'+id)).json()).data;expect(guide.title).toBe(payload.title);expect(guide.version).toBe(1);
   const dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;
   expect((await page.request.put('/api/creator/guides/'+id,{headers:{Origin:'http://127.0.0.1:3495'},data:{expectedRevision:dto.revision,requestId:randomUUID(),payload:{...dto.payload,title:'Other device revision'}}})).ok()).toBe(true);
@@ -186,7 +191,7 @@ test('publication acknowledgement retains new draft edits and revision conflicts
 
 test('draft status never reports a new unsaved guide as saved', async ({ page }) => {
  await openNewDraft(page);
- await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft not saved yet.');
+ await expect(draftStatus(page)).toHaveText('Draft not saved yet.');
  await expect(page.getByRole('button', { name: 'Publish structured version', exact: true })).toBeDisabled();
 });
 
@@ -196,7 +201,7 @@ test('draft status distinguishes edited, saving and server-confirmed content', a
  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
  await page.waitForURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit/);
  const id = page.url().split('/').at(-2)!;
- await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+ await expect(draftStatus(page)).toHaveText('Draft saved.');
  let release!: () => void, committed!: () => void;
  const held = new Promise<void>(resolve => { release = resolve; });
  const persisted = new Promise<void>(resolve => { committed = resolve; });
@@ -210,21 +215,21 @@ test('draft status distinguishes edited, saving and server-confirmed content', a
  });
  try {
   await page.getByLabel('Guide title', { exact: true }).fill('Edited local draft');
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft changes pending.');
+  await expect(draftStatus(page)).toHaveText('Draft changes pending.');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await persisted;
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Saving draft…');
+  await expect(draftStatus(page)).toHaveText('Saving draft…');
   release();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   await page.unroute('**/api/creator/guides/' + id);
   const result = await page.request.get('/api/creator/guides/' + id);
   const draft = (await result.json()).data;
   expect(draft.revision).toBe(2);
   expect(draft.payload.title).toBe('Edited local draft');
   await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft changes pending.');
+  await expect(draftStatus(page)).toHaveText('Draft changes pending.');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   await page.reload();
   await expect(page.getByLabel('Guide title', { exact: true })).toHaveValue('Edited local draft');
   await expect(page.getByRole('textbox', { name: 'Destination', exact: true })).toHaveValue('Kyoto');
@@ -300,7 +305,7 @@ test('publication rejection remains visible through edits and autosave until pub
   await expect(error).toBeVisible();
   await page.getByLabel('Summary', { exact: true }).fill('An unrelated summary edit cannot complete missing route stops.');
   await expect(error).toBeVisible();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   await expect(error).toBeVisible();
   await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');
   await page.getByLabel('Day title', { exact: true }).first().fill('An explicitly authored day');
@@ -316,7 +321,7 @@ test('publication rejection remains visible through edits and autosave until pub
   await expect(walk).toHaveValue(destinationSlug);
   await walk.selectOption('');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   const saved = await page.request.get('/api/creator/guides/' + id);
   expect((await saved.json()).data.destinationSlug).toBeNull();
  } finally {
@@ -392,7 +397,7 @@ for(const locale of ['en','zh-HK'] as const)for(const item of ['day','stop'] as 
   await page.keyboard.press('End');await page.keyboard.type(' restored');
   await expect(restored).toHaveValue(original+' restored');
   await page.getByRole('button',{name:zh?'保存草稿':'Save draft',exact:true}).click();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText(zh?'草稿已保存。':'Draft saved.');
+  await expect(draftStatus(page)).toHaveText(zh?'草稿已保存。':'Draft saved.');
   const dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;
   expect(dto.payload.content.days.map((day:{offset:number})=>day.offset)).toEqual([0,2]);
   expect(item==='day'?dto.payload.content.days[0].title:dto.payload.content.days[0].stops[0].title).toBe(original+' restored');
@@ -413,7 +418,7 @@ for(const item of ['day','stop'] as const)test(`delayed ${item} deletion focus r
  const title=page.getByLabel('Guide title',{exact:true});await title.fill('Chosen after deletion');
  await page.evaluate(()=>{const control=window as typeof window & {releaseDeletionFrame?:()=>void};control.releaseDeletionFrame?.();delete control.releaseDeletionFrame;});
  await expect(title).toBeFocused();await page.keyboard.type(' retained');await expect(title).toHaveValue('Chosen after deletion retained');
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');
  const dto=(await(await page.request.get('/api/creator/guides/'+id)).json()).data;expect(dto.payload.title).toBe('Chosen after deletion retained');
  expect(dto.payload.content.days.map((day:{offset:number})=>day.offset)).toEqual(item==='day'?[2]:[0,2]);
  expect(dto.payload.content.days[0].stops.map((stop:{description:string})=>stop.description)).toEqual(item==='day'?['First','Second']:['Second']);
@@ -427,7 +432,7 @@ test('publication checklist guides an author to the missing field without submit
  await checklist.getByRole('link',{name:'Add a guide title',exact:true}).click();await expect(page.getByLabel('Guide title',{exact:true})).toBeFocused();
  await page.getByLabel('Guide title',{exact:true}).fill('Synthetic checklist route');await page.getByRole('textbox', { name: 'Destination', exact: true }).fill('Kyoto');await page.getByLabel('Summary',{exact:true}).fill('Original synthetic isolated authoring test');await page.getByLabel('Stop title',{exact:true}).fill('Original authored stop');
  await expect(checklist.getByRole('link')).toHaveCount(0);
- await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');await expect(page.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
+ await page.getByRole('button',{name:'Save draft',exact:true}).click();await expect(draftStatus(page)).toHaveText('Draft saved.');await expect(page.getByRole('button',{name:'Publish structured version',exact:true})).toBeEnabled();
 });
 
 const nara = {
@@ -611,14 +616,15 @@ test('private starter coverage follows local edits and permits saving without Pl
    return response.request().method() === 'GET' && url.origin === new URL(page.url()).origin &&
     /^\/api\/creator\/guides\/[0-9a-f-]{36}\//.test(url.pathname) && url.pathname.endsWith(suffix);
   });
-  const initialPrice = initialRead('/price'), initialHonesty = initialRead('/honesty');
+  const initialPrice = initialRead('/price'), initialHonesty = initialRead('/honesty'),
+   initialCompletion = initialRead('/completion'), initialImport = initialRead('/proposal-import');
   await startDraft(page).click();
   const panel = page.getByRole('region', {name: 'Reviewed starter coverage', exact: true});
   const row = panel.getByRole('listitem').filter({hasText: nara.route});
   await expect(row).toContainText('2 of 2 stops');
   await expect(row.getByText('No eligible published guide yet', {exact: true})).toBeVisible();
   await expect(page).toHaveURL(/\/en\/studio\/guides\/[0-9a-f-]{36}\/edit$/);
-  await Promise.all([initialPrice, initialHonesty]);
+  await Promise.all([initialPrice, initialHonesty, initialCompletion, initialImport]);
   const path = '/api/creator/guides/' + new URL(page.url()).pathname.split('/').at(-2);
   const detach = page.getByTestId('world-stop-detach');
   await expect(detach).toHaveCount(2);
@@ -631,7 +637,8 @@ test('private starter coverage follows local edits and permits saving without Pl
   // Setup can include Next.js navigation fetches. Check every path once editing starts.
   const setupApi = requests.slice(0, beforeEdits).filter(request => request.includes('/api/'));
   const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path,
-   'PUT ' + path, 'GET ' + path + '/price', 'GET ' + path + '/honesty'];
+   'PUT ' + path, 'GET ' + path + '/price', 'GET ' + path + '/honesty',
+   'GET ' + path + '/completion', 'GET ' + path + '/proposal-import'];
   expect(setupApi.filter(request => !allowed.includes(request))).toEqual([]);
   await detach.first().click();
   await page.clock.runFor(400);
@@ -644,7 +651,7 @@ test('private starter coverage follows local edits and permits saving without Pl
   expect(requests.slice(beforeEdits)).toEqual([]);
   await page.getByRole('button', {name: 'Save draft', exact: true}).click();
   await page.clock.resume();
-  await expect(page.getByTestId('creator-editor').getByRole('status')).toHaveText('Draft saved.');
+  await expect(draftStatus(page)).toHaveText('Draft saved.');
   const saved = await page.request.get(path);
   expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
    .toEqual([null, null]);
