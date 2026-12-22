@@ -634,6 +634,7 @@ test('private starter coverage follows local edits and permits saving without Pl
   await page.clock.install({time: new Date(now)});
   await page.clock.pauseAt(new Date(now + 1000));
   const beforeEdits = requests.length;
+  const refreshedHonesty = initialRead('/honesty');
   // Setup can include Next.js navigation fetches. Check every path once editing starts.
   const setupApi = requests.slice(0, beforeEdits).filter(request => request.includes('/api/'));
   const allowed = ['GET /api/places', 'GET /api/creator/guide-starter', 'GET /api/creator/profile', 'GET ' + path,
@@ -652,10 +653,11 @@ test('private starter coverage follows local edits and permits saving without Pl
   await page.getByRole('button', {name: 'Save draft', exact: true}).click();
   await page.clock.resume();
   await expect(draftStatus(page)).toHaveText('Draft saved.');
+  await refreshedHonesty;
   const saved = await page.request.get(path);
   expect((await saved.json()).data.payload.content.days[0].stops.map((stop: {placeId: string | null}) => stop.placeId))
    .toEqual([null, null]);
-  expect(requests.slice(beforeEdits)).toEqual(['PUT ' + path]);
+  expect(requests.slice(beforeEdits)).toEqual(['PUT ' + path, 'GET ' + path + '/honesty']);
  } finally {
   await teardown();
  }
