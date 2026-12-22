@@ -12,7 +12,7 @@ import {
  runStarterFixtureSql, starterPlaceDependencies, starterPlaceStatements,
 } from './helpers/starter-fixture';
 
-test.use({ reducedMotion: 'reduce' });
+test.use({ contextOptions: { reducedMotion: 'reduce' } });
 const makeAdmin = (origin: string) => createClient(origin, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
  auth: {persistSession: false, autoRefreshToken: false},
 });
