@@ -33,7 +33,7 @@ let agentDeliveryTouched = false;
 test.beforeAll(async ({}, testInfo) => {
   test.skip(testInfo.project.name !== 'connected-agent', 'Requires the isolated connected-agent profile');
   journey = await createConnectedJourney({ includeAgent: true });
-  expect(runStarterFixtureSql("select enabled::text from kinnso_internal.runtime_flags where flag='agent_delivery';")).toBe('f');
+  expect(runStarterFixtureSql("select enabled::text from kinnso_internal.runtime_flags where flag='agent_delivery';")).toBe('false');
 });
 
 test.afterAll(async () => {
@@ -634,7 +634,7 @@ test('authenticated draft-only agent delivery submits through the private inbox 
     agentDeliveryTouched = true;
     expect(runStarterFixtureSql(
       "update kinnso_internal.runtime_flags set enabled=true where flag='agent_delivery' returning enabled::text;",
-    )).toBe('t');
+    )).toBe('true');
     await signIn(page, agentJourneyOrigin, '/en/connect-ai', account);
     await expect(page.getByRole('heading', { name: 'Connect your AI', exact: true })).toBeVisible();
     const delivery = page.locator('#connections');
@@ -812,7 +812,7 @@ test('authenticated draft-only agent delivery submits through the private inbox 
         if (agentDeliveryTouched) {
           expect(runStarterFixtureSql(
             "update kinnso_internal.runtime_flags set enabled=false where flag='agent_delivery' returning enabled::text;",
-          )).toBe('f');
+          )).toBe('false');
           agentDeliveryTouched = false;
         }
       } finally {
