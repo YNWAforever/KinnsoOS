@@ -13,9 +13,9 @@ const attestedPilot=process.env.KINNSO_TASK10A_ATTESTED==='1';
 const travellerRehearsal=process.env.KINNSO_TRAVELLER_PILOT_E2E==='1';
 const interestServer=process.env.KINNSO_PILOT_INTEREST_E2E==='1';
 if(attestedPilot&&travellerRehearsal)throw Error('Select one connected pilot profile');
-if (journeyProfile !== undefined && (!['matching', 'closed', 'agent'].includes(journeyProfile) ||
+if (journeyProfile !== undefined && (!['matching', 'closed', 'agent', 'creator'].includes(journeyProfile) ||
     attestedPilot || travellerRehearsal || interestServer || process.env.KINNSO_CONNECTED_INTEREST_SERVER)) {
-  throw Error('Select only the matching, closed or agent connected journey profile');
+  throw Error('Select only the matching, closed, agent or creator connected journey profile');
 }
 const target = verifyTestTarget();
 if (journeyProfile) {
@@ -32,11 +32,14 @@ let port=interestProfile==='renewed'?'3497':interestProfile==='enabled'?'3496':'
 if (journeyProfile) {
   const matching = journeyProfile === 'matching' || journeyProfile === 'agent';
   const agent = journeyProfile === 'agent';
-  port = agent ? '3500' : matching ? '3498' : '3499';
+  const creator = journeyProfile === 'creator';
+  port = agent ? '3500' : creator ? '3501' : matching ? '3498' : '3499';
   Object.assign(env, {
     KINNSO_SITE_URL: 'http://127.0.0.1:' + port,
     KINNSO_ENABLED_CAPABILITIES: agent
       ? 'trips,bookmarks,notifications,agent,creator'
+      : creator
+        ? 'trips,bookmarks,notifications,creator,conversation,creatorBriefHandoff'
       : 'trips,bookmarks,notifications',
     KINNSO_TRIP_INTENT_PUBLIC_ENABLED: String(matching),
     KINNSO_TRIP_INTENT_LOOP_ENABLED: String(matching),
