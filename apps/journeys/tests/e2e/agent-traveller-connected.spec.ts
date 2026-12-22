@@ -450,8 +450,10 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
     });
 
     const tokyoPlaceId = '005bf5f4-35a4-5a6a-b206-039042ceec2c';
-    await stopOne.getByRole('textbox', { name: 'Search a public Place', exact: true }).fill('Tokyo Tower');
-    await enterControl(page, stopOne.getByRole('button', { name: 'Search Places', exact: true }));
+    await stopOne.getByRole('searchbox', { name: 'Search a public Place', exact: true }).fill('Tokyo Tower');
+    const searchPlaces = stopOne.getByRole('button', { name: 'Search Places', exact: true });
+    await expect(searchPlaces).toBeEnabled();
+    await enterControl(page, searchPlaces);
     const tokyoCandidate = stopOne.getByTestId('saved-place-candidate-' + tokyoPlaceId);
     await expect(tokyoCandidate).toBeVisible({ timeout: 30_000 });
     await tokyoCandidate.click();
@@ -479,8 +481,10 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
     });
     await page.route('**/api/places?*', unavailablePlaces);
     try {
-      await stopOne.getByRole('textbox', { name: 'Search a public Place', exact: true }).fill('Nara');
-      await enterControl(page, stopOne.getByRole('button', { name: 'Search Places', exact: true }));
+      await stopOne.getByRole('searchbox', { name: 'Search a public Place', exact: true }).fill('Nara');
+      const retrySearch = stopOne.getByRole('button', { name: 'Search Places', exact: true });
+      await expect(retrySearch).toBeEnabled();
+      await enterControl(page, retrySearch);
       await expect(stopOne.getByText('Places unavailable. Retry or continue with this stop unlinked.', { exact: true })).toBeVisible();
     } finally {
       await page.unroute('**/api/places?*', unavailablePlaces);
@@ -509,12 +513,16 @@ test('English local v1 proposal saves privately, survives reload, updates guide 
     await signIn(page, journeyOrigins.matching, '/en/trips', account);
     await expect(visible(page.getByRole('heading', { name: workroom.en.tripsHeading, exact: true }))).toBeVisible();
     await expect(page.locator('body')).not.toContainText(proposal.title);
-    await enterControl(page, visible(page.getByRole('button', { name: workroom.en.previewDrafts, exact: true })));
+    const showDrafts = visible(page.getByRole('button', { name: workroom.en.previewDrafts, exact: true }));
+    await expect(showDrafts).toBeEnabled();
+    await enterControl(page, showDrafts);
     const reviewImport = visible(page.getByRole('button', { name: 'Review for account import · ' + proposal.title, exact: true }));
     await expect(reviewImport).toBeVisible();
+    await expect(reviewImport).toBeEnabled();
     await enterControl(page, reviewImport);
     const confirmImport = visible(page.getByRole('button', { name: 'Confirm import to this account', exact: true }));
     await expect(confirmImport).toBeVisible();
+    await expect(confirmImport).toBeEnabled();
     expect(await accountTripCount(account.id)).toBe(0);
     const importResponse = page.waitForResponse(response =>
       new URL(response.url()).origin === journeyOrigins.matching &&
@@ -727,7 +735,9 @@ test('authenticated draft-only agent delivery submits through the private inbox 
     const receipt = page.locator(`[data-testid="agent-receipt"][data-receipt-id="${receiptId}"]`);
     await expect(receipt).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('agent-receipt')).toHaveCount(1);
-    await enterControl(page, receipt.getByTestId('agent-review'));
+    const reviewReceipt = receipt.getByTestId('agent-review');
+    await expect(reviewReceipt).toBeEnabled({ timeout: 30_000 });
+    await enterControl(page, reviewReceipt);
     await expect(receipt.getByTestId('agent-preview')).toBeVisible({ timeout: 30_000 });
     await expectReview(page, 'en', proposal);
     expect(await guestDrafts(page)).toEqual([]);
