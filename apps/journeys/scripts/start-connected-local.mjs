@@ -13,9 +13,9 @@ const attestedPilot=process.env.KINNSO_TASK10A_ATTESTED==='1';
 const travellerRehearsal=process.env.KINNSO_TRAVELLER_PILOT_E2E==='1';
 const interestServer=process.env.KINNSO_PILOT_INTEREST_E2E==='1';
 if(attestedPilot&&travellerRehearsal)throw Error('Select one connected pilot profile');
-if (journeyProfile !== undefined && (!['matching', 'closed'].includes(journeyProfile) ||
+if (journeyProfile !== undefined && (!['matching', 'closed', 'agent'].includes(journeyProfile) ||
     attestedPilot || travellerRehearsal || interestServer || process.env.KINNSO_CONNECTED_INTEREST_SERVER)) {
-  throw Error('Select only the matching or closed connected journey profile');
+  throw Error('Select only the matching, closed or agent connected journey profile');
 }
 const target = verifyTestTarget();
 if (journeyProfile) {
@@ -30,11 +30,14 @@ if(attestedPilot)env.KINNSO_ENABLED_CAPABILITIES=[env.KINNSO_ENABLED_CAPABILITIE
 const interestProfile=interestServer?process.env.KINNSO_CONNECTED_INTEREST_SERVER:undefined;
 let port=interestProfile==='renewed'?'3497':interestProfile==='enabled'?'3496':'3495';
 if (journeyProfile) {
-  const matching = journeyProfile === 'matching';
-  port = matching ? '3498' : '3499';
+  const matching = journeyProfile === 'matching' || journeyProfile === 'agent';
+  const agent = journeyProfile === 'agent';
+  port = agent ? '3500' : matching ? '3498' : '3499';
   Object.assign(env, {
     KINNSO_SITE_URL: 'http://127.0.0.1:' + port,
-    KINNSO_ENABLED_CAPABILITIES: 'trips,bookmarks,notifications',
+    KINNSO_ENABLED_CAPABILITIES: agent
+      ? 'trips,bookmarks,notifications,agent,creator'
+      : 'trips,bookmarks,notifications',
     KINNSO_TRIP_INTENT_PUBLIC_ENABLED: String(matching),
     KINNSO_TRIP_INTENT_LOOP_ENABLED: String(matching),
     KINNSO_TRIP_GUIDE_MATCHING_ENABLED: String(matching),
@@ -48,7 +51,7 @@ if (journeyProfile) {
     KINNSO_NATIVE_ARTICLES_ENABLED: 'true',
     KINNSO_EDITORIAL_SYNC_ENABLED: 'false',
     KINNSO_EDITORIAL_RELEASES_ENABLED: 'false',
-    KINNSO_AGENT_DELIVERY_ENABLED: 'false',
+    KINNSO_AGENT_DELIVERY_ENABLED: String(agent),
     KINNSO_NEWSROOM_ENABLED: 'false',
     KINNSO_SCAN_WORKER_AUTHORIZED: 'false',
     KINNSO_PAYMENTS_PROVIDER: 'none',

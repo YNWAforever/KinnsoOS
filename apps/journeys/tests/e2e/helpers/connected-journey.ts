@@ -13,6 +13,11 @@ export const journeyOrigins = {
   matching: 'http://127.0.0.1:3498',
   closed: 'http://127.0.0.1:3499',
 } as const;
+export const agentJourneyOrigin = 'http://127.0.0.1:3500' as const;
+export const connectedJourneyProfiles = {
+  ...journeyOrigins,
+  agent: agentJourneyOrigin,
+} as const;
 
 export type ConnectedJourneyObservation = {
   bookingRows: number;
@@ -110,14 +115,14 @@ export function localPlannerPath(href: unknown, { key, lang }: Starter) {
   return approved.pathname + approved.search;
 }
 
-async function verifiedRehearsal() {
+async function verifiedRehearsal(includeAgent: boolean) {
   loadEnvFile('.env.test');
   const target = verifyTestTarget();
   if (!target.dockerHost || !/^kinnsoos-(?:rehearsal|integration)-[a-f0-9]{12}$/.test(target.projectRef)) {
     throw Error('BLOCKED: connected journeys require an owned rehearsal target');
   }
   const build = verifiedConnectedArtifact(fileURLToPath(new URL('../../../', import.meta.url)));
-  for (const [profile, origin] of Object.entries(journeyOrigins)) {
+  for (const [profile, origin] of Object.entries(includeAgent ? connectedJourneyProfiles : journeyOrigins)) {
     const health = await setupRead(new URL('/api/health', origin), `${profile} health`, 15_000);
     if (health.body?.ok !== true) throw Error(`BLOCKED: ${profile} database health check failed`);
     if (health.headers.get('x-kinnso-local-build') !== JSON.stringify(build)) {
@@ -332,8 +337,10 @@ function journeyCatalog(target: Target, nara: Scenario, westKowloon: Scenario, k
   return { seed, cleanup };
 }
 
-export async function createConnectedJourney({ afterCommit }: { afterCommit?: AfterCommit } = {}) {
-  const target = await verifiedRehearsal();
+export async function createConnectedJourney({
+  afterCommit, includeAgent = false,
+}: { afterCommit?: AfterCommit; includeAgent?: boolean } = {}) {
+  const target = await verifiedRehearsal(includeAgent);
   const nara = scenario('nara-kofukuji-yakushiji-rail', 'ja', 'Q169134', 'Nara', 2);
   const westKowloon = scenario('west-kowloon-two-museums', 'zh-HK', 'Q8646', 'Hong Kong', 2, hongKongId);
   const kualaLumpur = scenario('kuala-lumpur-klcc-merdeka-route', 'ja', 'Q1865', 'Kuala Lumpur', 3);
@@ -402,7 +409,7 @@ export async function createConnectedJourney({ afterCommit }: { afterCommit?: Af
       nara: { ...nara, ...naraLinks, guide: naraGuide, partial, fallback },
       westKowloon: { ...westKowloon, ...westLinks, guide: westGuide },
       kualaLumpur: { ...kualaLumpur, ...kualaLinks, guide: null },
-      traveller, cleanup,
+      traveller, admin, cleanup,
     };
   } catch (error) {
     await cleanup();

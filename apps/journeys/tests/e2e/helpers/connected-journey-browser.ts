@@ -652,6 +652,12 @@ export async function runDesktopNaraJourney(page: Page, journey: ConnectedJourne
   await expectNoJourneyFlowWrites(page, journey, tracker, baseline);
 }
 
+export {
+  workroom, visible, trackPage, waitForClientReady, enterControl, expectNoOverflow,
+  expectNoJourneyFlowWrites, flowBaseline, publicShelfResponse, waitForPublicShelf,
+  expectReadyShelf, expectEmptyShelf, openSavedDraftForEditing, deviceEditor,
+};
+
 export async function runMobileWestKowloonJourney(page: Page, journey: ConnectedJourney) {
   const baseline = flowBaseline(journey);
   const tracker = trackPage(page);
