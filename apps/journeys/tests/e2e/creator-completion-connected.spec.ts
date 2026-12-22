@@ -16,9 +16,9 @@ type Fixtures = { harness: CreatorHarness };
 type ScenarioCity = CreatorHarness['journey']['nara'] | CreatorHarness['journey']['westKowloon'];
 
 const test = base.extend<Fixtures>({
-  harness: async ({}, use) => {
+  harness: async ({}, provide) => {
     const harness = await createCreatorHarness();
-    await use(harness);
+    await provide(harness);
     await harness.cleanup();
   },
 });

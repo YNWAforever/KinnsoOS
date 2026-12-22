@@ -317,7 +317,7 @@ export async function createCreatorHarness() {
     if (cleaned) return;
     const accounts = [...accountIds];
     const studioIds = [...studioGuideIds];
-    let ownSummary: Record<string, any> = {accounts: accounts.length, studioGuides: studioIds.length};
+    const ownSummary: Record<string, any> = {accounts: accounts.length, studioGuides: studioIds.length};
     let failure: unknown;
     try {
       if (accounts.length || studioIds.length) {
