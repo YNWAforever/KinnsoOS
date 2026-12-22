@@ -858,7 +858,9 @@ async function runCompletionAndReferencesScenario({
   await expect(ui.panel).toContainText(attestationSummary(locale, draftRevision + 1, 'missing'));
   expect(state.attestations.some((row: any) => row.draftRevision === draftRevision + 1)).toBe(false);
 
-  await editor.previewButton.click();
+  if ((await editor.previewButton.getAttribute('aria-expanded')) !== 'true') {
+    await editor.previewButton.click();
+  }
   await expect(editor.preview).toBeVisible();
   const previewText = await editor.preview.innerText();
   expect(previewText).not.toContain(privateMarker);
@@ -1965,9 +1967,16 @@ async function runPublicationAndRestrictionScenario({
       name: t('Confirm private draft save', '確認私人草稿保存'), exact: true,
     })).toBeVisible();
     await studioConfirm.getByRole('checkbox').check();
+    const studioPosts: string[] = [];
+    const observeStudioPost = (request: import('@playwright/test').Request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/studio/commands') {
+        studioPosts.push(request.url());
+      }
+    };
+    studio.on('request', observeStudioPost);
     const deniedSave = studio.waitForResponse(response =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/studio/commands' &&
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === `/api/studio/guides/${studioGuideId}` &&
       response.status() === 403);
     await studioConfirm.getByRole('button', {name: t('Confirm save', '確認保存'), exact: true}).click();
     await deniedSave;
@@ -1975,6 +1984,8 @@ async function runPublicationAndRestrictionScenario({
       '帳戶或來源權限已改變，請重新載入並選擇有權使用的資料。');
     await expect(studio.getByText(deniedText, {exact: true})).toBeVisible();
     await expect(studio.locator('body')).not.toContainText(studioMarker);
+    expect(studioPosts).toEqual([]);
+    studio.off('request', observeStudioPost);
 
     await publishEditor.publish.click();
     studioConfirm = publishEditor.confirm('publish');
