@@ -34,6 +34,11 @@ function idsSql(ids: readonly string[]) {
   return sqlJson(ids.map(id => checkedUuid(id)));
 }
 
+function transientVerifierError(error: unknown) {
+  return error instanceof Error &&
+    error.message.includes('actual isolated test target identity could not be verified');
+}
+
 export async function guardLocalContext(context: BrowserContext) {
   await context.route('**/*', route => {
     const origin = new URL(route.request().url()).origin;
@@ -160,9 +165,7 @@ export async function createCreatorHarness() {
         return runStarterFixtureSql(statement, target);
       } catch (error) {
         failure = error;
-        const transient = error instanceof Error &&
-          error.message.includes('actual isolated test target identity could not be verified');
-        if (!transient || attempt === 2) throw error;
+        if (!transientVerifierError(error) || attempt === 2) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
       }
     }
@@ -361,8 +364,16 @@ export async function createCreatorHarness() {
       failure = error;
     }
     try {
-      await journey.cleanup();
-      ownSummary.baseCleaned = true;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await journey.cleanup();
+          ownSummary.baseCleaned = true;
+          break;
+        } catch (error) {
+          if (!transientVerifierError(error) || attempt === 2) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+        }
+      }
     } catch (error) {
       failure = failure ? new AggregateError([failure, error], 'Task 4 fixture and base cleanup failed') : error;
     }
