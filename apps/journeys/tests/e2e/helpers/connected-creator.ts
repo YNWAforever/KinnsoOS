@@ -154,6 +154,22 @@ export async function createCreatorHarness() {
   const studioGuideIds = new Set<string>();
   let cleaned = false;
 
+  function guardedSql(statement: string) {
+    let failure: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return runStarterFixtureSql(statement, target);
+      } catch (error) {
+        failure = error;
+        const transient = error instanceof Error &&
+          error.message.includes('actual isolated test target identity could not be verified');
+        if (!transient || attempt === 2) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+      }
+    }
+    throw failure;
+  }
+
   async function createReadyCreator(label: string): Promise<CreatorAccount> {
     const slug = label.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'creator';
     const suffix = randomUUID().replaceAll('-', '').slice(0, 8);
@@ -222,7 +238,7 @@ export async function createCreatorHarness() {
 
   function inspectGuide(guideId: string) {
     const id = checkedUuid(guideId, 'guide');
-    const result = runStarterFixtureSql(`select jsonb_build_object(
+    const result = guardedSql(`select jsonb_build_object(
       'guide', (select jsonb_build_object(
         'status',g.status,'publishedAt',g.published_at,'creatorId',g.creator_id,
         'sourceRefs',g.source_refs,'rightsBasis',g.rights_basis,'placeVerifiedAt',g.place_verified_at,
@@ -260,7 +276,7 @@ export async function createCreatorHarness() {
       'versions', (select coalesce(jsonb_agg(jsonb_build_object(
         'version',v.version,'content',v.content,'publishedAt',v.published_at,'withdrawnAt',v.withdrawn_at
       ) order by v.version),'[]'::jsonb) from public.guide_versions v where v.guide_id=${uuidSql(id)})
-    )::text;`, target);
+    )::text;`);
     return JSON.parse(result) as {
       guide: Record<string, any> | null;
       draft: {revision: number; baseVersion: number; payload: Record<string, any>} | null;
@@ -275,23 +291,23 @@ export async function createCreatorHarness() {
   }
 
   function inspectCreatorRequest(actorId: string, requestId: string) {
-    const result = runStarterFixtureSql(`select coalesce((
+    const result = guardedSql(`select coalesce((
       select jsonb_build_object(
         'digest',r.digest,'result',r.result,'resultMd5',md5(r.result::text),'createdAt',r.created_at
       ) from kinnso_internal.creator_requests r
       where r.actor_id=${uuidSql(actorId)} and r.request_id=${uuidSql(requestId)}
-    ), 'null'::jsonb)::text;`, target);
+    ), 'null'::jsonb)::text;`);
     return JSON.parse(result) as Record<string, any> | null;
   }
 
   function inspectStudioSource(sourceId: string) {
-    const result = runStarterFixtureSql(`select coalesce((
+    const result = guardedSql(`select coalesce((
       select jsonb_build_object(
         'id',s.id,'threadId',s.thread_id,'ownerId',s.owner_actor_id,'title',s.title,
         'bodyLength',char_length(s.body),'version',s.revision,'aclVersion',s.acl_version,
         'hash',s.content_hash,'rights',s.rights_state,'status',s.status
       ) from public.studio_sources s where s.id=${uuidSql(sourceId)}
-    ), 'null'::jsonb)::text;`, target);
+    ), 'null'::jsonb)::text;`);
     return JSON.parse(result) as Record<string, any> | null;
   }
 
@@ -305,7 +321,7 @@ export async function createCreatorHarness() {
       if (accounts.length || studioIds.length) {
         const accountSql = idsSql(accounts);
         const studioSql = idsSql(studioIds);
-        const result = runStarterFixtureSql(`begin;
+        const result = guardedSql(`begin;
           create temp table task4_cleanup_guides on commit drop as
             select id from public.guides where ${accountSql} ? creator_id::text;
           delete from public.guides g using task4_cleanup_guides owned
@@ -336,7 +352,7 @@ export async function createCreatorHarness() {
               where ${studioSql} ? tombstone.guide_id::text
                 or exists(select 1 from task4_cleanup_guides owned where owned.id=tombstone.guide_id))
           )::text;
-          commit;`, target);
+          commit;`);
         ownSummary.checks = JSON.parse(result);
         if (Object.values(ownSummary.checks).some(value => Number(value) !== 0)) {
           throw Error('Task 4 fixture cleanup left owned rows: ' + JSON.stringify(ownSummary.checks));

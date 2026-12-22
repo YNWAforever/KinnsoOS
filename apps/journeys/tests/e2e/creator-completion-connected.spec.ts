@@ -1941,8 +1941,8 @@ async function runPublicationAndRestrictionScenario({
     expect(deniedStudioContext.status).toBe(403);
     expect(deniedStudioContext.body?.code).toBe('RESTRICTED');
     const ownerList = await harness.api(page, owner, 'GET', '/api/creator/guides');
-    expect(ownerList.status).toBe(200);
-    expect(ownerList.body?.data?.items?.map((item: any) => item.id)).not.toContain(studioGuideId);
+    expect(ownerList.status).toBe(403);
+    expect(ownerList.body?.ok).toBe(false);
     expect((await request.get(creatorJourneyOrigin + `/api/guides/${studioGuideId}`)).status()).toBe(404);
     const directStudioPublish = await harness.api(page, owner, 'POST',
       `/api/creator/guides/${studioGuideId}/publish`, {
