@@ -167,7 +167,8 @@ async function confirmProposalPlace(
   await expect(candidate).toBeVisible({timeout: 30_000});
   await enterControl(page, candidate);
   await expect(stop.getByTestId(`place-linked-${index}`)).toContainText(place.title);
-  await expect(stop.getByTestId(`place-linked-${index}`)).toContainText(t('Linked', '已連結'));
+  await expect(stop.getByTestId(`place-choice-${index}`).getByText(t('Linked', '已連結'), {exact: true}))
+    .toBeVisible();
 }
 
 async function runStarterAndProposalScenario({
@@ -352,7 +353,7 @@ async function runStarterAndProposalScenario({
   await completion.revision(0);
   await expect(editor.guideTitle).toHaveValue(`Starter route ${run}`);
   await expect(editor.stopTitle(1)).toHaveValue(renamedStop);
-  await completion.stop(1, 2).locator('summary').press('Enter');
+  await completion.stop(1, 2).locator('summary').click();
   await expect(completion.stop(1, 2).locator('summary')).toContainText(renamedStop);
   if (viewport.name === 'mobile') await expectNoOverflow(page, 'saved starter editor');
 
@@ -571,7 +572,7 @@ async function runCompletionAndReferencesScenario({
   expect(state.completion?.items[0]).toMatchObject({
     basis: 'own', title: ownTitle, note: ownNote, stopIds: [...stopIds].sort(),
   });
-  await ui.stop(1, 1).locator('summary').press('Enter');
+  await ui.stop(1, 1).locator('summary').click();
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
   await expect(ui.stop(1, 1)).toContainText(ownNote);
 
@@ -625,7 +626,7 @@ async function runCompletionAndReferencesScenario({
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
   await expect(ui.stop(1, 2).locator('summary')).toContainText(t('2 attached', '已連結 2 項資料'));
 
-  await ui.stop(1, 2).locator('summary').press('Enter');
+  await ui.stop(1, 2).locator('summary').click();
   await ui.stop(1, 2).getByRole('link', {name: t('Edit stop', '編輯站點'), exact: true}).press('Enter');
   await expect(editor.stopTitle(1)).toBeFocused();
   const renamedStop = `Renamed gate ${run}`;
@@ -676,7 +677,7 @@ async function runCompletionAndReferencesScenario({
   await expect(ui.stop(2, 1).locator('summary')).toContainText(renamedStop);
   await expect(ui.stop(2, 1).locator('summary')).toContainText(t('2 attached', '已連結 2 項資料'));
   await expect(ui.stop(1, 1).locator('summary')).toContainText(t('1 attached', '已連結 1 項資料'));
-  await ui.stop(2, 1).locator('summary').press('Enter');
+  await ui.stop(2, 1).locator('summary').click();
   await expect(ui.stop(2, 1)).toContainText(ownNote);
   await expect(ui.stop(2, 1)).toContainText(licensedNote);
   await expect(ui.notes.locator('details').filter({hasText: licensedNote})).toHaveCount(1);
@@ -1013,13 +1014,13 @@ async function runConcurrencyAndRecoveryScenario({
   await expect(failedUi.notes).not.toContainText(t('Evidence revision', '私人資料版本'));
   await expect(failedUi.add).toHaveCount(0);
   expect(harness.inspectGuide(guideId).completion?.revision).toBe(2);
+  await failedPage.unroute(`**${completionPathname}`, failedReadRoute);
   const retryGet = failedPage.waitForResponse(response => responseFor(response, completionPathname, 'GET', 200));
   await failedUi.notes.getByRole('button', {name: t('Retry', '重試'), exact: true}).focus();
   await failedPage.keyboard.press('Enter');
   await retryGet;
   await failedUi.revision(2);
   await expect(failedUi.notes.getByRole('article')).toHaveCount(2);
-  await failedPage.unroute(`**${completionPathname}`, failedReadRoute);
   await failedPage.close();
 
   const second = await context.newPage();

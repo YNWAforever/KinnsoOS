@@ -14,6 +14,8 @@ export default defineConfig({
   use: {
     baseURL: creatorJourneyOrigin,
     timezoneId: 'Asia/Singapore',
+    actionTimeout: 30_000,
+    navigationTimeout: 60_000,
     trace: 'off', video: 'off', screenshot: 'off', serviceWorkers: 'block',
   },
   webServer: Object.entries(connectedCreatorJourneyProfiles).map(([profile, origin]) => ({
