@@ -100,7 +100,7 @@ const browserTest = (name, run) => test(name, {skip: channel ? false : 'Requires
 let browser, bundle;
 after(async () => browser?.close());
 
-async function mount(context, {sheet = empty, record = imported, locale = 'en', editor = false, ...overrides} = {}) {
+async function mount(context, {sheet = empty, record = imported, locale = 'en', editor = false, holdRead = null, ...overrides} = {}) {
   browser ??= await chromium.launch({channel, headless: true});
   const page = await browser.newPage({viewport: {width: 375, height: 820}, serviceWorkers: 'block'});
   page.setDefaultTimeout(4000);
@@ -144,7 +144,7 @@ async function mount(context, {sheet = empty, record = imported, locale = 'en', 
   const calls = [], writes = [], responses = [];
   const draft = structuredClone(payload);
   delete draft.content.days[0].stops[2].walkStopId;
-  const state = {sheet, record, draft, readError: 0};
+  const state = {sheet, record, draft, readError: 0, holdRead};
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -161,9 +161,12 @@ async function mount(context, {sheet = empty, record = imported, locale = 'en', 
     if (path.endsWith('/completion') || path.endsWith('/proposal-import')) {
       if (!request.headers()['x-kinnso-intent-actor']) errors.push('missing actor');
       if (path.endsWith('/proposal-import')) return ok(state.record);
-      if (request.method() === 'GET') return state.readError
-        ? route.fulfill({status: state.readError, json: {ok: false, code: state.readError === 404 ? 'NOT_FOUND' : 'UNAVAILABLE'}})
-        : ok(state.sheet);
+      if (request.method() === 'GET') {
+        if (state.holdRead) await state.holdRead;
+        return state.readError
+          ? route.fulfill({status: state.readError, json: {ok: false, code: state.readError === 404 ? 'NOT_FOUND' : 'UNAVAILABLE'}})
+          : ok(state.sheet);
+      }
       const body = request.postDataJSON();
       writes.push(body);
       const result = await responses.shift()?.();
@@ -232,6 +235,16 @@ browserTest('opening stops, imported links and forms is read-only, keyboard reac
   await button('Cancel').click();
   await expect(button('Add evidence')).toBeFocused();
   assert.equal(calls.length, 3);
+});
+
+browserTest('loading completion does not add a second status role beside the editor save status', async context => {
+  const release = Promise.withResolvers();
+  const {panel} = await mount(context, {holdRead: release.promise});
+  const loading = panel.getByText('Checking private evidence and references…', {exact: true});
+  await expect(loading).toHaveAttribute('aria-live', 'polite');
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  release.resolve();
+  await expect(panel).toContainText('Evidence revision 0');
 });
 
 browserTest('malformed owner data stays unknown until an explicit retry, with localized errors', async context => {

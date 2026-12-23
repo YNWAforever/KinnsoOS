@@ -263,7 +263,7 @@ function PrivateNotes({guideId, actorId, payload, savedStopIds, fieldPrefix, onD
     <p>{t('These reminders are optional. Use Sources and the rights attestation separately for publication.',
       '以下提示只供參考。發布時仍須另行處理「來源」及權利聲明。')}</p>
     {sheet && <p>{t(`Evidence revision ${sheet.revision}`, `私人資料版本 ${sheet.revision}`)} · {sheet.items.length} / 20</p>}
-    {phase === 'loading' && <p role="status">{t('Checking private evidence and references…', '正在核對私人資料及參考連結…')}</p>}
+    {phase === 'loading' && <p aria-live="polite" aria-atomic="true">{t('Checking private evidence and references…', '正在核對私人資料及參考連結…')}</p>}
     {phase === 'missing' && <p role="alert">{t('The saved draft was not found. Saving is unavailable.',
       '找不到已儲存的草稿，無法儲存。')}{editing && t(' You can copy your input and cancel.', '你可以複製輸入的內容，然後取消。')}</p>}
     {(phase === 'unavailable' || phase === 'retryable') && <div className="k-actions">

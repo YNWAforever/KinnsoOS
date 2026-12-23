@@ -860,25 +860,26 @@ naraTest('Nara groups saved places before destination guides in Japanese and Eng
  await expectNoJourneyWrites();
 });
 
-naraTest('Nara refreshes the shelf only after saving a removed stop',async({page})=>{
+naraTest('Nara refreshes the shelf from live associations and stores the removed stop only on save',async({page})=>{
  const {lookups,expectNoJourneyWrites}=await saveNaraStarter(page,'en',matchingNaraGuide);
  const full=page.getByText('保存した2か所のうち2か所を掲載',{exact:true});
  await expect(full).toBeVisible();
  const before=lookups.length;
  const remove={name:'立ち寄り先を削除',exact:true};
  await page.getByRole('button',remove).last().click();
- await page.getByRole('dialog').getByRole('button',remove).click();
- await expect(page.getByRole('button',remove)).toHaveCount(1);
- await expect(full).toBeVisible();
- expect(lookups).toEqual(Array(before).fill(naraLookup));
  const [refreshResponse]=await Promise.all([
   page.waitForResponse(matchedGuidesPath,{timeout:5000}),
-  page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click(),
+  page.getByRole('dialog').getByRole('button',remove).click(),
  ]);
+ await expect(page.getByRole('button',remove)).toHaveCount(1);
+ await expect(page.getByText('保存した場所を掲載',{exact:true})).toBeVisible();
  expect(refreshResponse.request().method()).toBe('POST');
  expect((await refreshResponse.json()).data.items[0].match).toEqual({
   kind:'saved_places',matchedPlaceIds:naraIds.slice(0,1),
  });
+ expect((await stored(page))[0].days[0].stops).toMatchObject(naraIds.map(placeId=>({placeId})));
+ await page.getByRole('button',{name:'端末の下書きを保存',exact:true}).click();
+ await expect(page.getByRole('status',{name:'端末の下書きの状態',exact:true})).toContainText('端末の下書きを保存しました');
  await expect(page.getByText('保存した場所を掲載',{exact:true})).toBeVisible();
  // Development remounts can replay the effect. Every request must use the new snapshot.
  const refreshed=lookups.slice(before);
