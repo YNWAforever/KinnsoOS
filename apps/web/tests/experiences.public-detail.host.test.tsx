@@ -35,6 +35,8 @@ vi.mock('@/lib/experiences/booking-actions', () => ({
 
 const { isExperienceSavedMock } = vi.hoisted(() => ({ isExperienceSavedMock: vi.fn(async () => false) }))
 vi.mock('@/lib/saves/experience-queries', () => ({ isExperienceSaved: isExperienceSavedMock }))
+const pilotSlots = vi.fn()
+const pilotUser = { id: 'u1', email: 'traveler@example.com' }
 
 const { getExperienceRatingAggregateMock, listPublishedReviewsForExperienceMock } = vi.hoisted(() => ({
   getExperienceRatingAggregateMock: vi.fn(async (): Promise<{ average: number; count: number } | null> => null),
@@ -61,7 +63,8 @@ beforeEach(() => {
   getUserMock.mockReset()
   getUserMock.mockResolvedValue({ data: { user: null } })
   createSupabaseServerClientMock.mockReset()
-  createSupabaseServerClientMock.mockResolvedValue({ auth: { getUser: getUserMock } })
+  pilotSlots.mockReset().mockResolvedValue({ data: [{ availability_id: 'a1', seats_left: 2 }], error: null })
+  createSupabaseServerClientMock.mockResolvedValue({ auth: { getUser: getUserMock }, rpc: pilotSlots })
   createCheckoutSessionActionMock.mockReset()
   isExperienceSavedMock.mockReset()
   isExperienceSavedMock.mockResolvedValue(false)
@@ -97,7 +100,8 @@ describe('ExperiencePublicPage', () => {
     })
     render(el)
     expect(screen.getByRole('heading', { level: 1, name: 'Sunset junk boat tour' })).toBeTruthy()
-    expect(screen.getByText(en.booking.noAvailability)).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.featureInterest.submitBooking })).toBeTruthy()
+    expect(screen.queryByLabelText(en.booking.selectDateLabel)).toBeNull()
   })
   it('notFound for an invalid locale', async () => {
     await expect(
@@ -112,14 +116,18 @@ describe('ExperiencePublicPage', () => {
     ).rejects.toThrow('notFound')
   })
 
-  it('renders the experience with merchant attribution, price, and the real booking widget', async () => {
+  it('limits the booking widget to the approved dates and remaining allowance', async () => {
     getExperienceBySlugMock.mockResolvedValue({
       id: 'e1', slug: 'sunset-tour', title: 'Sunset junk boat tour', summary: 'Two hours on the harbour.',
       description: 'Full description.', city: 'Hong Kong', priceAmount: 480, currency: 'HKD',
       durationMinutes: 120, coverUrl: 'https://picsum.photos/e.jpg', publishedAt: '2026-07-01T00:00:00Z', savesCount: 42,
       merchant: { slug: 'acme-travel', companyName: 'Acme Travel' },
     })
-    listPublicAvailabilityMock.mockResolvedValue([{ id: 'a1', date: '2026-08-01', remaining: 4 }])
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
+    listPublicAvailabilityMock.mockResolvedValue([
+      { id: 'a1', date: '2026-08-01', remaining: 4 },
+      { id: 'a2', date: '2026-08-02', remaining: 4 },
+    ])
     const el = await ExperiencePublicPage({
       params: Promise.resolve({ locale: 'en', slug: 'sunset-tour' }),
       searchParams: Promise.resolve({}),
@@ -130,6 +138,9 @@ describe('ExperiencePublicPage', () => {
     expect(merchantLinks.every((l) => l.getAttribute('href') === '/en/m/acme-travel')).toBe(true)
     expect(screen.queryByText(/Booking opens soon/i)).toBeNull()
     expect(screen.getByRole('button', { name: /book now/i })).toBeTruthy()
+    expect(pilotSlots).toHaveBeenCalledExactlyOnceWith('list_my_booking_pilot_slots', { p_experience_id: 'e1' })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(screen.getByLabelText(en.booking.qtyLabel)).toHaveAttribute('max', '2')
     expect(screen.getByText('42')).toBeTruthy()
     expect(container.querySelector('[data-media-placeholder="true"]')).toBeTruthy()
     expect(container.innerHTML).not.toContain('picsum.photos')
@@ -145,7 +156,7 @@ describe('ExperiencePublicPage', () => {
       merchant: { slug: 'acme-travel', companyName: 'Acme Travel' },
     })
     listPublicAvailabilityMock.mockResolvedValue([{ id: 'a1', date: '2026-08-01', remaining: 4 }])
-    getUserMock.mockResolvedValueOnce({ data: { user: { email: 'traveler@example.com' } } })
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
     const el = await ExperiencePublicPage({
       params: Promise.resolve({ locale: 'en', slug: 'sunset-tour' }),
       searchParams: Promise.resolve({}),
@@ -156,6 +167,7 @@ describe('ExperiencePublicPage', () => {
   })
 
   it('renders the no-availability state when there are no upcoming dates', async () => {
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
     getExperienceBySlugMock.mockResolvedValue({
       id: 'e1', slug: 'sunset-tour', title: 'Sunset junk boat tour', summary: 'Two hours on the harbour.',
       description: 'Full description.', city: 'Hong Kong', priceAmount: 480, currency: 'HKD',
@@ -173,6 +185,7 @@ describe('ExperiencePublicPage', () => {
   })
 
   it('includes Product/Offer JSON-LD when an open date exists', async () => {
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
     getExperienceBySlugMock.mockResolvedValue({
       id: 'e1', slug: 'sunset-tour', title: 'Sunset junk boat tour', summary: 'Two hours on the harbour.',
       description: 'Full description.', city: 'Hong Kong', priceAmount: 480, currency: 'HKD',
@@ -188,6 +201,25 @@ describe('ExperiencePublicPage', () => {
     const ld = document.querySelector('script[type="application/ld+json"]')?.innerHTML ?? ''
     expect(ld).toContain('"@type":"Product"')
     expect(ld).toContain('https://cdn.kinnso.ai/test/experience.jpg')
+    expect(ld).toContain('https://schema.org/InStock')
+  })
+
+  it.each(['guest', 'not approved', 'expired session', 'lookup failed'])('shows interest only for %s even with the global switch available', async state => {
+    getExperienceBySlugMock.mockResolvedValue({
+      id: 'e1', slug: 'sunset-tour', title: 'Sunset tour', city: 'Hong Kong', priceAmount: 480, currency: 'HKD', savesCount: 0,
+      merchant: { slug: 'acme-travel', companyName: 'Acme Travel' },
+    })
+    listPublicAvailabilityMock.mockResolvedValue([{ id: 'a1', date: '2026-08-01', remaining: 4 }])
+    if (state !== 'guest') getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
+    if (state === 'lookup failed') pilotSlots.mockRejectedValueOnce(new Error('unavailable'))
+    else pilotSlots.mockResolvedValueOnce({ data: [], error: state === 'expired session' ? { message: 'unauthenticated' } : null })
+    const { container } = render(await ExperiencePublicPage({
+      params: Promise.resolve({ locale: 'en', slug: 'sunset-tour' }), searchParams: Promise.resolve({ pilot: 'true' }),
+    }))
+    expect(screen.getByRole('button', { name: en.featureInterest.submitBooking })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /book now/i })).toBeNull()
+    expect(container.querySelector('script[type="application/ld+json"]')?.innerHTML).toContain('https://schema.org/OutOfStock')
+    if (state === 'guest') expect(pilotSlots).not.toHaveBeenCalled()
   })
 
   it('emits an OutOfStock Product/Offer when the availability query fails closed', async () => {
@@ -212,6 +244,7 @@ describe('ExperiencePublicPage', () => {
   })
   it('renders Booking interest capture and an OutOfStock Offer when Booking is OFF', async () => {
     resolveConfiguredProductStateMock.mockReturnValue({ agentLive: true, bookingLive: false })
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
     getExperienceBySlugMock.mockResolvedValue({
       id: 'e1', slug: 'sunset-tour', title: 'Sunset junk boat tour', summary: 'Two hours on the harbour.',
       description: 'Full description.', city: 'Hong Kong', priceAmount: 480, currency: 'HKD',
@@ -227,6 +260,7 @@ describe('ExperiencePublicPage', () => {
     render(el)
 
     expect(resolveConfiguredProductStateMock).toHaveBeenCalledOnce()
+    expect(pilotSlots).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: en.featureInterest.submitBooking })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /book now/i })).toBeNull()
     expect(screen.queryByLabelText(en.booking.selectDateLabel)).toBeNull()
@@ -266,7 +300,7 @@ describe('ExperiencePublicPage', () => {
       merchant: { slug: 'acme-travel', companyName: 'Acme Travel' },
     })
     listPublicAvailabilityMock.mockResolvedValue([{ id: 'a1', date: '2026-08-01', remaining: 4 }])
-    getUserMock.mockResolvedValueOnce({ data: { user: { email: 'traveler@example.com' } } })
+    getUserMock.mockResolvedValueOnce({ data: { user: pilotUser } })
     createCheckoutSessionActionMock.mockResolvedValue({ ok: true, checkoutUrl: 'https://x' })
 
     const el = await ExperiencePublicPage({

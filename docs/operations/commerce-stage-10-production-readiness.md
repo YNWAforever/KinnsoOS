@@ -4,6 +4,8 @@
 
 This is a historical record of the local working candidate, not an assertion that its implementation or migrations are in GitHub's default branch.
 
+The separately reviewed commerce change set uses the 13 booking migrations `20261225120000`–`20261225220000` plus the `20261225100000` email-delivery lease prerequisite. It excludes the unrelated editorial, Copilot, worker and agent-revision changes in that historical checkout. Verify the exact candidate's ledger and type receipt; do not reuse the historical 371-file digest. CI checks the compiled Web app with booking off and uses rollback-only or offline fixtures for commerce mutations; it does not use Stripe credentials.
+
 ## Closed locally
 
 | Checklist area | Software evidence | What remains outside the local machine |

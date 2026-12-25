@@ -67,7 +67,7 @@ function main() {
   const phase = args[1];
   const outcome = args[3];
   if (args.length !== 4 || args[0] !== '--phase' || args[2] !== '--outcome'
-    || !['booking-off', 'profile-enquiries', 'booking-on'].includes(phase)
+    || !['booking-off', 'profile-enquiries', 'booking-on', 'booking-off-compiled'].includes(phase)
     || !['success', 'failure', 'skipped', 'cancelled'].includes(outcome)) throw new Error('arguments');
   const root = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
   const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();

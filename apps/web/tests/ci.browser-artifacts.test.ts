@@ -7,7 +7,7 @@ const workflow = readFileSync(resolve(process.cwd(), '../../.github/workflows/ci
 const surfaces = [
   ['R7.10 accessibility - Booking OFF', 'booking_off', 'e2e-booking-off-artifacts', 'booking-off'],
   ['Profile enquiries journey (local stack)', 'profile_enquiries', 'e2e-profile-enquiries-artifacts', 'profile-enquiries'],
-  ['R7.10 accessibility - Booking ON', 'booking_on', 'e2e-booking-on-artifacts', 'booking-on'],
+  ['R7.10 compiled checkout - Booking OFF', 'booking_off_compiled', 'e2e-booking-off-compiled-artifacts', 'booking-off-compiled'],
 ] as const
 
 function scalar(source: string, key: string, indent = 8) {

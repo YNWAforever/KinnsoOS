@@ -81,8 +81,13 @@ export async function GET(request: Request) {
     const pending = data.emailOutboxPending ?? 0;
     const failed = data.emailOutboxFailed ?? 0;
     const oldest = data.emailOutboxOldestPendingHours ?? 0;
-    const detail = `provider ${provider} · pending ${pending} (oldest ${oldest}h) · failed ${failed}`;
-    return failed > 0 || oldest >= 1
+    const deliveryResponse = await client.rpc('kinnso_email_outbox_health_v1');
+    if (deliveryResponse.error) throw new Error(deliveryResponse.error.message);
+    const delivery = (deliveryResponse.data ?? {}) as { sending?: number; staleSending?: number };
+    const sending = delivery.sending ?? 0;
+    const staleSending = delivery.staleSending ?? 0;
+    const detail = `provider ${provider} · pending ${pending} (oldest ${oldest}h) · failed ${failed} · sending ${sending} (stale ${staleSending})`;
+    return failed > 0 || oldest >= 1 || staleSending > 0
       ? { status: 'degraded', detail }
       : { status: 'ok', detail };
   });

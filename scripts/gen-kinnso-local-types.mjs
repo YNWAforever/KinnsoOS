@@ -1,10 +1,11 @@
 import process from 'node:process';
 import console from 'node:console';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import path from 'node:path';
 import ts from 'typescript';
+import { assertMigrationLedger, migrationInventory, writeDatabaseTypes } from './db-type-provenance.mjs';
 
 export function resolveGenerationTarget(env, root) {
   const isolated = env.KINNSO_TEST_PROJECT === 'kinnsoos-b1-20261002' &&
@@ -60,6 +61,11 @@ export function generate(env = process.env) {
   if (inspect.Config.Labels['com.supabase.cli.project'] !== target.project) {
     throw new Error('BLOCKED: container identity mismatch');
   }
+  const inventory = migrationInventory(root);
+  const readLedger = () => execFileSync('docker', ['exec', target.container, 'psql', '-X', '-U', 'postgres', '-d', 'postgres',
+    '-v', 'ON_ERROR_STOP=1', '-Atc', 'select version from supabase_migrations.schema_migrations order by version'],
+  { encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean);
+  assertMigrationLedger(inventory, readLedger());
   const cli = fileURLToPath(new URL('../node_modules/supabase/dist/supabase.js', import.meta.url));
   const output = execFileSync(process.execPath, [cli, 'gen', 'types', '--local', '--lang', 'typescript', '--workdir', target.workdir],
     { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, env: { ...env, DO_NOT_TRACK: '1', SUPABASE_INTERNAL_TELEMETRY_DISABLED: '1' } });
@@ -71,7 +77,10 @@ export function generate(env = process.env) {
       where p.pronamespace = 'public'::regnamespace and coalesce(p.proargmodes[i], 'i') in ('i','b','v')
       group by p.oid, p.proname
     ) signature`], { encoding: 'utf8' }));
-  writeFileSync(new URL('../packages/db/types.ts', import.meta.url), addNullableDefaults(output, definitions).trimEnd() + '\n');
+  if (migrationInventory(root).migrationDigest !== inventory.migrationDigest) {
+    throw new Error('BLOCKED: migration files changed during type generation');
+  }
+  writeDatabaseTypes(root, addNullableDefaults(output, definitions).trimEnd() + '\n', inventory, readLedger());
   console.log('Database types generated from the verified local migration head (ignored build input).');
 }
 

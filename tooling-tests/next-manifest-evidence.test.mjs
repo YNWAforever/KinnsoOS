@@ -11,7 +11,7 @@ const canary = 'PRIVATE_MANIFEST_VALUE_MUST_NEVER_BE_EMITTED';
 
 test('diagnostic uploads preserve the existing browser artifact root', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
-  for (const label of ['Booking OFF', 'profile enquiries', 'Booking ON']) {
+  for (const label of ['Booking OFF', 'profile enquiries', 'compiled Booking OFF']) {
     const start = workflow.indexOf(`      - name: Preserve ${label} browser evidence\n`);
     assert.ok(start >= 0);
     const end = workflow.indexOf('\n      - ', start + 1);

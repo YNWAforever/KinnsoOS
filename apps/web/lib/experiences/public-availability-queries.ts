@@ -17,18 +17,13 @@ export type PublicAvailability = {
  */
 export async function listPublicAvailability(experienceId: string): Promise<PublicAvailability[]> {
   const supabase = createSupabasePublicClient()
-  const today = new Date().toISOString().slice(0, 10)
-  const { data, error } = await supabase
-    .from('experience_availability')
-    .select('id, date, capacity, booked_count')
-    .eq('experience_id', experienceId)
-    .eq('status', 'open')
-    .gte('date', today)
-    .order('date', { ascending: true })
+  const { data, error } = await supabase.rpc('list_public_availability', {
+    p_experience_id: experienceId,
+  })
   if (error) throw error
   return (data ?? []).map((r) => ({
     id: r.id as string,
     date: r.date as string,
-    remaining: Math.max(0, (r.capacity as number) - (r.booked_count as number)),
+    remaining: Math.max(0, r.remaining as number),
   }))
 }

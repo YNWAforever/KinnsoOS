@@ -125,7 +125,7 @@ export function CreatorPayoutBatchesView({
           </thead>
           <tbody>
             {batches.map((b) => (
-              <tr key={b.id} className="border-b border-kinnso-edge/60 align-top">
+              <tr id={`batch-${b.id}`} key={b.id} className="border-b border-kinnso-edge/60 align-top">
                 <td className="py-2 font-bold text-kinnso-ink">
                   <Link href={`/${locale}/admin/creators/${b.creatorId}`} className="text-kinnso-orange hover:underline">
                     {b.creatorName ?? b.creatorId.slice(0, 8)}

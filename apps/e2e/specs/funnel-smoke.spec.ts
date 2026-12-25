@@ -30,9 +30,10 @@ test('home to a published guide to its linked experience', async ({ page }) => {
   await expect(page.locator('body')).toContainText(/(?:HKD|USD|SGD|JPY|KRW|THB|TWD|CNY)\s*[\d,]+/)
 
   if (bookingLive) {
-    await page.locator('#booking-email').fill('r7-smoke@example.com')
-    await page.getByRole('button', { name: /book now/i }).click()
-    await page.waitForURL('https://checkout.stripe.com/**', { timeout: 30_000 })
+    // Global Booking ON is not pilot approval; anonymous visitors stay in interest capture.
+    await expect(page.locator('#booking-email')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /book now/i })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Get notified when booking opens', exact: true })).toBeVisible()
   }
 })
 

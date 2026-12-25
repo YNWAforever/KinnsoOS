@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     if (!client) throw new Error('unavailable');
     const response = await client.rpc('kinnso_ops_email_outbox_status');
     if (response.error) throw new Error(response.error.message);
-    const data = (response.data ?? {}) as { enabled?: boolean; pending?: number; failed?: number; oldestPendingAt?: string | null };
+    const data = (response.data ?? {}) as { enabled?: boolean; pending?: number; failed?: number; sending?: number; staleSending?: number; oldestPendingAt?: string | null };
     return reply({
       ok: true,
       data: {
@@ -22,7 +22,8 @@ export async function GET(request: Request) {
         failed: data.failed ?? 0,
         oldestPendingAt: data.oldestPendingAt ?? null,
         provider: process.env.KINNSO_EMAIL_PROVIDER ?? 'none',
-        sending: false,
+        sending: data.sending ?? 0,
+        staleSending: data.staleSending ?? 0,
       },
     });
   } catch {

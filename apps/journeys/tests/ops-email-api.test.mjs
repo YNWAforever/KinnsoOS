@@ -43,6 +43,7 @@ function setup(t, { roles = ['ops'], user = actor, providerResponse } = {}) {
     KINNSO_EMAIL_API_KEY: 'private-provider-fixture', KINNSO_EMAIL_FROM: 'Kinnso <business@fimmick.com>',
     KINNSO_EMAIL_API_BASE: 'https://mail.example', CRON_SECRET: 'k'.repeat(32),
     VERCEL_ENV: '', VERCEL_URL: 'production-fixture.vercel.app', KINNSO_ALERT_WEBHOOK_URL: 'https://internal-fixture.example/alerts',
+    KINNSO_COMMERCE_ALERTS_MODE: 'off',
   };
   const originalEnv = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
   const originalFetch = globalThis.fetch;
@@ -116,6 +117,7 @@ test('pilot worker filters due rows, checks the recipient, and sends only after 
   let allowClaim = false;
   let available = true;
   let scopeStatus = 401;
+  let claimToken = null;
   const query = {
     select: () => query, eq: (field, value) => { calls.push([field, value]); return query; },
     lte: () => query, order: () => query, limit: () => query,
@@ -130,9 +132,19 @@ test('pilot worker filters due rows, checks the recipient, and sends only after 
       if (name === 'kinnso_booking_email_worker_scope') {
         return scopeStatus === 200 ? { data: { mode: 'pilot', id: key } } : { error: {}, status: scopeStatus };
       }
-      assert.equal(name, 'kinnso_claim_booking_pilot_email');
-      assert.deepEqual(args, { p_pilot: key, p_row: row.id });
-      return { data: allowClaim };
+      if (name === 'kinnso_reap_email_deliveries') return { data: 0, error: null };
+      if (name === 'kinnso_claim_email_delivery') {
+        assert.equal(args.p_pilot, key);
+        assert.equal(args.p_row, row.id);
+        assert.equal(args.p_lease_seconds, 300);
+        claimToken = args.p_claim_token;
+        return { data: allowClaim, error: null };
+      }
+      assert.equal(name, 'kinnso_finish_email_delivery');
+      assert.equal(args.p_row, row.id);
+      assert.equal(args.p_claim_token, claimToken);
+      assert.equal(args.p_outcome, 'sent');
+      return { data: true, error: null };
     },
   };
   assert.equal((await worker.flushEmailOutbox()).reason, 'outbox-credential-rejected');
@@ -263,6 +275,7 @@ test('scheduled health checks accept only the exact production host and alert on
     if (url.endsWith('/kinnso_public_health')) {
       return available ? Response.json({ verifiedGuides: 3, chatTurnsUsedThisHour: 0 }) : Response.json({}, { status: 503 });
     }
+    if (url.endsWith('/kinnso_email_outbox_health_v1')) return Response.json({ sending: 0, staleSending: 0 });
     assert(url.endsWith('/kinnso_public_launch_digest'));
     return Response.json({ waiversExpiringSoon: 0, waiversExpired: 0 });
   };
@@ -278,7 +291,7 @@ test('scheduled health checks accept only the exact production host and alert on
   const healthy = await healthAlert.GET(scheduled());
   assert.equal(healthy.status, 200);
   assert.equal((await healthy.json()).data.state, 'ok');
-  assert.equal(reads.length, 2);
+  assert.equal(reads.length, 3);
   assert.equal(alerts.length, 0);
 
   available = false;
@@ -286,4 +299,69 @@ test('scheduled health checks accept only the exact production host and alert on
   assert.equal(outage.status, 200);
   assert.equal((await outage.json()).data.delivered, true);
   assert.deepEqual(alerts.map(alert => alert.state), ['unavailable']);
+});
+
+test('commerce preview and explicit dry runs never send even with a configured destination', async t => {
+  setup(t);
+  process.env.KINNSO_SUPABASE_SERVICE_ROLE_KEY = 'sb_secret_offline_fixture';
+  const headers = { authorization: `Bearer ${process.env.CRON_SECRET}` };
+  const send = (query = '') => healthAlert.GET(new Request(`${site}/api/cron/health-alert${query}`, { headers }));
+  const calls = [];
+  let databaseAvailable = true;
+  globalThis.fetch = async (url, options) => {
+    calls.push(url);
+    assert.ok(url.startsWith('https://test.supabase.co/rest/v1/rpc/'), url);
+    if (url.endsWith('/get_commerce_alert_snapshot')) {
+      assert.equal(options.headers.apikey, 'sb_secret_offline_fixture');
+      return databaseAvailable
+        ? Response.json({ agingPaymentExceptions: 4, refundIssues: 2, overdueBookingPayouts: 1, overduePayoutBatches: 3 })
+        : Response.json({}, { status: 503 });
+    }
+    if (url.endsWith('/kinnso_public_health')) return Response.json({ verifiedGuides: 3, chatTurnsUsedThisHour: 0 });
+    return Response.json({});
+  };
+  process.env.KINNSO_COMMERCE_ALERTS_MODE = 'preview';
+  const preview = (await (await send()).json()).data;
+  assert.equal(preview.delivered, false);
+  assert.equal(preview.dryRun, true);
+  assert.deepEqual(preview.states, ['refunds-need-review', 'payment-exceptions-aging', 'payouts-overdue']);
+  assert.equal(preview.commerce.agingPaymentExceptions, 4);
+  assert.equal(calls.length, 4);
+  const selfTest = (await (await send('?test=1')).json()).data;
+  assert.deepEqual(selfTest, { test: true, dryRun: true, delivered: false });
+  assert.equal(calls.length, 4);
+
+  process.env.KINNSO_COMMERCE_ALERTS_MODE = 'live';
+  databaseAvailable = false;
+  const missing = await send('?dryRun=1');
+  assert.equal(missing.status, 503);
+  assert.deepEqual((await missing.json()).data.states, ['commerce-alerts-unavailable']);
+  assert.equal(calls.length, 8);
+});
+
+test('enabled commerce delivery sends one combined aggregate alert through the stub', async t => {
+  setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-25T08:04:00Z') });
+  process.env.KINNSO_COMMERCE_ALERTS_MODE = 'live';
+  process.env.KINNSO_SUPABASE_SERVICE_ROLE_KEY = 'sb_secret_offline_fixture';
+  const payloads = [];
+  globalThis.fetch = async (url, options) => {
+    if (url === 'https://internal-fixture.example/alerts') {
+      payloads.push(JSON.parse(options.body));
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/get_commerce_alert_snapshot')) return Response.json({
+      agingPaymentExceptions: 4, refundIssues: 2, overdueBookingPayouts: 1, overduePayoutBatches: 3, unsafe: 'pi_private',
+    });
+    if (url.endsWith('/kinnso_public_health')) return Response.json({ verifiedGuides: 3, chatTurnsUsedThisHour: 30 });
+    assert.ok(url.endsWith('/kinnso_email_outbox_health_v1') || url.endsWith('/kinnso_public_launch_digest'));
+    return Response.json({});
+  };
+  const request = new Request(`${site}/api/cron/health-alert`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } });
+  const response = await healthAlert.GET(request);
+  assert.equal(response.status, 200);
+  assert.equal(payloads.length, 1);
+  assert.deepEqual(payloads[0].states, ['cost-exhausted', 'refunds-need-review', 'payment-exceptions-aging', 'payouts-overdue']);
+  assert.ok(!JSON.stringify(payloads[0]).includes('pi_private'));
+  assert.ok(!JSON.stringify(payloads[0]).includes('sb_secret_'));
 });

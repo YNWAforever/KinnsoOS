@@ -52,7 +52,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm db:types` validates URL, project, container label and work directory; it does not start, reset or migrate a database. Existing local target identifiers in [README](../README.md) are guard inputs, not evidence that a stack exists on this machine. Do not substitute a cloud URL, invent types or disable the guard. Root `pnpm test` includes integration-capable workspace suites; it is not the credential-free fast lane above.
+`pnpm db:types` validates the URL, project, container label, work directory and exact ordered migration versions. It does not start, reset or migrate a database. Generate only from a clean checkout-owned replay, not a manually patched local database. The ignored provenance receipt in `.local-private/db-types-provenance.json` binds the types to the current migration file hashes; root `build` and `typecheck` reject missing or stale receipts. Neither generated types nor the receipt belong in Git. Existing local target identifiers in [README](../README.md) are guard inputs, not evidence that a stack exists on this machine. Do not substitute a cloud URL, invent types or disable the guard. Root `pnpm test` includes integration-capable workspace suites; it is not the credential-free fast lane above.
 
 Journeys has additional guarded checks:
 
@@ -68,7 +68,9 @@ Connected CI verifies payment-recording privileges and provider confirmations in
 
 For the mature-site local browser suite, use `pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts` only after its guarded local setup. The deployed read-only subset uses `playwright.prod.config.ts`, selected by [verify.yml](../.github/workflows/verify.yml); it is a different acceptance scope.
 
-`node scripts/isolated-rehearsal.mjs` is an explicit database-creating operation, not a prerequisite for offline tests. It uses a unique owned local identity, checks ports 59420–59422 and rehearses historical upgrade plus clean rebuild. Read [README's rehearsal contract](../README.md#verify) before running it. Historical migration replay does not prove equality with a live schema.
+`node scripts/isolated-rehearsal.mjs` is an explicit database-creating operation, not a prerequisite for offline tests. It uses a unique owned local identity, checks the 59420–59429 port block, and rehearses historical upgrade plus clean rebuild. If that block is in use, pass `--port-base 60420` to reserve a different block; never stop an existing target to free a port. Read [README's rehearsal contract](../README.md#verify) before running it. Historical migration replay does not prove equality with a live schema.
+
+`node --experimental-strip-types --test tooling-tests/scheduled-job-ownership.test.mjs` checks both checked-in cron manifests and their route inventory. Configured schedules must have exactly one deployment owner; held jobs must not be scheduled. This does not prove that a hosted scheduler ran, that a provider accepted any delivery, or that an operator received an alert.
 
 ## Build and corresponding source
 
