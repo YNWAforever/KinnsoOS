@@ -4,7 +4,7 @@
 
 Stage 10 local closure is recorded in [Commerce Stage 10](commerce-stage-10-production-readiness.md). No unverified local software gate remains in that matrix; all unchecked hosted approvals and drills below still apply.
 
-The [Stage 11 hosted runbook](commerce-stage-11-hosted-staging-verification.md) provides operator commands, approval and evidence templates. No hosted gate was executed in Stage 11 preparation.
+The [Stage 11 hosted runbook](commerce-stage-11-hosted-staging-verification.md) provides operator commands, approval and evidence templates. The merged Stage 0–10 candidate on main contains 367 migrations and passed CI; the Stage 11 template pins its migration and type digests. No hosted gate was executed in Stage 11 preparation.
 
 ## Local evidence
 

@@ -23,8 +23,8 @@ export function prepareCommerceDelta(entries, applied, reviewedFiles) {
   const pending = entries.slice(applied.length);
   assert.ok(pending.length, 'No pending migrations; skip migration apply and verify the catalog');
   assert.deepEqual(reviewedFiles, pending.map(({ name }) => name), 'Review the entire exact pending delta first');
-  assert.ok(pending.every(({ name }) => name >= '20261225090000' && name < '20261225220001'),
-    'This packet covers only the Stage 10 working migration range; reconcile other prerequisites separately');
+  assert.ok(pending.every(({ name }) => name >= '20261225100000' && name < '20261225220001'),
+    'This packet covers only the merged commerce migration range; reconcile other prerequisites separately');
 
   const fragments = pending.map(({ name, bytes }) => {
     const [, version, label] = migrationName.exec(name);

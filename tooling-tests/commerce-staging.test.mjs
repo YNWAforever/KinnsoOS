@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { prepareCommerceDelta, verifyCommerceClaim } from '../scripts/prepare-commerce-staging.mjs';
+import { migrationInventory } from '../scripts/db-type-provenance.mjs';
 import { buildMigrationTransaction } from '../scripts/migration-release.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -36,6 +38,12 @@ test('refuses missing prerequisites, drift, unreviewed/reordered files and unsaf
   assert.throws(() => prepareCommerceDelta(entries, applied, [...reviewedFiles].reverse()), /exact pending delta/);
   const earlier = { name: '20261224080000_prerequisite.sql', bytes: Buffer.from('SELECT 1;') };
   assert.throws(() => prepareCommerceDelta([earlier, ...entries], ['20261224080000'], entries.map(entry => entry.name)), /prerequisites/);
+  const nonCommerce = { name: '20261225093000_non_commerce.sql', bytes: Buffer.from('SELECT 1;') };
+  assert.throws(() => prepareCommerceDelta(
+    [entries[0], nonCommerce, ...entries.slice(1)],
+    applied,
+    [nonCommerce.name, ...reviewedFiles],
+  ), /commerce migration range/);
   const changed = suffix => [...entries.slice(0, -1), { ...entries.at(-1), bytes: Buffer.from(suffix) }];
   assert.throws(() => prepareCommerceDelta(changed('begin;\nCOMMIT;\nselect 1;\ncommit;'), applied, reviewedFiles), /TRANSACTION_CONTROL/);
   assert.throws(() => prepareCommerceDelta(changed('begin;\nselect 1;'), applied, reviewedFiles), /Unbalanced/);
@@ -73,8 +81,12 @@ test('claim validation binds explicit approval, fresh backup, current staging re
 test('release records begin unapproved, with all hosted scenarios unexecuted', () => {
   const approval = JSON.parse(read('docs/operations/commerce-stage-11-approval.template.json'));
   const evidence = JSON.parse(read('docs/operations/commerce-stage-11-evidence.template.json'));
+  const inventory = migrationInventory(fileURLToPath(root));
   assert.equal(approval.migrationApprovalInput.authorized, false);
   assert.equal(approval.target.isolatedFromProduction, false);
+  assert.equal(approval.candidate.migrationHead, inventory.versions.at(-1));
+  assert.equal(approval.candidate.migrationCount, inventory.versions.length);
+  assert.equal(approval.candidate.migrationDigest, inventory.migrationDigest);
   assert.equal(evidence.decision.status, 'NO_GO');
   assert.equal(evidence.scenarios.length, 22);
   assert.ok(evidence.scenarios.every(({ status }) => status === 'NOT_RUN'));
