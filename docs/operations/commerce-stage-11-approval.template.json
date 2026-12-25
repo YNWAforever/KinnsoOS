@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "authorizationId": null,
+  "status": "DRAFT",
+  "purpose": "hosted-staging-commerce-verification",
+  "candidate": {
+    "commitSha": null,
+    "workingTreeClean": false,
+    "webDeploymentId": null,
+    "webBuildId": null,
+    "journeysDeploymentId": null,
+    "journeysBuildId": null,
+    "catalogQuerySha256": null,
+    "manifestSha256": null,
+    "migrationHead": "20261225220000",
+    "migrationCount": 371,
+    "migrationDigest": null,
+    "typesDigest": "2d02693d8b008783cd25c97e6b77cb6cfeb78f51cdd6edee1f871c5444ee313a"
+  },
+  "target": {
+    "environment": "hosted-staging",
+    "webOrigin": null,
+    "journeysOrigin": null,
+    "supabaseProjectRef": null,
+    "supabaseOrigin": null,
+    "isolatedFromProduction": false,
+    "stripeAccountId": null,
+    "stripeMode": "test",
+    "stripeWebhookEndpointId": null,
+    "stripeWebhookUrl": null
+  },
+  "baseline": {
+    "ledgerHead": null,
+    "ledgerCount": null,
+    "catalogDigest": null,
+    "catalogObservedAt": null,
+    "catalogObservationReadOnly": true,
+    "orderedDelta": []
+  },
+  "recovery": {
+    "backup": {
+      "provider": null,
+      "backupId": null,
+      "observedAt": null,
+      "result": "NOT_RUN",
+      "filesVerified": false
+    },
+    "restoration": {
+      "backupId": null,
+      "disposableTarget": null,
+      "result": "NOT_RUN",
+      "checks": []
+    },
+    "failureRehearsal": {
+      "backupId": null,
+      "result": "NOT_RUN",
+      "baselineCatalog": null,
+      "committedCatalog": null
+    }
+  },
+  "approvals": {
+    "migrationApply": {
+      "ownerRole": null,
+      "namedApprover": null,
+      "questionId": null,
+      "questionText": null,
+      "humanReply": null,
+      "acceptedAt": null,
+      "notAfter": null,
+      "scopeHead": null,
+      "scopeProject": null,
+      "scopeSha256": null
+    },
+    "stagingDeploymentAndFixtures": {
+      "namedApprovers": [],
+      "approvedAt": null,
+      "notAfter": null,
+      "ticketRef": null,
+      "allowedBuilds": [],
+      "privateFixtureRosterRef": null
+    },
+    "stripeTestModeDrill": {
+      "ownerRole": "payments",
+      "namedApprover": null,
+      "accountModeVerified": false,
+      "testDataOnly": false,
+      "authorizedOperations": [],
+      "maxTestCheckoutAttempts": null,
+      "maxTestSpendMinor": null,
+      "currency": null,
+      "notAfter": null,
+      "approvedAt": null
+    },
+    "alertDestinationDrill": {
+      "ownerRole": "ops-platform",
+      "namedApprover": null,
+      "destinationClass": "non-customer",
+      "destinationRef": null,
+      "maxMessages": 1,
+      "notAfter": null,
+      "approvedAt": null
+    },
+    "pilotAndVolumeCap": {
+      "productOwner": null,
+      "opsAdminPrimary": null,
+      "opsAdminBackup": null,
+      "maxApprovals": null,
+      "maxSeatsPerApproval": null,
+      "approvalMaxHours": null,
+      "approvedAt": null
+    },
+    "goNoGo": {
+      "chair": null,
+      "financeReviewer": null,
+      "paymentsEngineer": null,
+      "decision": "NO_GO",
+      "decidedAt": null
+    }
+  },
+  "runtimePolicy": {
+    "webBookingLive": "false",
+    "journeysPaymentsEnabled": false,
+    "journeysFakeCheckoutEnabled": false,
+    "journeysEmailOutboxEnabled": false,
+    "liveEmailProviderDisabled": true,
+    "commerceAlertsMode": "off",
+    "allowedRuntimeChanges": []
+  },
+  "rollback": {
+    "webLastGoodDeploymentId": null,
+    "journeysLastGoodDeploymentId": null,
+    "compatibleCallbackCommitSha": null,
+    "databaseStrategy": "Keep applied financial schema and reconcile; no destructive rollback or ledger rewrite.",
+    "stopControl": "Set Web BOOKING_LIVE=false; preserve signed callback ingestion; revoke pilot approvals."
+  },
+  "migrationApprovalInput": {
+    "head": null,
+    "project": null,
+    "scope": null,
+    "sha256": null,
+    "questionId": null,
+    "envelopeSha256": null,
+    "catalogQuerySha256": null,
+    "authorized": false,
+    "humanReply": null,
+    "acceptedAt": null,
+    "notAfter": null
+  },
+  "migrationRecoveryInput": {
+    "head": null,
+    "project": null,
+    "sha256": null,
+    "envelopeSha256": null,
+    "catalogQuerySha256": null,
+    "backup": {
+      "id": null,
+      "observedAt": null,
+      "result": "NOT_RUN",
+      "filesVerified": false
+    },
+    "restoration": {
+      "backupId": null,
+      "result": "NOT_RUN",
+      "checks": []
+    },
+    "rehearsal": {
+      "backupId": null,
+      "result": "NOT_RUN",
+      "baselineCatalog": null,
+      "committedCatalog": null
+    }
+  }
+}

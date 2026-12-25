@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 1,
+  "authorizationId": null,
+  "candidateCommitSha": null,
+  "webDeploymentId": null,
+  "journeysDeploymentId": null,
+  "target": {
+    "webOrigin": null,
+    "journeysOrigin": null,
+    "supabaseProjectRef": null,
+    "stripeAccountId": null,
+    "stripeMode": "test"
+  },
+  "window": {
+    "startedAt": null,
+    "endedAt": null,
+    "timezone": "UTC"
+  },
+  "operators": {
+    "releaseChair": null,
+    "dbOwner": null,
+    "paymentsEngineer": null,
+    "opsAdminPrimary": null,
+    "opsAdminBackup": null,
+    "analystControl": null,
+    "financeReviewer": null
+  },
+  "artifacts": [],
+  "preconditions": {
+    "workingTreeClean": "NOT_RUN",
+    "candidateManifestSha256": null,
+    "sourceMigrationLedgerPrefixVerified": "NOT_RUN",
+    "backupFreshWithinOneHour": "NOT_RUN",
+    "restoreRehearsalPassed": "NOT_RUN",
+    "failureRehearsalPassed": "NOT_RUN",
+    "changeApprovalScopeMatched": "NOT_RUN",
+    "runtimeConfigSafe": "NOT_RUN",
+    "stripeModeIsTest": "NOT_RUN",
+    "hostedTargetIsNotProduction": "NOT_RUN"
+  },
+  "migration": {
+    "baselineHead": null,
+    "baselineCount": null,
+    "baselineCatalogDigest": null,
+    "orderedDelta": [],
+    "outcome": "NOT_RUN",
+    "acknowledgment": null,
+    "resultHead": null,
+    "resultCount": null,
+    "committedCatalogDigest": null,
+    "catalogMatchesApproval": false,
+    "missingOrUnexpectedVersions": [],
+    "clientOutcomeClass": null,
+    "unknownResultReadOnlyReconciled": "NOT_RUN"
+  },
+  "runtimeReadback": {
+    "webBookingLive": null,
+    "webAgentLive": null,
+    "webStripeKeyIsTest": null,
+    "webStripeWebhookSecretPresent": null,
+    "journeysPaymentsProvider": null,
+    "journeysEnabledCapabilities": [],
+    "journeysCommerceAlertsMode": null,
+    "journeysEmailProvider": null,
+    "databaseRuntimeFlags": {},
+    "sharedCallbackSecretConfigured": null
+  },
+  "scenarios": [
+    {
+      "id": "C01",
+      "title": "Candidate deployment, public health, and exact origin identity",
+      "status": "NOT_RUN",
+      "expected": "Web health is OK; both serving origins and deployment IDs match the frozen candidate and designated project.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C02",
+      "title": "Booking OFF public path and direct action",
+      "status": "NOT_RUN",
+      "expected": "No checkout controls; no booking reservation, Stripe session, alert, or notification side effect.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C03",
+      "title": "Catalog, ownership, RLS, grants, and secret absence after migration",
+      "status": "NOT_RUN",
+      "expected": "Post-migration catalog matches approved digest and client/provider write boundaries remain closed.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C04",
+      "title": "Webhook authentication negative controls",
+      "status": "NOT_RUN",
+      "expected": "Missing signature returns 401; malformed or bad signature returns 400; no inbox or booking rows.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C05",
+      "title": "Empty pilot and signed-in eligibility controls",
+      "status": "NOT_RUN",
+      "expected": "No approval rows; guest and unapproved traveler see interest form and cannot create reservations or Checkout sessions.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C06",
+      "title": "Ops approval grant, update, and analyst denial",
+      "status": "NOT_RUN",
+      "expected": "Admin can grant/update one exact traveler-slot approval with bounded seats/hours; analyst cannot write; audit rows exist once per write.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C07",
+      "title": "Approved traveler last-seat Checkout in Stripe test mode",
+      "status": "NOT_RUN",
+      "expected": "Only approved slots render; one 35-minute hold; one Checkout Session; test payment confirms once; split/settlement version is exact.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C08",
+      "title": "Signed callback replay, invalid event, and conflicting facts",
+      "status": "NOT_RUN",
+      "expected": "Original event resend returns 200 with no second confirmation; a same-ID conflict via an approved disposable fault harness returns 409 and records no change.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C09",
+      "title": "Delayed, out-of-order, and mismatched payment events",
+      "status": "NOT_RUN",
+      "expected": "Unpaid completion does not confirm; delayed async success confirms once if hold active; expiry/mismatch opens one exception with bound payment facts.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C10",
+      "title": "Reservation expiry at database deadline and overdue callback",
+      "status": "NOT_RUN",
+      "expected": "Expired hold returns capacity without waiting for sweeper; late paid callback opens reservation_expired exception and no settlement.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C11",
+      "title": "Revoked approval and existing-session callback compatibility",
+      "status": "NOT_RUN",
+      "expected": "Revocation blocks reservation/attachment; already-attached original callback still follows compatibility contract without expanding cohort.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C12",
+      "title": "Alerts preview suppression and missing snapshot behavior",
+      "status": "NOT_RUN",
+      "expected": "Preview returns aggregate classification and delivered=false even for test/dry-run; no outbound request or notification row.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C13",
+      "title": "Alerts live drill to approved non-customer endpoint",
+      "status": "NOT_RUN",
+      "expected": "One labelled self-test delivery reaches the approved destination; no customer data; missed-run visibility is assigned.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C14",
+      "title": "Confirmed-booking refund releases exact seats once",
+      "status": "NOT_RUN",
+      "expected": "Successfully refunded confirmed booking returns exact seats, closes attempt via event, disputes settlement, preserves provider reference, and audit is attributable.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C15",
+      "title": "Completed-booking refund retains seats and queues recovery",
+      "status": "NOT_RUN",
+      "expected": "Refund after fulfillment changes status/settlement to refunded/disputed but not booked_count; paid legs require recovery.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C16",
+      "title": "Provider pending, failed, unknown, and lost-acknowledgement reconciliation",
+      "status": "NOT_RUN",
+      "expected": "No retry on unknown; pending/failed statuses do not mark refunded; verified existing receipt can be recorded exactly once; wrong facts are refused.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C17",
+      "title": "Failed/no-refund alert closure evidence",
+      "status": "NOT_RUN",
+      "expected": "Close alert accepts only a verified no-refund/pending-clear outcome with reason and audit; premature or stale closure is refused.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C18",
+      "title": "Payout evidence, recovery, and statement arithmetic",
+      "status": "NOT_RUN",
+      "expected": "Exact same-currency split and statement sums reconcile; conflict/duplicate is refused; recovery preserves paid reference; unallocated batches stay separate.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C19",
+      "title": "Privacy, export, role, and queue handoff controls",
+      "status": "NOT_RUN",
+      "expected": "No guest email, bank data or credentials leak; analyst may export but not write; backup operator verifies the queue handoff.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C20",
+      "title": "Scheduler registration, invocation, missed-run visibility, and outbox-off proof",
+      "status": "NOT_RUN",
+      "expected": "Only approved jobs registered; health-alert runs with correct origin/secret; missed run alerts to on-call; no live email or unapproved notification.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C21",
+      "title": "Refresh/reload and failure recovery",
+      "status": "NOT_RUN",
+      "expected": "Pending/confirmed/refunded states survive reload and new sessions; transient network failure surfaces retryable state without duplicate side effect.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    },
+    {
+      "id": "C22",
+      "title": "Rollback and stop controls",
+      "status": "NOT_RUN",
+      "expected": "BOOKING_LIVE=false stops new checkout without dropping callback ingestion; rollback build handles held callbacks; no destructive financial rollback.",
+      "observed": null,
+      "evidenceRefs": [],
+      "executedAt": null,
+      "operator": null
+    }
+  ],
+  "findings": [],
+  "cleanup": {
+    "fixtureAccessRetiredAndLedgerRetained": "NOT_RUN",
+    "openCommerceAlerts": null,
+    "unsentEmailRows": null,
+    "liveEmailDisabled": "NOT_RUN",
+    "temporaryCredentialsRetired": "NOT_RUN",
+    "stagingFlagsReturnedSafe": "NOT_RUN",
+    "evidenceSanitized": "NOT_RUN"
+  },
+  "decision": {
+    "status": "NO_GO",
+    "blockingItems": [],
+    "decidedBy": [],
+    "decidedAt": null,
+    "nextReviewAt": null
+  }
+}
