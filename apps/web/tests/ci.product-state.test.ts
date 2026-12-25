@@ -91,8 +91,9 @@ function hasCiProductStateContract(source: string): boolean {
   const e2eJob = jobs && uniqueSourceBlock(jobs.source, 'e2e:', 2)
   if (!e2eJob) return false
   const runtime = e2eJob.source.split('\n').filter(line => !line.trimStart().startsWith('#')).join('\n')
+  const runtimeWithoutRegistryLogin = runtime.replace(/^          password: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m, '')
   if (/^    (?:environment|if|continue-on-error):/m.test(runtime)
-    || /STRIPE_|secrets\./.test(runtime)
+    || /STRIPE_|secrets\./.test(runtimeWithoutRegistryLogin)
     || !hasExactEntries(parseScalarMapping(runtime, 'env', 4), { BOOKING_LIVE: 'false' })) return false
 
   const offHeader = '- name: R7.10 accessibility - Booking OFF'
@@ -204,6 +205,7 @@ describe('CI product-state startup contract', () => {
   it.each([
     ['a provider environment', '    environment: Preview\n'],
     ['a provider credential', '    env:\n      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}\n'],
+    ['a non-registry secret', '    env:\n      ALERT_PROVIDER_KEY: ${{ secrets.ALERT_PROVIDER_KEY }}\n'],
     ['a disabled browser suite', '    if: false\n'],
     ['a softened browser suite', '    continue-on-error: true\n'],
   ])('rejects %s in the checkout verification job', (_name, extra) => {
