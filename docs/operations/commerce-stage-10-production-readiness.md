@@ -2,15 +2,15 @@
 
 **Decision: NO-GO for paid booking.** This completes the software-side review on the local candidate. It does not grant deployment, payment, refund, payout, notification or hosted-schedule authority. Every hosted approval in the [release checklist](commerce-stage-6-go-no-go.md) remains unchecked.
 
-This is a historical record of the local working candidate, not an assertion that its implementation or migrations are in GitHub's default branch.
+This remains the historical record of the pre-merge local working candidate at migration `20261225220000` (371 files on that working tree). The commerce implementation and its 367-migration schema are now merged on main at `923f3f75178df5f8c2fb54ff86d6668772f8f98d`, where main CI passed; the 371-file digest below is historical and must not be reused for that candidate or hosted staging.
 
-The separately reviewed commerce change set uses the 13 booking migrations `20261225120000`–`20261225220000` plus the `20261225100000` email-delivery lease prerequisite. It excludes the unrelated editorial, Copilot, worker and agent-revision changes in that historical checkout. Verify the exact candidate's ledger and type receipt; do not reuse the historical 371-file digest. CI checks the compiled Web app with booking off and uses rollback-only or offline fixtures for commerce mutations; it does not use Stripe credentials.
+The separately reviewed commerce change set uses the 13 booking migrations `20261225120000`–`20261225220000` plus the `20261225100000` email-delivery lease prerequisite. It excludes the unrelated editorial, Copilot, worker and agent-revision changes in that historical checkout. The merged main candidate has 367 migrations and type provenance `ec6a1162…`. Verify the exact candidate's ledger and type receipt; do not reuse the historical 371-file digest. CI checks the compiled Web app with booking off and uses rollback-only or offline fixtures for commerce mutations; it does not use Stripe credentials.
 
 ## Closed locally
 
 | Checklist area | Software evidence | What remains outside the local machine |
 | --- | --- | --- |
-| Candidate | Migration inventory at `20261225220000` (371 migrations), matching type provenance (`2d02693d…`), no live provider credentials required by the local harness, and flag defaults verified in local env files (`BOOKING_LIVE=false`, `AGENT_LIVE=false`). | Commit the reviewed candidate, pin build IDs, and read back the actual hosted project, ledger, grants, function owners, RLS, and effective environment. |
+| Candidate | Historical pre-merge working-tree inventory at `20261225220000` (371 migrations), matching local type provenance (`2d02693d…`), no live provider credentials required by the local harness, and flag defaults verified in local env files (`BOOKING_LIVE=false`, `AGENT_LIVE=false`). The merged main candidate has 367 migrations and type provenance `ec6a1162…`. | Pin commit/build IDs and read back the actual hosted project, ledger, grants, function owners, RLS, and effective environment. |
 | Backup and change approval | Rollback-only commerce fixtures, injected-failure rollback for refund writes, migration transaction guard tests and the earlier isolated logical backup/restore and failed-transaction rehearsal passed locally. | Take and verify a consistent managed backup, obtain separate approval for the exact project/change set, and execute the hosted failed-apply/committed-apply/postcheck drill. |
 | Hosted Stripe test-mode | Application, webhook signature, inbox dedupe, reservation race, lost acknowledgement, expiry, event replay/conflict, seat release, refund verification terms and refund reconciliation were rehearsed offline through local PostgREST with in-process Stripe responses. | Use an approved hosted staging origin and test-mode Stripe account; prove keys, endpoint, signature, actual Checkout, delayed/invalid events, expiry and provider retry behavior. No live Stripe call was made. |
 | Refunds and payouts | Full-refund provider fact checks, refund attempt blocking, payout evidence/recovery, seat accounting, exact currency/minor units, earnings exclusion, verified-refund lookup, idempotent retries and conflicting refund-id refusal passed SQL and Web fixtures. | Finance must reconcile real statements/refund states on the approved rail and sign off thresholds, recovery and payout ownership. |
@@ -20,7 +20,7 @@ The separately reviewed commerce change set uses the 13 booking migrations `2026
 
 ## Local runtime snapshot
 
-- Working migration head: `20261225220000`, 371 migrations; generated type provenance matches the current inventory.
+- Historical working candidate: migration head `20261225220000`, 371 migrations, generated type provenance `2d02693d…` matching that working tree. Merged main candidate: commit `923f3f7`, 367 migrations, migration digest `3b92592f…`, type provenance `ec6a1162…`, main CI green.
 - Primary local Supabase remains untouched at `20261210195059` and must not be treated as a candidate ledger.
 - Owned disposable rehearsal database was migrated, exercised, confirmed free of fixture rows, and stopped.
 - Local Web env sets `BOOKING_LIVE=false` and `AGENT_LIVE=false`; Journeys env has `KINNSO_ENVIRONMENT=local` and no positive paid/notification/alert mode. Missing flags default off where supported.
@@ -38,4 +38,4 @@ The remaining blockers are approvals and observed hosted behavior, not unverifie
 
 The final release record must include the exact environment, candidate and operator names for each unchecked item. This document intentionally does not change the **NO-GO** decision.
 
-Use the [Stage 11 hosted verification runbook and templates](commerce-stage-11-hosted-staging-verification.md) to prepare and record the staging rehearsal. Stage 11 is not execution approval.
+Use the [Stage 11 hosted verification runbook and templates](commerce-stage-11-hosted-staging-verification.md) to prepare and record the staging rehearsal. The runbook records the merged-main offline packet rehearsal; Stage 11 is not execution approval.

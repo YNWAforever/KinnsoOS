@@ -13,9 +13,9 @@
     "catalogQuerySha256": null,
     "manifestSha256": null,
     "migrationHead": "20261225220000",
-    "migrationCount": 371,
-    "migrationDigest": null,
-    "typesDigest": "2d02693d8b008783cd25c97e6b77cb6cfeb78f51cdd6edee1f871c5444ee313a"
+    "migrationCount": 367,
+    "migrationDigest": "3b92592f80b50d8d743b4ccb63adfe6ce872cf7fdbb12d05d85c0ee3b3cf4579",
+    "typesDigest": "ec6a11627dd2d1d6cfea3bfa59072f79ca07b8a3b6a1d75d614e5cffe23911f0"
   },
   "target": {
     "environment": "hosted-staging",
