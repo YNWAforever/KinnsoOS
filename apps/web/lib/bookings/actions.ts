@@ -1,22 +1,27 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { getStripeClient } from '@/lib/stripe/client'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import { formError, type ActionResult } from '@/lib/admin/result'
+import { isLocale } from '@/lib/i18n/config'
+import { z } from 'zod'
 
 /** Maps the booking RPCs' raised error codes to friendly, surfaceable messages. */
 const FRIENDLY: Record<string, string> = {
   bad_transition: 'This booking is not confirmed yet, so it can’t be marked complete.',
+  settlement_not_found: 'This booking has no settlement record yet. Please contact engineering.',
   not_found: 'Booking not found.',
   forbidden: 'You don’t have access to this booking.',
-  settlement_not_found: 'This booking has no settlement record yet. Please contact engineering.',
   reason_required: 'A reason is required.',
   reason_too_long: 'The reason is too long (500 characters max).',
   refund_id_required: 'A Stripe refund id is required.',
-  no_change: 'No changes were provided.',
-  bad_status: 'That is not a valid settlement status.',
-  bad_leg_status: 'That is not a valid payout/commission status.',
-  no_creator_leg: 'This booking has no creator commission leg to update.',
+  refund_already_open: 'This refund is awaiting reconciliation. Check the Ops alert before retrying.',
+  refund_payment_unverified: 'This booking has no verified Stripe payment to refund.',
+  refund_capacity_mismatch: 'Check the booked seats against the booking ledger before refunding.',
+  refund_reference_conflict: 'This refund id conflicts with the recorded refund.',
+  booking_not_found: 'Booking not found.',
+  booking_not_refundable: 'This booking is not refundable.',
 }
 
 /** Find the first known error code mentioned in the RPC error message. */
@@ -42,124 +47,143 @@ export async function markBookingCompletedAction(
   return { ok: true, id: bookingId }
 }
 
-/** Booking statuses `admin_cancel_and_refund_booking` accepts. */
-const REFUNDABLE_STATUSES = new Set(['confirmed', 'completed'])
 const MAX_REASON_LENGTH = 500
+const attemptSchema = z.object({
+  attemptId: z.string().uuid(),
+  paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_-]{1,252}$/),
+  amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+})
+type RefundIssue = 'provider_failed' | 'provider_unknown' | 'provider_pending' | 'ledger_unrecorded'
 
-/**
- * Ops-admin only: cancels a booking and issues its Stripe refund.
- *
- * A refund cannot be un-done, so everything that could reject the operation is
- * checked BEFORE Stripe is called: the caller's ops-admin rank, the reason
- * rules, the booking's existence, and its status. `admin_cancel_and_refund_booking`
- * re-checks all of them server-side (it is SECURITY DEFINER and enforces
- * `is_active_ops_role('admin')`), but it runs after the money has moved, so it
- * cannot be the only gate.
- *
- * The payment intent is read from the booking row rather than accepted from the
- * caller — a refund can therefore only ever target the payment this booking
- * made, never an arbitrary one supplied by the client.
- *
- * A narrow reconciliation gap remains by design (PD-R3B-5): if the RPC fails
- * after a successful refund (e.g. a concurrent status change), the refund
- * stands. The pre-checks make that window small, and the failure is surfaced
- * plainly so ops knows to reconcile manually.
- */
 export async function adminCancelAndRefundBookingAction(input: {
   bookingId: string
   reason: string
 }): Promise<ActionResult<{ id: string; stripeRefundId: string }>> {
-  const supabase = await createSupabaseServerClient()
-
-  // Authorization first — before any side effect. Mirrors the RPC's own
-  // `is_active_ops_role('admin')` bar rather than a looser "any ops" check.
-  const { data: isOpsAdmin, error: roleError } = await supabase.rpc('is_active_ops_role', {
-    p_min: 'admin',
-  })
-  if (roleError) return formError('Something went wrong. Please try again.')
-  if (!isOpsAdmin) return formError(FRIENDLY.forbidden)
-
-  const reason = input.reason?.trim() ?? ''
+  const reason = typeof input?.reason === 'string' ? input.reason.trim() : ''
   if (!reason) return formError(FRIENDLY.reason_required)
   if (reason.length > MAX_REASON_LENGTH) return formError(FRIENDLY.reason_too_long)
+  if (!z.string().uuid().safeParse(input.bookingId).success) return formError(FRIENDLY.not_found)
 
-  const { data: booking, error: lookupError } = await supabase
-    .from('bookings')
-    .select('status, stripe_payment_intent_id')
-    .eq('id', input.bookingId)
-    .maybeSingle()
-  if (lookupError) return formError('Something went wrong. Please try again.')
-  if (!booking) return formError(FRIENDLY.not_found)
-  if (!REFUNDABLE_STATUSES.has(booking.status as string)) return formError(FRIENDLY.bad_transition)
-
-  const paymentIntentId = booking.stripe_payment_intent_id as string | null
-  if (!paymentIntentId) {
-    return formError('This booking has no Stripe payment to refund.')
-  }
-
-  const stripe = getStripeClient()
-  let refundId: string
+  const supabase = await createSupabaseServerClient().catch(() => null)
+  if (!supabase) return formError('Something went wrong. Please try again.')
+  let attempt: z.infer<typeof attemptSchema>
   try {
-    // Keyed on the booking so a retried call (network blip, double submit)
-    // returns the original refund instead of issuing a second one.
-    const refund = await stripe.refunds.create(
-      { payment_intent: paymentIntentId },
-      { idempotencyKey: `booking-refund-${input.bookingId}` },
-    )
-    refundId = refund.id
+    const { data, error } = await supabase.rpc('begin_booking_refund_attempt', {
+      p_booking_id: input.bookingId, p_reason: reason,
+    })
+    if (error) return formError(mapRpcError(error))
+    const parsed = attemptSchema.safeParse(data)
+    if (!parsed.success) return formError('Could not verify the refund attempt. Check the Ops alert before retrying.')
+    attempt = parsed.data
   } catch {
-    return formError('Stripe refund failed. No changes were made to the booking.')
+    return formError('Could not verify the refund attempt. Check the Ops alert before retrying.')
   }
 
-  // `admin_cancel_and_refund_booking` (migration 20260704170000, Task 4) is not
-  // yet in packages/db/types.ts's generated RPC union — types were last
-  // regenerated after Tasks 2-3 landed (mark_booking_completed and
-  // admin_set_booking_settlement_status are both present) but before Task 4's
-  // migration was applied live. Cast the name narrowly here rather than
-  // widening the shared `.rpc()` typing; delete this cast the next time
-  // `pnpm --filter @kinnso/db gen` runs against a DB with this migration applied.
-  const { error } = await supabase.rpc(
-    'admin_cancel_and_refund_booking' as Parameters<typeof supabase.rpc>[0],
-    {
-      p_booking_id: input.bookingId,
-      p_stripe_refund_id: refundId,
-      p_reason: reason,
-    },
-  )
+  const report = async (issue: RefundIssue) => {
+    try {
+      const { error } = await supabase.rpc('record_booking_refund_issue', {
+        p_attempt_id: attempt.attemptId, p_state: issue,
+      })
+      if (!error) return
+    } catch {}
+    console.error('[booking:refund] issue write unavailable', { issue })
+  }
 
-  if (error) {
-    return formError(
-      `Stripe refund ${refundId} succeeded, but updating the booking failed: ${mapRpcError(error)} Reconcile manually.`,
+  let refund
+  try {
+    refund = await getStripeClient().refunds.create(
+      { payment_intent: attempt.paymentIntentId, amount: attempt.amountMinor },
+      { idempotencyKey: `booking-refund-${input.bookingId}`, timeout: 10_000, maxNetworkRetries: 0 },
     )
+  } catch {
+    await report('provider_unknown')
+    return formError('Stripe did not confirm the refund outcome. Check the original payment before retrying.')
   }
 
-  return { ok: true, id: input.bookingId, stripeRefundId: refundId }
+  if (refund?.status !== 'succeeded' || !/^re_[A-Za-z0-9_-]{1,252}$/.test(refund.id)) {
+    const issue = refund?.status === 'failed' || refund?.status === 'canceled' ? 'provider_failed'
+      : refund?.status === 'pending' || refund?.status === 'requires_action' ? 'provider_pending' : 'provider_unknown'
+    await report(issue)
+    return formError(issue === 'provider_failed' ? 'Stripe reported a failed refund. Review the Ops alert.'
+      : 'This refund is not confirmed. Reconcile the original payment before retrying.')
+  }
+
+  const refundedIntent = typeof refund.payment_intent === 'string' ? refund.payment_intent : refund.payment_intent?.id
+  if (refundedIntent !== attempt.paymentIntentId || refund.amount !== attempt.amountMinor
+    || typeof refund.currency !== 'string' || refund.currency.toUpperCase() !== attempt.currency) {
+    await report('ledger_unrecorded')
+    return formError(`Stripe refund ${refund.id} did not match the full original payment. Reconcile manually; do not send another refund.`)
+  }
+
+  try {
+    const { error } = await supabase.rpc('admin_cancel_and_refund_booking', {
+      p_booking_id: input.bookingId, p_stripe_refund_id: refund.id, p_reason: reason,
+    })
+    if (!error) return { ok: true, id: input.bookingId, stripeRefundId: refund.id }
+  } catch {}
+  await report('ledger_unrecorded')
+  return formError(`Stripe refund ${refund.id} succeeded, but the booking update could not be confirmed. Reconcile manually; do not send another refund.`)
 }
 
-/**
- * Ops-only: sets one or more legs of a booking's settlement status.
- * `admin_set_booking_settlement_status` is SECURITY DEFINER and itself
- * enforces `is_active_ops_role('admin')` plus every status-transition rule.
- */
-export async function adminSetBookingSettlementStatusAction(input: {
-  settlementId: string
-  status?: string
-  merchantPayoutStatus?: string
-  creatorCommissionStatus?: string
-  kinnsoCommissionStatus?: string
-  allowRevert?: boolean
-  reason: string
-}): Promise<ActionResult<{ id: string }>> {
-  const supabase = await createSupabaseServerClient()
-  const { error } = await supabase.rpc('admin_set_booking_settlement_status', {
-    p_id: input.settlementId,
-    p_status: input.status,
-    p_merchant_payout_status: input.merchantPayoutStatus,
-    p_creator_commission_status: input.creatorCommissionStatus,
-    p_kinnso_commission_status: input.kinnsoCommissionStatus,
-    p_allow_revert: input.allowRevert ?? false,
-    p_reason: input.reason,
-  })
-  if (error) return formError(mapRpcError(error))
-  return { ok: true, id: input.settlementId }
+const verificationTermsSchema = z.object({
+  paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_-]{1,252}$/),
+  amountMinor: z.number().int().positive().safe(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+})
+
+/** Record a refund Stripe already completed. Never creates or retries a refund. */
+export async function reconcileVerifiedStripeRefund(
+  locale: string, bookingId: string, form: FormData,
+): Promise<ActionResult<{ id: string; stripeRefundId: string }>> {
+  if (!isLocale(locale) || !(form instanceof FormData) || !z.string().uuid().safeParse(bookingId).success) {
+    return formError('Invalid refund reconciliation details.')
+  }
+  const input = z.object({
+    refundId: z.string().trim().regex(/^re_[A-Za-z0-9_-]{1,252}$/),
+    reason: z.string().trim().min(1).max(500),
+  }).safeParse({ refundId: form.get('refundId'), reason: form.get('reason') })
+  if (!input.success) return formError('Enter the Stripe refund id and reconciliation reason.')
+
+  const supabase = await createSupabaseServerClient().catch(() => null)
+  if (!supabase) return formError('Something went wrong. Please try again.')
+  let terms: z.infer<typeof verificationTermsSchema>
+  try {
+    const { data, error } = await supabase.rpc('get_booking_refund_verification_terms', { p_booking_id: bookingId })
+    if (error) return formError(mapRpcError(error))
+    const parsed = verificationTermsSchema.safeParse(data)
+    if (!parsed.success) return formError('Could not verify the original payment terms. Refresh before retrying.')
+    terms = parsed.data
+  } catch {
+    return formError('Could not verify the original payment terms. Refresh before retrying.')
+  }
+
+  let refund
+  try {
+    refund = await getStripeClient().refunds.retrieve(input.data.refundId, {}, {
+      timeout: 10_000, maxNetworkRetries: 0,
+    })
+  } catch {
+    return formError('Stripe did not return that refund. Nothing was recorded; check the provider before retrying.')
+  }
+  const refundedIntent = typeof refund?.payment_intent === 'string' ? refund.payment_intent : refund?.payment_intent?.id
+  if (refund?.id !== input.data.refundId || refund.status !== 'succeeded') {
+    return formError('Stripe has not confirmed this refund as succeeded. Nothing was recorded; reconcile it before retrying.')
+  }
+  if (refundedIntent !== terms.paymentIntentId || refund.amount !== terms.amountMinor
+    || typeof refund.currency !== 'string' || refund.currency.toUpperCase() !== terms.currency) {
+    return formError('This refund does not match the original payment intent, full amount and currency. Nothing was recorded.')
+  }
+
+  try {
+    const { error } = await supabase.rpc('admin_cancel_and_refund_booking', {
+      p_booking_id: bookingId, p_stripe_refund_id: refund.id, p_reason: input.data.reason,
+    })
+    if (error) return formError(mapRpcError(error))
+    revalidatePath(`/${locale}/admin/bookings/alerts`)
+    revalidatePath(`/${locale}/admin/bookings/reconciliation`)
+    return { ok: true, id: bookingId, stripeRefundId: refund.id }
+  } catch {
+    return formError('Stripe verified the refund, but recording it could not be confirmed. Refresh; do not send another refund.')
+  }
 }

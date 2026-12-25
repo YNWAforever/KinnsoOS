@@ -171,6 +171,15 @@ jobs:
         run: node scripts/prepare-connected-ci.mjs env
       - name: Verify payment authority with rollback-only fixtures
         run: docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/payment_checkout_authority.sql
+      - name: Verify Web commerce with rollback-only SQL fixtures
+        run: |
+          for fixture in booking_callback_rollback ops_booking_callback_reconciliation stripe_booking_event_inbox \
+            booking_reservation_expiry booking_settlement_reconciliation commerce_ops_alerts \
+            booking_provider_reference_ownership booking_pilot_and_refund_seats booking_pilot_operations; do
+            docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < "../../supabase/tests/$fixture.sql"
+          done
+      - name: Verify overlapping Stripe event deliveries on the local socket
+        run: docker exec -i supabase_db_kinnsoos-b1-20261002 pgbench -n --exit-on-abort -h /var/run/postgresql -U supabase_admin -d postgres -c 2 -t 1 -f - < ../../supabase/tests/stripe_booking_event_race.pgbench
       - name: Verify traveller pilot registry and access with rollback-only fixtures
         run: |
           docker exec -i supabase_db_kinnsoos-b1-20261002 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < ../../supabase/tests/traveller_run_lifecycle.sql

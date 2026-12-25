@@ -6,6 +6,7 @@ import { getDictionary } from '@/lib/i18n/dictionaries'
 import { getExperienceBySlug } from '@/lib/experiences/public-queries'
 import { getGuideBySlug } from '@/lib/guides/queries'
 import { listPublicAvailability } from '@/lib/experiences/public-availability-queries'
+import { listMyBookingPilotSlots } from '@/lib/experiences/booking-pilot'
 import { isExperienceSaved } from '@/lib/saves/experience-queries'
 import { getExperienceRatingAggregate, listPublishedReviewsForExperience } from '@/lib/reviews/queries'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -42,31 +43,35 @@ export default async function ExperiencePublicPage({ params, searchParams }: {
   const guideSlug = firstOf(sp.guideSlug)
   if (!isLocale(locale)) notFound()
   const messages = await getDictionary(locale as Locale)
-  const { bookingLive } = resolveConfiguredProductState()
+  const { bookingLive: bookingEnabled } = resolveConfiguredProductState()
   const experience = await getExperienceBySlug(slug)
   if (!experience) notFound()
   const sourceGuide=sourceSurface==='guide'&&guideSlug&&/^[a-z0-9-]{1,160}$/.test(guideSlug)
     ?await optionalQuery('experience-guide-source',()=>getGuideBySlug(guideSlug),null):null
 
-  const availability = await optionalQuery(
-    'experience-availability',
-    () => listPublicAvailability(experience.id),
-    [],
-  )
   const viewer = await optionalQuery('experience-viewer', async () => {
     const supabase = await createSupabaseServerClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const { data: { user }, error } = await supabase.auth.getUser()
+    const slots = bookingEnabled && !error && user?.id && !user.is_anonymous
+      ? await listMyBookingPilotSlots(supabase, experience.id)
+      : new Map<string, number>()
     // `null` means "could not tell"; `false` would assert the viewer has not
     // saved this experience, which this read has not established.
     const isSaved = user
       ? await optionalQuery<boolean | null>('experience-save-state', () => isExperienceSaved(supabase, experience.id, user.id), null)
       : false
-    return { user, isSaved }
-  }, { user: null, isSaved: false })
-  const [rating, reviews] = await Promise.all([
+    return { user, isSaved, slots }
+  }, { user: null, isSaved: false, slots: new Map<string, number>() })
+  const bookingLive = bookingEnabled && viewer.slots.size > 0
+  const [rating, reviews, dates] = await Promise.all([
     optionalQuery('experience-rating', () => getExperienceRatingAggregate(createSupabasePublicClient(), experience.id), null),
     optionalQuery('experience-reviews', () => listPublishedReviewsForExperience(createSupabasePublicClient(), experience.id), []),
+    bookingLive ? optionalQuery('experience-availability', () => listPublicAvailability(experience.id), []) : [],
   ])
+  const availability = dates.flatMap(date => {
+    const allowance = viewer.slots.get(date.id)
+    return allowance ? [{ ...date, remaining: Math.min(date.remaining, allowance) }] : []
+  })
 
   const canonical = `${SITE_URL}/${locale}/experiences/${slug}`
   const hasOpenAvailability = availability.some((a) => a.remaining > 0)

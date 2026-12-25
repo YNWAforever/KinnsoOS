@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import Link from 'next/link'
 import { isLocale, type Locale, LOCALES } from '@/lib/i18n/config'
 import { getDictionary } from '@/lib/i18n/dictionaries'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -10,6 +11,7 @@ import { setSettlementStatus } from '@/lib/admin/creators-actions'
 import { createPayoutBatch, markPayoutBatchPaid, cancelPayoutBatch } from '@/lib/admin/payout-batches-actions'
 import { CreatorPayoutsView } from '@/components/kinnso/admin/creators/CreatorPayoutsView'
 import { CreatorPayoutBatchesView } from '@/components/kinnso/admin/creators/CreatorPayoutBatchesView'
+import { payoutReconciliationCopy } from '@/lib/bookings/payout-reconciliation-copy'
 
 export function generateStaticParams() {
   return LOCALES.map((locale) => ({ locale }))
@@ -49,6 +51,9 @@ export default async function CreatorsPayoutsPage({
         markPaidAction={markPayoutBatchPaid}
         cancelAction={cancelPayoutBatch}
       />
+      <Link className="k-btn-ghost mt-4" href={`/${loc}/admin/bookings/reconciliation`}>
+        {payoutReconciliationCopy(loc).title}
+      </Link>
     </>
   )
 }

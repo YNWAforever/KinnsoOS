@@ -62,7 +62,7 @@ test('Booking OFF submits interest capture entirely by keyboard', async ({ page 
   await expect(page.getByRole('status')).toContainText(/you.re on the list/i)
 })
 
-test('Booking ON enters Stripe test checkout entirely by keyboard', async ({ page }, testInfo) => {
+test('Booking ON keeps an unapproved visitor out of checkout', async ({ page }, testInfo) => {
   test.skip(process.env.R7_10_BOOKING_STATE !== 'on', 'Booking ON journey runs only in the isolated Stripe test-mode invocation')
 
   await assertBookingFixtureProjection(testInfo)
@@ -70,14 +70,23 @@ test('Booking ON enters Stripe test checkout entirely by keyboard', async ({ pag
   const response = await page.goto(FIXTURES.seoEntities.experiencePath)
   await assertBookingFixturePage(page, response)
 
-  const date = page.getByLabel(/choose a date/i)
-  await tabTo(page, date)
-  await page.keyboard.press('Home')
-  await page.keyboard.press('Tab')
-  await tabTo(page, page.getByLabel('Email'))
-  await page.keyboard.type('r710-accessibility@kinnso.test')
-  await tabTo(page, page.getByRole('button', { name: /book now/i }))
-  await page.keyboard.press('Enter')
+  await expect(page.getByLabel(/choose a date/i)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /book now/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Get notified when booking opens', exact: true })).toBeVisible()
+  expect(page.url()).not.toContain('checkout.stripe.com')
+})
 
-  await page.waitForURL(/checkout\.stripe\.com/, { timeout: 30_000 })
+test('Compiled Booking OFF cannot start checkout', async ({ page, baseURL }, testInfo) => {
+  test.skip(process.env.R7_10_COMPILED_BOOKING_OFF !== '1', 'Requires the compiled Booking OFF runner')
+  expect(process.env.BOOKING_LIVE).toBe('false')
+  await assertBookingFixtureProjection(testInfo)
+  const origin = new URL(baseURL!).origin
+  await page.route('**/*', route =>
+    new URL(route.request().url()).origin === origin && route.request().method() === 'GET'
+      ? route.continue()
+      : route.abort('blockedbyclient'))
+  await assertBookingFixturePage(page, await page.goto(FIXTURES.seoEntities.experiencePath))
+  await expect(page.getByLabel(/choose a date/i)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /book now/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Get notified when booking opens', exact: true })).toBeVisible()
 })

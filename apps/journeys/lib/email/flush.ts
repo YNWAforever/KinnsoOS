@@ -1,10 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
 import { emailProvider, emailServiceKey } from './provider';
 import { renderBookingEmail, type EmailPayload } from './templates';
 
 /** Retry backoff for a failed send, in seconds. */
 const BACKOFF_SECONDS = [60, 300, 900, 3600, 21600];
 const MAX_ATTEMPTS = BACKOFF_SECONDS.length;
+const CLAIM_LEASE_SECONDS = 300;
 
 type OutboxRow = {
   id: string;
@@ -24,6 +26,7 @@ export type FlushResult = {
   failed: number;
   skipped: number;
   reason?: string;
+  reaped?: number;
 };
 
 /** Send due outbox rows once. Claims each row before sending so overlapping runs
@@ -46,6 +49,10 @@ export async function flushEmailOutbox(env: Record<string, string | undefined> =
   const pilotId = scope.data?.mode === 'pilot' && typeof scope.data.id === 'string' ? scope.data.id : null;
   if (!pilotId && scope.data?.mode !== 'global') return { ...result, reason: 'outbox-scope-unavailable' };
 
+  const reaped = await client.rpc('kinnso_reap_email_deliveries', { p_max_attempts: MAX_ATTEMPTS });
+  if (reaped.error) return { ...result, reason: 'outbox-reap-unavailable' };
+  if (typeof reaped.data === 'number' && reaped.data > 0) result.reaped = reaped.data;
+
   const pending = client
     .from('email_outbox')
     .select('id, recipient_user_id, event_type, entity_type, entity_id, payload, attempts')
@@ -62,18 +69,45 @@ export async function flushEmailOutbox(env: Record<string, string | undefined> =
     if (pilotId && (pilotRecipient?.error || !pilotRecipient?.data.user?.email)) {
       return { ...result, reason: 'pilot-recipient-unavailable' };
     }
-    const claimed = pilotId
-      ? await client.rpc('kinnso_claim_booking_pilot_email', { p_pilot: pilotId, p_row: row.id })
-      : await client.from('email_outbox')
-        .update({ status: 'sending', updated_at: new Date().toISOString() })
-        .eq('id', row.id).eq('status', 'pending').is('booking_email_pilot_id', null).select('id');
-    if (claimed.error && pilotId) return { ...result, reason: 'pilot-claim-unavailable' };
-    if (claimed.error || (pilotId ? claimed.data !== true : !claimed.data?.length)) {
+    const claimToken = randomUUID();
+    const claimed = await client.rpc('kinnso_claim_email_delivery', {
+      p_row: row.id,
+      p_claim_token: claimToken,
+      p_pilot: pilotId,
+      p_lease_seconds: CLAIM_LEASE_SECONDS,
+    });
+    if (claimed.error) return { ...result, reason: 'outbox-claim-unavailable' };
+    if (claimed.data !== true) {
       result.skipped += 1;
       continue;
     }
     result.processed += 1;
     const attempts = row.attempts + 1;
+    const recordUnavailable = pilotId ? 'pilot-record-unavailable' : 'outbox-record-unavailable';
+    const finish = async (args: {
+      outcome: 'sent' | 'pending' | 'failed';
+      providerMessageId: string | null;
+      lastError: string | null;
+      nextAttemptAt: string | null;
+    }): Promise<{ ok: boolean; error?: unknown }> => {
+      try {
+        const recorded = await client.rpc('kinnso_finish_email_delivery', {
+          p_row: row.id,
+          p_claim_token: claimToken,
+          p_outcome: args.outcome,
+          p_attempts: attempts,
+          p_provider_message_id: args.providerMessageId,
+          p_last_error: args.lastError,
+          p_next_attempt_at: args.nextAttemptAt,
+        });
+        return { ok: !recorded.error && recorded.data === true, error: recorded.error };
+      } catch (error) {
+        return { ok: false, error };
+      }
+    };
+
+    let sentId: string | null = null;
+    let sendFailure: { permanent: boolean; message: string } | null = null;
     try {
       const user = pilotRecipient ?? await client.auth.admin.getUserById(row.recipient_user_id);
       const to = user.data?.user?.email ?? '';
@@ -81,39 +115,34 @@ export async function flushEmailOutbox(env: Record<string, string | undefined> =
       const site = env.KINNSO_SITE_URL ?? '';
       const body = renderBookingEmail(row.event_type, row.payload ?? {}, site);
       const sent = await provider.send({ to, subject: body.subject, text: body.text, idempotencyKey: row.id });
-      const recorded = await client.from('email_outbox')
-        .update({ status: 'sent', attempts, provider_message_id: sent.id, last_error: null, updated_at: new Date().toISOString() })
-        .eq('id', row.id);
-      if (recorded.error && pilotId) return { ...result, reason: 'pilot-record-unavailable' };
-      result.sent += 1;
+      if (typeof sent.id !== 'string' || !sent.id) throw new Error('invalid-provider-receipt');
+      sentId = sent.id;
     } catch (error) {
       const message = (error instanceof Error ? error.message : 'send-failed').slice(0, 200);
-      if (pilotId) {
-        const recorded = await client.from('email_outbox')
-          .update({ status: 'failed', attempts, last_error: 'pilot-send-failed', updated_at: new Date().toISOString() })
-          .eq('id', row.id);
-        return { ...result, failed: result.failed + 1, reason: recorded.error ? 'pilot-record-unavailable' : 'pilot-send-failed' };
-      }
-      if (attempts >= MAX_ATTEMPTS) {
-        await client
-          .from('email_outbox')
-          .update({ status: 'failed', attempts, last_error: message, updated_at: new Date().toISOString() })
-          .eq('id', row.id);
-        result.failed += 1;
-      } else {
-        const delay = BACKOFF_SECONDS[Math.min(attempts, MAX_ATTEMPTS - 1)] ?? 60;
-        await client
-          .from('email_outbox')
-          .update({
-            status: 'pending',
-            attempts,
-            last_error: message,
-            next_attempt_at: new Date(Date.now() + delay * 1000).toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', row.id);
-        result.failed += 1;
-      }
+      sendFailure = { permanent: attempts >= MAX_ATTEMPTS, message };
+    }
+
+    if (sentId) {
+      const recorded = await finish({
+        outcome: 'sent',
+        providerMessageId: sentId,
+        lastError: null,
+        nextAttemptAt: null,
+      });
+      if (!recorded.ok) return { ...result, reason: recordUnavailable };
+      result.sent += 1;
+    } else {
+      const failure = sendFailure ?? { permanent: attempts >= MAX_ATTEMPTS, message: 'send-failed' };
+      const delay = BACKOFF_SECONDS[Math.min(attempts, MAX_ATTEMPTS - 1)] ?? 60;
+      const recorded = await finish({
+        outcome: failure.permanent ? 'failed' : 'pending',
+        providerMessageId: null,
+        lastError: pilotId ? 'pilot-send-failed' : failure.message,
+        nextAttemptAt: failure.permanent ? null : new Date(Date.now() + delay * 1000).toISOString(),
+      });
+      if (!recorded.ok) return { ...result, reason: recordUnavailable };
+      result.failed += 1;
+      if (pilotId) return { ...result, reason: 'pilot-send-failed' };
     }
   }
 
@@ -122,7 +151,11 @@ export async function flushEmailOutbox(env: Record<string, string | undefined> =
   const retentionDays = Number.parseInt(env.KINNSO_EMAIL_RETENTION_DAYS ?? '30', 10);
   if (Number.isFinite(retentionDays) && retentionDays > 0) {
     const cutoff = new Date(Date.now() - retentionDays * 86400000).toISOString();
-    await client.from('email_outbox').delete().in('status', ['sent', 'failed']).lt('updated_at', cutoff);
+    const { error: retentionError } = await client.from('email_outbox').delete().in('status', ['sent', 'failed']).lt('updated_at', cutoff);
+    if (retentionError) {
+      console.warn('[email-outbox] retention cleanup failed');
+      result.reason ??= 'outbox-retention-failed';
+    }
   }
   return result;
 }

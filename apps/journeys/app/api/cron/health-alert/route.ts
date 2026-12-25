@@ -1,36 +1,11 @@
 import { failure, reply } from '../../../../lib/api/server';
 import { cronAccess } from '../../../../lib/telemetry/cron-auth';
 import { alertDestination, deliverAlert } from '../../../../lib/ops/alerts';
+import { evaluateHealthAlerts, type HealthDigest, type HealthSnapshot } from '../../../../lib/ops/health-alerts';
+import { commerceAlertMode, evaluateCommerceAlerts, readCommerceAlertSnapshot } from '../../../../lib/ops/commerce-alerts';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
-
-type Snapshot = {
-  snapshotAt: string;
-  publishedGuides: number;
-  syntheticGuides: number;
-  attestedGuides: number;
-  verifiedGuides: number;
-  chatTurnsUsedThisHour: number;
-  pendingBookingRequests: number;
-  stalePendingBookingRequests: number;
-  oldestPendingBookingHours: number;
-  emailOutboxEnabled: boolean;
-  emailOutboxPending: number;
-  emailOutboxFailed: number;
-  emailOutboxOldestPendingHours: number;
-};
-
-type Digest = {
-  signoffsAccepted: number;
-  waiversActive: number;
-  waiversExpiringSoon: number;
-  waiversExpired: number;
-  rejectedGates: number;
-  holdBlocks: number;
-};
-
-type State = 'ok' | 'unavailable' | 'cost-exhausted' | 'booking-queue-stale' | 'email-delivery-failing' | 'content-not-ready' | 'waivers-expiring';
 
 /** Scheduled health alerting.
  *
@@ -63,7 +38,11 @@ export async function GET(request: Request) {
 
   const destination = alertDestination(process.env);
   const query = new URL(request.url).searchParams;
+  const commerceMode = commerceAlertMode(process.env);
+  if (commerceMode === 'invalid') return failure('UNAVAILABLE', 503);
+  const dryRun = query.get('dryRun') === '1' || commerceMode === 'preview';
   if (query.get('test') === '1') {
+    if (dryRun) return reply({ ok: true, data: { test: true, dryRun: true, delivered: false } });
     const simulated = query.get('state');
     const allowed = ['unavailable', 'cost-exhausted', 'booking-queue-stale', 'email-delivery-failing', 'content-not-ready', 'waivers-expiring'];
     const simulatedState = simulated && allowed.includes(simulated) ? (simulated as 'unavailable' | 'cost-exhausted' | 'booking-queue-stale' | 'email-delivery-failing' | 'content-not-ready' | 'waivers-expiring') : null;
@@ -90,79 +69,71 @@ export async function GET(request: Request) {
   const key = process.env.KINNSO_SUPABASE_PUBLISHABLE_KEY ?? '';
   const limit = Number.parseInt(process.env.KINNSO_CHAT_TURNS_PER_HOUR ?? '30', 10);
   const now = new Date();
+  const commerceRead = commerceMode === 'off' ? Promise.resolve(null) : readCommerceAlertSnapshot(process.env);
 
-  let state: State = 'ok';
-  let snapshot: Snapshot | null = null;
-  let digest: Digest | null = null;
+  let snapshot: HealthSnapshot | null = null;
+  let digest: HealthDigest | null = null;
   let reason = '';
 
-  try {
-    const response = await fetch(`${target}/rest/v1/rpc/kinnso_public_health`, {
+  const read = async (rpc: string) => {
+    const response = await fetch(`${target}/rest/v1/rpc/${rpc}`, {
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: '{}',
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) throw new Error(`snapshot ${response.status}`);
-    snapshot = (await response.json()) as Snapshot;
-    try {
-      const digestResponse = await fetch(`${target}/rest/v1/rpc/kinnso_public_launch_digest`, {
-        method: 'POST',
-        headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: '{}',
-        signal: AbortSignal.timeout(8000),
-      });
-      if (digestResponse.ok) digest = (await digestResponse.json()) as Digest;
-    } catch {
-      // The digest is additive: a failure here must not turn a healthy snapshot into an alert.
-    }
-  } catch (error) {
-    state = 'unavailable';
-    reason = error instanceof Error ? error.message : 'snapshot unavailable';
+    if (!response.ok) throw new Error('snapshot unavailable');
+    return response.json();
+  };
+  try {
+    const [health, delivery, launchDigest] = await Promise.all([
+      read('kinnso_public_health'), read('kinnso_email_outbox_health_v1'), read('kinnso_public_launch_digest').catch(() => null),
+    ]);
+    snapshot = { ...health, emailOutboxSending: delivery.sending ?? 0, emailOutboxStaleSending: delivery.staleSending ?? 0 } as HealthSnapshot;
+    digest = launchDigest as HealthDigest | null;
+  } catch {
+    reason = 'snapshot unavailable';
   }
 
-  if (state === 'unavailable') {
-    // Alert on every run: repeated warnings are acceptable, silence is not.
-  } else if (snapshot && Number.isFinite(limit) && snapshot.chatTurnsUsedThisHour >= limit && now.getUTCMinutes() < 15) {
-    state = 'cost-exhausted';
-  } else if (snapshot && snapshot.stalePendingBookingRequests > 0 && now.getUTCHours() === 8 && now.getUTCMinutes() < 15) {
-    state = 'booking-queue-stale';
-  } else if (snapshot && snapshot.emailOutboxEnabled === true && (snapshot.emailOutboxFailed > 0 || snapshot.emailOutboxOldestPendingHours >= 1) && now.getUTCMinutes() < 15) {
-    state = 'email-delivery-failing';
-  } else if (snapshot && snapshot.verifiedGuides === 0 && now.getUTCHours() === 8 && now.getUTCMinutes() < 15) {
-    state = 'content-not-ready';
-  } else if (digest && (digest.waiversExpiringSoon > 0 || digest.waiversExpired > 0) && now.getUTCHours() === 8 && now.getUTCMinutes() < 15) {
-    state = 'waivers-expiring';
-  }
+  const commerce = await commerceRead;
+  const alerts = [
+    ...evaluateHealthAlerts({ snapshot, digest, limit, now, ...(reason ? { unavailableReason: reason } : {}) }),
+    ...(commerceMode === 'off' ? [] : evaluateCommerceAlerts(commerce, now, dryRun)),
+  ];
+  const commerceData = commerceMode === 'off' ? {} : { commerce };
 
-  if (state === 'ok') {
+  if (dryRun) {
     return reply({
       ok: true,
-      data: { state, delivered: false, webhookConfigured: destination.configured, snapshot, digest, site: Boolean(site) },
+      data: {
+        dryRun: true, state: alerts[0]?.state ?? 'ok', states: alerts.map(alert => alert.state),
+        delivered: false, snapshot, digest, ...commerceData, webhookConfigured: destination.configured,
+      },
+    }, commerceMode !== 'off' && !commerce ? 503 : 200);
+  }
+
+  if (alerts.length === 0) {
+    if (commerceMode === 'live' && !commerce) return failure('UNAVAILABLE', 503);
+    return reply({
+      ok: true,
+      data: { state: 'ok', states: [], delivered: false, webhookConfigured: destination.configured, snapshot, digest, site: Boolean(site), ...commerceData },
     });
   }
 
-  const text =
-    state === 'unavailable'
-      ? `KinnsoOS alert: operational snapshot unavailable (${reason}). Scheduled health checks cannot confirm the database.`
-      : state === 'cost-exhausted'
-        ? `KinnsoOS alert: hourly chat budget exhausted (${snapshot?.chatTurnsUsedThisHour ?? '?'}/${limit}). Chat turns are being rejected until the window resets.`
-        : state === 'booking-queue-stale'
-          ? `KinnsoOS alert: ${snapshot?.stalePendingBookingRequests ?? 0} booking request(s) have waited longer than 72 hours (oldest ${snapshot?.oldestPendingBookingHours ?? 0}h, pending ${snapshot?.pendingBookingRequests ?? 0}). A creator has not opened their inbox; review the booking queue.`
-        : state === 'email-delivery-failing'
-          ? `KinnsoOS alert: email delivery is enabled but the outbox is not draining — ${snapshot?.emailOutboxFailed ?? 0} failed send(s), ${snapshot?.emailOutboxPending ?? 0} pending (oldest ${snapshot?.emailOutboxOldestPendingHours ?? 0}h). Check the provider credential and the sender cron.`
-          : state === 'waivers-expiring'
-          ? `KinnsoOS digest: ${digest?.waiversExpired ?? 0} launch waiver(s) have expired and ${digest?.waiversExpiringSoon ?? 0} expire within 14 days. An expired waiver blocks launch again; review them in the launch panel.`
-          : `KinnsoOS digest: content gate still blocked — ${snapshot?.publishedGuides ?? 0} published, ${snapshot?.syntheticGuides ?? 0} synthetic, ${snapshot?.verifiedGuides ?? 0} verified. Launch remains HOLD.`;
+  const state = alerts[0].state;
+  const states = alerts.map(alert => alert.state);
+  const text = alerts.map(alert => alert.text).join('\n\n');
 
   const result = await deliverAlert(
     {
       text,
       state,
+      states,
       site,
       checkedAt: now.toISOString(),
       snapshot,
       ...(digest ? { digest } : {}),
+      ...commerceData,
       limit,
     },
     process.env,
@@ -170,8 +141,8 @@ export async function GET(request: Request) {
 
   if (!result.delivered) {
     return result.reason === 'webhook-not-configured'
-      ? reply({ ok: true, data: { state, delivered: false, reason: result.reason, webhookConfigured: false, snapshot } })
+      ? reply({ ok: true, data: { state, states, delivered: false, reason: result.reason, webhookConfigured: false, snapshot, ...commerceData } })
       : failure('UNAVAILABLE', 503);
   }
-  return reply({ ok: true, data: { state, delivered: true, webhookConfigured: true, snapshot } });
+  return reply({ ok: true, data: { state, states, delivered: true, webhookConfigured: true, snapshot, ...commerceData } });
 }

@@ -1,3 +1,5 @@
+import type { CommerceAlertState } from './commerce-alerts';
+
 /** Alert delivery shared by the scheduler and the operator self-test.
  *
  * The destination is whatever `KINNSO_ALERT_WEBHOOK_URL` points at. When
@@ -7,7 +9,8 @@
  */
 export type AlertPayload = {
   text: string;
-  state: 'ok' | 'unavailable' | 'cost-exhausted' | 'booking-queue-stale' | 'email-delivery-failing' | 'content-not-ready' | 'waivers-expiring' | 'test';
+  state: 'ok' | 'unavailable' | 'cost-exhausted' | 'booking-queue-stale' | 'email-delivery-failing' | 'content-not-ready' | 'waivers-expiring' | 'test' | CommerceAlertState;
+  states?: Array<Exclude<AlertPayload['state'], 'ok' | 'test'>>;
   site?: string;
   checkedAt: string;
   snapshot?: unknown;

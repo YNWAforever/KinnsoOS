@@ -16,7 +16,11 @@ function localEnv() {
 }
 
 const bookingState = process.env.R7_10_BOOKING_STATE ?? 'off'
-const port = bookingState === 'on' ? 3101 : 3100
+const compiledOff = process.env.R7_10_COMPILED_BOOKING_OFF === '1'
+if ((compiledOff || process.env.CI === 'true') && bookingState !== 'off') {
+  throw new Error('The compiled check and CI require Booking OFF')
+}
+const port = compiledOff || bookingState === 'on' ? 3101 : 3100
 const baseURL = process.env.E2E_BASE_URL ?? `http://127.0.0.1:${port}`
 const local = resolveR710LocalConfig({
   ...localEnv(),
@@ -37,12 +41,10 @@ Object.assign(process.env, {
 
 export default defineConfig({
   ...baseConfig,
-  testMatch: local.bookingState === 'on' ? 'r7-10-booking.spec.ts' : [...R7_10_OFF_SPECS],
+  testMatch: compiledOff || local.bookingState === 'on' ? 'r7-10-booking.spec.ts' : [...R7_10_OFF_SPECS],
   use: { ...baseConfig.use, baseURL: local.baseURL },
   webServer: {
-    // CI already built web before these suites. Booking ON consumes that fixed
-    // route table; no dev-router rebuild/cache or fallback can mask a missing build.
-    command: `pnpm --filter web exec next ${process.env.CI === 'true' && local.bookingState === 'on' ? 'start' : 'dev'} --hostname 127.0.0.1 --port ${port}`,
+    command: `pnpm --filter web exec next ${compiledOff ? 'start' : 'dev'} --hostname 127.0.0.1 --port ${port}`,
     url: local.baseURL,
     reuseExistingServer: false,
     stdout: 'pipe',

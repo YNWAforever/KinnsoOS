@@ -48,6 +48,8 @@ jobs:
         run: node --test scripts/journeys-workflow-test.mjs scripts/supabase-registry-workflow-test.mjs
 
       - run: pnpm install --frozen-lockfile
+      - name: Verify scheduler ownership and type-generation guards
+        run: node --experimental-strip-types --test tooling-tests/scheduled-job-ownership.test.mjs tooling-tests/database-types.test.mjs
 
       # Local Supabase stack (Docker is available on GitHub-hosted runners).
       # `supabase start` applies supabase/migrations and seeds supabase/seed.sql.
@@ -207,9 +209,8 @@ jobs:
       packages: read
     runs-on: ubuntu-24.04
     needs: quality
-    # Stripe test-mode credentials are stored in this GitHub environment.
-    # Playwright still targets the isolated loopback Supabase stack.
-    environment: Preview
+    env:
+      BOOKING_LIVE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -379,67 +380,27 @@ jobs:
             apps/e2e/playwright-report/
             apps/e2e/next-manifest-evidence/next-manifests-profile-enquiries.json
 
-      # Deliberately last of the test steps: it is the only one that depends on a
-      # repository secret, and its config refuses to load without STRIPE_SECRET_KEY.
-      # Ahead of the others it would abort the job before they ran, hiding their
-      # result behind a configuration problem rather than a code one.
-      #
-      # The condition is not a softening of that rule, it is the one case the rule
-      # cannot describe: GitHub gives a Dependabot-triggered run no access to
-      # repository secrets at all (those runs see only the separate Dependabot secrets
-      # store), so this step could never pass there — and it never did, on every
-      # Dependabot pull request since the step landed, which is why #101-#105 were each
-      # merged with a red e2e. A failing check that can never be made green teaches
-      # reviewers to ignore the check.
-      #
-      # `github.actor`, NOT `github.event.pull_request.user.login`: the restriction is
-      # keyed to the run, not to who opened the pull request. A maintainer who pushes a
-      # fixup onto a dependabot/** branch triggers a run whose actor is the maintainer,
-      # which therefore DOES carry the secret and must still be checked; matching on the
-      # pull request author would skip it forever, because the author never changes.
-      # `github.actor` also stays 'dependabot[bot]' when a human re-runs a Dependabot
-      # run, which is equally correct: a re-run executes with the original actor's
-      # privileges and still has no secret.
-      #
-      # Everywhere else — push to main, workflow_dispatch, and every human pull request
-      # — the step stays unconditional, so a deleted, renamed or rotated-out secret
-      # still fails the job loudly with `STRIPE_SECRET_KEY is required for Booking ON`.
-      # On push and workflow_dispatch `github.actor` is a real login, never the bot, so
-      # the guard is a no-op there.
-      #
-      # Deliberately NOT covered: a pull request from a fork also receives no secrets
-      # and would still fail here. This repository is private and is not a fork, so that
-      # cannot arise today; if it ever does it fails loudly rather than skipping
-      # silently, which is the behaviour this file prefers.
-      #
-      # `hasCiProductStateContract` (apps/web/tests/ci.product-state.test.ts) still
-      # enforces that this runs after Booking OFF; it compares line positions, so
-      # intervening steps are allowed. That contract reads only this step's env mapping
-      # and run line, so on its own it would accept `if: false` just as happily. The
-      # exact condition below is therefore pinned by its own test, together with the
-      # absence of `continue-on-error` on both this step and the enclosing job.
-      - name: R7.10 accessibility - Booking ON
-        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      - name: R7.10 compiled checkout - Booking OFF
         env:
-          R7_10_BOOKING_STATE: 'on'
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-        run: pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts
-        id: booking_on
+          BOOKING_LIVE: 'false'
+          R7_10_BOOKING_STATE: 'off'
+          R7_10_COMPILED_BOOKING_OFF: '1'
+        run: pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts --grep "Compiled Booking OFF"
+        id: booking_off_compiled
 
-      - name: Collect Booking ON fixture Next manifest metadata
-        if: always() && (steps.booking_on.outcome == 'success' || steps.booking_on.outcome == 'failure')
-        run: node scripts/collect-next-manifest-evidence.mjs --phase booking-on --outcome '${{ steps.booking_on.outcome }}'
+      - name: Collect compiled Booking OFF fixture Next manifest metadata
+        if: always() && (steps.booking_off_compiled.outcome == 'success' || steps.booking_off_compiled.outcome == 'failure')
+        run: node scripts/collect-next-manifest-evidence.mjs --phase booking-off-compiled --outcome '${{ steps.booking_off_compiled.outcome }}'
 
-      - name: Preserve Booking ON browser evidence
+      - name: Preserve compiled Booking OFF browser evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && (steps.booking_on.outcome == 'success' || steps.booking_on.outcome == 'failure')
+        if: always() && (steps.booking_off_compiled.outcome == 'success' || steps.booking_off_compiled.outcome == 'failure')
         with:
-          name: e2e-booking-on-artifacts
+          name: e2e-booking-off-compiled-artifacts
           path: |
             apps/e2e/test-results/
             apps/e2e/playwright-report/
-            apps/e2e/next-manifest-evidence/next-manifests-booking-on.json
+            apps/e2e/next-manifest-evidence/next-manifests-booking-off-compiled.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

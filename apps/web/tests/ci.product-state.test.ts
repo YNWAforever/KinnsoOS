@@ -84,36 +84,40 @@ function scalarRunCommand(source: string, indent: number): string | undefined {
 }
 
 const r710Command = 'pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts'
+const compiledHeader = '- name: R7.10 compiled checkout - Booking OFF'
 
 function hasCiProductStateContract(source: string): boolean {
   const jobs = uniqueSourceBlock(source, 'jobs:', 0)
   const e2eJob = jobs && uniqueSourceBlock(jobs.source, 'e2e:', 2)
   if (!e2eJob) return false
-  const environments = e2eJob.source.split('\n').filter((line) => line.startsWith('    environment:'))
-  if (environments.length !== 1 || environments[0] !== '    environment: Preview') return false
+  const runtime = e2eJob.source.split('\n').filter(line => !line.trimStart().startsWith('#')).join('\n')
+  const runtimeWithoutRegistryLogin = runtime.replace(/^          password: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m, '')
+  if (/^    (?:environment|if|continue-on-error):/m.test(runtime)
+    || /STRIPE_|secrets\./.test(runtimeWithoutRegistryLogin)
+    || !hasExactEntries(parseScalarMapping(runtime, 'env', 4), { BOOKING_LIVE: 'false' })) return false
 
   const offHeader = '- name: R7.10 accessibility - Booking OFF'
-  const onHeader = '- name: R7.10 accessibility - Booking ON'
-  if (sourceBlocks(source, offHeader, 6).length !== 1 || sourceBlocks(source, onHeader, 6).length !== 1) {
+  if (sourceBlocks(source, offHeader, 6).length !== 1 || sourceBlocks(source, compiledHeader, 6).length !== 1) {
     return false
   }
 
   const offStep = uniqueSourceBlock(e2eJob.source, offHeader, 6)
-  const onStep = uniqueSourceBlock(e2eJob.source, onHeader, 6)
-  if (!offStep || !onStep || offStep.startLine >= onStep.startLine) return false
+  const compiledStep = uniqueSourceBlock(e2eJob.source, compiledHeader, 6)
+  if (!offStep || !compiledStep || offStep.startLine >= compiledStep.startLine
+    || /^        (?:if|continue-on-error):/m.test(compiledStep.source)) return false
 
   return hasExactEntries(parseScalarMapping(offStep.source, 'env', 8), {
     AGENT_LIVE: 'true',
     BOOKING_LIVE: 'false',
     R7_10_BOOKING_STATE: 'off',
   })
-    && hasExactEntries(parseScalarMapping(onStep.source, 'env', 8), {
-      R7_10_BOOKING_STATE: 'on',
-      STRIPE_SECRET_KEY: '${{ secrets.STRIPE_SECRET_KEY }}',
-      STRIPE_WEBHOOK_SECRET: '${{ secrets.STRIPE_WEBHOOK_SECRET }}',
+    && hasExactEntries(parseScalarMapping(compiledStep.source, 'env', 8), {
+      BOOKING_LIVE: 'false',
+      R7_10_BOOKING_STATE: 'off',
+      R7_10_COMPILED_BOOKING_OFF: '1',
     })
     && scalarRunCommand(offStep.source, 8) === r710Command
-    && scalarRunCommand(onStep.source, 8) === r710Command
+    && scalarRunCommand(compiledStep.source, 8) === `${r710Command} --grep "Compiled Booking OFF"`
 }
 
 function extractFunction(source: string, name: string): string | undefined {
@@ -194,51 +198,28 @@ describe('CI product-state startup contract', () => {
     expect(startupStep).toContain('wait-on --timeout 120000')
   })
 
-  it('runs Booking OFF before Booking ON with the exact dedicated configuration', () => {
+  it('runs both Booking OFF checks with the exact dedicated configuration', () => {
     expect(hasCiProductStateContract(workflow)).toBe(true)
   })
 
   it.each([
-    ['missing environment', ''],
-    ['production environment', '    environment: Production'],
-    ['environment on another job', ''],
-  ])('rejects Booking ON secret access with %s', (name, replacement) => {
-    let mutated = replaceOnce(workflow, '    environment: Preview', replacement)
-    if (name === 'environment on another job') {
-      mutated = replaceOnce(mutated, '  quality:', '  quality:\n    environment: Preview')
-    }
-    expect(hasCiProductStateContract(mutated)).toBe(false)
+    ['a provider environment', '    environment: Preview\n'],
+    ['a provider credential', '    env:\n      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}\n'],
+    ['a non-registry secret', '    env:\n      ALERT_PROVIDER_KEY: ${{ secrets.ALERT_PROVIDER_KEY }}\n'],
+    ['a disabled browser suite', '    if: false\n'],
+    ['a softened browser suite', '    continue-on-error: true\n'],
+  ])('rejects %s in the checkout verification job', (_name, extra) => {
+    expect(hasCiProductStateContract(replaceOnce(workflow, '  e2e:\n', `  e2e:\n${extra}`))).toBe(false)
   })
 
-  // The Booking ON step carries a condition, so "nothing here is skipped or softened"
-  // has to be enforced rather than promised in prose. hasCiProductStateContract reads
-  // only that step's env mapping and run line, so on its own it would accept
-  // `if: false` — or a `continue-on-error` one level up on the job, which neutralises
-  // the step just as completely — without complaint. Pin the exact predicate instead.
-  //
-  // The condition names the only runs GitHub structurally refuses repository secrets
-  // to via the actor. Widening it (to the pull request author, say) would silently stop
-  // checking runs that do have the secret: a maintainer's fixup push onto a
-  // dependabot/** branch runs as the maintainer and must still be covered.
-  it('skips Booking ON only on Dependabot-triggered runs', () => {
-    const jobs = uniqueSourceBlock(workflow, 'jobs:', 0)
-    const e2eJob = jobs && uniqueSourceBlock(jobs.source, 'e2e:', 2)
-    const onStep = e2eJob && uniqueSourceBlock(e2eJob.source, '- name: R7.10 accessibility - Booking ON', 6)
+  it.each(['if: false', 'continue-on-error: true'])('rejects bypassing the compiled check with %s', condition => {
+    const block = `      ${compiledHeader}`
+    expect(hasCiProductStateContract(replaceOnce(workflow, block, `${block}\n        ${condition}`))).toBe(false)
+  })
 
-    // Comments are stripped before matching: the step is documented at length, and the
-    // prose names the very keys asserted against here. Matching raw text would fail on
-    // its own explanation rather than on a real softening.
-    const keyLines = (block: SourceBlock | undefined): string[] =>
-      (block?.source.split('\n') ?? []).filter((line) => !line.trimStart().startsWith('#'))
-
-    expect(keyLines(onStep).filter((line) => line.startsWith('        if:')))
-      .toEqual(["        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"])
-
-    // A softening on the job itself would neutralise the step just as completely and
-    // would not appear in the step block at all.
-    expect(keyLines(onStep).some((line) => line.includes('continue-on-error'))).toBe(false)
-    expect(keyLines(e2eJob).some((line) => line.includes('continue-on-error'))).toBe(false)
-    expect(keyLines(e2eJob).filter((line) => line.startsWith('    if:'))).toEqual([])
+  it('rejects turning booking on in the compiled step', () => {
+    const block = `      ${compiledHeader}\n        env:\n          BOOKING_LIVE: 'false'`
+    expect(hasCiProductStateContract(replaceOnce(workflow, block, block.replace('false', 'true')))).toBe(false)
   })
 
   it('rejects product-state strings moved outside the named Booking OFF step', () => {
@@ -259,41 +240,34 @@ describe('CI product-state startup contract', () => {
     expect(hasCiProductStateContract(mutated)).toBe(false)
   })
 
-  it('rejects Booking ON moved into a separate parallel job', () => {
+  it('rejects the compiled check moved into a separate parallel job', () => {
     const mutated = replaceOnce(
       workflow,
-      '      - name: R7.10 accessibility - Booking ON',
-      `  booking-on:
+      `      ${compiledHeader}`,
+      `  booking-off-compiled:
     runs-on: ubuntu-latest
     steps:
-      - name: R7.10 accessibility - Booking ON`,
+      ${compiledHeader}`,
     )
 
     expect(hasCiProductStateContract(mutated)).toBe(false)
   })
 
-  it('rejects Booking ON ordered before Booking OFF', () => {
+  it('rejects the compiled check ordered before Booking OFF accessibility', () => {
     const off = `      - name: R7.10 accessibility - Booking OFF
         env:
           AGENT_LIVE: 'true'
           BOOKING_LIVE: 'false'
           R7_10_BOOKING_STATE: 'off'
         run: pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts`
-    const on = `      - name: R7.10 accessibility - Booking ON
-        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    const compiled = `      ${compiledHeader}
         env:
-          R7_10_BOOKING_STATE: 'on'
-          STRIPE_SECRET_KEY: \${{ secrets.STRIPE_SECRET_KEY }}
-          STRIPE_WEBHOOK_SECRET: \${{ secrets.STRIPE_WEBHOOK_SECRET }}
-        run: pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts`
-    // Build the mutant by lifting Booking ON out and re-inserting it ahead of
-    // Booking OFF, rather than swapping one adjacent `off\n\non` block. The
-    // contract compares the two steps' line positions, so other steps are
-    // allowed between them — and there is one (the profile enquiries journey,
-    // which runs first so a missing Stripe secret cannot abort the job before
-    // it). Pinning adjacency here would fail on a workflow the contract permits.
-    const withoutOn = replaceOnce(workflow, on, '')
-    const mutated = replaceOnce(withoutOn, off, `${on}\n\n${off}`)
+          BOOKING_LIVE: 'false'
+          R7_10_BOOKING_STATE: 'off'
+          R7_10_COMPILED_BOOKING_OFF: '1'
+        run: pnpm --filter @kinnso/e2e e2e --config playwright.r7-10.config.ts --grep "Compiled Booking OFF"`
+    const withoutCompiled = replaceOnce(workflow, compiled, '')
+    const mutated = replaceOnce(withoutCompiled, off, `${compiled}\n\n${off}`)
 
     expect(hasCiProductStateContract(mutated)).toBe(false)
   })
