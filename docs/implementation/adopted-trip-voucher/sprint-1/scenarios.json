@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "scope": "KinnsoOS adopted-trip voucher Sprint 1",
+  "kind": "synthetic_test_specification",
+  "fixtureIsolation": "Each scenario starts from its own disposable fixture. Resolve aliases to independent local fixture records. Never seed a shared target.",
+  "actors": [
+    "merchantOwner",
+    "assignedClerk",
+    "creator",
+    "contentOps",
+    "travellerA",
+    "travellerB",
+    "unrelatedMerchant"
+  ],
+  "binding": {
+    "company": "merchantA",
+    "branch": "cafeA",
+    "mission": "coupon_affiliate",
+    "participantStatus": "active",
+    "creator": "creator",
+    "publication": "approvedPublicationA",
+    "guide": "walkA",
+    "version": 3,
+    "stops": 3,
+    "eligiblePosition": 2,
+    "stableWalkStop": "walkStopB",
+    "versionLocalStop": "version3StopB",
+    "termsVersion": 1,
+    "eligibility": "Use reviewed identifiers. Position is for display only."
+  },
+  "rules": {
+    "currency": "HKD",
+    "feeMinor": 2500,
+    "cap": 20,
+    "claimsPerActorPerCampaign": 1,
+    "firstEligibleAdopterLimit": 30,
+    "claimExpiresAfterDaysFromFirstAdoption": 14,
+    "presentationValiditySeconds": 300,
+    "expiryBoundary": "exclusive",
+    "allowPilotRedemption": false,
+    "allowPayouts": false
+  },
+  "cases": [
+    {
+      "id": "S02",
+      "name": "approved_activation",
+      "openingBalanceMinor": 50000,
+      "expected": {
+        "balanceMinor": 50000,
+        "reservedMinor": 50000,
+        "freeMinor": 0,
+        "issued": 0,
+        "postedDebits": 0
+      }
+    },
+    {
+      "id": "S03",
+      "name": "competing_activations",
+      "openingBalanceMinor": 50000,
+      "concurrentOffers": 2,
+      "expected": {
+        "successfulActivations": 1,
+        "reservedMinor": 50000,
+        "postedDebits": 0
+      }
+    },
+    {
+      "id": "S04",
+      "name": "adopt_then_replay",
+      "actors": [
+        "travellerA",
+        "travellerB"
+      ],
+      "adoptionAttemptsPerActor": 2,
+      "expected": {
+        "distinctEligibleAdopters": 2,
+        "issued": 0,
+        "fees": 0
+      }
+    },
+    {
+      "id": "S06",
+      "name": "last_unit",
+      "initial": {
+        "issued": 19,
+        "attributions": 19,
+        "existingDistinctAdopters": 19
+      },
+      "additionalEligibleActors": [
+        "travellerA",
+        "travellerB"
+      ],
+      "databaseSessions": 2,
+      "expected": {
+        "successfulClaims": 1,
+        "soldOut": 1,
+        "issued": 20,
+        "attributions": 20,
+        "distinctEligibleAdopters": 21,
+        "reservedMinor": 50000,
+        "postedDebits": 0
+      }
+    },
+    {
+      "id": "S07",
+      "name": "lost_ack_after_final_claim",
+      "startingState": "S06 winner with a committed claim",
+      "expected": {
+        "sameRequestSameClaim": true,
+        "changedOfferConflict": true,
+        "extraClaims": 0,
+        "stockRemaining": 0
+      }
+    },
+    {
+      "id": "S09",
+      "name": "clock_boundaries",
+      "timeZone": "Asia/Hong_Kong",
+      "offerOpensAt": "2027-01-01T00:00:00+08:00",
+      "enrolmentEndsAt": "2027-01-15T00:00:00+08:00",
+      "offerEndsAt": "2027-01-29T00:00:00+08:00",
+      "adoptedAt": "2027-01-03T10:00:00+08:00",
+      "firstPresentationAt": "2027-01-03T10:15:00+08:00",
+      "lastPresentationAt": "2027-01-17T09:59:00+08:00",
+      "expected": {
+        "firstCodeExpiresAt": "2027-01-03T10:20:00+08:00",
+        "lastCodeExpiresAt": "2027-01-17T10:00:00+08:00",
+        "voucherExpiresAt": "2027-01-17T10:00:00+08:00",
+        "replayReturnsCode": false
+      }
+    },
+    {
+      "id": "S11",
+      "name": "pilot_redemption_closed",
+      "attemptedRpcs": [
+        "redeem_offer_claim",
+        "redeem_kinnso_offer"
+      ],
+      "expected": {
+        "redemptions": 0,
+        "postedDebits": 0,
+        "settlements": 0,
+        "payouts": 0
+      }
+    }
+  ]
+}
